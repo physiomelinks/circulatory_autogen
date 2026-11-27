@@ -25,8 +25,35 @@ import numpy as np
 from libcuflynx.parsers.PrimitiveParsers import AADC_TAPE_CONSISTENT_METHODS as TAPE_CONSISTENT_METHODS
 BDF_NEWTON_METHOD = 'bdf_newton'
 SEMI_IMPLICIT_SIGNED_METHOD = 'semi_implicit_signed'
-GRADIENT_STRATEGIES = ('tape', 'kernel')
+GRADIENT_STRATEGIES = ('tape', 'kernel', 'vbdf')
 DEFAULT_GRADIENT_STRATEGY = 'tape'
+
+
+def _vbdf_available():
+    """True when the installed aadc-ode is new enough for the variable-order BDF
+    driver (``_cost_and_grad_vbdf``): aadc-ode >= 0.15 exposes ``vbdf`` (with the
+    ``controller`` / ``switch_stops`` options the switching models need) and the
+    ``VbdfIntegrator`` with ``adjoint_multi``. Older aadc-ode (the 0.6.x line the
+    'kernel' strategy targets) has neither, so a config asking for 'vbdf' there
+    falls back to 'kernel' rather than crashing a calibration mid-run."""
+    try:
+        import aadc_ode
+    except Exception:
+        return False
+    vbdf = getattr(aadc_ode, 'vbdf', None)
+    if vbdf is None or not hasattr(vbdf, 'make_options') or not hasattr(vbdf, 'nominal_scale'):
+        return False
+    _c = getattr(aadc_ode, '_aadcode', None)
+    VI = getattr(_c, 'VbdfIntegrator', None)
+    if VI is None or not hasattr(VI, 'adjoint_multi'):
+        return False
+    # controller / switch_stops are the switching-model options (aadc-ode >= 0.15);
+    # refuse to advertise vbdf on a build that predates them.
+    try:
+        o = vbdf.make_options(controller='cvode', switch_stops='auto')
+        return o.controller == 'cvode' and o.switch_stops == 'auto'
+    except Exception:
+        return False
 
 
 def resolve_gradient_strategy(method, solver_info):
@@ -169,7 +196,21 @@ def cost_and_grad(pid, param_vals):
     # itself; they still select it, so old configs keep working (issue #346).
     signed = resolve_gradient_strategy(method, pid.sim_helper.solver_info)
     if signed is not None:
-        if signed[1] == 'kernel':
+        strategy = signed[1]
+        if strategy == 'vbdf':
+            # The variable-order BDF driver (aadc-ode >= 0.15). If the installed
+            # aadc-ode is older, drop to 'kernel' with a warning rather than fail
+            # a running calibration: 'kernel' is the previous aadc-ode path and
+            # computes the same quantity, just slower and with a frozen Jacobian.
+            if _vbdf_available():
+                return _cost_and_grad_vbdf(pid, param_vals)
+            warnings.warn(
+                "gradient_strategy='vbdf' needs aadc-ode >= 0.15 (for vbdf with the "
+                "controller/switch_stops options); the installed aadc-ode is older, so "
+                "falling back to gradient_strategy='kernel'. Install aadc-ode >= 0.15 to "
+                "use the adaptive variable-order BDF driver.", stacklevel=2)
+            return _cost_and_grad_bdf_kernel(pid, param_vals)
+        if strategy == 'kernel':
             return _cost_and_grad_bdf_kernel(pid, param_vals)
         return _cost_and_grad_bdf_tape(pid, param_vals)
     if method not in TAPE_CONSISTENT_METHODS:
@@ -1188,4 +1229,325 @@ def _cost_and_grad_bdf_kernel(pid, param_vals):
     ws.set_diff(out, 1.0)
     ws.reverse()
     grad = np.array([ws.diff(a) for a in p_args])
+    return float(cost), grad
+
+
+# ---------------------------------------------------------------------------
+# Variable-order BDF driver (aadc-ode >= 0.15) -- the recommended gradient
+# strategy for stiff circulation models.
+#
+# This replaces the fixed-step, frozen-diagonal-Jacobian kernel loop of
+# ``_cost_and_grad_bdf_kernel`` with aadc-ode's ``VbdfIntegrator``: an adaptive,
+# variable-ORDER (1-5) BDF with a full (sparse, coloured, or -- on aadc-ng
+# >= 2.27 -- forward-mode) Newton Jacobian and an EXACT discrete adjoint over the
+# accepted (step, order) sequence. The error controller picks the internal steps;
+# ``dt``/``n_steps`` only fix the OUTPUT grid the cost is sampled on. Two
+# differences from the kernel path that matter for a calibration:
+#
+#   * The cost is a matched-accuracy quantity. The kernel path's semi-implicit
+#     step with a frozen diagonal Jacobian is first order even on the smooth part
+#     of a trajectory, so its cost sat a fixed distance from a converged solve
+#     (the summer "0.01 % vs CasADi" was agreement at a shared coarse step, not
+#     error against a converged reference). Here the step is chosen to meet
+#     ``rtol``, so the cost converges to the reference as ``rtol`` tightens.
+#   * The gradient is exact for that computed discrete solution -- no dropped
+#     Jacobian-diagonal parameter dependence (the old "<1 % AD/FD gap", issue of
+#     the frozen preconditioner). The remaining non-smoothness is the model's own
+#     (max/argmax kinks at switches -- see control_parasymp), not the solver's.
+#
+# Switching models (valves, a heart clock: ``kernel.jacobian_branch_count > 0``)
+# are integrated with ``controller='cvode'`` + ``switch_stops='auto'`` -- the
+# CVODES-style step/order controller with a Newton convergence test and stops
+# snapped onto switch surfaces, which is what keeps the adaptive step from
+# chattering to h_min at a valve. Smooth stiff models use the default 'classic'
+# controller. ``solver_info['vbdf_controller']`` ('auto'|'classic'|'cvode')
+# overrides the choice.
+#
+# Computed constants are recomputed on the kernel tape from the calibrated
+# parameters (``compute_computed_constants``), so a parameter that feeds a
+# computed constant (e.g. 3compartment ``R_v = 0.01 / C``) gets its gradient --
+# the kernel/tape paths read a stale constant fixed at init. ``*_init``
+# parameters that set a state's initial value likewise get their gradient,
+# through the initial-state seed of the adjoint.
+# ---------------------------------------------------------------------------
+
+def _resolve_vbdf_controller(solver_info, branch_count):
+    """(controller, switch_stops) for the vbdf solve.
+
+    'auto' (the default): a switching rhs -- one with at least one branch in its
+    recorded Jacobian -- gets the CVODES-style controller and switch stops; a
+    smooth stiff rhs gets the plain 'classic' controller. An explicit
+    ``vbdf_controller`` in solver_info wins.
+    """
+    choice = (solver_info or {}).get('vbdf_controller', 'auto')
+    if choice not in ('auto', 'classic', 'cvode'):
+        raise ValueError(
+            f"solver_info['vbdf_controller'] must be 'auto', 'classic' or 'cvode', "
+            f"got {choice!r}.")
+    if choice == 'auto':
+        controller = 'cvode' if branch_count > 0 else 'classic'
+    else:
+        controller = choice
+    # switch_stops default: on for the switching controller, off for the smooth one.
+    switch_stops = (solver_info or {}).get('vbdf_switch_stops')
+    if switch_stops is None:
+        switch_stops = 'auto' if controller == 'cvode' else 'off'
+    return controller, switch_stops
+
+
+def _cost_and_grad_vbdf(pid, param_vals):
+    """Cost and gradient via aadc-ode ``VbdfIntegrator`` (adaptive variable-order
+    BDF, exact discrete adjoint). aadc-ode >= 0.15; selected by
+    ``solver_info['gradient_strategy'] = 'vbdf'`` on ``semi_implicit_signed``.
+
+    Dependencies: ``pip install aadc aadc-ode`` (aadc-ode >= 0.15). The caller
+    (``cost_and_grad``) has already checked ``_vbdf_available()``.
+    """
+    import aadc
+    import aadc_ode
+
+    sim_helper = pid.sim_helper
+    n = sim_helper.STATE_COUNT
+    model = sim_helper.model
+    dt = float(sim_helper.dt)
+    pre_steps = sim_helper.pre_steps
+    n_steps = sim_helper.n_steps
+    total_steps = pre_steps + n_steps
+
+    ad_indices = sim_helper._ad_param_var_indices
+    n_p = len(ad_indices)
+
+    param_names_raw = pid.param_id_info["param_names"]
+    param_names = [pn[0] if isinstance(pn, (list, tuple)) else pn for pn in param_names_raw]
+    p_values = [float(param_vals[i]) for i in range(n_p)]
+
+    variables_all = list(sim_helper._numeric_variables_all)
+    for ci, idx in enumerate(sim_helper.constant_indices):
+        variables_all[idx] = sim_helper.variables[ci]
+
+    # ---- Which states each parameter initialises (the *_init links). A param
+    # may set a variable (into rates) AND a state's initial value; the gradient
+    # of the latter flows through the adjoint's initial-state seed, not the rhs.
+    init_state = {}   # param index -> [state indices it seeds]
+    state_name_to_idx = sim_helper.state_name_to_idx
+    for k, pname in enumerate(param_names):
+        short = pname.split('/')[-1] if '/' in pname else pname
+        # a param that resolves directly to a state seeds that state
+        kind, idx = sim_helper._resolve_name(pname)
+        if kind == 'state':
+            init_state.setdefault(k, []).append(idx)
+            continue
+        if short.endswith('_init'):
+            stem = short[:-5]
+            for sname, sidx in state_name_to_idx.items():
+                s_short = sname.split('/')[-1] if '/' in sname else sname
+                if s_short == stem:
+                    init_state.setdefault(k, []).append(sidx)
+                    break
+
+    def _x0(pv):
+        x = np.array([float(s) for s in sim_helper.states[:n]], float)
+        for kk, sis in init_state.items():
+            for si in sis:
+                x[si] = pv[kk]
+        return x
+
+    # ---- Observables: the constant observables, their operand (state or
+    # algebraic var) and reduction. Refuse anything the sampled-operand cost
+    # cannot reproduce, rather than silently minimise a different function.
+    obs_info = pid.obs_info
+    if obs_info is None:
+        return 0.0, np.zeros(n_p)
+    gt_const = obs_info.get("ground_truth_const", [])
+    std_const = obs_info.get("std_const_vec", [])
+    operations = obs_info.get("operations", [])
+    operand_names = obs_info.get("operands", [])
+    data_types = obs_info.get("data_types", [])
+    cost_types = pid.cost_type if hasattr(pid, 'cost_type') else ['gaussian_MLE'] * len(gt_const)
+    weights = pid.protocol_info["scaled_weight_const_from_exp_sub"][0][0] \
+        if pid.protocol_info and "scaled_weight_const_from_exp_sub" in pid.protocol_info \
+        else np.ones(len(gt_const))
+    weighted_obs_denom = sum(1 for w in weights if w > 0) if len(weights) > 0 else 1
+
+    supported_ops = (None, 'mean', 'max', 'min', 'max_minus_min')
+    # distinct operands (keyed by (kind, idx)) -> column in the operand kernel g
+    operand_cols = {}
+    operand_spec = []   # per column: (kind, resolved_idx, raw_name)
+    obs_list = []       # per observable: (col, operation, gt, std, w, scale)
+    const_idx = 0
+    unsupported = []
+    for jj in range(len(operand_names)):
+        dtype = data_types[jj] if jj < len(data_types) else 'constant'
+        op_name = operand_names[jj][0] if isinstance(operand_names[jj], (list, tuple)) \
+            else operand_names[jj]
+        operation = operations[jj] if jj < len(operations) else None
+        if dtype != 'constant':
+            unsupported.append(f"{op_name} (data_type={dtype})")
+            continue
+        if const_idx >= len(gt_const):
+            const_idx += 1
+            continue
+        kind, si = sim_helper._resolve_name(op_name)
+        if kind not in ('state', 'var') or si is None or operation not in supported_ops:
+            unsupported.append(f"{op_name} (op={operation}, kind={kind})")
+            const_idx += 1
+            continue
+        key = (kind, si)
+        if key not in operand_cols:
+            operand_cols[key] = len(operand_spec)
+            operand_spec.append((kind, si, op_name))
+        col = operand_cols[key]
+        name = cost_types[const_idx] if const_idx < len(cost_types) else 'gaussian_MLE'
+        if name == 'gaussian_MLE':
+            scale = 0.5
+        elif name == 'MSE':
+            scale = 1.0
+        else:
+            unsupported.append(f"{op_name} (cost_type={name})")
+            const_idx += 1
+            continue
+        obs_list.append((col, operation, float(gt_const[const_idx]),
+                         float(std_const[const_idx]), float(weights[const_idx]), scale))
+        const_idx += 1
+
+    if unsupported:
+        raise NotImplementedError(
+            f"gradient_strategy='vbdf' cannot represent {len(unsupported)} observable(s) on "
+            f"the sampled-operand cost: {unsupported}. Supported: state or algebraic-variable "
+            f"operands with mean/max/min/max_minus_min (or final value) and gaussian_MLE/MSE "
+            f"cost. Use a different observable set or gradient_strategy.")
+    if not obs_list:
+        return 0.0, np.zeros(n_p)
+    needs_vars = any(kind == 'var' for kind, _, _ in operand_spec)
+
+    # ---- Record rates kernel f and operand kernel g once, cached on pid. The
+    # calibrated parameters enter as kernel params, and the computed constants
+    # are recomputed on the tape from them, so param -> computed-constant ->
+    # rhs derivatives flow (fixes the stale-constant gradient bug).
+    cache = getattr(pid, '_aadc_vbdf', None)
+    if cache is None or cache.get('n_p') != n_p or cache.get('operand_spec') != operand_spec:
+        def _vars_tape(k_params):
+            v = list(variables_all)
+            for i, idx in enumerate(ad_indices):
+                v[idx] = k_params[i]
+            if hasattr(model, 'compute_computed_constants'):
+                try:
+                    model.compute_computed_constants(v)
+                except TypeError:
+                    model.compute_computed_constants(aadc.idouble(0.0), v)
+            return v
+
+        x0_num = [float(s) for s in _x0(p_values)]
+
+        f_kernel = aadc_ode.Kernel()
+        xs, ps = f_kernel.begin(n_states=n, n_params=n_p, y0=x0_num, p0=list(p_values))
+        v = _vars_tape(ps)
+        r = [aadc.idouble(0.0)] * n
+        model.compute_rates(aadc.idouble(0.0), list(xs), r, v)
+        zero = 0.0 * ps[0] if n_p > 0 else aadc.idouble(0.0)
+        f_kernel.end([ri if isinstance(ri, aadc.idouble) else zero + float(ri) for ri in r])
+        f_kernel.compile()
+
+        g_kernel = aadc_ode.Kernel()
+        xs2, ps2 = g_kernel.begin(n_states=n, n_params=n_p, y0=x0_num, p0=list(p_values))
+        v2 = _vars_tape(ps2)
+        r2 = [aadc.idouble(0.0)] * n
+        model.compute_rates(aadc.idouble(0.0), list(xs2), r2, v2)
+        if needs_vars:
+            try:
+                model.compute_variables(aadc.idouble(0.0), list(xs2), r2, v2)
+            except AttributeError:
+                pass
+        zero2 = 0.0 * ps2[0] if n_p > 0 else aadc.idouble(0.0)
+        outs = []
+        for kind, si, _ in operand_spec:
+            o = xs2[si] if kind == 'state' else v2[si]
+            outs.append(o if isinstance(o, aadc.idouble) else zero2 + float(o))
+        g_kernel.end(outs)
+        g_kernel.compile()
+
+        controller, switch_stops = _resolve_vbdf_controller(
+            sim_helper.solver_info, int(f_kernel.jacobian_branch_count))
+        cache = dict(n_p=n_p, operand_spec=list(operand_spec), f=f_kernel, g=g_kernel,
+                     controller=controller, switch_stops=switch_stops, scale=None)
+        pid._aadc_vbdf = cache
+
+    f_kernel, g_kernel = cache['f'], cache['g']
+    controller, switch_stops = cache['controller'], cache['switch_stops']
+
+    # Per-state nominal magnitude scale (so the error test means the same for a
+    # large pressure and a small volume; essential on the switching models where
+    # an unscaled test collapses to h_min at the valves). Computed once.
+    if cache.get('scale') is None:
+        try:
+            cache['scale'] = list(aadc_ode.vbdf.nominal_scale(
+                f_kernel, _x0(p_values).tolist(), list(p_values), dt, total_steps,
+                rtol=1e-4, switch_stops='auto'))
+        except Exception:
+            cache['scale'] = None
+    scale = cache['scale']
+
+    rtol = float(sim_helper.solver_info.get('vbdf_rtol',
+                 sim_helper.solver_info.get('rtol', 1e-6)))
+    # ForwardJacobian by default (jacobian=2 'auto'): the aadc-ng forward-mode
+    # Jacobian kernel when the core (SDK >= 2.27) provides it and n is large
+    # enough, else the coloured/dense reverse path -- a transparent speedup, same
+    # numbers either way.
+    sample_steps = [pre_steps + j for j in range(n_steps + 1)]
+    opt_kw = dict(dt=dt, n_steps=total_steps, sample_steps=sample_steps, rtol=rtol,
+                  scale=scale, controller=controller, jacobian=2)
+    if switch_stops not in (None, 'off'):
+        opt_kw['switch_stops'] = switch_stops
+    options = aadc_ode.vbdf.make_options(**opt_kw)
+
+    import warnings as _warnings
+    VbdfWarning = getattr(aadc_ode, 'VbdfWarning', None)
+    it = aadc_ode._aadcode.VbdfIntegrator(f_kernel, g_kernel)
+    with _warnings.catch_warnings(record=True) as rec:
+        _warnings.simplefilter('always')
+        it.forward(_x0(p_values).tolist(), list(p_values), options)
+    for w in rec:  # re-raise anything that is not a (counted) VbdfWarning
+        if VbdfWarning is None or not issubclass(w.category, VbdfWarning):
+            _warnings.warn_explicit(w.message, w.category, w.filename, w.lineno)
+
+    S = np.asarray(it.samples(), float)        # [n_samples, n_operands]
+    n_samples = S.shape[0]
+
+    # ---- Cost and the per-sample seed dcost/dS, reproducing the CA cost exactly
+    # (gaussian_MLE => 0.5 * ((obs-gt)/std)^2 * w / weighted_obs_denom, summed).
+    cost = 0.0
+    seed = np.zeros_like(S)
+    for col, operation, gt, std, w, scale_c in obs_list:
+        series = S[:, col]
+        if operation == 'mean':
+            obs_val = float(series.mean())
+        elif operation == 'max':
+            k_ex = int(np.argmax(series)); obs_val = float(series[k_ex])
+        elif operation == 'min':
+            k_ex = int(np.argmin(series)); obs_val = float(series[k_ex])
+        elif operation == 'max_minus_min':
+            k_hi = int(np.argmax(series)); k_lo = int(np.argmin(series))
+            obs_val = float(series[k_hi] - series[k_lo])
+        else:  # final value
+            obs_val = float(series[-1])
+        resid = (obs_val - gt) / std
+        cost += scale_c * resid * resid * w / weighted_obs_denom
+        factor = scale_c * 2.0 * (obs_val - gt) / (std * std) * w / weighted_obs_denom
+        if operation == 'mean':
+            seed[:, col] += factor / n_samples
+        elif operation in ('max', 'min'):
+            seed[k_ex, col] += factor
+        elif operation == 'max_minus_min':
+            seed[k_hi, col] += factor
+            seed[k_lo, col] -= factor
+        else:
+            seed[-1, col] += factor
+
+    # One multi-seed reverse walk: dcost/dy0 and dcost/dp of the discrete map.
+    dy0, dp = it.adjoint_multi(seed[None])
+    grad = np.asarray(dp[0], float).copy()
+    xb0 = np.asarray(dy0[0], float)
+    for kk, sis in init_state.items():       # add the initial-state links (*_init)
+        for si in sis:
+            grad[kk] += xb0[si]
     return float(cost), grad
