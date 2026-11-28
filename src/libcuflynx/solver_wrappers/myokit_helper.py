@@ -968,16 +968,21 @@ class SimulationHelper(ExperimentTimeMixin):
         if type(variables_list_of_lists[0]) is not list:
             variables_list_of_lists = [[entry] for entry in variables_list_of_lists]
 
+        # each name is extracted once per call: obs_data items often share an operand, and a variable of
+        # constants only is not logged but evaluated through Myokit's expression tree, which is slow
+        extracted = {}
         results = []
         for variables_list in variables_list_of_lists:
             row = []
             for name in variables_list:
-                row.append(self._extract(name))
+                if name not in extracted:
+                    extracted[name] = self._extract(name)
+                row.append(extracted[name])
             results.append(row)
         if flatten:
             results = [item for sublist in results for item in sublist]
         return results
-    
+
     def get_all_results_dict(self):
         if self.last_log is not None:
             self._last_results_dict = self._collect_all_results_dict_from_log()
