@@ -5,6 +5,13 @@ next release; add to that section as you land a change.
 
 ## Unreleased
 
+### Changed
+
+- `CVODE_myokit` extracts each output once per sub-experiment, however many obs_data items name
+  it. A variable computed from constants only is not logged but evaluated through Myokit's
+  expression tree, and was evaluated again for every item: a steady-state fit with 188 items
+  on one such variable spent 8 s of each cost evaluation there.
+
 ### Fixed
 
 - The best-fit reconstruction pages and `percent_error_vec` give a data_item that references
