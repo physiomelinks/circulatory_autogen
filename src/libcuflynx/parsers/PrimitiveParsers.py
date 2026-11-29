@@ -496,14 +496,40 @@ SOLVER_INFO_FIELDS = {
                         "within 15 steps, while the same lag at max_step=0.001 (10 sub-steps) "
                         "stays within 2% of CVODE_myokit. Set to 1 to recompute every sub-step."},
         {'name': 'gradient_strategy', 'type': 'enum', 'default': 'tape', 'required': False,
-         'choices': ['tape', 'kernel'],
+         'choices': ['tape', 'kernel', 'vbdf'],
          'description': "How method 'semi_implicit_signed' evaluates its gradient: 'tape' "
                         "records the whole integration on one AADC tape and replays it; "
                         "'kernel' replays compute_rates recorded once as an aadc-ode kernel "
                         "(faster; needs the [aadc] extra, and falls back to 'tape' with a "
-                        "warning when aadc-ode is not installed). Same integration "
-                        "either way -- this chooses where the loop runs, not what it solves. "
-                        "Ignored by every other method."},
+                        "warning when aadc-ode is not installed); 'vbdf' drives the "
+                        "integration with aadc-ode's adaptive variable-order BDF "
+                        "(VbdfIntegrator, exact discrete adjoint) -- the cost converges with "
+                        "vbdf_rtol instead of sitting at a fixed-step offset, and the gradient "
+                        "is exact for the computed solution. 'vbdf' needs aadc-ode >= 0.15 "
+                        "(in aadc-ode's open PRs, from the next aadc-ode release); on an older "
+                        "aadc-ode it warns and falls back to 'kernel'. Same integration either "
+                        "way -- this chooses how the loop runs, not what it solves. Ignored by "
+                        "every other method."},
+        # The vbdf_* fields below are read only when gradient_strategy=='vbdf'
+        # (aadc_backend._cost_and_grad_vbdf / _resolve_vbdf_controller). Registered here per the
+        # repo rule that every user-configurable solver_info setting is discoverable, so CUFLynx
+        # can expose vbdf and its knobs (review finding I2).
+        {'name': 'vbdf_controller', 'type': 'enum', 'default': 'auto', 'required': False,
+         'choices': ['auto', 'classic', 'cvode'],
+         'description': "vbdf step/order controller. 'auto' (default): a switching rhs (valves, "
+                        "a heart clock -- at least one branch in the recorded Jacobian) gets the "
+                        "CVODES-style 'cvode' controller with switch stops, a smooth stiff rhs "
+                        "gets 'classic'. Set 'classic'/'cvode' to force it. "
+                        "Only read when gradient_strategy=='vbdf'."},
+        {'name': 'vbdf_switch_stops', 'type': 'enum', 'default': 'auto', 'required': False,
+         'choices': ['auto', 'off'],
+         'description': "Whether the vbdf solve snaps internal step ends onto switch surfaces "
+                        "('auto') or not ('off'). Defaults on for the 'cvode' controller, off "
+                        "for 'classic'. Only read when gradient_strategy=='vbdf'."},
+        {'name': 'vbdf_rtol', 'type': 'float', 'default': 1e-6, 'required': False,
+         'description': "Error-control tolerance for the vbdf adaptive step/order. Tightening it "
+                        "converges the cost toward a reference. Only read when "
+                        "gradient_strategy=='vbdf'."},
         # No 'gradient_method' here: nothing reads it. AD vs FD is chosen by the `do_ad` flag
         # (see SciPyMinimizeOptimiser.run, which falls back to finite differences when it is off),
         # and which AD backend runs follows from model_type/solver in

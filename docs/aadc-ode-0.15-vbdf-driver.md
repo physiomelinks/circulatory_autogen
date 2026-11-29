@@ -8,12 +8,19 @@ variable-step BDF** (`VbdfIntegrator`) instead of the fixed-step, frozen-diagona
 kernel loop of the `'kernel'` strategy. It is the recommended strategy for the
 stiff circulation models.
 
+> **Availability.** aadc-ode 0.15 is **not yet released** — it exists in aadc-ode's
+> open PRs (the `switching-performance` + `forward-jacobian` work) and will be in the
+> next aadc-ode release. On any currently installable aadc-ode (PyPI 0.6.x), the guard
+> below sends `gradient_strategy='vbdf'` back to `'kernel'` with a loud warning, so
+> **nobody can actually run vbdf until 0.15 ships or is built locally**. See the
+> "Before an upstream PR" checklist at the end.
+
 ## Why
 
 The `'kernel'` strategy (the aadc-ode `bdf_solve` path landed for #596) takes a
 **fixed** sub-step and freezes the **diagonal** of the Jacobian. Two consequences
-the earlier public comments on PRs #579/#596 got wrong (see
-`REPORT_for_Finbar.md` / the correction draft):
+the earlier public comments on PRs #579/#596 got wrong (the internal correction and
+report drafts on branch `drafts/finbar-2026-11` spell this out):
 
 - its cost sits a fixed distance from a converged solve (the "matched CVODE/CasADi
   to ~0.01 %" was agreement at a **shared coarse step**, never error against a
@@ -74,6 +81,19 @@ adaptive step from chattering to `h_min` at a valve); a **smooth stiff** rhs get
 plain `'classic'` controller. Override with `vbdf_controller: classic|cvode` and
 `vbdf_switch_stops: auto|off`.
 
+### Observable coverage (scalar only)
+
+This driver samples **scalar** observables: a state or algebraic-variable operand
+reduced by `mean`/`max`/`min`/`max_minus_min` (or a final value), with cost type
+`gaussian_MLE` or `MSE`. Anything else — **series** observables in particular, and
+frequency features — raises `NotImplementedError` naming the offending observable,
+rather than silently minimising a different cost. One consequence worth stating:
+**Teusink** (a model in the four-model table below) uses series observables, so it
+**cannot** be calibrated through `gradient_strategy='vbdf'` — its v5 numbers come
+from the aadc-ode-level benchmark harness (`circulation_wp.py`), not this CA driver
+(review finding I4). 3compartment / simple_physiological / control_parasymp use
+scalar observables and run through the driver.
+
 ## Validation (this branch)
 
 `scripts/verify_vbdf_3compartment.py` runs the driver on the cached 3compartment
@@ -103,12 +123,40 @@ The converged reference is the right yardstick; `aadc_ode.vbdf`'s
 
 The full cost+gradient-vs-converged-CVODES, WIN/MATCH/LOSS table over all four
 models (Teusink / 3compartment / simple_physiological / control_parasymp) is the
-independently reviewed **v5** table (fork `research/fair-comparison-v4`,
-`REPORT_fair_comparison_v5.md`; summarised in `REPORT_for_Finbar.md`). Reproduced on
-this 0.15 build: Teusink and 3compartment reproduce v5's vbdf numbers to the step
-count (e.g. 3compartment `cvode` 1e-6 → 29258 internal steps, cost_err 1.83e-6) with
+independently reviewed **v5** table (the internal `REPORT_fair_comparison_v5.md`;
+summarised in the Finbar report draft on branch `drafts/finbar-2026-11`). **These
+are aadc-ode-level benchmark numbers** (`circulation_wp.py`), not this CA driver —
+and for Teusink they can only be benchmark numbers, since its series observables
+cannot go through the driver (see "Observable coverage" above). Reproduced on this
+0.15 build: Teusink and 3compartment reproduce v5's vbdf numbers to the step count
+(e.g. 3compartment `cvode` 1e-6 → 29258 internal steps, cost_err 1.83e-6) with
 `fjac active: False` (colour fallback on SDK 2.25.2). The verdicts are unchanged:
 vbdf wins every reachable target — modestly on smooth Teusink (~1.2–2.4×), ~2–7× on
 the switching models — against a correctly configured CVODES (scaled, single-call,
 1e6 steps). It is **not** the 15–50× of the first draft, and CVODES does **not**
-fail.
+fail (it reaches every cost target in the swept range except the tightest, 1e-6, on
+the two large models).
+
+## Before an upstream PR
+
+This branch is an internal draft, **not ready to open against upstream**. Why, and
+what has to happen first (review findings I1–I4):
+
+1. **A released aadc-ode ≥ 0.15.** The feature is unreachable from any installable
+   aadc-ode today (PyPI 0.6.x; the internal registry tops out at 0.6.6). Until 0.15
+   ships (and the 0.15-vs-0.6.x version-line numbering is reconciled), every user who
+   sets `gradient_strategy: vbdf` gets the loud fallback to `'kernel'`. Do not open a
+   PR that tells people to install something that does not exist yet.
+2. **Rebase onto current upstream `devel`.** This branch's base is ~6 weeks stale. The
+   integration test fixture uses the **CSV** resource convention
+   (`3compartment_parameters.csv`, `3compartment_params_for_id.csv`); current upstream
+   has moved to **JSON** params files and refuses CSV, so `tests/test_vbdf_driver.py`
+   won't run there until the fixture is migrated to JSON. On rebase, re-verify the
+   `obs_info` / `_resolve_name` / `protocol_info` key names the driver reads directly
+   against the newer tree.
+3. **Document the scalar-observable limit in user-facing docs** (done here; carry it
+   into any upstream docs) so nobody assumes `vbdf` calibrates series-observable models.
+4. The discoverable schema (`PrimitiveParsers.py`: the `gradient_strategy` enum +
+   `vbdf_controller` / `vbdf_switch_stops` / `vbdf_rtol`) is updated on this branch;
+   confirm `tests/test_solver_info_validation.py` still passes after the rebase (the
+   newer upstream test also locks the schema↔code correspondence).

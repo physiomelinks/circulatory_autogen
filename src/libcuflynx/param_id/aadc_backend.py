@@ -204,11 +204,27 @@ def cost_and_grad(pid, param_vals):
             # computes the same quantity, just slower and with a frozen Jacobian.
             if _vbdf_available():
                 return _cost_and_grad_vbdf(pid, param_vals)
+            # Loud, not silent: the user explicitly asked for 'vbdf' and is NOT getting it.
+            # Falling back quietly would hand back the fixed-step frozen-diagonal 'kernel'
+            # gradient the whole strategy exists to replace, with no sign anything changed
+            # (review finding I1). Name the requested strategy, the exact requirement, and
+            # what is actually running instead. aadc-ode 0.15 is in aadc-ode's open PRs and
+            # will be in the next aadc-ode release; it is not yet on PyPI/the registry, so do
+            # not tell the user to pip-install it.
+            _installed = None
+            try:
+                import aadc_ode as _ao
+                _installed = getattr(_ao, '__version__', None)
+            except Exception:
+                _installed = 'not installed'
             warnings.warn(
-                "gradient_strategy='vbdf' needs aadc-ode >= 0.15 (for vbdf with the "
-                "controller/switch_stops options); the installed aadc-ode is older, so "
-                "falling back to gradient_strategy='kernel'. Install aadc-ode >= 0.15 to "
-                "use the adaptive variable-order BDF driver.", stacklevel=2)
+                "gradient_strategy='vbdf' is NOT available with the installed aadc-ode "
+                f"(version {_installed}); it needs aadc-ode >= 0.15 (the adaptive variable-order "
+                "BDF with the controller/switch_stops options), which is in aadc-ode's open PRs "
+                "and will ship in the next aadc-ode release. Falling back to "
+                "gradient_strategy='kernel' -- the previous fixed-step, frozen-diagonal path, "
+                "whose cost sits at a fixed offset and whose gradient is biased. Build/install "
+                "aadc-ode >= 0.15 to get the vbdf driver.", stacklevel=2)
             return _cost_and_grad_bdf_kernel(pid, param_vals)
         if strategy == 'kernel':
             return _cost_and_grad_bdf_kernel(pid, param_vals)
@@ -1358,6 +1374,21 @@ def _cost_and_grad_vbdf(pid, param_vals):
     obs_info = pid.obs_info
     if obs_info is None:
         return 0.0, np.zeros(n_p)
+
+    # Single straight-line integration only. The cost below reads the flat exp-0/sub-0
+    # obs arrays and weights (scaled_weight_const_from_exp_sub[0][0]); a protocol with
+    # several experiments / sub-experiments resets the state and changes parameters per
+    # sub-experiment, so using the first would differentiate the wrong thing silently.
+    # Refuse, matching the tape path's guard (review finding I5).
+    num_experiments = pid.protocol_info.get("num_experiments", 1) if pid.protocol_info else 1
+    num_sub_per_exp = pid.protocol_info.get("num_sub_per_exp", [1]) if pid.protocol_info else [1]
+    if num_experiments > 1 or any(n > 1 for n in num_sub_per_exp):
+        raise NotImplementedError(
+            f"gradient_strategy='vbdf' records a single straight-line integration and cannot "
+            f"represent a protocol with {num_experiments} experiment(s) and sub-experiment "
+            f"counts {list(num_sub_per_exp)}. Use a single-experiment obs_data, or a different "
+            f"gradient strategy.")
+
     gt_const = obs_info.get("ground_truth_const", [])
     std_const = obs_info.get("std_const_vec", [])
     operations = obs_info.get("operations", [])
