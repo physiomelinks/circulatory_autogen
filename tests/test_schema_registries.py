@@ -120,26 +120,33 @@ def test_a_document_that_passed_is_not_checked_again_but_an_edited_one_is(monkey
 
 
 @pytest.mark.unit
-def test_without_jsonschema_files_still_load_with_a_warning(monkeypatch):
-    """A CUFLynx app released before libcuflynx required jsonschema runs newer CA source with
-    its own bundle: reading must still work there."""
+@pytest.mark.parametrize('error, says, not_says', [
+    # what CUFLynx v0.7.1's bundle raises: an optional format package's grammar file was not
+    # bundled, so jsonschema is there but its import fails
+    (FileNotFoundError('rfc3987_syntax/syntax_rfc3987.lark'),
+     'is installed but does not import: FileNotFoundError', 'bundled before'),
+    (ModuleNotFoundError("No module named 'jsonschema'", name='jsonschema'),
+     'not installed.*bundled before libcuflynx required it', 'does not import'),
+])
+def test_without_jsonschema_files_still_load_with_a_warning(monkeypatch, error, says, not_says):
+    """Reading still works without a working jsonschema (a CUFLynx app bundled before
+    libcuflynx required it, or one whose jsonschema is broken), and the warning says which."""
     import builtins
     from libcuflynx.schemas import validation
     real_import = builtins.__import__
 
     def no_jsonschema(name, *args, **kwargs):
         if name == 'jsonschema' or name.startswith('jsonschema.'):
-            # what CUFLynx v0.7.1's bundle raises: an optional format package's grammar file
-            # was not bundled
-            raise FileNotFoundError('rfc3987_syntax/syntax_rfc3987.lark')
+            raise error
         return real_import(name, *args, **kwargs)
 
     monkeypatch.setattr(builtins, '__import__', no_jsonschema)
     validation.jsonschema_available.cache_clear()
     try:
-        with pytest.warns(UserWarning, match='does not import .FileNotFoundError'):
+        with pytest.warns(UserWarning, match=says) as record:
             validate(OBS_DATA_SCHEMA, {'protocol_info': _PROTOCOL,
                                        'data_items': [_item(colour='red')]})
+        assert not any(not_says in str(w.message) for w in record)
     finally:
         validation.jsonschema_available.cache_clear()
 
