@@ -28,11 +28,11 @@ VALID_CACHE_SIZE = 4096
 _valid = OrderedDict()
 
 
-NO_JSONSCHEMA = (
-    'jsonschema is not installed or does not import ({error}), so input files are not checked '
-    'against their schemas: a malformed obs_data or params_for_id file can then fail with an '
-    'unclear error. Install it: pip install jsonschema. This happens in a CUFLynx app bundled '
-    'before libcuflynx required it.')
+_UNCHECKED = ('so input files are not checked against their schemas: a malformed obs_data or '
+              'params_for_id file can then fail with an unclear error.')
+NO_JSONSCHEMA = ('jsonschema is not installed, ' + _UNCHECKED + ' Install it: pip install '
+                 'jsonschema. This happens in a CUFLynx app bundled before libcuflynx required it.')
+BROKEN_JSONSCHEMA = 'jsonschema is installed but does not import: {error}, ' + _UNCHECKED
 
 
 @functools.lru_cache(maxsize=None)
@@ -43,8 +43,10 @@ def jsonschema_available():
     try:
         import jsonschema  # noqa: F401
     except Exception as exc:  # noqa: BLE001 - see the docstring
-        warnings.warn(NO_JSONSCHEMA.format(error=f'{type(exc).__name__}: {exc}'), UserWarning,
-                      stacklevel=3)
+        missing = isinstance(exc, ModuleNotFoundError) and exc.name == 'jsonschema'
+        message = NO_JSONSCHEMA if missing else \
+            BROKEN_JSONSCHEMA.format(error=f'{type(exc).__name__}: {exc}')
+        warnings.warn(message, UserWarning, stacklevel=3)
         return False
     return True
 

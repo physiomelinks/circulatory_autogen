@@ -23,6 +23,9 @@ next release; add to that section as you land a change.
   `percent_error_vec.npy` (no bar in the error plots, `nan %` in the console) instead of about
   ±1e12 times its value from dividing by `value + 1e-10`. A percent error has no meaning there,
   as for a no-data term of a ratio (value 0, std 1e15). The std error is unchanged.
+- The warning for a jsonschema that is installed but fails to import says so ("is installed
+  but does not import: <error>"). It said jsonschema was missing, from a CUFLynx app bundled
+  before libcuflynx required it, which only fits a jsonschema that is not installed.
 
 ## 0.8.0 — 2026-11-27
 
