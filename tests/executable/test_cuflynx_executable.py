@@ -51,6 +51,7 @@ PARAMS = INPUTS / "Lotka_Volterra_forced_params_for_id.json"
 
 BINARY = os.environ.get("CUFLYNX_EXECUTABLE", "").strip()
 REQUIRED = os.environ.get("CUFLYNX_EXECUTABLE_REQUIRED", "").strip() not in ("", "0")
+FLOOR = os.environ.get("CUFLYNX_LIBCUFLYNX_FLOOR", "").strip()
 PORT = int(os.environ.get("CUFLYNX_EXECUTABLE_PORT", "8791"))
 BASE = f"http://127.0.0.1:{PORT}"
 
@@ -274,23 +275,21 @@ def test_the_bundle_carries_a_working_engine(bundled_app):
         "nothing configured and no engine found: the bundle is missing libcuflynx")
 
 
-def test_the_bundled_engine_reports_its_version(tmp_path_factory):
-    """Which libcuflynx is frozen in, asked of the bundle itself.
-
-    CUFLynx's own CI checks the declared floor against the version pip *resolved* into a
-    venv -- not against what PyInstaller actually collected, which is a different question
-    and the one a user's download depends on. Until now the only thing that ever checked the
-    bundle was somebody reading the dist-info by hand.
+@pytest.fixture(scope="session")
+def bundle(tmp_path_factory):
+    """What the bundle itself carries: its libcuflynx version and whether it has autoemulate.
 
     Asked through the app's runner mode rather than over HTTP: ``/api/config`` reports
     ``ca_src`` as empty when no CA directory is configured, which is exactly the arrangement
     that puts the bundled engine in charge -- so the endpoint cannot answer this. Running a
-    probe inside the bundle can, and it is the same mechanism the checkout test above uses.
+    probe inside the bundle can, and it is the same mechanism the checkout test below uses.
     """
-    work = tmp_path_factory.mktemp("bundled_version")
+    work = tmp_path_factory.mktemp("bundle_probe")
     probe = work / "probe.py"
     probe.write_text(
         "import importlib.metadata as md\n"
+        "import importlib.util\n"
+        "print('AUTOEMULATE:', importlib.util.find_spec('autoemulate') is not None)\n"
         "try:\n"
         "    print('BUNDLED:', md.version('libcuflynx'))\n"
         "except Exception as exc:\n"
@@ -306,13 +305,37 @@ def test_the_bundled_engine_reports_its_version(tmp_path_factory):
         capture_output=True, text=True, timeout=300,
     )
     combined = out.stdout + out.stderr
-    assert "BUNDLED:" in combined, (
-        f"the bundle could not report a libcuflynx version:\n{combined[-2000:]}")
+    version = (combined.split("BUNDLED:", 1)[1].split()[0] if "BUNDLED:" in combined
+               else None)
+    return {"output": combined, "version": version,
+            "autoemulate": "AUTOEMULATE: True" in combined}
 
-    version = combined.split("BUNDLED:", 1)[1].split()[0]
-    assert tuple(int(p) for p in version.split(".")[:3]) >= (0, 7, 0), (
-        f"the bundle carries libcuflynx {version}, older than the vocabulary change in "
-        f"0.7.0 that this app's obs_info reads depend on")
+
+def _version_tuple(version):
+    return tuple(int(p) for p in version.split(".")[:3])
+
+
+def test_the_bundled_engine_meets_the_app_s_declared_floor(bundle):
+    """Which libcuflynx is frozen in, against the floor the app's release declares.
+
+    CUFLynx's own CI checks the declared floor against the version pip *resolved* into a
+    venv -- not against what PyInstaller actually collected, which is a different question
+    and the one a user's download depends on.
+
+    The floor is ``CUFLYNX_LIBCUFLYNX_FLOOR``: the workflow reads it from the
+    ``apps/api/pyproject.toml`` of the release it downloaded, as the bundle carries no
+    metadata of the app's own requirements. Run by hand, set it to that release's floor.
+    """
+    assert bundle["version"], (
+        f"the bundle could not report a libcuflynx version:\n{bundle['output'][-2000:]}")
+    if not FLOOR:
+        if REQUIRED:
+            pytest.fail("CUFLYNX_EXECUTABLE_REQUIRED is set but CUFLYNX_LIBCUFLYNX_FLOOR is "
+                        "empty: check the workflow step that reads the release's floor")
+        pytest.skip("set CUFLYNX_LIBCUFLYNX_FLOOR to the release's declared libcuflynx floor")
+    assert _version_tuple(bundle["version"]) >= _version_tuple(FLOOR), (
+        f"the bundle carries libcuflynx {bundle['version']}, older than the >={FLOOR} its "
+        f"app declares")
 
 
 def test_the_app_runs_this_checkout_not_its_own_bundle(app, tmp_path_factory):
@@ -391,13 +414,22 @@ def test_param_sliding_runs_the_model(study):
 
 
 @pytest.fixture(scope="session")
-def emulator(study):
+def emulator(study, bundle):
     """Train a surrogate -- and hand it to whatever needs one trained.
 
     A fixture rather than test ordering: the UQ-on-the-emulator test genuinely depends on
     this having happened, and depending on declaration order makes that invisible and
     breaks under -k or -p xdist.
+
+    The standard bundle ships no autoemulate, so its emulator tests skip; in CI, which runs
+    the -full bundle, a missing autoemulate fails instead.
     """
+    if not bundle["autoemulate"]:
+        message = ("this bundle has no autoemulate (the standard build ships none; the "
+                   "-full build does), so it cannot train an emulator")
+        if REQUIRED:
+            pytest.fail(message)
+        pytest.skip(message)
     started = _req("POST", "/api/emulator/train", {
         "model_id": study,
         # Far below CA's default of 128. This asks whether the emulator can be trained and
