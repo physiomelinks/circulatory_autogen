@@ -63,13 +63,25 @@ jobs:
     # The -full asset rather than the ordinary one: it is the only build carrying
     # autoemulate and pymc, and without them the emulator and the UQ-on-the-emulator
     # tests have nothing to run against.
+    #
+    # A release ships it as an archive of a `CUFLynx` folder (CUFLynx #450); a release
+    # before that shipped one file, which is taken when there is no archive. Either way the
+    # tests run ~/.cache/cuflynx/CUFLynx-full: for the folder, a script that runs the
+    # executable inside it, which finds its libraries in the `_internal` folder beside it.
     - name: Download the executable
       if: steps.cache.outputs.cache-hit != 'true'
       run: |
         set -euo pipefail
         mkdir -p ~/.cache/cuflynx
-        curl -fL --retry 3 --retry-all-errors -o ~/.cache/cuflynx/CUFLynx-full \
-          "https://github.com/physiomelinks/CUFLynx/releases/download/${{ steps.release.outputs.tag }}/CUFLynx-linux-x86_64-full"
+        cd ~/.cache/cuflynx
+        base="https://github.com/physiomelinks/CUFLynx/releases/download/${{ steps.release.outputs.tag }}"
+        if curl -fL --retry 3 -o full.tar.gz "$base/CUFLynx-linux-x86_64-full.tar.gz"; then
+          tar xzf full.tar.gz
+          rm full.tar.gz
+          printf '#!/bin/sh\nexec "%s/CUFLynx/CUFLynx" "$@"\n' "$PWD" > CUFLynx-full
+        else
+          curl -fL --retry 3 --retry-all-errors -o CUFLynx-full "$base/CUFLynx-linux-x86_64-full"
+        fi
 
     # The libcuflynx floor this release's app declares; the bundle carries no metadata of
     # the app's own requirements, so it is read from the release's source.
@@ -91,7 +103,7 @@ jobs:
 
     # Restored from a cache, the executable bit does not survive.
     - name: Make it executable
-      run: chmod +x ~/.cache/cuflynx/CUFLynx-full
+      run: chmod +x ~/.cache/cuflynx/CUFLynx-full $(ls ~/.cache/cuflynx/CUFLynx/CUFLynx 2>/dev/null)
 
     # Only pytest is needed here: the app runs the analyses in its own bundled interpreter,
     # and reaches this checkout through CIRCULATORY_AUTOGEN_SRC rather than through an
