@@ -5,6 +5,18 @@ next release; add to that section as you land a change.
 
 ## Unreleased
 
+## 0.8.1 — 2026-12-01
+
+CMA-ES, the default calibration method, now records its cost as it runs, as the genetic
+algorithm does, so CUFLynx's Progress tab plots it. No input format changes.
+
+### Added
+
+- CMA-ES writes a row to `best_cost_history.csv` each generation (the best cost so far, then
+  the generation's lowest costs) and the best parameters so far to
+  `best_param_vals_history.csv`, so its cost can be plotted while it runs and each row lines up
+  with its parameters.
+
 ### Changed
 
 - `CVODE_myokit` extracts each output once per sub-experiment, however many obs_data items name
@@ -14,6 +26,9 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- `read_run_history` keeps the first row of `best_param_vals_history.csv`. It dropped that row
+  as a header, which no optimiser writes, so the parameter history was one generation short
+  and out of step with the cost history.
 - The best-fit reconstruction pages and `percent_error_vec` give a data_item that references
   an item in an earlier sub-experiment or experiment (for example a ratio of two
   sub-experiments' currents) the value the cost was scored on. They recomputed the referenced
