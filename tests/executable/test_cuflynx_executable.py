@@ -25,9 +25,11 @@ that passes it.
 """
 from __future__ import annotations
 
+import functools
 import json
 import os
 import subprocess
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -205,6 +207,16 @@ def study(app):
     _upload("/api/obs_data/upload", "file", OBS, {"model_id": model_id})
     _upload("/api/params_for_id/upload", "file", PARAMS, {"model_id": model_id})
     return model_id
+
+
+@functools.cache
+def _working_dir() -> str:
+    """The study's folder, as a user picks one: CUFLynx refuses a run without one (from 0.8).
+
+    One for the session, because UQ on the emulator finds the emulator trained in it. A
+    CUFLynx before 0.8 ignores the setting and runs in a temporary folder.
+    """
+    return tempfile.mkdtemp(prefix="cuflynx_working_dir_")
 
 
 @pytest.fixture(scope="session")
@@ -403,7 +415,7 @@ def emulator(study):
         # Far below CA's default of 128. This asks whether the emulator can be trained and
         # then evaluated by the other analyses, not whether it is accurate; a real
         # training run would dominate the job.
-        "settings": {"num_train_samples": 16, "sample_type": "sobol",
+        "settings": {"working_dir": _working_dir(), "num_train_samples": 16, "sample_type": "sobol",
                      "random_seed": 0, "n_iter": 2, "n_splits": 2, "min_r2": -1e9},
     })
     done = _poll("emulator", started["job_id"], 900)
@@ -424,7 +436,8 @@ def test_sensitivity_analysis(study):
     """Local sensitivity about the current point -- the cheapest real analysis run."""
     started = _req("POST", "/api/sensitivity/run", {
         "model_id": study,
-        "settings": {"method": "local", "gradient_method": "FD", "nominal": "current",
+        "settings": {"working_dir": _working_dir(), "method": "local", "gradient_method": "FD",
+                     "nominal": "current",
                      "rel_step": 0.05, "dt": 0.01, "num_cores": 1},
     })
     done = _poll("sensitivity", started["job_id"], 900)
@@ -435,7 +448,7 @@ def test_calibration(study):
     """A short genetic-algorithm identification; DEBUG keeps the population small."""
     started = _req("POST", "/api/calibration/run", {
         "model_id": study,
-        "settings": {"param_id_method": "genetic_algorithm",
+        "settings": {"working_dir": _working_dir(), "param_id_method": "genetic_algorithm",
                      "num_calls_to_function": 30, "DEBUG": True, "dt": 0.01},
     })
     done = _poll("calibration", started["job_id"], 900)
@@ -455,10 +468,12 @@ def test_uq_evaluated_on_the_emulator(study, emulator):
     """
     started = _req("POST", "/api/uq/run", {
         "model_id": study,
-        "settings": {"method": "mcmc", "library": "emcee",
+        "settings": {"working_dir": _working_dir(), "method": "mcmc", "library": "emcee",
                      # Enough to move the sampler through its real code path and no more.
                      "num_steps": 60, "burn_in": 0.5, "dt": 0.01,
-                     "use_emulator": True},
+                     # The emulator above is trained on 16 samples, far from accurate;
+                     # this run accepts it rather than refusing it at the default 0.9.
+                     "use_emulator": True, "min_r2": -1e9},
     })
     done = _poll("uq", started["job_id"], 900)
     assert done["state"] == "done", _fail_with_log("UQ on the emulator", done)
