@@ -65,13 +65,16 @@ def _build_3compartment_pid(tmp_path, resources_dir):
 
     gen = str(tmp_path / "gen"); out = str(tmp_path / "out")
     os.makedirs(gen, exist_ok=True); os.makedirs(out, exist_ok=True)
-    inp = get_default_inp_data_dict("3compartment", "3compartment_parameters.csv",
+    # Current libcuflynx reads parameters and params_for_id as nested JSON (a CSV
+    # is refused); the JSON forms ship in resources/ on devel.
+    inp = get_default_inp_data_dict("3compartment", "3compartment_parameters.json",
                                     str(resources_dir))
     inp.update({
         "model_type": "aadc_python", "solver": "aadc_semi_implicit",
         "solver_info": {"method": "semi_implicit_signed", "gradient_strategy": "vbdf",
                         "max_step": 1e-3, "jac_lag": 10, "vbdf_rtol": 1e-6},
-        "params_for_id_file": "3compartment_params_for_id.csv",
+        "params_for_id_path": os.path.join(str(resources_dir),
+                                            "3compartment_params_for_id.json"),
         "param_id_method": "sp_minimize", "do_ad": True,
         "pre_time": 0.1, "sim_time": 0.3, "dt": 0.01, "DEBUG": False,
         "cost_type": "gaussian_MLE",

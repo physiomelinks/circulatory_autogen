@@ -1520,16 +1520,23 @@ def _cost_and_grad_vbdf(pid, param_vals):
 
     rtol = float(sim_helper.solver_info.get('vbdf_rtol',
                  sim_helper.solver_info.get('rtol', 1e-6)))
-    # ForwardJacobian by default (jacobian=2 'auto'): the aadc-ng forward-mode
-    # Jacobian kernel when the core (SDK >= 2.27) provides it and n is large
-    # enough, else the coloured/dense reverse path -- a transparent speedup, same
-    # numbers either way.
+    # ForwardJacobian: the aadc-ng forward-mode Jacobian kernel when the core
+    # (SDK >= 2.27) provides it, else the coloured/dense reverse path -- a
+    # transparent speedup, same numbers either way. In the expected-release
+    # aadc-ode it is the AUTOMATIC default for every Kernel-driven solver
+    # (VbdfIntegrator included), so there is no VbdfOptions.jacobian knob; older
+    # 0.15 builds carried an explicit jacobian=2 selector. Pass it only when the
+    # installed build's make_options accepts it, so the driver works on both.
     sample_steps = [pre_steps + j for j in range(n_steps + 1)]
     opt_kw = dict(dt=dt, n_steps=total_steps, sample_steps=sample_steps, rtol=rtol,
-                  scale=scale, controller=controller, jacobian=2)
+                  scale=scale, controller=controller)
     if switch_stops not in (None, 'off'):
         opt_kw['switch_stops'] = switch_stops
-    options = aadc_ode.vbdf.make_options(**opt_kw)
+    try:
+        options = aadc_ode.vbdf.make_options(jacobian=2, **opt_kw)
+    except TypeError:
+        # Expected-release build: ForwardJacobian is already the default.
+        options = aadc_ode.vbdf.make_options(**opt_kw)
 
     import warnings as _warnings
     VbdfWarning = getattr(aadc_ode, 'VbdfWarning', None)
