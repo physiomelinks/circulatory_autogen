@@ -5,10 +5,11 @@ next release; add to that section as you land a change.
 
 ## Unreleased
 
-## 0.8.1 — 2026-12-01
+## 0.8.1 — 2026-12-02
 
 CMA-ES, the default calibration method, now records its cost as it runs, as the genetic
-algorithm does, so CUFLynx's Progress tab plots it. No input format changes.
+algorithm does, so CUFLynx's Progress tab plots it. No input format changes, but a model with a
+delayed module (`delay_info`) now has to be generated as C++: read *Changed*.
 
 ### Added
 
@@ -19,6 +20,9 @@ algorithm does, so CUFLynx's Progress tab plots it. No input format changes.
 
 ### Changed
 
+- Generating a model with a module that has `delay_info` as `cellml` or `python` stops with a
+  `CAInputError` that names the delayed modules. Those generators have no delay, so the delayed
+  variable silently equalled the undelayed one; generate such a model with `model_type: cpp`.
 - `CVODE_myokit` extracts each output once per sub-experiment, however many obs_data items name
   it. A variable computed from constants only is not logged but evaluated through Myokit's
   expression tree, and was evaluated again for every item: a steady-state fit with 188 items
@@ -41,6 +45,10 @@ algorithm does, so CUFLynx's Progress tab plots it. No input format changes.
 - The warning for a jsonschema that is installed but fails to import says so ("is installed
   but does not import: <error>"). It said jsonschema was missing, from a CUFLynx app bundled
   before libcuflynx required it, which only fits a jsonschema that is not installed.
+- Running a calibration workflow with a selection step (`{"select": ...}`) no longer stops with a
+  `KeyError` at the step's progress line, which now reads, for example, `select heart/lv, aorta`.
+- Profile likelihood results write a failed point's cost as `null`, so the file is valid JSON.
+  It was written as `Infinity`, which strict JSON readers refuse; plots read `null` as NaN.
 
 ## 0.8.0 — 2026-11-27
 
