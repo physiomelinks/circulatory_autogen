@@ -450,7 +450,7 @@ class ObsDataCreator:
                 else entry['data_item_name']
         # check that trace_name_for_plotting only has one _ in it and remove if not
         if entry['trace_name_for_plotting'].count('_') > 1:
-            print('Warning: trace_name_for_plotting contains multiple underscores, replacing with \_')
+            print('Warning: trace_name_for_plotting contains multiple underscores, replacing with \\_')
             entry['trace_name_for_plotting'] = re.sub('_', r'\_', entry['trace_name_for_plotting'])
         if 'operation' not in entry:
             entry['operation'] = None # default to None if not provided
