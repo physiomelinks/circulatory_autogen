@@ -260,6 +260,20 @@ def test_cvode_solver_init_supports_sundials_5_to_7():
 
 @pytest.mark.integration
 @pytest.mark.slow
+@pytest.mark.parametrize('model_type,solver', [('cellml', 'CVODE_myokit'), ('python', 'solve_ivp')])
+def test_delay_info_is_refused_outside_cpp(user_inputs_dir, resources_dir, tmp_path, model_type,
+                                           solver):
+    """Only the C++ generator implements delay_info; the others would generate the delayed
+    variable equal to the undelayed one, so generation stops and says why."""
+    from libcuflynx.errors import CAInputError
+    from libcuflynx.scripts.script_generate_with_new_architecture import generate_with_new_architecture
+    inp = _generation_inputs(user_inputs_dir, resources_dir, tmp_path, 'delay_test', solver,
+                             pre_time=0.0, sim_time=3.0, dt=0.01, model_type=model_type,
+                             solver_info={'solver': solver})
+    with pytest.raises(CAInputError, match=r"delay_info.*\"delay\".*model_type: cpp"):
+        generate_with_new_architecture(False, inp)
+
+
 def test_delay_model_builds_and_delays_exactly(user_inputs_dir, resources_dir, tmp_path):
     """delay_info -> an external variable filled from a time-stamped history (RK4, no SUNDIALS)."""
     from libcuflynx.scripts.script_generate_with_new_architecture import generate_with_new_architecture

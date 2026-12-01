@@ -50,6 +50,22 @@ def _is_cellml2_model_with_libcellml(model_path):
         return False
 
 
+def _refuse_delays_outside_cpp(model, model_type):
+    """Only the C++ generator implements a module's ``delay_info``; any other model type would
+    generate the delayed variable equal to the undelayed one."""
+    if model_type == 'cpp' or 'delay_info' not in model.vessels_df.columns:
+        return
+    delayed = [row.name for row in model.vessels_df.itertuples()
+               if isinstance(row.delay_info, dict)]
+    if delayed:
+        names = ', '.join('"%s"' % name for name in delayed)
+        raise CAInputError(
+            f'delay_info (delayed variables) is only generated for model_type: cpp; the modules '
+            f'{names} use it, and '
+            f'model_type {model_type} would run them without the delay. Use model_type: cpp, '
+            f'or remove the delay from those modules.')
+
+
 def generate_with_new_architecture(do_generation_with_fit_parameters=False,
                                    inp_data_dict=None):
     """Generate a model from its module array and parameters file.
@@ -126,6 +142,7 @@ def generate_with_new_architecture(do_generation_with_fit_parameters=False,
         parser = CSV0DModelParser(inp_data_dict)
 
     model = parser.load_model()
+    _refuse_delays_outside_cpp(model, inp_data_dict['model_type'])
 
     if DEBUG:
         print("Check point 0")

@@ -23,12 +23,13 @@ RESOURCES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file_
 # Modules (or whole directories) a caller runs in-process; none of them may exit the
 # interpreter outside an ``if __name__ == '__main__':`` block.
 NO_EXIT_MODULES = [
-    'parsers/PrimitiveParsers.py',
-    'parsers/ModelParsers.py',
-    'generators/CVSCellMLGenerator.py',
-    'generators/Python1DModelFilesGenerator.py',
-    'checks/LumpedModelChecks.py',
+    'calibration_workflow',
+    'checks',
     'funcs',
+    'generators',
+    'identifiabilty_analysis',
+    'parsers',
+    'reporting',
     'param_id',
     'sensitivity_analysis',
     'utilities',

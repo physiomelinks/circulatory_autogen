@@ -954,7 +954,7 @@ class _Run:
             raise WorkflowStepError(step.id, f'the {what} configuration was refused: '
                                              f'{exc}') from exc
         except SystemExit as exc:
-            # library code that still exit()s on bad input, after printing why (#706)
+            # a run script's serial comm.Abort() (mpi_utils), after printing why
             raise WorkflowStepError(step.id, f'the {what} configuration was refused (exit '
                                              f'{exc.code}); the messages above say why.')
 
