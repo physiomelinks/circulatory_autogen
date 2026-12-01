@@ -1394,60 +1394,118 @@ def _cost_and_grad_vbdf(pid, param_vals):
     operations = obs_info.get("operations", [])
     operand_names = obs_info.get("operands", [])
     data_types = obs_info.get("data_types", [])
-    cost_types = pid.cost_type if hasattr(pid, 'cost_type') else ['gaussian_MLE'] * len(gt_const)
+    gt_series = obs_info.get("ground_truth_series", [])
+    std_series = obs_info.get("std_series_vec", [])
+    obs_dts = obs_info.get("obs_dt", [])
+    cost_types = pid.cost_type if hasattr(pid, 'cost_type') and pid.cost_type is not None \
+        else ['gaussian_MLE'] * (len(gt_const) + len(gt_series))
     weights = pid.protocol_info["scaled_weight_const_from_exp_sub"][0][0] \
         if pid.protocol_info and "scaled_weight_const_from_exp_sub" in pid.protocol_info \
         else np.ones(len(gt_const))
-    weighted_obs_denom = sum(1 for w in weights if w > 0) if len(weights) > 0 else 1
+    weights_series = pid.protocol_info["scaled_weight_series_from_exp_sub"][0][0] \
+        if pid.protocol_info and "scaled_weight_series_from_exp_sub" in pid.protocol_info \
+        else (np.ones(len(gt_series)) if gt_series else np.array([]))
+
+    # Authoritative weighted-observable denominator: the count get_cost_obs_and_pred_from_params
+    # divides by, over EVERY weighted slot -- constants AND series. The tape path uses the same
+    # (pid._num_weighted_obs_by_exp_sub); matching it is what keeps the vbdf cost a faithful copy
+    # of the minimised cost (a constant factor on the cost is a constant factor on the gradient).
+    # Fall back to the constant-only count when the param-id object does not expose it.
+    weighted_obs_denom = None
+    _nwb = getattr(pid, '_num_weighted_obs_by_exp_sub', None)
+    if _nwb is not None:
+        try:
+            weighted_obs_denom = float(_nwb[0][0])
+        except Exception:
+            weighted_obs_denom = None
+    if not weighted_obs_denom:
+        weighted_obs_denom = float(sum(1 for w in weights if w > 0)) or 1.0
+
+    def _cost_scale_for(idx):
+        """0.5 for gaussian_MLE, 1.0 for MSE, None otherwise. Indexed by the observable's
+        position jj (cost_type is per-observable), exactly as the tape path's _cost_scale."""
+        name = cost_types[idx] if idx < len(cost_types) else 'gaussian_MLE'
+        return {'gaussian_MLE': 0.5, 'MSE': 1.0}.get(name)
 
     supported_ops = (None, 'mean', 'max', 'min', 'max_minus_min')
     # distinct operands (keyed by (kind, idx)) -> column in the operand kernel g
     operand_cols = {}
     operand_spec = []   # per column: (kind, resolved_idx, raw_name)
-    obs_list = []       # per observable: (col, operation, gt, std, w, scale)
+    obs_list = []       # per constant observable: (col, operation, gt, std, w, scale)
+    series_list = []    # per series observable: (col, gt_array, std_array, w, scale, obs_dt)
     const_idx = 0
+    series_idx = 0
     unsupported = []
+
+    def _operand_col(kind, si, op_name):
+        key = (kind, si)
+        if key not in operand_cols:
+            operand_cols[key] = len(operand_spec)
+            operand_spec.append((kind, si, op_name))
+        return operand_cols[key]
+
     for jj in range(len(operand_names)):
         dtype = data_types[jj] if jj < len(data_types) else 'constant'
         op_name = operand_names[jj][0] if isinstance(operand_names[jj], (list, tuple)) \
             else operand_names[jj]
         operation = operations[jj] if jj < len(operations) else None
-        if dtype != 'constant':
-            unsupported.append(f"{op_name} (data_type={dtype})")
-            continue
-        if const_idx >= len(gt_const):
-            const_idx += 1
-            continue
         kind, si = sim_helper._resolve_name(op_name)
-        if kind not in ('state', 'var') or si is None or operation not in supported_ops:
-            unsupported.append(f"{op_name} (op={operation}, kind={kind})")
+        scale = _cost_scale_for(jj)
+
+        if dtype == 'constant':
+            if const_idx >= len(gt_const):
+                const_idx += 1
+                continue
+            if kind not in ('state', 'var') or si is None or operation not in supported_ops:
+                unsupported.append(f"{op_name} (op={operation}, kind={kind})")
+                const_idx += 1
+                continue
+            if scale is None:
+                unsupported.append(f"{op_name} (cost_type={cost_types[jj]})")
+                const_idx += 1
+                continue
+            col = _operand_col(kind, si, op_name)
+            obs_list.append((col, operation, float(gt_const[const_idx]),
+                             float(std_const[const_idx]), float(weights[const_idx]), scale))
             const_idx += 1
-            continue
-        key = (kind, si)
-        if key not in operand_cols:
-            operand_cols[key] = len(operand_spec)
-            operand_spec.append((kind, si, op_name))
-        col = operand_cols[key]
-        name = cost_types[const_idx] if const_idx < len(cost_types) else 'gaussian_MLE'
-        if name == 'gaussian_MLE':
-            scale = 0.5
-        elif name == 'MSE':
-            scale = 1.0
+
+        elif dtype == 'series':
+            # A series observable scores the whole sampled trajectory against a target
+            # series, point by point -- no reduction. The operand is sampled into g exactly
+            # like a constant operand; the per-point residual and its exact adjoint seed are
+            # built below, after the forward solve.
+            if series_idx >= len(gt_series):
+                series_idx += 1
+                continue
+            if kind not in ('state', 'var') or si is None:
+                unsupported.append(f"{op_name} (series, kind={kind})")
+                series_idx += 1
+                continue
+            if scale is None:
+                unsupported.append(f"{op_name} (series, cost_type={cost_types[jj]})")
+                series_idx += 1
+                continue
+            gt_s = np.asarray(gt_series[series_idx], dtype=float)
+            std_raw = np.asarray(std_series[series_idx], dtype=float) \
+                if series_idx < len(std_series) else np.asarray(1.0)
+            if std_raw.ndim == 0:
+                std_raw = np.full(len(gt_s), float(std_raw))
+            w_s = float(weights_series[series_idx]) if series_idx < len(weights_series) else 1.0
+            obs_dt_s = float(obs_dts[series_idx]) if series_idx < len(obs_dts) else dt
+            col = _operand_col(kind, si, op_name)
+            series_list.append((col, gt_s, std_raw, w_s, scale, obs_dt_s))
+            series_idx += 1
+
         else:
-            unsupported.append(f"{op_name} (cost_type={name})")
-            const_idx += 1
-            continue
-        obs_list.append((col, operation, float(gt_const[const_idx]),
-                         float(std_const[const_idx]), float(weights[const_idx]), scale))
-        const_idx += 1
+            unsupported.append(f"{op_name} (data_type={dtype})")
 
     if unsupported:
         raise NotImplementedError(
-            f"gradient_strategy='vbdf' cannot represent {len(unsupported)} observable(s) on "
-            f"the sampled-operand cost: {unsupported}. Supported: state or algebraic-variable "
-            f"operands with mean/max/min/max_minus_min (or final value) and gaussian_MLE/MSE "
+            f"gradient_strategy='vbdf' cannot represent {len(unsupported)} observable(s): "
+            f"{unsupported}. Supported: state or algebraic-variable operands as a constant "
+            f"(mean/max/min/max_minus_min or final value) or as a series, with gaussian_MLE/MSE "
             f"cost. Use a different observable set or gradient_strategy.")
-    if not obs_list:
+    if not obs_list and not series_list:
         return 0.0, np.zeros(n_p)
     needs_vars = any(kind == 'var' for kind, _, _ in operand_spec)
 
@@ -1580,6 +1638,41 @@ def _cost_and_grad_vbdf(pid, param_vals):
             seed[k_lo, col] -= factor
         else:
             seed[-1, col] += factor
+
+    # ---- Series observables: score the sampled trajectory against the target series point
+    # by point, aligning the simulation grid (dt) to the observation grid (obs_dt) by linear
+    # interpolation -- the SAME on-grid interpolation the tape path uses, so cost and seed
+    # match get_cost_obs_and_pred_from_params. The interpolation weights depend only on the
+    # two grids (never on the parameters), so seeding the two bracketing samples with the
+    # interpolation weights makes the adjoint seed exact.
+    for col, gt_s, std_s, w_s, scale_c, obs_dt_s in series_list:
+        if w_s <= 0:
+            continue
+        terms = []   # (lower, frac, sim_val, gt_k, std_k)
+        for k in range(len(gt_s)):
+            pos = k * obs_dt_s / dt
+            lower = int(np.floor(pos))
+            if lower >= n_samples - 1:
+                if lower == n_samples - 1 and abs(pos - lower) < 1e-9:
+                    sim_val = float(S[lower, col]); frac = 0.0
+                else:
+                    break  # past the end of the simulation: no sample to compare
+            else:
+                frac = pos - lower
+                sim_val = float(S[lower, col]) * (1.0 - frac) + float(S[lower + 1, col]) * frac
+            std_k = float(std_s[k]) if k < len(std_s) else 1.0
+            terms.append((lower, frac, sim_val, float(gt_s[k]), std_k))
+        n_pts = len(terms)
+        if n_pts == 0:
+            continue
+        for lower, frac, sim_val, gt_k, std_k in terms:
+            resid = (sim_val - gt_k) / std_k
+            cost += scale_c * resid * resid * w_s / n_pts / weighted_obs_denom
+            factor = scale_c * 2.0 * (sim_val - gt_k) / (std_k * std_k) \
+                * w_s / n_pts / weighted_obs_denom
+            seed[lower, col] += factor * (1.0 - frac)
+            if frac != 0.0:
+                seed[lower + 1, col] += factor * frac
 
     # One multi-seed reverse walk: dcost/dy0 and dcost/dp of the discrete map.
     dy0, dp = it.adjoint_multi(seed[None])

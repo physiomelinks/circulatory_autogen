@@ -81,18 +81,31 @@ adaptive step from chattering to `h_min` at a valve); a **smooth stiff** rhs get
 plain `'classic'` controller. Override with `vbdf_controller: classic|cvode` and
 `vbdf_switch_stops: auto|off`.
 
-### Observable coverage (scalar only)
+### Observable coverage (scalar and series)
 
-This driver samples **scalar** observables: a state or algebraic-variable operand
-reduced by `mean`/`max`/`min`/`max_minus_min` (or a final value), with cost type
-`gaussian_MLE` or `MSE`. Anything else — **series** observables in particular, and
-frequency features — raises `NotImplementedError` naming the offending observable,
-rather than silently minimising a different cost. One consequence worth stating:
-**Teusink** (a model in the four-model table below) uses series observables, so it
-**cannot** be calibrated through `gradient_strategy='vbdf'` — its v5 numbers come
-from the aadc-ode-level benchmark harness (`circulation_wp.py`), not this CA driver
-(review finding I4). 3compartment / simple_physiological / control_parasymp use
-scalar observables and run through the driver.
+This driver samples two observable kinds, both on a state or algebraic-variable
+operand with cost type `gaussian_MLE` or `MSE`:
+
+- **scalar** (`data_type: constant`): the operand reduced by
+  `mean`/`max`/`min`/`max_minus_min` (or a final value);
+- **series** (`data_type: series`): the operand's whole sampled trajectory scored
+  against a target series, point by point. The simulation grid (`dt`) is aligned
+  to the observation grid (`obs_dt`) by linear interpolation — the same on-grid
+  interpolation the `'tape'` path uses — so the cost matches
+  `get_cost_obs_and_pred_from_params` and the two bracketing samples are seeded
+  with the interpolation weights, which depend only on the grids (never the
+  parameters), making the adjoint seed **exact**.
+
+Anything else — frequency features, a multi-experiment / sub-experiment protocol,
+or an unsupported cost type — still raises `NotImplementedError` naming the
+offending observable, rather than silently minimising a different cost.
+
+Because series observables are now supported, **Teusink** (four series:
+`G6P`/`F16P`/`PYR`/`NADH`) **runs through `gradient_strategy='vbdf'`** (this closes
+review finding I4). Its exact series adjoint matches central finite differences of
+the vbdf cost to `1.3e-7` (its obs_data is synthetic, so the cost is ~0 at the
+default parameters and the check is done at a perturbed point). 3compartment /
+simple_physiological / control_parasymp use scalar observables.
 
 ## Validation (this branch)
 
@@ -124,10 +137,12 @@ The converged reference is the right yardstick; `aadc_ode.vbdf`'s
 The full cost+gradient-vs-converged-CVODES, WIN/MATCH/LOSS table over all four
 models (Teusink / 3compartment / simple_physiological / control_parasymp) is the
 independently reviewed **v5** table (the internal `REPORT_fair_comparison_v5.md`;
-summarised in the Finbar report draft on branch `drafts/finbar-2026-11`). **These
-are aadc-ode-level benchmark numbers** (`circulation_wp.py`), not this CA driver —
-and for Teusink they can only be benchmark numbers, since its series observables
-cannot go through the driver (see "Observable coverage" above). Reproduced on this
+summarised in the Finbar report draft on branch `drafts/finbar-2026-11`), now
+re-measured on the expected-release build as **v6** (`REPORT_fair_comparison_v6.md`).
+**These are aadc-ode-level benchmark numbers** (`circulation_wp.py`); the CA driver
+now also runs all four (Teusink included, via the series support above), validated
+cost+gradient vs the converged CVODES references / central FD (see the
+`VALIDATION_vbdf_4models` summary). Reproduced on this
 0.15 build: Teusink and 3compartment reproduce v5's vbdf numbers to the step count
 (e.g. 3compartment `cvode` 1e-6 → 29258 internal steps, cost_err 1.83e-6) with
 `fjac active: False` (colour fallback on SDK 2.25.2). The verdicts are unchanged:

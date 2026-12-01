@@ -146,3 +146,59 @@ def test_vbdf_grad_matches_converged_reference_3compartment(aadc_licensed, resou
     assert abs(cost - ref["cost"]) / abs(ref["cost"]) < 1e-2
     for i in np.where(meaningful)[0]:
         assert abs(grad[i] - gref[i]) / (abs(gref[i]) + 1e-30) < 1e-2
+
+
+# --------------------------------------------------------------------------- #
+# Series observables: Teusink runs through the driver and its series adjoint is
+# exact. Built via the fair harness (problems.py), which ships the Teusink
+# parameters/obs the devel resources do not; skipped when FAIR_DIR is unset.
+# --------------------------------------------------------------------------- #
+
+@pytest.mark.integration
+@pytest.mark.slow
+def test_vbdf_series_observables_teusink():
+    """Teusink uses four *series* observables (G6P/F16P/PYR/NADH). The vbdf driver
+    (1) accepts them instead of raising NotImplementedError, and (2) its exact
+    discrete adjoint of the series cost matches central finite differences of the
+    same cost. The obs_data is synthetic, so the cost is ~0 at p0 (sim==obs); the
+    adjoint is checked at a perturbed point where the cost is non-zero."""
+    pytest.importorskip("aadc")
+    pytest.importorskip("aadc_ode")
+    if not AB._vbdf_available():
+        pytest.skip("aadc-ode >= 0.15 not installed")
+    fair = os.environ.get("FAIR_DIR")
+    if not fair or not os.path.exists(os.path.join(fair, "problems.py")):
+        pytest.skip("no fair harness (set FAIR_DIR to benchmarks/fair for the Teusink model)")
+    import sys
+    sys.path.insert(0, fair)
+    import problems as P
+    P.pin_threads()
+    work = os.environ.get("WP_WORK", "/tmp/wp_fair_test")
+    pa = P.aadc_pid("Teusink", work)
+    p0 = np.array([float(v[0]) if isinstance(v, (list, tuple, np.ndarray)) else float(v)
+                   for v in pa.param_init], float)
+    pa.sim_helper.solver_info["gradient_strategy"] = "vbdf"
+    pa.sim_helper.solver_info["vbdf_rtol"] = 1e-8
+
+    # (1) runs (series accepted) and is ~0 at the synthetic-obs minimum
+    c0, g0 = AB.cost_and_grad(pa, p0)
+    assert np.isfinite(c0) and g0.shape == (len(p0),)
+    assert abs(c0) < 1e-6  # synthetic obs: sim == obs at p0
+
+    # (2) exact series adjoint at a perturbed, non-zero-cost point
+    rng = np.random.default_rng(1)
+    pp = p0 * (1.0 + 0.15 * rng.standard_normal(len(p0)))
+    c, g = AB.cost_and_grad(pa, pp)
+    assert c > 1e-6
+    fd = np.zeros_like(pp)
+    for i in range(len(pp)):
+        h = 1e-6 * max(abs(pp[i]), 1e-8)
+        a = pp.copy(); a[i] += h
+        b = pp.copy(); b[i] -= h
+        cp, _ = AB.cost_and_grad(pa, a)
+        cm, _ = AB.cost_and_grad(pa, b)
+        fd[i] = (cp - cm) / (2 * h)
+    scale = max(np.max(np.abs(fd)), 1e-30)
+    for i in range(len(pp)):
+        if abs(fd[i]) > 1e-6 * scale:
+            assert abs(g[i] - fd[i]) / (abs(fd[i]) + 1e-30) < 1e-3
