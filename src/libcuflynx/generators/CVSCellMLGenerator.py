@@ -145,8 +145,6 @@ class CVS0DCellMLGenerator(object):
         self.all_units = []
         self.DEBUG = inp_data_dict['DEBUG'] 
 
-        # this is a list of converter components that are used to convert units
-        self.unit_converter_components = []
         self.unit_converter = UnitConverter()
 
         # List-form multi_port "sum" entries and "Multiply" targets (see generators/multi_port.py),
@@ -459,9 +457,6 @@ class CVS0DCellMLGenerator(object):
                 print('writing writing time mappings between environment and modules')
                 self.__write_section_break(wf, 'time mapping')
                 self.__write_time_mappings(wf, self.model.vessels_df)
-
-                # write the converter components
-                self.__write_unit_converter(wf)
 
                 # One <connection> per component pair, emitted after every writer has had its
                 # say -- see _add_connection for why this cannot be done as we go.
@@ -1853,13 +1848,9 @@ class CVS0DCellMLGenerator(object):
                     if idxV==0:
                         if flow_vess_name==flow_vess_names[idxV+1]:
                             sum_case = 1
-                        # else:
-                        #     exit("ERROR")
                     elif idxV==nJ-1:
                         if flow_vess_name==flow_vess_names[idxV-1]:
                             sum_case = 2
-                        # else:
-                        #     exit("ERROR")
                     else:
                         if flow_vess_name==flow_vess_names[idxV+1]:
                             sum_case = 1
@@ -2315,40 +2306,6 @@ class CVS0DCellMLGenerator(object):
 
         wf.write('   </apply>\n')
         wf.write('</math>\n')
-
-    def __write_unit_converter(self, wf):
-        for comp_str in self.unit_converter_components:
-            print(f"Writing unit converter component:\n{comp_str}\n")
-            wf.write(comp_str + "\n")
-
-    def create_unit_converter_component(self, name, input_var, output_var, scale_factor, units_in, units_out):
-        """
-        Returns a CellML component string that converts input_var (units_in) to output_var (units_out)
-        using the given scale_factor.
-        """
-        return f"""
-        <component name="{name}">
-            <variable name="{input_var}" units="{units_in}" public_interface="in"/>
-            <variable name="{output_var}" units="{units_out}" public_interface="out"/>
-            <math xmlns="http://www.w3.org/1998/Math/MathML">
-                <apply>
-                    <eq/>
-                    <ci>{output_var}</ci>
-                    <apply>
-                        <times/>
-                        <cn cellml:units="dimensionless">{scale_factor}</cn>
-                        <ci>{input_var}</ci>
-                    </apply>
-                </apply>
-            </math>
-        </component>
-        """
-    
-    def add_converter_component(self, converter_component_str):
-        """
-        Stores the converter component string for later writing to the CellML file.
-        """
-        self.unit_converter_components.append(converter_component_str)
 
     def get_variable_unit_from_component(self, component_name, variable_name):
         """

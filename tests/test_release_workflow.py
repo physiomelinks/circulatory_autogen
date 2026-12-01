@@ -226,3 +226,50 @@ def test_release_procedure_is_documented():
     assert re.search(r"never be (replaced|re-uploaded)", text), (
         "the docs must say a published PyPI version cannot be re-uploaded"
     )
+
+
+def _index_wait_step(workflow):
+    steps = [s for s in workflow["jobs"]["publish"]["steps"]
+             if s.get("name") == "Wait for the index to serve it"]
+    assert len(steps) == 1, "the publish job must wait for the index once"
+    return steps[0]
+
+
+def _run_index_wait(script, tmp_path, resolves_on_call):
+    """Run the step's shell with a stub python3 whose pip finds the version only from call
+    ``resolves_on_call`` on (never, if 0), and a sleep that returns at once."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    calls = tmp_path / "calls"
+    (bin_dir / "python3").write_text(
+        '#!/bin/bash\necho "$*" >> "%s"\n[ %d -gt 0 ] && [ "$(wc -l < "%s")" -ge %d ]\n'
+        % (calls, resolves_on_call, calls, resolves_on_call))
+    (bin_dir / "sleep").write_text("#!/bin/bash\n")
+    for stub in bin_dir.iterdir():
+        stub.chmod(0o755)
+    result = subprocess.run(
+        ["bash", "-c", script], cwd=str(tmp_path),
+        env={"PATH": "%s:%s" % (bin_dir, os.environ.get("PATH", "/usr/bin:/bin")),
+             "GH_REF_NAME": "v1.2.3"},
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True, timeout=60)
+    return result, calls.read_text().splitlines() if calls.exists() else []
+
+
+@pytest.mark.unit
+def test_the_index_wait_polls_with_pip_until_pip_resolves_the_version(workflow, tmp_path):
+    """pip resolves against the simple index, which serves a new version after the JSON API
+    does, so the wait asks pip itself, with no cache, for exactly the tagged version."""
+    result, calls = _run_index_wait(_index_wait_step(workflow)["run"], tmp_path, 3)
+    assert result.returncode == 0, result.stdout
+    assert len(calls) == 3
+    for call in calls:
+        assert call.startswith("-m pip download") and "--no-cache-dir" in call, call
+        assert "libcuflynx==1.2.3" in call, call
+
+
+@pytest.mark.unit
+def test_the_index_wait_fails_when_pip_never_resolves_the_version(workflow, tmp_path):
+    result, calls = _run_index_wait(_index_wait_step(workflow)["run"], tmp_path, 0)
+    assert result.returncode != 0
+    assert len(calls) == 40
+    assert "still not serving it" in result.stdout

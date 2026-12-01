@@ -83,6 +83,24 @@ jobs:
           curl -fL --retry 3 --retry-all-errors -o CUFLynx-full "$base/CUFLynx-linux-x86_64-full"
         fi
 
+    # The libcuflynx floor this release's app declares; the bundle carries no metadata of
+    # the app's own requirements, so it is read from the release's source.
+    - name: Read the release's libcuflynx floor
+      id: floor
+      env:
+        GH_TOKEN: ${{ github.token }}
+        CUFLYNX_TAG: ${{ steps.release.outputs.tag }}
+      run: |
+        set -euo pipefail
+        floor="$(gh api "repos/physiomelinks/CUFLynx/contents/apps/api/pyproject.toml?ref=$CUFLYNX_TAG" --jq .content \
+          | base64 -d | grep -oE '"libcuflynx(\[[^]]*\])?>=[0-9.]+' | sed 's/.*>=//' | sort -V | tail -1 || true)"
+        if [ -z "$floor" ]; then
+          echo "::error::no libcuflynx>= floor in CUFLynx $CUFLYNX_TAG apps/api/pyproject.toml"
+          exit 1
+        fi
+        echo "CUFLynx $CUFLYNX_TAG declares libcuflynx>=$floor"
+        echo "floor=$floor" >> "$GITHUB_OUTPUT"
+
     # Restored from a cache, the executable bit does not survive.
     - name: Make it executable
       run: chmod +x ~/.cache/cuflynx/CUFLynx-full $(ls ~/.cache/cuflynx/CUFLynx/CUFLynx 2>/dev/null)
@@ -109,6 +127,7 @@ jobs:
         # Turns "no binary, skip everything" into a failure. A suite that silently skips
         # its only end-to-end coverage is indistinguishable from one that passes it.
         CUFLYNX_EXECUTABLE_REQUIRED: "1"
+        CUFLYNX_LIBCUFLYNX_FLOOR: ${{ steps.floor.outputs.floor }}
       run: |
         python -m pytest tests/executable/test_cuflynx_executable.py -v --tb=short \
           --confcutdir=tests/executable \
