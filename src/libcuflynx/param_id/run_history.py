@@ -12,8 +12,10 @@ else rediscovering:
   while the ``multi_start_*`` files hold **actual** ones (``_append_start_params``
   unnormalises before writing). Nothing in the format marks the asymmetry.
 * ``best_cost_history.csv`` has **no header** and its row shape depends on the optimiser: the
-  sorted top-10 for the genetic algorithm, a single scalar for ``sp_minimize``. Bayesian and
-  CMA-ES write no cost history at all, so params-without-costs is normal, not corrupt.
+  sorted top-10 for the genetic algorithm, the best so far then the generation's lowest nine
+  for CMA-ES (one row per generation, beside one row of ``best_param_vals_history.csv``), a
+  single scalar for ``sp_minimize``. Bayesian optimisation writes no cost history at all, so
+  params-without-costs is normal, not corrupt.
 * ``best_param_vals_history.csv`` *does* have a header (the parameter labels).
 * gradients are ``dJ/dp`` in **real** space (``grad_norm / param_ranges``), and only the
   gradient-based optimisers write them.
@@ -201,13 +203,14 @@ def read_run_history(output_dir, param_id_info=None):
     def path(name):
         return os.path.join(run_dir, name)
 
-    # best_param_vals_history.csv carries the parameter labels; prefer them over the bounds
-    # file's, since they describe the columns actually written.
+    # best_param_vals_history.csv may carry the parameter labels; prefer them over the bounds
+    # file's, since they describe the columns actually written. A header row is not numeric,
+    # so _rows skips it; a first row of values is the first generation and is kept.
     header = _header(path('best_param_vals_history.csv'))
     if header and not any(_is_number(cell) for cell in header):
         labels = header
 
-    param_history_norm = _rows(path('best_param_vals_history.csv'), skip_header=bool(header))
+    param_history_norm = _rows(path('best_param_vals_history.csv'))
     cost_history = _rows(path('best_cost_history.csv'))
     grad_history = _rows(path('best_gradient_history.csv'))
 
