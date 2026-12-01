@@ -1568,6 +1568,15 @@ def test_the_command_reports_steps_that_are_not_calibrations(capsys):
         '[workflow] step fit done: best cost 0.0015 in 2.0 s']
 
 
+@pytest.mark.unit
+def test_the_command_reports_a_selection_step(capsys):
+    from libcuflynx.scripts.calibration_workflow_run_script import _print_progress
+    _print_progress({'event': 'step_started', 'step': 'lv', 'index': 0, 'total': 2,
+                     'kind': 'calibration', 'model': {'select': ['heart/lv', 'aorta']}})
+    assert capsys.readouterr().out.splitlines() == [
+        '[workflow] step 1/2: lv (calibration, select heart/lv, aorta)']
+
+
 @pytest.mark.integration
 def test_a_whole_study_runs_from_submodule_calibration_to_mcmc_on_an_emulator(library,
                                                                              tmp_path):

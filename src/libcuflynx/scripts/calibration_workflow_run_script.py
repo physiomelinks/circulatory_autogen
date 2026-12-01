@@ -78,6 +78,8 @@ def build_parser():
 def _model_label(model):
     if model is None:
         return 'no model'
+    if 'select' in model:
+        return 'select ' + ', '.join(model['select'])
     if 'module_array' in model:
         return model['module_array']
     if 'external_model_path' in model:
