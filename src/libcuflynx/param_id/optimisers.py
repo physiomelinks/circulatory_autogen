@@ -743,6 +743,18 @@ class CMAESOptimiser(Optimiser):
             return x0, lower, upper
         return np.append(x0, 0.5), np.append(lower, 0.0), np.append(upper, 1.0)
 
+    def _save_generation_history(self, best_cost, best_params, costs):
+        """Append one generation to the run history, as the genetic algorithm does: to
+        ``best_cost_history.csv`` the best cost so far, then this generation's lowest costs
+        (ten in all), and to ``best_param_vals_history.csv`` the best parameters so far,
+        normalised. Rank 0 only."""
+        row = np.concatenate(([best_cost], np.sort(np.asarray(costs, dtype=float))[:9]))
+        with open(os.path.join(self.output_dir, 'best_cost_history.csv'), 'a') as file:
+            np.savetxt(file, row.reshape(1, -1), fmt='%1.9f', delimiter=', ')
+        param_vals_norm = self.param_norm_obj.normalise(np.asarray(best_params).reshape(-1, 1))
+        with open(os.path.join(self.output_dir, 'best_param_vals_history.csv'), 'a') as file:
+            np.savetxt(file, param_vals_norm.reshape(1, -1), fmt='%.5e', delimiter=', ')
+
     def run(self):
         """Run the CMA-ES optimization."""
         comm = self.comm
@@ -939,11 +951,9 @@ class CMAESOptimiser(Optimiser):
                             np.save(os.path.join(self.output_dir, 'best_cost'), self.best_cost)
                             np.save(os.path.join(self.output_dir, 'best_param_vals'), self.best_param_vals)
 
-                            # Save to history
-                            with open(os.path.join(self.output_dir, 'best_param_vals_history.csv'), 'a') as file:
-                                param_vals_norm = self.param_norm_obj.normalise(self.best_param_vals.reshape(-1, 1))
-                                np.savetxt(file, param_vals_norm.reshape(1,-1), fmt='%.5e', delimiter=', ')
-                
+                if self.output_dir is not None:
+                    self._save_generation_history(best_cost, best_params, all_costs)
+
                 iteration += num_candidates
                 
                 if iteration % 10 == 0:
