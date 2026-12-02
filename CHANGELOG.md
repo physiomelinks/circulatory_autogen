@@ -31,6 +31,14 @@ next release; add to that section as you land a change.
   descent that reached a bound on an emulator stopped with `EmulatorBoundsError` (the forward
   step asked it for a value outside its training box), and a model was run just outside its
   ranges (CUFLynx#356).
+- `casadi_python` AD differentiates through a state's initial value whatever its init
+  parameter is called. It linked `q_lv_init` to `q_lv` by name only, so a heart supermodule
+  chamber's `q_init` (state `q`) got an AD sensitivity of exactly zero. Outside AD mode a
+  run starts from the helper's states, so an offline warm-up or a sub-experiment carry now
+  also moves a state that has an init parameter. (#362)
+- `test_local_observable_sensitivities_casadi_agrees_with_myokit` compares the mean
+  observables again (it matched an older label form, so it compared none) and no longer
+  expects a failure: Myokit and CasADi agree within 0.6% on the current heart. (#362)
 
 ## 0.8.1 — 2026-12-03
 
