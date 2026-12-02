@@ -25,9 +25,11 @@ that passes it.
 """
 from __future__ import annotations
 
+import functools
 import json
 import os
 import subprocess
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -51,6 +53,7 @@ PARAMS = INPUTS / "Lotka_Volterra_forced_params_for_id.json"
 
 BINARY = os.environ.get("CUFLYNX_EXECUTABLE", "").strip()
 REQUIRED = os.environ.get("CUFLYNX_EXECUTABLE_REQUIRED", "").strip() not in ("", "0")
+FLOOR = os.environ.get("CUFLYNX_LIBCUFLYNX_FLOOR", "").strip()
 PORT = int(os.environ.get("CUFLYNX_EXECUTABLE_PORT", "8791"))
 BASE = f"http://127.0.0.1:{PORT}"
 
@@ -207,6 +210,16 @@ def study(app):
     return model_id
 
 
+@functools.cache
+def _working_dir() -> str:
+    """The study's folder, as a user picks one: CUFLynx refuses a run without one (from 0.8).
+
+    One for the session, because UQ on the emulator finds the emulator trained in it. A
+    CUFLynx before 0.8 ignores the setting and runs in a temporary folder.
+    """
+    return tempfile.mkdtemp(prefix="cuflynx_working_dir_")
+
+
 @pytest.fixture(scope="session")
 def bundled_app(tmp_path_factory):
     """The released binary with **no** CA configured, so it runs the engine it ships.
@@ -274,23 +287,21 @@ def test_the_bundle_carries_a_working_engine(bundled_app):
         "nothing configured and no engine found: the bundle is missing libcuflynx")
 
 
-def test_the_bundled_engine_reports_its_version(tmp_path_factory):
-    """Which libcuflynx is frozen in, asked of the bundle itself.
-
-    CUFLynx's own CI checks the declared floor against the version pip *resolved* into a
-    venv -- not against what PyInstaller actually collected, which is a different question
-    and the one a user's download depends on. Until now the only thing that ever checked the
-    bundle was somebody reading the dist-info by hand.
+@pytest.fixture(scope="session")
+def bundle(tmp_path_factory):
+    """What the bundle itself carries: its libcuflynx version and whether it has autoemulate.
 
     Asked through the app's runner mode rather than over HTTP: ``/api/config`` reports
     ``ca_src`` as empty when no CA directory is configured, which is exactly the arrangement
     that puts the bundled engine in charge -- so the endpoint cannot answer this. Running a
-    probe inside the bundle can, and it is the same mechanism the checkout test above uses.
+    probe inside the bundle can, and it is the same mechanism the checkout test below uses.
     """
-    work = tmp_path_factory.mktemp("bundled_version")
+    work = tmp_path_factory.mktemp("bundle_probe")
     probe = work / "probe.py"
     probe.write_text(
         "import importlib.metadata as md\n"
+        "import importlib.util\n"
+        "print('AUTOEMULATE:', importlib.util.find_spec('autoemulate') is not None)\n"
         "try:\n"
         "    print('BUNDLED:', md.version('libcuflynx'))\n"
         "except Exception as exc:\n"
@@ -306,13 +317,37 @@ def test_the_bundled_engine_reports_its_version(tmp_path_factory):
         capture_output=True, text=True, timeout=300,
     )
     combined = out.stdout + out.stderr
-    assert "BUNDLED:" in combined, (
-        f"the bundle could not report a libcuflynx version:\n{combined[-2000:]}")
+    version = (combined.split("BUNDLED:", 1)[1].split()[0] if "BUNDLED:" in combined
+               else None)
+    return {"output": combined, "version": version,
+            "autoemulate": "AUTOEMULATE: True" in combined}
 
-    version = combined.split("BUNDLED:", 1)[1].split()[0]
-    assert tuple(int(p) for p in version.split(".")[:3]) >= (0, 7, 0), (
-        f"the bundle carries libcuflynx {version}, older than the vocabulary change in "
-        f"0.7.0 that this app's obs_info reads depend on")
+
+def _version_tuple(version):
+    return tuple(int(p) for p in version.split(".")[:3])
+
+
+def test_the_bundled_engine_meets_the_app_s_declared_floor(bundle):
+    """Which libcuflynx is frozen in, against the floor the app's release declares.
+
+    CUFLynx's own CI checks the declared floor against the version pip *resolved* into a
+    venv -- not against what PyInstaller actually collected, which is a different question
+    and the one a user's download depends on.
+
+    The floor is ``CUFLYNX_LIBCUFLYNX_FLOOR``: the workflow reads it from the
+    ``apps/api/pyproject.toml`` of the release it downloaded, as the bundle carries no
+    metadata of the app's own requirements. Run by hand, set it to that release's floor.
+    """
+    assert bundle["version"], (
+        f"the bundle could not report a libcuflynx version:\n{bundle['output'][-2000:]}")
+    if not FLOOR:
+        if REQUIRED:
+            pytest.fail("CUFLYNX_EXECUTABLE_REQUIRED is set but CUFLYNX_LIBCUFLYNX_FLOOR is "
+                        "empty: check the workflow step that reads the release's floor")
+        pytest.skip("set CUFLYNX_LIBCUFLYNX_FLOOR to the release's declared libcuflynx floor")
+    assert _version_tuple(bundle["version"]) >= _version_tuple(FLOOR), (
+        f"the bundle carries libcuflynx {bundle['version']}, older than the >={FLOOR} its "
+        f"app declares")
 
 
 def test_the_app_runs_this_checkout_not_its_own_bundle(app, tmp_path_factory):
@@ -391,19 +426,28 @@ def test_param_sliding_runs_the_model(study):
 
 
 @pytest.fixture(scope="session")
-def emulator(study):
+def emulator(study, bundle):
     """Train a surrogate -- and hand it to whatever needs one trained.
 
     A fixture rather than test ordering: the UQ-on-the-emulator test genuinely depends on
     this having happened, and depending on declaration order makes that invisible and
     breaks under -k or -p xdist.
+
+    The standard bundle ships no autoemulate, so its emulator tests skip; in CI, which runs
+    the -full bundle, a missing autoemulate fails instead.
     """
+    if not bundle["autoemulate"]:
+        message = ("this bundle has no autoemulate (the standard build ships none; the "
+                   "-full build does), so it cannot train an emulator")
+        if REQUIRED:
+            pytest.fail(message)
+        pytest.skip(message)
     started = _req("POST", "/api/emulator/train", {
         "model_id": study,
         # Far below CA's default of 128. This asks whether the emulator can be trained and
         # then evaluated by the other analyses, not whether it is accurate; a real
         # training run would dominate the job.
-        "settings": {"num_train_samples": 16, "sample_type": "sobol",
+        "settings": {"working_dir": _working_dir(), "num_train_samples": 16, "sample_type": "sobol",
                      "random_seed": 0, "n_iter": 2, "n_splits": 2, "min_r2": -1e9},
     })
     done = _poll("emulator", started["job_id"], 900)
@@ -424,7 +468,8 @@ def test_sensitivity_analysis(study):
     """Local sensitivity about the current point -- the cheapest real analysis run."""
     started = _req("POST", "/api/sensitivity/run", {
         "model_id": study,
-        "settings": {"method": "local", "gradient_method": "FD", "nominal": "current",
+        "settings": {"working_dir": _working_dir(), "method": "local", "gradient_method": "FD",
+                     "nominal": "current",
                      "rel_step": 0.05, "dt": 0.01, "num_cores": 1},
     })
     done = _poll("sensitivity", started["job_id"], 900)
@@ -435,7 +480,7 @@ def test_calibration(study):
     """A short genetic-algorithm identification; DEBUG keeps the population small."""
     started = _req("POST", "/api/calibration/run", {
         "model_id": study,
-        "settings": {"param_id_method": "genetic_algorithm",
+        "settings": {"working_dir": _working_dir(), "param_id_method": "genetic_algorithm",
                      "num_calls_to_function": 30, "DEBUG": True, "dt": 0.01},
     })
     done = _poll("calibration", started["job_id"], 900)
@@ -455,10 +500,12 @@ def test_uq_evaluated_on_the_emulator(study, emulator):
     """
     started = _req("POST", "/api/uq/run", {
         "model_id": study,
-        "settings": {"method": "mcmc", "library": "emcee",
+        "settings": {"working_dir": _working_dir(), "method": "mcmc", "library": "emcee",
                      # Enough to move the sampler through its real code path and no more.
                      "num_steps": 60, "burn_in": 0.5, "dt": 0.01,
-                     "use_emulator": True},
+                     # The emulator above is trained on 16 samples, far from accurate;
+                     # this run accepts it rather than refusing it at the default 0.9.
+                     "use_emulator": True, "min_r2": -1e9},
     })
     done = _poll("uq", started["job_id"], 900)
     assert done["state"] == "done", _fail_with_log("UQ on the emulator", done)

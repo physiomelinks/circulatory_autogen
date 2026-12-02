@@ -102,3 +102,33 @@ def test_a_run_started_at_the_optimum_never_ends_worse(seed):
         assert opt.best_cost == 0.0
         np.testing.assert_array_equal(opt.best_param_vals, TRUTH)
         assert opt.num_cost_evals <= 9  # within the budget, the start included
+
+
+@pytest.mark.unit
+def test_cmaes_records_its_cost_per_generation_beside_its_parameters(tmp_path):
+    """Like the genetic algorithm, CMA-ES writes one row of best_cost_history.csv per
+    generation (the best cost so far, then the generation's lowest costs) beside one row of
+    best_param_vals_history.csv, so a client can plot its cost while it runs."""
+    from libcuflynx.param_id.run_history import read_run_history
+    from libcuflynx.utilities.utility_funcs import Normalise_class
+
+    param_id_obj = types.SimpleNamespace(
+        param_init=np.array([3e8, 3e-9]),
+        get_cost_from_params=lambda x: _log_misfit(np.asarray(x)))
+    info = {"param_names": [["R"], ["C"]], "param_mins": MINS, "param_maxs": MAXS}
+    opt = CMAESOptimiser(param_id_obj, info, Normalise_class(MINS, MAXS), 2, str(tmp_path),
+                         {"num_calls_to_function": 41, "max_patience": 50, "seed": 1})
+    opt.run()
+    if opt.rank != 0:
+        return
+    history = read_run_history(str(tmp_path), info)
+    costs, params = history["cost_history"], history["param_history_norm"]
+    popsize = max(4, opt.num_procs + 1)
+    # the start value is one evaluation, then a generation per popsize evaluations
+    assert len(costs) == len(params) == -(-(opt.num_cost_evals - 1) // popsize)
+    best = [row[0] for row in costs]
+    assert all(later <= earlier for earlier, later in zip(best, best[1:]))  # never rises
+    assert all(len(row) == min(10, 1 + popsize) and row[1:] == sorted(row[1:]) for row in costs)
+    assert best[-1] == pytest.approx(float(np.load(tmp_path / "best_cost.npy")), rel=1e-6)
+    assert np.allclose(history["param_history"][-1], np.load(tmp_path / "best_param_vals.npy"),
+                       rtol=1e-4)

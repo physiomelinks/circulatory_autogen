@@ -24,7 +24,7 @@ for word in array:
 
 for i in range(len(names)):
     names[i]=re.sub("_T/R_T", " ", names[i])
-    names[i] = re.sub("\['", "", names[i])
+    names[i] = re.sub(r"\['", "", names[i])
     names[i] = re.sub("']", "", names[i])
 
 #names = ['Friberg/Prol', 'Friberg/Tr1', 'Friberg/Tr2', 'Friberg/Tr3', 'Friberg/Circ'] , maximumStep=0.001

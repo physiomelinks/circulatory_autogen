@@ -348,7 +348,8 @@ class ProfileLikelihood:
                 json.dump(
                     {
                         "param_values": np.asarray(profile["param_values"]).tolist(),
-                        "costs": np.asarray(profile["costs"]).tolist(),
+                        "costs": [c if np.isfinite(c) else None
+                                  for c in np.asarray(profile["costs"], dtype=float).tolist()],
                         "param_name": profile["param_name"],
                         "best_val": float(profile["best_val"]),
                         "best_cost": None if best_cost is None else float(best_cost),

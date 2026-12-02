@@ -349,9 +349,14 @@ def test_the_model_is_left_at_the_best_fit_after_each_parameter(tmp_path, monkey
         np.testing.assert_allclose(pid.calls[i + 1], [5.0, 1.0, 5.0])
 
 
+def _refuse_non_json_constant(name):
+    raise AssertionError(f"{name} is not valid JSON")
+
+
 @pytest.mark.unit
 def test_each_profile_json_has_one_optimum_row_per_point(tmp_path, monkeypatch):
-    """Each point's re-calibrated values are written in order, a null row where it failed."""
+    """Each point's re-calibrated values are written in order, a null row and a null cost
+    where it failed, so the file is strict JSON (no Infinity)."""
     pid = _stub_param_id(tmp_path)
 
     def optimum(held):
@@ -368,13 +373,13 @@ def test_each_profile_json_has_one_optimum_row_per_point(tmp_path, monkeypatch):
     stems = ["param_0_g_A__g_B", "param_1_m_C__m_D", "param_2_p_E"]
     for idx, stem in enumerate(stems):
         with open(os.path.join(results_dir, stem + ".json")) as f:
-            data = json.load(f)
+            data = json.load(f, parse_constant=_refuse_non_json_constant)
         assert data["param_name"] == names[idx]
         assert data["other_param_names"] == [n for i, n in enumerate(names) if i != idx]
         assert len(data["optima"]) == len(data["param_values"]) == 3
         for value, cost, row in zip(data["param_values"], data["costs"], data["optima"]):
             if idx == 2 and value < 5.0:
-                assert not np.isfinite(cost) and row is None
+                assert cost is None and row is None
             else:
                 assert row == pytest.approx([value, value + 100.0])
 

@@ -98,16 +98,18 @@ jobs:
     # red that way on the 0.7.0 release. Waiting here fixes it once, for every consumer,
     # rather than asking each of them to retry.
     #
-    # The JSON API, not `pip index versions`, which pip itself flags as experimental.
+    # Polled with pip itself: pip resolves against the simple index, which is cached apart
+    # from the JSON API and serves a new version later, so only a `pip download` that finds
+    # the version shows that an install can.
     - name: Wait for the index to serve it
       env:
         GH_REF_NAME: ${{ github.ref_name }}
       run: |
         version="${GH_REF_NAME#v}"
+        tmp="$(mktemp -d)"
         for attempt in $(seq 1 40); do
-          if curl -sf "https://pypi.org/pypi/libcuflynx/json" \
-               | python -c "import json,sys; sys.exit(0 if '$version' in json.load(sys.stdin)['releases'] else 1)"; then
-            echo "libcuflynx $version is being served after $attempt attempt(s)"
+          if python3 -m pip download --quiet --no-deps --no-cache-dir -d "$tmp" "libcuflynx==$version"; then
+            echo "pip resolves libcuflynx $version after $attempt attempt(s)"
             exit 0
           fi
           sleep 15

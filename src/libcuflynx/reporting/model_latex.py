@@ -93,7 +93,7 @@ _UNIT_TOKEN = re.compile(r'([A-Za-z]+)(?:\^(-?[0-9.]+))?')
 
 
 def format_units(text):
-    '''Myokit's unit string (``m^4*s^2/g (0.001)``) as LaTeX math
+    r'''Myokit's unit string (``m^4*s^2/g (0.001)``) as LaTeX math
     (``\mathrm{m}^{4}\,\mathrm{s}^{2}/\mathrm{g}\ (\times 0.001)``); plain text when it
     does not parse.'''
     text = (text or '').strip()
