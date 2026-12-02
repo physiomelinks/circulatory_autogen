@@ -5,6 +5,10 @@ next release; add to that section as you land a change.
 
 ## Unreleased
 
+### Fixed
+
+- `sp_minimize` on a model with no analytic gradient (a CellML model without forward sensitivities) uses finite differences, with a warning when `do_ad` asked for the analytic one, instead of stopping with "Gradient not available". (#542)
+
 ## 0.8.1 — 2026-12-02
 
 CMA-ES, the default calibration method, now records its cost as it runs, as the genetic

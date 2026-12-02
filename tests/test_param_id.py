@@ -8,6 +8,8 @@ import os
 from _obs_data import retimed_obs_data
 from _params_for_id import write_params_for_id
 import pytest
+import warnings
+
 import numpy as np
 MPI = pytest.importorskip("mpi4py.MPI", reason='needs mpi4py: pip install "libcuflynx[mpi]"')
 from libcuflynx.param_id.paramID import CVS0DParamID
@@ -3472,6 +3474,7 @@ def test_sp_minimize_streams_gradient_history_per_iteration(temp_output_dir):
 
     class _ParamId:
         param_init = np.array([-1.2, 1.0])
+        model_type = 'casadi_python'  # a model with an analytic (AD) gradient
 
         def get_cost(self, p):
             p = np.asarray(p, dtype=float)
@@ -4034,6 +4037,26 @@ def test_multi_start_finite_difference_fallback_without_casadi(temp_output_dir):
     assert param_id_obj.num_cost_calls > 0
     assert np.all(opt.best_param_vals < 0.0), \
         f'finite-difference multi-start should still find the -1 well, got {opt.best_param_vals}'
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize('do_ad', [True, False])
+def test_sp_minimize_falls_back_to_finite_differences_without_a_gradient(temp_output_dir, do_ad):
+    """#542: sp_minimize on a model with no analytic gradient (a cellml model without forward
+    sensitivities) runs on finite differences instead of failing; asking for do_ad warns."""
+    from libcuflynx.param_id.optimisers import SciPyMinimizeOptimiser
+    param_id_obj = _TwoWellParamId(param_init=(1.2, 1.2), model_type='cellml')
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter('always')
+        opt = SciPyMinimizeOptimiser(
+            param_id_obj=param_id_obj, param_id_info=_two_well_param_id_info(),
+            param_norm_obj=_TwoWellNorm(), num_params=2, output_dir=temp_output_dir,
+            optimiser_options={'cost_convergence': 1e-12}, do_ad=do_ad, DEBUG=False)
+    assert any('finite differences' in str(w.message) for w in caught) == do_ad
+    opt.run()
+    assert param_id_obj.num_jac_calls == 0
+    assert np.all(opt.best_param_vals > 0.0)
+    assert opt.best_cost < _two_well_cost(np.array([1.2, 1.2]))
 
 
 @pytest.mark.unit
