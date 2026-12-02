@@ -160,3 +160,46 @@ def test_a_packed_workflow_with_a_simulate_step_runs(library, tmp_path):
     shutil.rmtree(library['modules'])
     run_calibration_workflow(packed['workflow'], output_dir=str(tmp_path / 'out'))
     assert load_workflow_run(str(tmp_path / 'out'))['steps']['run']['features'] == ['z_max']
+
+
+@pytest.mark.integration
+def test_a_moved_run_directory_reads_its_own_outputs(library, tmp_path):
+    """#735: a run moved (or unzipped, or cloned) elsewhere reads its step outputs from where
+    they are now, and keeps the inputs it recorded outside the run."""
+    raw = _raw(library)
+    raw['steps'].append(_simulate_step(raw, fixed_from=['fit_a']))
+    run_calibration_workflow(_write(library, raw), output_dir=str(tmp_path / 'out'))
+    moved = str(tmp_path / 'elsewhere' / 'out')
+    shutil.move(str(tmp_path / 'out'), moved)
+    steps = load_workflow_run(moved)['steps']
+    assert steps['run']['step_dir'] == os.path.join(moved, 'run')
+    assert steps['run']['sweep_results'].startswith(os.path.join(moved, 'run') + os.sep)
+    assert os.path.isfile(steps['run']['sweep_results'])
+    assert steps['fit_a']['param_id_output_dir'].startswith(os.path.join(moved, 'fit_a', 'param_id'))
+    assert os.path.isdir(steps['fit_a']['param_id_output_dir'])
+    raw_record = _read_json(os.path.join(moved, 'fit_a', 'step_result.json'))
+    outside = [v for v in raw_record['inputs'].values() if isinstance(v, str)
+               and v.startswith(str(tmp_path / 'library'))]
+    assert all(v in json.dumps(steps['fit_a']['inputs']) for v in outside)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize('recorded', [True, False])
+def test_rebase_step_paths(recorded, tmp_path):
+    """With the step_dir it recorded, or (written before step_dir) the first path with a
+    directory named the step's id. A parent named like the step is not mistaken for it when
+    step_dir is recorded."""
+    from libcuflynx.calibration_workflow.runner import rebase_step_paths
+    old = '/runs/fit/out/fit' if recorded else '/runs/out/fit'
+    result = {'step': 'fit', 'param_id_output_dir': old + '/param_id',
+              'figures': [old + '/figure/a.png'], 'obs': '/data/fit_obs.json',
+              'nested': {'emulator_dir': old + '/emulator'}}
+    if recorded:
+        result['step_dir'] = old
+    here = str(tmp_path / 'fit')
+    moved = rebase_step_paths(result, here)
+    assert moved['param_id_output_dir'] == os.path.join(here, 'param_id')
+    assert moved['figures'] == [os.path.join(here, 'figure', 'a.png')]
+    assert moved['nested']['emulator_dir'] == os.path.join(here, 'emulator')
+    assert moved['obs'] == '/data/fit_obs.json'
+    assert rebase_step_paths(result, old) is result

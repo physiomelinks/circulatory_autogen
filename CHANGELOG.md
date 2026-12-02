@@ -21,6 +21,11 @@ next release; add to that section as you land a change.
   could not be saved, so the first calibration left an empty file and the next one on the same
   model stopped with `EOFError`. Tapes are now cached in memory, keyed on the cost as well as
   the model, so one study's tape is never replayed for another.
+- A calibration workflow run directory that was moved, unzipped or cloned reads its own step
+  outputs. `step_result.json` recorded absolute paths, so a figure step's inputs and
+  `workflow_model` looked in the folder the run was made in. Reading a step result now moves
+  every path under the step's directory onto where it is now; the step's inputs outside it are
+  kept. A step result also records its `step_dir`. (#735)
 
 ## 0.8.1 — 2026-12-03
 
