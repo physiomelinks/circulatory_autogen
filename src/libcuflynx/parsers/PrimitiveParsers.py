@@ -3266,10 +3266,16 @@ class YamlFileParser(object):
         emulator_settings.setdefault('n_iter', 10)
         emulator_settings.setdefault('classifier_n_iter', 4)
         emulator_settings.setdefault('tuning_metric', 'r2')
-        emulator_settings.setdefault('min_r2', 0.9)
-        emulator_settings.setdefault('out_of_bounds', 'error')
-        emulator_settings.setdefault('fd_rel_step', 1e-3)
         emulator_settings.setdefault('include_prediction_items', False)
+        # The settings read again when an emulator is used (USE_TIME_SETTINGS) are defaulted
+        # only for a run that trains one, and saved with it. A run that only uses an emulator
+        # takes its own value when it names one, else the emulator's (use_time_setting):
+        # filling the default in here made every such run ignore what training set.
+        if inp_data_dict['do_emulation']:
+            # Imported here: the emulators package also loads its trainer.
+            from libcuflynx.emulators.emulator_bundle import USE_TIME_SETTINGS
+            for name, default in USE_TIME_SETTINGS.items():
+                emulator_settings.setdefault(name, default)
 
         if inp_data_dict.get('optimiser_options') is None:
             inp_data_dict['optimiser_options'] = {}

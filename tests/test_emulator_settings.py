@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 
 from libcuflynx.emulators.emulator_bundle import (EmulatorBoundsError, EmulatorBundle,
-                                       EmulatorQualityError, fingerprint)
+                                       EmulatorQualityError, USE_TIME_SETTINGS, fingerprint)
 from libcuflynx.param_id.paramID import ParamID
 from libcuflynx.parsers.PrimitiveParsers import ANALYSIS_OPTIONS, YamlFileParser, gradient_sources
 
@@ -331,19 +331,42 @@ def test_user_inputs_defaults_match_the_schema(base_user_inputs, resources_dir):
     A settings form shows the schema's default; the run uses the parser's. If they disagree,
     the form tells the user something the run does not do.
     """
-    config = base_user_inputs.copy()
-    config.update({'resources_dir': resources_dir})
-    config.pop('emulator_settings', None)
-    config.pop('do_emulation', None)
-    config.pop('use_emulator', None)
-    parsed = YamlFileParser().parse_user_inputs_file(
-        config, obs_path_needed=False, do_generation_with_fit_parameters=False)
-
+    parsed = _parse(base_user_inputs, resources_dir)
     assert parsed['do_emulation'] is False
     assert parsed['use_emulator'] is False
+    # A run that trains is given every default; the use-time ones are saved with the emulator.
+    trains = _parse(base_user_inputs, resources_dir, do_emulation=True)
     for descriptor in ANALYSIS_OPTIONS['emulation']['options']:
-        assert parsed['emulator_settings'][descriptor['name']] == descriptor['default'], (
+        assert trains['emulator_settings'][descriptor['name']] == descriptor['default'], (
             f"emulator_settings.{descriptor['name']} default disagrees with the schema")
+        if descriptor['name'] in USE_TIME_SETTINGS:
+            assert USE_TIME_SETTINGS[descriptor['name']] == descriptor['default']
+        else:
+            assert parsed['emulator_settings'][descriptor['name']] == descriptor['default']
+
+
+def _parse(base_user_inputs, resources_dir, **over):
+    config = base_user_inputs.copy()
+    config.update({'resources_dir': resources_dir})
+    for key in ('emulator_settings', 'do_emulation', 'use_emulator'):
+        config.pop(key, None)
+    config.update(over)
+    return YamlFileParser().parse_user_inputs_file(
+        config, obs_path_needed=False, do_generation_with_fit_parameters=False)
+
+
+def test_a_run_that_only_uses_an_emulator_takes_its_trained_settings(
+        base_user_inputs, resources_dir):
+    """The parser filled min_r2 0.9 (and out_of_bounds, fd_rel_step) into every run, so the
+    emulator's own were never read: an emulator trained at min_r2 -1000 was refused at 0.9 by
+    every calibration, SA and UQ run on it. Through the real parser, not a stub."""
+    parsed = _parse(base_user_inputs, resources_dir, use_emulator=True)
+    assert not set(USE_TIME_SETTINGS) & set(parsed['emulator_settings'])
+    bundle = _bundle_trained_with(min_r2=-1000.0, out_of_bounds='clip')
+    pid = _UseTimeStub(parsed['emulator_settings'], bundle)
+    assert pid._use_time_setting('min_r2', 0.9) == -1000.0
+    assert bundle.use_time_setting('out_of_bounds', 'error', parsed['emulator_settings']) == 'clip'
+    assert bundle.use_time_setting('fd_rel_step', 1e-3, parsed['emulator_settings']) == 1e-3
 
 
 def test_gradient_menu_over_an_emulator_offers_finite_differences_only():

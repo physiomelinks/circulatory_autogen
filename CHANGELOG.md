@@ -36,6 +36,11 @@ delayed module (`delay_info`) now has to be generated as C++: read *Changed*.
 - `sp_minimize` on a model with no analytic gradient (a CellML model without forward sensitivities)
   uses finite differences, with a warning when `do_ad` asked for the analytic one, instead of
   stopping with "Gradient not available". (#542)
+- A calibration, sensitivity or UQ run on a trained emulator uses the `min_r2`,
+  `out_of_bounds` and `fd_rel_step` the emulator was trained with when the run sets none.
+  The settings parser filled in the defaults (0.9, `error`, 1e-3) for every run, so an
+  emulator accepted at a lower `min_r2` was refused by every run on it. A run's own value
+  still wins.
 - `read_run_history` keeps the first row of `best_param_vals_history.csv`. It dropped that row
   as a header, which no optimiser writes, so the parameter history was one generation short
   and out of step with the cost history.
