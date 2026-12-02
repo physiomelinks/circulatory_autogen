@@ -643,31 +643,11 @@ def _cost_and_grad_bdf_newton(pid, param_vals):
 
 
 # ---- Tape-based semi-implicit BDF ----
-# In-memory cache for recorded tape (shared across calls for the same pid)
+# Recorded tapes by the content of what they record (the run, the constants and the cost), so
+# a tape is replayed only for the study it was recorded for. In memory only: the AADC
+# functions object cannot be pickled. The oldest is dropped past _TAPE_CACHE_SIZE.
 _tape_cache = {}
-
-
-def _tape_cache_path(sim_helper):
-    """Path for pickle-cached tape file, based on model path + solver config."""
-    import hashlib
-    model_path = getattr(sim_helper, 'model_path', '') or ''
-    dt = sim_helper.dt
-    max_step = float(sim_helper.solver_info.get('max_step', 0.001))
-    pre_steps = sim_helper.pre_steps
-    n_steps = sim_helper.n_steps
-    key = f"{model_path}|{dt}|{max_step}|{pre_steps}|{n_steps}"
-    h = hashlib.md5(key.encode()).hexdigest()[:12]
-    import os
-    import tempfile
-    # tempfile.gettempdir() rather than a literal '/tmp': it honours TMPDIR/TEMP/TMP,
-    # which is the only lever a user has on an HPC node where /tmp is unwritable, tiny
-    # or purged mid-job -- and setting it needs no privileges. The rest of the engine
-    # already reaches the temp directory this way.
-    cache_dir = os.path.join(
-        os.path.dirname(model_path) if model_path else tempfile.gettempdir(),
-        '.aadc_tape_cache')
-    os.makedirs(cache_dir, exist_ok=True)
-    return os.path.join(cache_dir, f"bdf_tape_{h}.pkl")
+_TAPE_CACHE_SIZE = 8
 
 
 def _cost_and_grad_bdf_tape(pid, param_vals):
@@ -746,31 +726,17 @@ def _cost_and_grad_bdf_tape(pid, param_vals):
         const_idx += 1
     needs_compute_variables = any(k == 'var' for k, *_ in obs_list)
 
-    # Cache: in-memory first, then disk (pickle)
-    import pickle, os
-    cache_key = id(pid)
+    from libcuflynx.param_id.casadi_backend import content_hash
+    cache_key = content_hash([
+        getattr(sim_helper, 'model_path', '') or '', float(dt), max_step, pre_steps, n_sim,
+        list(ad_indices), np.asarray(variables_all, dtype=float), obs_list,
+        weighted_obs_denom, needs_compute_variables])
     cached = _tape_cache.get(cache_key)
-    disk_path = _tape_cache_path(sim_helper)
-
-    if cached is not None and cached['total_subs'] == total_subs:
+    if cached is not None:
         funcs = cached['funcs']
         p_args = cached['p_args']
         x_args = cached['x_args']
         cost_res = cached['cost_res']
-    elif os.path.exists(disk_path):
-        # Load from disk cache
-        with open(disk_path, 'rb') as f:
-            cached = pickle.load(f)
-        if cached.get('total_subs') == total_subs:
-            funcs = cached['funcs']
-            p_args = cached['p_args']
-            x_args = cached['x_args']
-            cost_res = cached['cost_res']
-            _tape_cache[cache_key] = cached
-        else:
-            cached = None
-    else:
-        cached = None
 
     if cached is None:
         # Record tape
@@ -893,15 +859,11 @@ def _cost_and_grad_bdf_tape(pid, param_vals):
 
         tape_data = {
             'funcs': funcs, 'p_args': p_args, 'x_args': x_args,
-            'cost_res': cost_res, 'total_subs': total_subs,
+            'cost_res': cost_res,
         }
+        while len(_tape_cache) >= _TAPE_CACHE_SIZE:
+            _tape_cache.pop(next(iter(_tape_cache)))
         _tape_cache[cache_key] = tape_data
-        # Save to disk for future process launches
-        try:
-            with open(disk_path, 'wb') as f:
-                pickle.dump(tape_data, f)
-        except Exception:
-            pass  # disk cache is best-effort
 
     # Evaluate
     workers = aadc.ThreadPool(1)
