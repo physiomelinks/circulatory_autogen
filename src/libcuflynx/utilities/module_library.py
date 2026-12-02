@@ -27,7 +27,8 @@ The others' config entries and CellML components for it are left out
 (``ModuleSources.excluded_entries`` / ``excluded_components``), and one
 ``ModuleShadowWarning`` lists every type that more than one source defines, and which source
 won. Defining a type twice within one source is an error: that is a broken source, not a
-choice between two.
+choice between two. One file reached through several sources (a directory listed twice, or
+one inside another) is one definition, read from the most specific of them.
 '''
 
 import json
@@ -102,10 +103,6 @@ def _config_entries(path):
     if not isinstance(raw, list):
         return []
     return normalise_module_config(raw, source=str(path))
-
-
-def _same_file(a, b):
-    return os.path.realpath(a) == os.path.realpath(b)
 
 
 def resolve_duplicate_types(config_files, source_of, precedence):
@@ -192,25 +189,18 @@ class ModuleSources(object):
         # so it is used whether or not the built-in modules are.
         self.base_script = os.path.join(builtin, 'base_script.cellml')
 
-        self.cellml_files = []
-        self.config_files = []
-        self.units_files = []
-        source_of = {}
-
-        def add(label, configs):
-            self.config_files.extend(configs)
-            source_of.update((str(path), label) for path in configs)
-
+        # (label, CellML files, config files, units files) per source, in the order they are read
+        sources = []
         if use_builtin:
-            self.cellml_files += _list_flat(builtin, _is_module_cellml)
-            add('the built-in modules', _list_flat(builtin, _is_any_json))
-            self.units_files.append(os.path.join(builtin, 'units.cellml'))
+            sources.append(('the built-in modules', _list_flat(builtin, _is_module_cellml),
+                            _list_flat(builtin, _is_any_json),
+                            [os.path.join(builtin, 'units.cellml')]))
             # module_config_user/ is a checkout directory, absent in a pip install
             # (#431/#432), so a missing one is "no user modules", not an error.
             user_dir = default_module_config_user_dir()
-            self.cellml_files += _list_flat(user_dir, _is_module_cellml)
-            add('module_config_user', _list_flat(user_dir, _is_any_json))
-            self.units_files += _list_flat(user_dir, _is_units_cellml)
+            sources.append(('module_config_user', _list_flat(user_dir, _is_module_cellml),
+                            _list_flat(user_dir, _is_any_json),
+                            _list_flat(user_dir, _is_units_cellml)))
 
         external_dirs = as_dir_list(external_dir)
         externals = []
@@ -220,9 +210,9 @@ class ModuleSources(object):
             label = ('external_modules_dir' if len(external_dirs) == 1
                      else f'external_modules_dir[{i}] ({ext_dir})')
             externals.append(label)
-            self.cellml_files += _list_flat(ext_dir, _is_module_cellml)
-            add(label, _list_flat(ext_dir, _is_any_json))
-            self.units_files += _list_flat(ext_dir, _is_units_cellml)
+            sources.append((label, _list_flat(ext_dir, _is_module_cellml),
+                            _list_flat(ext_dir, _is_any_json),
+                            _list_flat(ext_dir, _is_units_cellml)))
 
         libraries = []
         for i, library_dir in enumerate(library_dirs):
@@ -230,13 +220,31 @@ class ModuleSources(object):
                 raise FileNotFoundError(f'module_library_dirs entry {library_dir} is not a directory')
             label = f'module_library_dirs[{i}] ({library_dir})'
             libraries.append(label)
-            self.cellml_files += _list_recursive(library_dir, _is_module_cellml)
-            add(label, _list_recursive(library_dir, _is_library_config_json))
-            self.units_files += _list_recursive(library_dir, _is_units_cellml)
+            sources.append((label, _list_recursive(library_dir, _is_module_cellml),
+                            _list_recursive(library_dir, _is_library_config_json),
+                            _list_recursive(library_dir, _is_units_cellml)))
 
         # the most specific source first
         precedence = (externals + libraries
                       + ['module_config_user', 'the built-in modules'])
+        # A file reached through several sources (a directory listed twice, or one inside
+        # another) is one definition: it is read from the most specific of them only.
+        seen = set()
+
+        def first_time(path):
+            real = os.path.realpath(path)
+            new = real not in seen
+            seen.add(real)
+            return new
+
+        for _, *files in sorted(sources, key=lambda source: precedence.index(source[0])):
+            for paths in files:
+                paths[:] = [p for p in paths if first_time(p)]
+
+        self.cellml_files = [p for _, cellml, _, _ in sources for p in cellml]
+        self.config_files = [p for _, _, configs, _ in sources for p in configs]
+        self.units_files = [p for _, _, _, units in sources for p in units]
+        source_of = {str(p): label for label, _, configs, _ in sources for p in configs}
         self.excluded_entries, self.excluded_components = resolve_duplicate_types(
             self.config_files, source_of, precedence)
 
