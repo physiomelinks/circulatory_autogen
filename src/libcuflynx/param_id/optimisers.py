@@ -65,6 +65,21 @@ def analytic_gradient_available(param_id_obj, model_type=None):
     return model_type in AD_GRADIENT_MODEL_TYPES or (callable(fsa_available) and fsa_available())
 
 
+def require_analytic_gradient(param_id_obj, method, model_type=None):
+    """Raise CAInputError when ``do_ad`` asks ``method`` for an exact gradient that this model
+    has none of; ``do_ad: false`` is the way to run on finite differences."""
+    if analytic_gradient_available(param_id_obj, model_type):
+        return
+    model_type = model_type or getattr(param_id_obj, 'model_type', None)
+    solver_info = getattr(param_id_obj, 'solver_info', None)
+    solver = solver_info.get('solver') if isinstance(solver_info, dict) else None
+    raise CAInputError(
+        f'{method}: do_ad asks for an exact gradient (AD or forward sensitivities), but '
+        f'model_type {model_type!r} with solver {solver!r} has none. One comes from '
+        f'model_type casadi_python or aadc_python (AD), or cellml with solver CVODE_myokit '
+        f'(forward sensitivities). Set do_ad: false to run on finite differences.')
+
+
 class Optimiser(ABC):
     """
     Base class for all optimisers used in parameter identification.
@@ -1044,13 +1059,10 @@ class SciPyMinimizeOptimiser(Optimiser):
         super().__init__(param_id_obj, param_id_info, param_norm_obj, 
                         num_params, output_dir, optimiser_options, DEBUG)
         
-        # do_ad asks for the analytic gradient; a model without one uses finite differences (#542)
-        self.do_ad = do_ad and analytic_gradient_available(param_id_obj)
-        if do_ad and not self.do_ad:
-            warnings.warn('sp_minimize: this model has no analytic gradient (AD for casadi_python '
-                          'or aadc_python, forward sensitivities for cellml with CVODE_myokit), so '
-                          'the gradient comes from finite differences: two extra simulations per '
-                          'parameter per gradient.', stacklevel=2)
+        # do_ad: the exact gradient, or an error; otherwise finite differences
+        if do_ad:
+            require_analytic_gradient(param_id_obj, 'sp_minimize')
+        self.do_ad = do_ad
 
         # Prepare bounds
         self.param_mins = self.param_id_info["param_mins"]
@@ -1378,8 +1390,10 @@ class MultiStartSciPyMinimizeOptimiser(Optimiser):
 
         self.do_ad = do_ad
         self.model_type = model_type
-        # a model without an analytic gradient falls back to finite differences
-        self.use_ad_gradient = do_ad and analytic_gradient_available(param_id_obj, model_type)
+        # do_ad: the exact gradient, or an error; otherwise finite differences
+        if do_ad:
+            require_analytic_gradient(param_id_obj, 'multi_start_sp_minimize', model_type)
+        self.use_ad_gradient = do_ad
 
         self.param_mins = self.param_id_info["param_mins"]
         self.param_maxs = self.param_id_info["param_maxs"]

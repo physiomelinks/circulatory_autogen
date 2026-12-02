@@ -32,6 +32,14 @@ delayed module (`delay_info`) now has to be generated as C++: read *Changed*.
 
 ### Changed
 
+- `sp_minimize` and `multi_start_sp_minimize` with `do_ad: true` stop at the start with a
+  `CAInputError` when the model has no exact gradient, naming its model type and solver and the
+  ones that have one (`casadi_python` and `aadc_python` by AD, `cellml` with `CVODE_myokit` by
+  forward sensitivities). Reading a user_inputs file refuses the same. `multi_start_sp_minimize`
+  used to switch to finite differences without saying so; `do_ad: false` is the way to run on
+  them, and a user_inputs file with `sp_minimize` and `do_ad: false` on such a model is no longer
+  refused. A profile likelihood's re-calibrations use the model's exact gradient again: since
+  #542 they had switched to finite differences on every model.
 - Generating a model with a module that has `delay_info` as `cellml` or `python` stops with a
   `CAInputError` that names the delayed modules. Those generators have no delay, so the delayed
   variable silently equalled the undelayed one; generate such a model with `model_type: cpp`.
@@ -42,9 +50,9 @@ delayed module (`delay_info`) now has to be generated as C++: read *Changed*.
 
 ### Fixed
 
-- `sp_minimize` on a model with no analytic gradient (a CellML model without forward sensitivities)
-  uses finite differences, with a warning when `do_ad` asked for the analytic one, instead of
-  stopping with "Gradient not available". (#542)
+- `sp_minimize` with `do_ad: false` runs on finite differences on any model. It called the
+  exact gradient at the start of every run, so a model without one (a CellML model without
+  forward sensitivities) stopped with "Gradient not available". (#542)
 - A calibration, sensitivity or UQ run on a trained emulator uses the `min_r2`,
   `out_of_bounds` and `fd_rel_step` the emulator was trained with when the run sets none.
   The settings parser filled in the defaults (0.9, `error`, 1e-3) for every run, so an
