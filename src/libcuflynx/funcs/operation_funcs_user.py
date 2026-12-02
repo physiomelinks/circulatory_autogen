@@ -834,6 +834,26 @@ def abs_diff_start_to_last_quarter(x, series_output=False):
         last_quarter_values = x[-quarter_len:]
         return mb.abs(first_value - mb.mean(last_quarter_values))
 
+# Series to series: a series data item compared after removing its baseline or scale (#545).
+# Each returns a series as long as its input, so the data item's value is a series too.
+
+@differentiable
+def series_minus_initial(x):
+    """The series minus its first value: the change from the start of the sub-experiment."""
+    return x - x[0]
+
+@differentiable
+def series_over_initial(x):
+    """The series divided by its first value: the fold change from the start. The first value
+    must not be zero."""
+    return x / x[0]
+
+@differentiable
+def series_over_max(x):
+    """The series divided by its maximum: its shape, whatever its scale. The maximum must not be
+    zero."""
+    return x / mb.max(x)
+
 ##
 ## Below here are the organisational functions for building the operation functions dictionary
 ## They are not part of the public API
