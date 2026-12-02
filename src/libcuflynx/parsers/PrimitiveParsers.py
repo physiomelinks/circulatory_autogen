@@ -498,7 +498,7 @@ SOLVER_INFO_FIELDS = {
                         "either way -- this chooses where the loop runs, not what it solves. "
                         "Ignored by every other method."},
         # No 'gradient_method' here: nothing reads it. AD vs FD is chosen by the `do_ad` flag
-        # (see SciPyMinimizeOptimiser.run, which falls back to approx_fprime when it is off),
+        # (see SciPyMinimizeOptimiser.run, which falls back to finite differences when it is off),
         # and which AD backend runs follows from model_type/solver in
         # ParamID.get_gradient. Advertising a setting the code never reads makes CUFLynx
         # render a control that silently does nothing.

@@ -26,6 +26,11 @@ next release; add to that section as you land a change.
   `workflow_model` looked in the folder the run was made in. Reading a step result now moves
   every path under the step's directory onto where it is now; the step's inputs outside it are
   kept. A step result also records its `step_dir`. (#735)
+- `sp_minimize` and `multi_start_sp_minimize` with `do_ad: false` take their finite-difference
+  gradient inside the parameter ranges: at a parameter's maximum the step is taken backward. A
+  descent that reached a bound on an emulator stopped with `EmulatorBoundsError` (the forward
+  step asked it for a value outside its training box), and a model was run just outside its
+  ranges (CUFLynx#356).
 
 ## 0.8.1 — 2026-12-03
 
