@@ -5,6 +5,14 @@ next release; add to that section as you land a change.
 
 ## Unreleased
 
+### Fixed
+
+- `sp_minimize` and `multi_start_sp_minimize` with `do_ad: false` take their finite-difference
+  gradient inside the parameter ranges: at a parameter's maximum the step is taken backward. A
+  descent that reached a bound on an emulator stopped with `EmulatorBoundsError` (the forward
+  step asked it for a value outside its training box), and a model was run just outside its
+  ranges (CUFLynx#356).
+
 ## 0.8.1 — 2026-12-03
 
 CMA-ES, the default calibration method, now records its cost as it runs, as the genetic

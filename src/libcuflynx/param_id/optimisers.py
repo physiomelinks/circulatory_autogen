@@ -23,7 +23,6 @@ import warnings
 import traceback
 from datetime import date
 from abc import ABC, abstractmethod
-from scipy.optimize import approx_fprime
 from scipy.optimize import minimize
 from scipy.stats import qmc
 
@@ -94,6 +93,23 @@ def require_analytic_gradient(param_id_obj, method, model_type=None):
         f'model_type {model_type!r} with solver {solver!r} has none. One comes from '
         f'model_type casadi_python or aadc_python (AD), or cellml with solver CVODE_myokit '
         f'(forward sensitivities). Set do_ad: false to run on finite differences.')
+
+
+def fd_gradient_in_box(q_norm, cost_fun, epsilon, upper=1.0):
+    """dJ/dq by forward differences, as scipy's ``approx_fprime``, but inside the box: where a
+    forward step would pass ``upper`` (the normalised parameter's maximum, 1), the step is taken
+    backward instead. A gradient evaluated at a bound then never asks for a cost outside the
+    parameter ranges, which an emulator refuses (it is only valid in its training box) and a
+    model may not be fit to run."""
+    q_norm = np.asarray(q_norm, dtype=float)
+    base = cost_fun(q_norm)
+    grad = np.empty_like(q_norm)
+    for i in range(q_norm.size):
+        step = epsilon if q_norm[i] + epsilon <= upper else -epsilon
+        stepped = q_norm.copy()
+        stepped[i] += step
+        grad[i] = (cost_fun(stepped) - base) / step
+    return grad
 
 
 class Optimiser(ABC):
@@ -1119,8 +1135,8 @@ class SciPyMinimizeOptimiser(Optimiser):
                 if self.do_ad:
                     init_gradient = self.param_id_obj.get_gradient(init_param_vals)
                 else:
-                    init_gradient = approx_fprime(self.param_norm_obj.normalise(init_param_vals),
-                                                  cost_fun, epsilon=1e-4) / self.param_ranges
+                    init_gradient = fd_gradient_in_box(self.param_norm_obj.normalise(init_param_vals),
+                                                       cost_fun, epsilon=1e-4) / self.param_ranges
 
                 if self.DEBUG:
                     print('[sp_minimize] initial parameters and gradient:')
@@ -1161,7 +1177,7 @@ class SciPyMinimizeOptimiser(Optimiser):
                     base_gradient_func = lambda q: _ad_cost_and_grad(q)[1] * self.param_ranges
                 else:
                     min_cost_fun = cost_fun
-                    base_gradient_func = lambda q: approx_fprime(q, cost_fun, epsilon=1e-4)
+                    base_gradient_func = lambda q: fd_gradient_in_box(q, cost_fun, epsilon=1e-4)
 
                 # Cache the last normalised-space jacobian L-BFGS-B computed so the progress
                 # callback can log the gradient at each iterate without a second (possibly
@@ -1294,7 +1310,7 @@ class SciPyMinimizeOptimiser(Optimiser):
                             self.param_id_obj.get_gradient(best_param_vals), dtype=float
                         ).flatten()
                     else:
-                        best_gradient_vals = approx_fprime(
+                        best_gradient_vals = fd_gradient_in_box(
                             last_iterate["x_norm"], cost_fun, epsilon=1e-4
                         ) / self.param_ranges
                 else:
@@ -1513,7 +1529,7 @@ class MultiStartSciPyMinimizeOptimiser(Optimiser):
         fd_step = float(self.optimiser_options['fd_step'])
 
         def fd_gradient(q_norm):
-            return approx_fprime(np.asarray(q_norm, dtype=float), cost_fun, epsilon=fd_step)
+            return fd_gradient_in_box(np.asarray(q_norm, dtype=float), cost_fun, epsilon=fd_step)
 
         if self.use_ad_gradient:
             def gradient_func(q_norm):
