@@ -282,6 +282,7 @@ If `obs_dt` is omitted, it is estimated from the mean step in `t_path`. For `std
     The `dt` or `sample_rate` fields are deprecated for series data. Use `obs_dt` instead.
 Not to be confused with the dt for the model simulation outputs.
 - **operation**: This defines the operation that will be done on the operands/variable. The possible operations to be done on model outputs are the built-ins in `libcuflynx.param_id.operation_funcs` and `libcuflynx.funcs.operation_funcs_user`, plus any user defined operations in the file named by `operation_funcs_external_path` in `user_inputs.yaml` (copy `funcs_user/operation_funcs_example.py` to start). Since the built-in funcs moved into the package, editing them in place is no longer supported — an upgrade replaces them.
+  For a series data item, `series_minus_initial`, `series_over_initial` and `series_over_max` compare the model's series after removing its baseline (minus its first value) or its scale (divided by its first value, or by its maximum); give the data's `value` in the same form.
 - **operation_kwargs**: An optional dictionary of keyword arguments (kwargs) and their values, passed to the chosen python operation function on top of the operands. Defaults to `{}`. See [operation_kwargs](#operation_kwargs) below for the full contract.
 - **operands**: The model variables the "operation" is applied to — always required, and always
   the place the model variable is named. ("operation" may take several.) An item built purely
