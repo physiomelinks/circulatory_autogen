@@ -19,8 +19,8 @@ next release; add to that section as you land a change.
 
 ## 0.8.1 — 2026-12-03
 
-CMA-ES, the default calibration method, now records its cost as it runs, as the genetic
-algorithm does, so CUFLynx's Progress tab plots it. No input format changes, but a model with a
+CMA-ES, the default calibration method, and Bayesian optimisation now record their cost as they
+run, as the genetic algorithm does, so CUFLynx's Progress tab plots it. No input format changes, but a model with a
 delayed module (`delay_info`) now has to be generated as C++: read *Changed*.
 
 ### Added
@@ -29,6 +29,9 @@ delayed module (`delay_info`) now has to be generated as C++: read *Changed*.
   the generation's lowest costs) and the best parameters so far to
   `best_param_vals_history.csv`, so its cost can be plotted while it runs and each row lines up
   with its parameters.
+- Bayesian optimisation (`param_id_method: bayesian`) writes the same rows each generation, so
+  its cost can be plotted while it runs too. On one process it used to stop at its first
+  improvement with `'list' object has no attribute 'reshape'`. (#755)
 - Series operations `series_minus_initial`, `series_over_initial` and `series_over_max`: a series
   data item is compared after removing its baseline or scale. Differentiable, so gradient-based
   calibration still works. (#545)
