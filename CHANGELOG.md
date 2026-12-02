@@ -5,12 +5,6 @@ next release; add to that section as you land a change.
 
 ## Unreleased
 
-### Added
-
-- Series operations `series_minus_initial`, `series_over_initial` and `series_over_max`: a series
-  data item is compared after removing its baseline or scale. Differentiable, so gradient-based
-  calibration still works. (#545)
-
 ## 0.8.1 — 2026-12-03
 
 CMA-ES, the default calibration method, now records its cost as it runs, as the genetic
@@ -23,6 +17,9 @@ delayed module (`delay_info`) now has to be generated as C++: read *Changed*.
   the generation's lowest costs) and the best parameters so far to
   `best_param_vals_history.csv`, so its cost can be plotted while it runs and each row lines up
   with its parameters.
+- Series operations `series_minus_initial`, `series_over_initial` and `series_over_max`: a series
+  data item is compared after removing its baseline or scale. Differentiable, so gradient-based
+  calibration still works. (#545)
 
 ### Changed
 
