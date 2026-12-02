@@ -983,6 +983,10 @@ class SimulationHelper(ExperimentTimeMixin):
         x0_p = ca.Function('x0_p', [self.states_symb, self.variables_symb],
                            [x0_symb, self.variables_symb_integrator])
         x0_num, p_num = x0_p(ca.DM(self._x0_numeric()), ca.DM(self.variables))
+        if not self._do_ad:
+            # The forward path starts from self.states: a sub-experiment carry or a warm-up
+            # writes it, and set_param_vals keeps it in step with an init parameter.
+            x0_num = ca.DM(self._x0_numeric())
         if total_steps <= 0:
             self.state_traj_dm = np.array(x0_num)
             self.state_traj_symb = x0_symb
