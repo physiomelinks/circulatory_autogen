@@ -280,6 +280,9 @@ def cost_and_grad(pid, param_vals):
                         const_idx += 1
                         continue
 
+                if float(weights_const[const_idx]) == 0.0:
+                    const_idx += 1              # not scored; its value may be NaN
+                    continue
                 gt_val = _aadc.idouble(float(gt_const[const_idx]))
                 std_val = _aadc.idouble(float(std_const[const_idx]))
                 w = _aadc.idouble(float(weights_const[const_idx]))
@@ -546,7 +549,7 @@ def _cost_and_grad_bdf_newton(pid, param_vals):
         operation = operations[jj]
         kind, si = sim_helper._resolve_name(op_name)
 
-        if const_idx >= len(gt_const) or kind is None:
+        if const_idx >= len(gt_const) or kind is None or float(weights[const_idx]) == 0.0:
             const_idx += 1
             continue
 
@@ -730,7 +733,7 @@ def _cost_and_grad_bdf_tape(pid, param_vals):
     for jj in range(len(operand_names)):
         if data_types[jj] != 'constant':
             continue
-        if const_idx >= len(gt_const):
+        if const_idx >= len(gt_const) or float(weights[const_idx]) == 0.0:
             const_idx += 1
             continue
         op_name = operand_names[jj][0] if isinstance(operand_names[jj], (list, tuple)) else operand_names[jj]
@@ -1011,7 +1014,7 @@ def _cost_and_grad_bdf_kernel(pid, param_vals):
         if data_types[jj] != 'constant':
             unsupported.append(f"{op_name} (data_type={data_types[jj]})")
             continue
-        if const_idx >= len(gt_const):
+        if const_idx >= len(gt_const) or float(weights[const_idx]) == 0.0:
             const_idx += 1
             continue
         kind, si = sim_helper._resolve_name(op_name)

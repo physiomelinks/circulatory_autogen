@@ -191,6 +191,8 @@ The entries in the data_item list in the `obs_data.json` file are:
 - **item_name_for_plotting**: The label for the *item* — the scalar feature itself — used in
   sensitivity tables and error reports. Defaults to `"<trace_name_for_plotting> (<operation>)"`.
 - **weight**: The weighting to put on this observables entry in the cost function. Default should be 1.0
+  An item with `weight: 0` is not scored. A constant or series with weight 0 may have `"value": null`
+  and no **std**: it has no data, and its plot shows the model's trace or feature alone.
 - **std**: The standard deviation which is used in the cost function. The cost function is the relative absolute error (AE) or mean squared error (MRE), each normalised by the std.
 - **value**: The value of the ground truth, either a scalar for constant data_type, or a list of values for series or frequency data_types.
 - **obs_dt**: required for *series* data types and not needed for constant or frequency. It defines the timestep for the observable series values.
