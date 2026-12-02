@@ -5,8 +5,28 @@ next release; add to that section as you land a change.
 
 ## Unreleased
 
+### Fixed
+
+- `sp_minimize` on a model with no analytic gradient (a CellML model without forward sensitivities) uses finite differences, with a warning when `do_ad` asked for the analytic one, instead of stopping with "Gradient not available". (#542)
+
+## 0.8.1 — 2026-12-02
+
+CMA-ES, the default calibration method, now records its cost as it runs, as the genetic
+algorithm does, so CUFLynx's Progress tab plots it. No input format changes, but a model with a
+delayed module (`delay_info`) now has to be generated as C++: read *Changed*.
+
+### Added
+
+- CMA-ES writes a row to `best_cost_history.csv` each generation (the best cost so far, then
+  the generation's lowest costs) and the best parameters so far to
+  `best_param_vals_history.csv`, so its cost can be plotted while it runs and each row lines up
+  with its parameters.
+
 ### Changed
 
+- Generating a model with a module that has `delay_info` as `cellml` or `python` stops with a
+  `CAInputError` that names the delayed modules. Those generators have no delay, so the delayed
+  variable silently equalled the undelayed one; generate such a model with `model_type: cpp`.
 - `CVODE_myokit` extracts each output once per sub-experiment, however many obs_data items name
   it. A variable computed from constants only is not logged but evaluated through Myokit's
   expression tree, and was evaluated again for every item: a steady-state fit with 188 items
@@ -14,6 +34,9 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- `read_run_history` keeps the first row of `best_param_vals_history.csv`. It dropped that row
+  as a header, which no optimiser writes, so the parameter history was one generation short
+  and out of step with the cost history.
 - The best-fit reconstruction pages and `percent_error_vec` give a data_item that references
   an item in an earlier sub-experiment or experiment (for example a ratio of two
   sub-experiments' currents) the value the cost was scored on. They recomputed the referenced
@@ -26,6 +49,10 @@ next release; add to that section as you land a change.
 - The warning for a jsonschema that is installed but fails to import says so ("is installed
   but does not import: <error>"). It said jsonschema was missing, from a CUFLynx app bundled
   before libcuflynx required it, which only fits a jsonschema that is not installed.
+- Running a calibration workflow with a selection step (`{"select": ...}`) no longer stops with a
+  `KeyError` at the step's progress line, which now reads, for example, `select heart/lv, aorta`.
+- Profile likelihood results write a failed point's cost as `null`, so the file is valid JSON.
+  It was written as `Infinity`, which strict JSON readers refuse; plots read `null` as NaN.
 
 ## 0.8.0 — 2026-11-27
 
