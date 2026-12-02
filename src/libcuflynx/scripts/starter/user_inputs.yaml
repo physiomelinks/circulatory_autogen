@@ -15,10 +15,9 @@ input_param_file: 3compartment_parameters.json
 # cellml (default), python, casadi_python, aadc_python, cpp or external_python
 model_type: cellml
 
-# Simulation: pre_time is simulated to reach a steady state and not logged; sim_time is logged at
-# every dt (dt must be no larger than any dt in the obs_data file).
-pre_time: 20
-sim_time: 2
+# Simulation: the times come from the obs_data's protocol_info (param_id_obs_path): pre_times are
+# simulated to reach a steady state and not logged, sim_times are logged at every dt (dt must be
+# no larger than any dt in the obs_data file).
 dt: 0.01
 solver: CVODE_myokit
 solver_info:
