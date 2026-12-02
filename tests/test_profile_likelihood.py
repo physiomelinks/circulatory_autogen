@@ -126,6 +126,7 @@ def _stub_param_id(tmp_dir, method="CMA-ES"):
     pid.get_cost_from_params = cost
     pid.get_cost = cost
     pid.get_gradient = gradient
+    pid.fsa_gradient_available = lambda: True  # an exact gradient, as get_gradient gives
     pid.get_cost_and_gradient = lambda vals: (cost(vals), 2.0 * np.asarray(vals, dtype=float))
     pid.get_lnlikelihood_lnprior_from_params = lambda vals: -cost(vals)
     return pid
@@ -309,6 +310,23 @@ def test_the_gradient_drops_the_held_component(tmp_path):
     # L-BFGS-B descends that gradient to the other entries' lower bounds.
     _, optimum = _profile_for(pid)._optimize_with_fixed_parameter(0, 7.0)
     np.testing.assert_allclose(optimum, [0.5, 0.0], atol=1e-6)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("model_type, fsa, exact", [("casadi_python", False, True),
+                                                     ("cellml", True, True),
+                                                     ("cellml", False, False)])
+def test_held_entries_have_the_gradient_of_their_param_id(tmp_path, model_type, fsa, exact):
+    """An optimiser over held entries asks for the param_id's gradient: a do_ad profile of a
+    model with an exact gradient uses it, and one without is refused, never quietly FD."""
+    from libcuflynx.param_id.optimisers import analytic_gradient_available
+
+    pid = _stub_param_id(tmp_path, "sp_minimize")
+    pid.model_type = model_type
+    pid.fsa_gradient_available = lambda: fsa
+    held = HeldEntries(pid, [1], [2.0], [5.0, 5.0])
+    assert held.model_type == model_type
+    assert analytic_gradient_available(held) is exact
 
 
 @pytest.mark.unit
