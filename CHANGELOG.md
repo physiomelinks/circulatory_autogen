@@ -5,7 +5,7 @@ next release; add to that section as you land a change.
 
 ## Unreleased
 
-## 0.8.1 — 2026-12-02
+## 0.8.1 — 2026-12-03
 
 CMA-ES, the default calibration method, now records its cost as it runs, as the genetic
 algorithm does, so CUFLynx's Progress tab plots it. No input format changes, but a model with a
@@ -30,6 +30,9 @@ delayed module (`delay_info`) now has to be generated as C++: read *Changed*.
 
 ### Fixed
 
+- `sp_minimize` on a model with no analytic gradient (a CellML model without forward sensitivities)
+  uses finite differences, with a warning when `do_ad` asked for the analytic one, instead of
+  stopping with "Gradient not available". (#542)
 - A calibration, sensitivity or UQ run on a trained emulator uses the `min_r2`,
   `out_of_bounds` and `fd_rel_step` the emulator was trained with when the run sets none.
   The settings parser filled in the defaults (0.9, `error`, 1e-3) for every run, so an
