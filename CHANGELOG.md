@@ -29,7 +29,8 @@ delayed module (`delay_info`) now has to be generated as C++: read *Changed*.
   forward sensitivities). Reading a user_inputs file refuses the same. `multi_start_sp_minimize`
   used to switch to finite differences without saying so; `do_ad: false` is the way to run on
   them, and a user_inputs file with `sp_minimize` and `do_ad: false` on such a model is no longer
-  refused.
+  refused. A profile likelihood's re-calibrations use the model's exact gradient again: since
+  #542 they had switched to finite differences on every model.
 - Generating a model with a module that has `delay_info` as `cellml` or `python` stops with a
   `CAInputError` that names the delayed modules. Those generators have no delay, so the delayed
   variable silently equalled the undelayed one; generate such a model with `model_type: cpp`.
