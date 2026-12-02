@@ -9,6 +9,8 @@ import os, sys
 import re
 import warnings
 from typing import Any
+from libcuflynx.utilities.subexperiment_types import (validate_emulator_ranges,
+                                                     validate_subexperiment_types)
 
 # ---------------------------------------------------------------------------
 # obs_data.json schema vocabularies
@@ -335,7 +337,8 @@ class ObsDataCreator:
         self.obs_data_dict['data_items'] = []
 
     def add_protocol_info(self, pre_times, sim_times, params_to_change,
-                          experiment_labels=None, offline_pre_time=None):
+                          experiment_labels=None, offline_pre_time=None,
+                          subexperiment_types=None, emulator_ranges=None):
         """
         Add protocol information to the dictionary.
         pre_times: list of pre-simulation times for each experiment
@@ -344,6 +347,9 @@ class ObsDataCreator:
         entry the same shape as sim_times.
         experiment_labels: list of labels for each experiment
         offline_pre_time: optional scalar; unlogged warmup before experiments (see parameter-identification docs)
+        subexperiment_types: optional, a type label per sub-experiment (same shape as sim_times)
+        emulator_ranges: optional, {type: {duration, params_to_change}} ranges for emulator training
+            (see utilities/subexperiment_types.py)
         """
         # check pre_times is list and sim_times 2D list of lists
         if not isinstance(pre_times, list):
@@ -379,6 +385,12 @@ class ObsDataCreator:
         self.obs_data_dict['protocol_info']['experiment_labels'] = experiment_labels
         if offline_pre_time is not None:
             self.obs_data_dict['protocol_info']['offline_pre_time'] = float(offline_pre_time)
+        if subexperiment_types is not None:
+            self.obs_data_dict['protocol_info']['subexperiment_types'] = subexperiment_types
+        if emulator_ranges is not None:
+            self.obs_data_dict['protocol_info']['emulator_ranges'] = emulator_ranges
+        validate_subexperiment_types(self.obs_data_dict['protocol_info'])
+        validate_emulator_ranges(self.obs_data_dict['protocol_info'])
 
     def add_prediction_item(self, variable, unit, experiment_idx, data_reference=None):
         """

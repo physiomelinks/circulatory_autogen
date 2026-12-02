@@ -124,6 +124,10 @@ subexperiment rather than being held constant.
 - **protocol_shapes** (optional): The same thing written as events rather than as a table of points --
 see below. A name is defined in `protocol_traces` **or** in `protocol_shapes`, whichever suits; both are
 referred to from `params_to_change` the same way.
+- **subexperiment_types** and **emulator_ranges** (optional): a type label per sub-experiment (the
+shape of `sim_times`) and, per type, the `{min, max}` ranges an emulator is trained over. Only a
+[chained emulator](emulators.md#chained-emulators-one-per-sub-experiment-type) reads them; a
+calibration with the model ignores both.
 
 #### Time-varying inputs: protocol_shapes
 

@@ -371,6 +371,61 @@ class SimulationHelper(ExperimentTimeMixin):
         raise NotImplementedError(f'modify_params_and_run_and_get_results {TRACE_REFUSAL}')
 
 
+class ChainedSimulationHelper(SimulationHelper):
+    """The emulator helper for a chained emulator (emulators/chained_emulator.py).
+
+    The interface is the whole-protocol helper's: one prediction per theta fills every
+    data_item's feature. Here that prediction steps through the calibration's protocol --
+    the warm-up, then each sub-experiment's type emulator from the previous end states --
+    as mapped by :meth:`configure`, which calibration calls before the first evaluation.
+    """
+
+    is_chained = True
+
+    def __init__(self, emulator_dir, dt=0.01, sim_time=1.0, solver_info=None, pre_time=0.0,
+                 chained=None, out_of_bounds=None):
+        from libcuflynx.emulators.chained_emulator import ChainedBundleView, ChainedEmulator
+        self.chained = chained if chained is not None else ChainedEmulator.load(emulator_dir)
+        self.plan = None
+        super().__init__(emulator_dir, dt, sim_time, solver_info, pre_time,
+                         bundle=ChainedBundleView(self.chained), out_of_bounds=out_of_bounds)
+
+    def configure(self, obs_info, protocol_info, param_id_info, model_path=None, min_r2=None):
+        """Check the emulator against this calibration and map its protocol onto the types."""
+        from libcuflynx.emulators.chained_emulator import ChainPlan, check_chained_matches
+        check_chained_matches(self.chained, param_id_info, model_path)
+        self.plan = ChainPlan(self.chained, obs_info, protocol_info, min_r2=min_r2)
+        self._features = None
+
+    def _predict(self, theta):
+        if self.plan is None:
+            raise RuntimeError('the chained emulator has not been configured for an obs_data; '
+                               'calibration does that before the first evaluation.')
+        return self.plan.evaluate(theta, self.out_of_bounds)
+
+    def run(self):
+        if self._theta is None:
+            raise RuntimeError('no parameters have been set on the emulator helper; call '
+                               'set_theta(theta) or set_param_vals(...) before run().')
+        if self._features is None:
+            self._features = self._predict(self._theta)
+        return True
+
+    def predict_ensemble(self, thetas):
+        thetas = np.atleast_2d(np.asarray(thetas, dtype=float))
+        if thetas.shape[1] != self.num_params:
+            raise ValueError(
+                f'the emulator was trained on {self.num_params} parameters '
+                f'({self.bundle.param_entry_labels}) but was given vectors of '
+                f'{thetas.shape[1]}.')
+        self._ensemble_thetas = thetas
+        self._ensemble_features = np.vstack([self._predict(theta) for theta in thetas])
+        return len(thetas)
+
+    def get_all_variable_names(self):
+        return []
+
+
 def _single_value(entry_names, value):
     """One theta value from an entry that may name several parameters sharing it."""
     pairs = pair_names_with_values(entry_names, value, context='emulator set_param_vals')

@@ -5,6 +5,25 @@ next release; add to that section as you land a change.
 
 ## Unreleased
 
+### Added — chained emulators: one emulator per sub-experiment type
+
+- An obs_data can label its sub-experiments (`protocol_info.subexperiment_types`) and give, per
+  type, the `{min, max}` ranges an emulator is trained over (`protocol_info.emulator_ranges`:
+  `duration`, `params_to_change` values, and `pre_time` on the type the experiments start
+  with). A calibration with the model ignores both.
+- Training from such an obs_data fits a **chained emulator**: a warm-up emulator (θ → states
+  after `pre_time`) and one per type ((θ, inputs, start states) → (features, end states)),
+  from realizations of the protocol with every ranged value drawn at random. Any protocol of
+  the trained types is then emulated by chaining them through the states, so one training
+  serves protocols of any length and layout. Whole realizations are held out and run through
+  the chain (chain validation), and a calibration refuses a feature whose chain-validation R²
+  is below `min_r2`. See `tutorial/docs/emulators.md`.
+- `get_state_names()` / `get_state_values()` on the `CVODE_myokit` and `solve_ivp` helpers,
+  which training reads the states through. Other solvers are refused for a chained emulator.
+- Calibration (param id, MCMC) uses a chained emulator; Sobol SA refuses one for now.
+  Whole-protocol emulators are unchanged, and neither kind is written into a folder holding
+  the other.
+
 ### Fixed
 
 - `sp_minimize` on a model with no analytic gradient (a CellML model without forward sensitivities) uses finite differences, with a warning when `do_ad` asked for the analytic one, instead of stopping with "Gradient not available". (#542)

@@ -239,6 +239,122 @@ emulator.
   without the option it stops, saying to retrain with
   `emulator_settings.include_prediction_items: true`.
 
+## Chained emulators: one per sub-experiment type
+
+The emulator above is trained for **one protocol**: θ → every feature of that protocol. A
+different protocol (other input values or timings, or more sub-experiments) needs a new
+emulator. When your protocols vary but are built from the same kinds of
+sub-experiment, train a **chained emulator** instead: one emulator per *type* of
+sub-experiment, joined through the model's states.
+
+* a **warm-up** emulator: (θ, warm-up inputs) → the states after `pre_time`
+* one per **type**: (θ, the type's inputs, its start states) → (its features, its end states)
+
+Any protocol made of the trained types is emulated by running the warm-up and then each
+sub-experiment's emulator in order, from the previous one's end states. One training serves
+every protocol of those types: one experiment of many sub-experiments, or many experiments of
+a few, with any number of each type, as long as the inputs stay inside the trained ranges.
+
+### Labelling the types and giving the ranges
+
+Both go in `protocol_info`. A calibration with the model ignores them and runs the exact
+`sim_times` and `params_to_change`.
+
+For a model with an input `q` (here `dx/dt = -x + p`, `dy/dt = -3y + q`, calibrating `p`),
+stepped up and back down:
+
+```json
+"protocol_info": {
+  "pre_times": [2.0],
+  "sim_times": [[1.0, 2.0, 1.0, 3.0, 1.0]],
+  "subexperiment_types": [["baseline", "step", "baseline", "step", "baseline"]],
+  "params_to_change": {"benchmark/q": [[1.0, 3.0, 1.0, 5.0, 1.0]]},
+  "emulator_ranges": {
+    "baseline": {"pre_time": {"min": 1.0, "max": 3.0}},
+    "step":     {"duration": {"min": 0.5, "max": 3.5},
+                 "params_to_change": {"benchmark/q": {"min": 0.0, "max": 6.0}}}
+  }
+}
+```
+
+* `subexperiment_types` has one label per sub-experiment, the same shape as `sim_times`.
+* `emulator_ranges` gives, per type, the `{min, max}` ranges training draws from: `duration`
+  (its `sim_times`), any `params_to_change` value, and `pre_time` on the type the experiments
+  start with (without it every experiment needs the same `pre_time`). A value without a range
+  keeps the protocol's value and must be the same in every sub-experiment of its type.
+* A type's **features** are the distinct `operation` / `operands` / `operation_kwargs` of the
+  data items on sub-experiments of that type; their measured `value`s are not used in
+  training. Each feature is computed within its own sub-experiment, so define a feature the
+  same way in every sub-experiment of a type (for example a window in seconds from the start
+  of the sub-experiment rather than a fraction of it), and not from another data item.
+* A feature on the `time` operand (`first_peak_time`, a time of maximum) is learned from the
+  start of its sub-experiment and put back on the calibration's clock when used. Training
+  checks that each such feature moves with the start time; one that neither moves with it nor
+  stays the same is refused.
+
+### Training
+
+Train as for any emulator, with this obs_data as `param_id_obs_path`. A protocol with
+`subexperiment_types` trains a chained emulator; nothing else is needed. Each of the
+`num_train_samples` **realizations** draws θ from the `params_for_id` box and every ranged
+value from `emulator_ranges`, and runs the whole protocol through the model once. Every
+sub-experiment of it is one training sample for its type, with the start states the model
+actually reached, so the states need no ranges. Longer training protocols give more samples
+per realization.
+
+`test_fraction` holds out whole realizations. Each emulator is scored on them, and they are
+run through the chain from the *predicted* states (**chain validation**), so the error that
+builds up along a chain is measured too:
+
+```
+[emulator] chain validation on 8 held-out realization(s) (0 step(s) started outside the training states):
+    R2   <r2>   step: mean(benchmark/x)
+    R2   <r2>   step: max(benchmark/y)
+```
+
+The folder holds `chained_emulator.json` (types, features, ranges, the chain validation
+report), `warmup/` and `types/<n>_<type>/` (ordinary emulators, each with its own held-out
+scores) and `chain_validation.npz` (every held-out point: realization, experiment, position
+in the chain, type, feature, true and predicted value). Keep it in its own `emulator_dir`:
+neither kind of emulator is written into a folder holding the other.
+
+!!! warning "Which states a chain carries well"
+    A type emulator learns the end states from the start states, and the next one starts from
+    those predictions. That works for states that move smoothly with the inputs and settle.
+    It works badly for:
+
+    * **oscillating states** (a beating heart, a pacing cell): the end state depends on where
+      in a cycle a sub-experiment stops, which swings once per cycle as the duration or period
+      changes. Keep the boundaries at the same phase: durations in whole cycles, at a fixed
+      period.
+    * **switching states** (a valve open or closed): mostly at one value at a boundary,
+      occasionally at another. A small prediction error then puts the next emulator where
+      training never was.
+    * **states that count time** (a cycle clock, a running integral): they grow with the
+      protocol's length, so a longer calibration protocol takes them outside training.
+
+    A state that does not vary in training at all is held constant and not carried.
+    Training prints, per emulator, the worst feature's held-out R² and the worst end state's
+    error as a fraction of that state's range; a single-step feature R² close to 1 with a
+    poor chain-validation R² points at the states.
+
+### Calibrating with it
+
+Label the calibration's obs_data with the same types, and set `use_emulator: true` with
+`emulator_dir` pointing at the chained emulator. The calibration's protocol need not be the
+training protocol: any order and number of the trained types will do. Before the first
+evaluation CA checks it and refuses, naming the sub-experiment or data item, when
+
+* a sub-experiment is untyped or of a type that was not trained,
+* an experiment starts with a different type from the training protocol's,
+* a value without a range (a duration, a `params_to_change` value, `pre_time`) differs from
+  training, or `params_to_change` names a parameter training never set or misses one it did,
+* a data item's definition is not one of its type's features,
+* the chain-validation R² of a feature it reads is below `min_r2`.
+
+Calibration (param id) and MCMC use a chained emulator. Sobol sensitivity analysis and the
+other uses need a whole-protocol emulator for now, and refuse a chained one.
+
 ## When CA refuses
 
 An unvalidated emulator does not fail loudly; it returns plausible wrong numbers, and every
@@ -255,6 +371,9 @@ refuses rather than proceeding quietly:
 | `reuse_samples: true` with no previous emulator, or one saved without its samples | refused, naming the directory it looked in — train once without the setting first |
 | `reuse_samples: true` after the bounds, obs_data, protocol or model changed | refused as **stale** — retrain with `reuse_samples: false` |
 | `autoemulate` not installed | refused, naming the install command |
+| A chained emulator: an untyped or untrained sub-experiment, a fixed value that differs from training, a data item that is not one of its type's features, or a chain-validation R² below `min_r2` | refused at setup, naming the sub-experiment or data item ([Chained emulators](#calibrating-with-it)) |
+| A chained emulator given a start state outside what training reached (plus a 10% margin) | refused (or warns/clips, per `out_of_bounds`), naming the type and the state |
+| A folder holding both a chained and a whole-protocol emulator | refused: keep each in its own `emulator_dir` |
 
 An emulator is an interpolant. Outside the box it was trained in it is an extrapolation with no
 error estimate at all, which is why `out_of_bounds: error` is the default.

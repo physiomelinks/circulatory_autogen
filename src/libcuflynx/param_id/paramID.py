@@ -2427,6 +2427,14 @@ class ParamID():
         """
         from libcuflynx.emulators.emulator_bundle import fingerprint
         bundle = self.sim_helper.bundle
+        if getattr(self.sim_helper, 'is_chained', False):
+            # one emulator per sub-experiment type: checked and mapped onto this protocol
+            self.sim_helper.configure(self.obs_info, self.protocol_info, self.param_id_info,
+                                      self.model_path,
+                                      min_r2=self._use_time_setting('min_r2', 0.9, bundle))
+            self.sim_helper.set_obs_map(self.obs_info['const_idx_to_obs_idx'],
+                                        num_obs=self.obs_info['num_obs'])
+            return
 
         # Zero-weighted non-scalars are exempt: they are not in the cost, so the emulator is
         # never asked for them. The rule lives in emulator_bundle so this and the trainer's

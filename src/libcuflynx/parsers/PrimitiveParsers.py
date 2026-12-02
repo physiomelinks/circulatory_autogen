@@ -24,6 +24,8 @@ import re
 
 from libcuflynx.errors import CAInputError
 from libcuflynx.utilities.protocol_shapes import materialise_shapes, validate_trace_references
+from libcuflynx.utilities.subexperiment_types import (validate_emulator_ranges,
+                                                     validate_subexperiment_types)
 from libcuflynx.parsers.solver_names import canonical_solver_name
 from libcuflynx.schemas import OBS_DATA_SCHEMA, PARAMS_FOR_ID_SCHEMA
 from libcuflynx.schemas.validation import validate as validate_schema
@@ -4093,6 +4095,10 @@ class ObsAndParamDataParser(object):
             # The same waveforms written as Myokit-style events rather than
             # point tables; expanded into protocol_traces below.
             "protocol_shapes": {},
+            # sub-experiment labels and the ranges an emulator is trained over
+            # (utilities/subexperiment_types.py); a calibration ignores both
+            "subexperiment_types": None,
+            "emulator_ranges": None,
         }
 
         # keys and types are the schema's; here each missing key gets its default
@@ -4108,6 +4114,8 @@ class ObsAndParamDataParser(object):
                 "params_to_change.")
         protocol_info.pop('params_to_change_factors', None)
         validate_params_to_change(protocol_info)
+        validate_subexperiment_types(protocol_info)
+        validate_emulator_ranges(protocol_info)
         # Shapes become traces here, once, so every consumer downstream --
         # solver helpers, plotting, anything added later -- keeps seeing only
         # protocol_traces and needs no knowledge of shapes.
