@@ -191,6 +191,8 @@ The entries in the data_item list in the `obs_data.json` file are:
 - **item_name_for_plotting**: The label for the *item* — the scalar feature itself — used in
   sensitivity tables and error reports. Defaults to `"<trace_name_for_plotting> (<operation>)"`.
 - **weight**: The weighting to put on this observables entry in the cost function. Default should be 1.0
+  An item with `weight: 0` is not scored. A constant or series with weight 0 may have `"value": null`
+  and no **std**: it has no data, and its plot shows the model's trace or feature alone.
 - **std**: The standard deviation which is used in the cost function. The cost function is the relative absolute error (AE) or mean squared error (MRE), each normalised by the std.
 - **value**: The value of the ground truth, either a scalar for constant data_type, or a list of values for series or frequency data_types.
 - **obs_dt**: required for *series* data types and not needed for constant or frequency. It defines the timestep for the observable series values.
@@ -280,6 +282,7 @@ If `obs_dt` is omitted, it is estimated from the mean step in `t_path`. For `std
     The `dt` or `sample_rate` fields are deprecated for series data. Use `obs_dt` instead.
 Not to be confused with the dt for the model simulation outputs.
 - **operation**: This defines the operation that will be done on the operands/variable. The possible operations to be done on model outputs are the built-ins in `libcuflynx.param_id.operation_funcs` and `libcuflynx.funcs.operation_funcs_user`, plus any user defined operations in the file named by `operation_funcs_external_path` in `user_inputs.yaml` (copy `funcs_user/operation_funcs_example.py` to start). Since the built-in funcs moved into the package, editing them in place is no longer supported — an upgrade replaces them.
+  For a series data item, `series_minus_initial`, `series_over_initial` and `series_over_max` compare the model's series after removing its baseline (minus its first value) or its scale (divided by its first value, or by its maximum); give the data's `value` in the same form.
 - **operation_kwargs**: An optional dictionary of keyword arguments (kwargs) and their values, passed to the chosen python operation function on top of the operands. Defaults to `{}`. See [operation_kwargs](#operation_kwargs) below for the full contract.
 - **operands**: The model variables the "operation" is applied to — always required, and always
   the place the model variable is named. ("operation" may take several.) An item built purely
