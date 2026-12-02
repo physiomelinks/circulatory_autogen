@@ -144,8 +144,11 @@ def _sobol_with(info):
     from libcuflynx.sensitivity_analysis.sobolSA import sobol_SA as SobolSA
 
     calls = []
+    from libcuflynx.emulators.emulator_bundle import EmulatorBundle
     bundle = type('B', (), {'check_matches': lambda self, fp: calls.append('matches'),
-                            'check_quality': lambda self, r2: calls.append('quality')})()
+                            'check_quality': lambda self, r2: calls.append('quality'),
+                            'use_time_setting': EmulatorBundle.use_time_setting,
+                            'meta': {}})()
     helper = type('H', (), {'bundle': bundle,
                             'set_obs_map': lambda self, *a, **k: calls.append('map')})()
     info = dict(info, const_idx_to_obs_idx=[0], operations=[None] * len(info['data_types']))

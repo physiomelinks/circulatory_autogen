@@ -231,6 +231,54 @@
         }
       }
     },
+    "noDataItem": {
+      "description": "A constant or series data_item with weight 0 and no data (value null or left out, no file to load it from): drawn on the plots as the model alone, never scored, so it needs no std.",
+      "required": [
+        "data_type",
+        "weight"
+      ],
+      "properties": {
+        "data_type": {
+          "enum": [
+            "constant",
+            "series"
+          ],
+          "description": "Only a constant or a series can have no data."
+        },
+        "weight": {
+          "const": 0,
+          "description": "0: the item is not scored."
+        },
+        "value": {
+          "type": "null",
+          "description": "No data: null, or left out."
+        }
+      },
+      "not": {
+        "anyOf": [
+          {
+            "required": [
+              "t_path"
+            ]
+          },
+          {
+            "required": [
+              "value_path"
+            ]
+          },
+          {
+            "required": [
+              "vm_path"
+            ]
+          },
+          {
+            "required": [
+              "im_path"
+            ]
+          }
+        ]
+      }
+    },
     "dataItem": {
       "type": "object",
       "description": "One observation the model is scored against. Unknown keys are refused. A datum's origin goes in data_reference. Checked by ObsAndParamDataParser.parse_obs_data_json (libcuflynx/parsers/PrimitiveParsers.py); it also checks what JSON Schema cannot: names unique across data_items and prediction_items, operation_kwargs references, a series std as long as its value, experiment indices in range.",
@@ -307,7 +355,7 @@
               "type": "null"
             }
           ],
-          "description": "The ground truth: one number for a constant, a list for a series or frequency item. Required (with std) unless the item has prob_dist_params; a series item may instead load it from value_path."
+          "description": "The ground truth: one number for a constant, a list for a series or frequency item. Required (with std) unless the item has prob_dist_params; a series item may instead load it from value_path. null (with no std) on a constant or series item with weight 0: the item is plotted as the model alone and never scored."
         },
         "std": {
           "anyOf": [
@@ -575,7 +623,10 @@
             },
             "required": [
               "data_type"
-            ]
+            ],
+            "not": {
+              "$ref": "#/$defs/noDataItem"
+            }
           },
           "then": {
             "properties": {
@@ -663,7 +714,7 @@
               ]
             }
           },
-          "description": "A series' value is a list (embedded, or loaded from t_path and value_path, not both); it needs std, and obs_dt (or t_path to derive it from)."
+          "description": "A series' value is a list (embedded, or loaded from t_path and value_path, not both); it needs std, and obs_dt (or t_path to derive it from), unless it has weight 0 and value null."
         },
         {
           "if": {
@@ -679,8 +730,15 @@
               "data_type"
             ],
             "not": {
-              "required": [
-                "prob_dist_params"
+              "anyOf": [
+                {
+                  "required": [
+                    "prob_dist_params"
+                  ]
+                },
+                {
+                  "$ref": "#/$defs/noDataItem"
+                }
               ]
             }
           },
@@ -690,7 +748,7 @@
               "std"
             ]
           },
-          "description": "Every item needs a ground truth: value and std, or prob_dist_params."
+          "description": "Every item needs a ground truth: value and std, or prob_dist_params. An item with weight 0 may have value null and no std."
         }
       ],
       "required": [
