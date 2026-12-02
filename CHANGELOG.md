@@ -10,6 +10,8 @@ next release; add to that section as you land a change.
 - Series operations `series_minus_initial`, `series_over_initial` and `series_over_max`: a series
   data item is compared after removing its baseline or scale. Differentiable, so gradient-based
   calibration still works. (#545)
+- A constant or series data_item with `weight: 0` may have `"value": null` and no `std` (#544).
+  It is never scored, and its plot shows the model's trace or feature with no data beside it.
 
 ## 0.8.1 — 2026-12-03
 

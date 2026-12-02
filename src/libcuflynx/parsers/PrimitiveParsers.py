@@ -813,6 +813,40 @@ def check_prediction_operation_references(gt_df, prediction_info):
                         f"as 'max' or 'mean'): only those have a value in every analysis.")
 
 
+def _is_missing(val):
+    """None or a scalar NaN; a list (even an empty one) is not missing."""
+    if val is None:
+        return True
+    if isinstance(val, (list, tuple, np.ndarray)):
+        return False
+    try:
+        return bool(pd.isna(val))
+    except (TypeError, ValueError):
+        return False
+
+
+def has_no_data(item):
+    """Whether a data_item (a dict, or a row of gt_df) has weight 0 and no data.
+
+    Such an item is a constant or series with ``value`` null or left out, no file to load
+    it from, and a scalar ``weight`` of 0. It is never scored, so it needs no ``std``; the
+    plots draw the model alone for it. Its ground truth is NaN (a constant) or an empty
+    series.
+    """
+    if item.get("data_type") not in ("constant", "series"):
+        return False
+    weight = item.get("weight", 1.0)
+    if isinstance(weight, (list, tuple, np.ndarray)):
+        return False
+    try:
+        if _is_missing(weight) or float(weight) != 0.0:
+            return False
+    except (TypeError, ValueError):
+        return False
+    return all(_is_missing(item.get(key))
+               for key in ("value", "t_path", "value_path", "vm_path", "im_path"))
+
+
 def _series_is_scored(gt_df, II):
     """Whether series row ``II`` can contribute to the cost at all.
 
@@ -4035,7 +4069,7 @@ class ObsAndParamDataParser(object):
             for raw in data_items:
                 item = copy.deepcopy(raw)
                 dtype = item.get("data_type")
-                if dtype != "series":
+                if dtype != "series" or has_no_data(item):
                     hydrated.append(item)
                     continue
                 # A single number is not a series: say so before the series helpers try to
@@ -4343,7 +4377,7 @@ class ObsAndParamDataParser(object):
             missing_ground_truth = []
             for row_idx in range(len(gt_df)):
                 row = gt_df.iloc[row_idx]
-                if not _is_missing_scalar(row["prob_dist_params"]):
+                if not _is_missing_scalar(row["prob_dist_params"]) or has_no_data(row):
                     continue
                 absent = [key for key in ("value", "std") if _is_missing_scalar(row[key])]
                 if absent:
@@ -4355,7 +4389,8 @@ class ObsAndParamDataParser(object):
                     "Every data_item needs a ground truth to be scored against: either "
                     "'value' and 'std', or 'prob_dist_params' for a cost that compares "
                     "against a distribution (kernel_density_estimation, multimodal_gaussian, "
-                    "poisson_MLE). " + "; ".join(missing_ground_truth))
+                    "poisson_MLE). An item drawn on the plots but not scored has weight 0 "
+                    "and value null. " + "; ".join(missing_ground_truth))
 
             # A scalar item carries a number, a series a list -- never the other.
             for row_idx in range(len(gt_df)):
@@ -4504,8 +4539,12 @@ class ObsAndParamDataParser(object):
         ground_truth_const = np.array([gt_df.iloc[II]["value"] for II in range(gt_df.shape[0])
                                         if gt_df.iloc[II]["data_type"] == "constant"])
 
-        # _______ Then for time series
-        ground_truth_series = [np.array(gt_df.iloc[II]["value"]) for II in range(gt_df.shape[0])
+        # _______ Then for time series (empty for one with no data, see has_no_data)
+        def series_or_empty(II, key):
+            row = gt_df.iloc[II]
+            return np.array([]) if has_no_data(row) else np.array(row[key])
+
+        ground_truth_series = [series_or_empty(II, "value") for II in range(gt_df.shape[0])
                                         if gt_df.iloc[II]["data_type"] == "series"]
 
         # _______ Then for frequency series
@@ -4562,8 +4601,8 @@ class ObsAndParamDataParser(object):
         # stop every evaluation of a study whose scored observables are all constants.
         culprits = [_obs_item_label(gt_df, II) for II in range(gt_df.shape[0])
                     if gt_df.iloc[II]["data_type"] == "series"
-                    and float(gt_df.iloc[II].get("obs_dt", np.inf)) < dt
-                    and _series_is_scored(gt_df, II)]
+                    and _series_is_scored(gt_df, II)
+                    and float(gt_df.iloc[II].get("obs_dt", np.inf)) < dt]
         if culprits:
             smallest = float(min(float(gt_df.iloc[II]["obs_dt"])
                                  for II in range(gt_df.shape[0])
@@ -4582,7 +4621,7 @@ class ObsAndParamDataParser(object):
         obs_info["std_const_vec"] = np.array([gt_df.iloc[II]["std"] for II in range(gt_df.shape[0])
                                        if gt_df.iloc[II]["data_type"] == "constant"])
 
-        obs_info["std_series_vec"] = [np.array(gt_df.iloc[II]["std"]) for II in range(gt_df.shape[0])
+        obs_info["std_series_vec"] = [series_or_empty(II, "std") for II in range(gt_df.shape[0])
                                         if gt_df.iloc[II]["data_type"] == "series"]
 
         obs_info["std_amp_vec"] = np.array([gt_df.iloc[II]["std"] for II in range(gt_df.shape[0])
