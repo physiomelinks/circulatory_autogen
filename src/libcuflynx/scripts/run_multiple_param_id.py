@@ -18,7 +18,7 @@ from libcuflynx.utilities.paths import (default_generated_models_dir, default_re
 MPI = _get_MPI()
 
 from libcuflynx.param_id.paramID import CVS0DParamID
-from libcuflynx.parsers.PrimitiveParsers import refuse_removed_user_inputs
+from libcuflynx.parsers.PrimitiveParsers import refuse_protocol_time_keys, refuse_removed_user_inputs
 from libcuflynx.scripts.read_and_insert_parameters import insert_parameters
 from libcuflynx.scripts.script_generate_with_new_architecture import generate_with_new_architecture
 import traceback
@@ -49,6 +49,7 @@ if __name__ == '__main__':
             user_files_dir = ''
 
         refuse_removed_user_inputs(inp_data_dict)
+        refuse_protocol_time_keys(inp_data_dict, 'user_inputs.yaml')
         DEBUG = inp_data_dict['DEBUG']
 
 
@@ -86,14 +87,8 @@ if __name__ == '__main__':
             print(f'input_params_path of {input_params_path} doesn\'t exist, user must create this file')
             exit()
         
-        if 'pre_time' in inp_data_dict.keys():
-            pre_time = inp_data_dict['pre_time']
-        else:
-            pre_time = None
-        if 'sim_time' in inp_data_dict.keys():
-            sim_time = inp_data_dict['sim_time']
-        else:
-            sim_time = None
+        # The calibration takes its times from the obs_data's protocol_info.
+        pre_time = sim_time = None
 
         solver_info = inp_data_dict['solver_info']
         dt = inp_data_dict['dt']
