@@ -5,6 +5,14 @@ next release; add to that section as you land a change.
 
 ## Unreleased
 
+### Fixed
+
+- Bayesian optimisation (`param_id_method: bayesian`) records its cost as it runs: a row of
+  `best_cost_history.csv` each generation (the best cost so far, then the generation's costs)
+  beside a row of `best_param_vals_history.csv`, as the genetic algorithm and CMA-ES do, so
+  CUFLynx's Progress tab plots it. On one process it stopped at its first improvement with
+  `'list' object has no attribute 'reshape'`.
+
 ## 0.8.1 — 2026-12-03
 
 CMA-ES, the default calibration method, now records its cost as it runs, as the genetic
