@@ -26,6 +26,22 @@ from abc import ABC, abstractmethod
 from scipy.optimize import approx_fprime
 from scipy.optimize import minimize
 from scipy.stats import qmc
+
+
+def save_npy_atomic(path, values):
+    """``np.save(path, values)``, but a reader (or a run killed mid-save) only ever sees the
+    old file or the new one, never a half-written one: the run rewrites its best so far on
+    every improvement, and a stopped run's best is read back from that file. Writes a temp
+    file in the same folder and ``os.replace``s it over ``path`` (``.npy`` added as
+    ``np.save`` does)."""
+    if not str(path).endswith('.npy'):
+        path = f'{path}.npy'
+    tmp = f'{path}.{os.getpid()}.tmp'
+    with open(tmp, 'wb') as f:
+        np.save(f, values)
+    os.replace(tmp, path)
+
+
 try:
     from skopt import Optimizer
     SKOPT_AVAILABLE = True
@@ -170,14 +186,14 @@ class Optimiser(ABC):
     def _save_best_params(self):
         """Helper method to save best parameters and cost."""
         if self.rank == 0 and self.output_dir is not None:
-            np.save(os.path.join(self.output_dir, 'best_cost'), self.best_cost)
-            np.save(os.path.join(self.output_dir, 'best_param_vals'), self.best_param_vals)
+            save_npy_atomic(os.path.join(self.output_dir, 'best_cost'), self.best_cost)
+            save_npy_atomic(os.path.join(self.output_dir, 'best_param_vals'), self.best_param_vals)
             # How much work this run actually did, for a scaling sweep to be checked against
             # (#344). Rank 0 only, and no collective: this is called from inside `if rank == 0`
             # blocks, so an allreduce here would hang every other rank.
             if self.num_cost_evals is not None:
-                np.save(os.path.join(self.output_dir, 'num_cost_evals'),
-                        np.array(int(self.num_cost_evals)))
+                save_npy_atomic(os.path.join(self.output_dir, 'num_cost_evals'),
+                                np.array(int(self.num_cost_evals)))
 
 
 class GeneticAlgorithmOptimiser(Optimiser):
@@ -474,8 +490,8 @@ class GeneticAlgorithmOptimiser(Optimiser):
                 print('best params normed : {}'.format(param_vals_norm[:, 0]))
                 
                 if self.output_dir is not None:
-                    np.save(os.path.join(self.output_dir, 'best_cost'), cost[0])
-                    np.save(os.path.join(self.output_dir, 'best_param_vals'), param_vals[:, 0])
+                    save_npy_atomic(os.path.join(self.output_dir, 'best_cost'), cost[0])
+                    save_npy_atomic(os.path.join(self.output_dir, 'best_param_vals'), param_vals[:, 0])
 
                     with open(os.path.join(self.output_dir, 'best_cost_history.csv'), 'a') as file:
                         np.savetxt(file, cost[:10].reshape(1,-1), fmt='%1.9f', delimiter=', ')
@@ -684,8 +700,8 @@ class BayesianOptimiser(Optimiser):
                     self.best_cost = best_cost_val
                     self.best_param_vals = best_params
                     if self.output_dir is not None:
-                        np.save(os.path.join(self.output_dir, 'best_cost'), self.best_cost)
-                        np.save(os.path.join(self.output_dir, 'best_param_vals'), self.best_param_vals)
+                        save_npy_atomic(os.path.join(self.output_dir, 'best_cost'), self.best_cost)
+                        save_npy_atomic(os.path.join(self.output_dir, 'best_param_vals'), self.best_param_vals)
 
                         with open(os.path.join(self.output_dir, 'best_param_vals_history.csv'), 'a') as file:
                             param_vals_norm = self.param_norm_obj.normalise(self.best_param_vals.reshape(-1, 1))
@@ -972,8 +988,8 @@ class CMAESOptimiser(Optimiser):
                         self.best_cost = best_cost
                         self.best_param_vals = np.array(best_params)
                         if self.output_dir is not None:
-                            np.save(os.path.join(self.output_dir, 'best_cost'), self.best_cost)
-                            np.save(os.path.join(self.output_dir, 'best_param_vals'), self.best_param_vals)
+                            save_npy_atomic(os.path.join(self.output_dir, 'best_cost'), self.best_cost)
+                            save_npy_atomic(os.path.join(self.output_dir, 'best_param_vals'), self.best_param_vals)
 
                 if self.output_dir is not None:
                     self._save_generation_history(best_cost, best_params, all_costs)
