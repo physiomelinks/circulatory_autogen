@@ -14,6 +14,11 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- A calibration, sensitivity or UQ run on a trained emulator uses the `min_r2`,
+  `out_of_bounds` and `fd_rel_step` the emulator was trained with when the run sets none.
+  The settings parser filled in the defaults (0.9, `error`, 1e-3) for every run, so an
+  emulator accepted at a lower `min_r2` was refused by every run on it. A run's own value
+  still wins.
 - The best-fit reconstruction pages and `percent_error_vec` give a data_item that references
   an item in an earlier sub-experiment or experiment (for example a ratio of two
   sub-experiments' currents) the value the cost was scored on. They recomputed the referenced
