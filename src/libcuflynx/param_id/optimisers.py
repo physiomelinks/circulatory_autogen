@@ -26,6 +26,22 @@ from abc import ABC, abstractmethod
 from scipy.optimize import approx_fprime
 from scipy.optimize import minimize
 from scipy.stats import qmc
+
+
+def save_npy_atomic(path, values):
+    """``np.save(path, values)``, but a reader (or a run killed mid-save) only ever sees the
+    old file or the new one, never a half-written one: the run rewrites its best so far on
+    every improvement, and a stopped run's best is read back from that file. Writes a temp
+    file in the same folder and ``os.replace``s it over ``path`` (``.npy`` added as
+    ``np.save`` does)."""
+    if not str(path).endswith('.npy'):
+        path = f'{path}.npy'
+    tmp = f'{path}.{os.getpid()}.tmp'
+    with open(tmp, 'wb') as f:
+        np.save(f, values)
+    os.replace(tmp, path)
+
+
 try:
     from skopt import Optimizer
     SKOPT_AVAILABLE = True
@@ -63,6 +79,21 @@ def analytic_gradient_available(param_id_obj, model_type=None):
     model_type = model_type or getattr(param_id_obj, 'model_type', None)
     fsa_available = getattr(param_id_obj, 'fsa_gradient_available', None)
     return model_type in AD_GRADIENT_MODEL_TYPES or (callable(fsa_available) and fsa_available())
+
+
+def require_analytic_gradient(param_id_obj, method, model_type=None):
+    """Raise CAInputError when ``do_ad`` asks ``method`` for an exact gradient that this model
+    has none of; ``do_ad: false`` is the way to run on finite differences."""
+    if analytic_gradient_available(param_id_obj, model_type):
+        return
+    model_type = model_type or getattr(param_id_obj, 'model_type', None)
+    solver_info = getattr(param_id_obj, 'solver_info', None)
+    solver = solver_info.get('solver') if isinstance(solver_info, dict) else None
+    raise CAInputError(
+        f'{method}: do_ad asks for an exact gradient (AD or forward sensitivities), but '
+        f'model_type {model_type!r} with solver {solver!r} has none. One comes from '
+        f'model_type casadi_python or aadc_python (AD), or cellml with solver CVODE_myokit '
+        f'(forward sensitivities). Set do_ad: false to run on finite differences.')
 
 
 class Optimiser(ABC):
@@ -155,14 +186,14 @@ class Optimiser(ABC):
     def _save_best_params(self):
         """Helper method to save best parameters and cost."""
         if self.rank == 0 and self.output_dir is not None:
-            np.save(os.path.join(self.output_dir, 'best_cost'), self.best_cost)
-            np.save(os.path.join(self.output_dir, 'best_param_vals'), self.best_param_vals)
+            save_npy_atomic(os.path.join(self.output_dir, 'best_cost'), self.best_cost)
+            save_npy_atomic(os.path.join(self.output_dir, 'best_param_vals'), self.best_param_vals)
             # How much work this run actually did, for a scaling sweep to be checked against
             # (#344). Rank 0 only, and no collective: this is called from inside `if rank == 0`
             # blocks, so an allreduce here would hang every other rank.
             if self.num_cost_evals is not None:
-                np.save(os.path.join(self.output_dir, 'num_cost_evals'),
-                        np.array(int(self.num_cost_evals)))
+                save_npy_atomic(os.path.join(self.output_dir, 'num_cost_evals'),
+                                np.array(int(self.num_cost_evals)))
 
     def _save_generation_history(self, best_cost, best_params, costs):
         """Append one generation to the run history, as the genetic algorithm does: to
@@ -471,8 +502,8 @@ class GeneticAlgorithmOptimiser(Optimiser):
                 print('best params normed : {}'.format(param_vals_norm[:, 0]))
                 
                 if self.output_dir is not None:
-                    np.save(os.path.join(self.output_dir, 'best_cost'), cost[0])
-                    np.save(os.path.join(self.output_dir, 'best_param_vals'), param_vals[:, 0])
+                    save_npy_atomic(os.path.join(self.output_dir, 'best_cost'), cost[0])
+                    save_npy_atomic(os.path.join(self.output_dir, 'best_param_vals'), param_vals[:, 0])
 
                     with open(os.path.join(self.output_dir, 'best_cost_history.csv'), 'a') as file:
                         np.savetxt(file, cost[:10].reshape(1,-1), fmt='%1.9f', delimiter=', ')
@@ -681,8 +712,8 @@ class BayesianOptimiser(Optimiser):
                     self.best_cost = best_cost_val
                     self.best_param_vals = np.asarray(best_params, dtype=float)
                     if self.output_dir is not None:
-                        np.save(os.path.join(self.output_dir, 'best_cost'), self.best_cost)
-                        np.save(os.path.join(self.output_dir, 'best_param_vals'), self.best_param_vals)
+                        save_npy_atomic(os.path.join(self.output_dir, 'best_cost'), self.best_cost)
+                        save_npy_atomic(os.path.join(self.output_dir, 'best_param_vals'), self.best_param_vals)
                 if self.output_dir is not None and self.best_param_vals is not None:
                     self._save_generation_history(self.best_cost, self.best_param_vals,
                                                   cost[:num_procs])
@@ -956,8 +987,8 @@ class CMAESOptimiser(Optimiser):
                         self.best_cost = best_cost
                         self.best_param_vals = np.array(best_params)
                         if self.output_dir is not None:
-                            np.save(os.path.join(self.output_dir, 'best_cost'), self.best_cost)
-                            np.save(os.path.join(self.output_dir, 'best_param_vals'), self.best_param_vals)
+                            save_npy_atomic(os.path.join(self.output_dir, 'best_cost'), self.best_cost)
+                            save_npy_atomic(os.path.join(self.output_dir, 'best_param_vals'), self.best_param_vals)
 
                 if self.output_dir is not None:
                     self._save_generation_history(best_cost, best_params, all_costs)
@@ -1043,13 +1074,10 @@ class SciPyMinimizeOptimiser(Optimiser):
         super().__init__(param_id_obj, param_id_info, param_norm_obj, 
                         num_params, output_dir, optimiser_options, DEBUG)
         
-        # do_ad asks for the analytic gradient; a model without one uses finite differences (#542)
-        self.do_ad = do_ad and analytic_gradient_available(param_id_obj)
-        if do_ad and not self.do_ad:
-            warnings.warn('sp_minimize: this model has no analytic gradient (AD for casadi_python '
-                          'or aadc_python, forward sensitivities for cellml with CVODE_myokit), so '
-                          'the gradient comes from finite differences: two extra simulations per '
-                          'parameter per gradient.', stacklevel=2)
+        # do_ad: the exact gradient, or an error; otherwise finite differences
+        if do_ad:
+            require_analytic_gradient(param_id_obj, 'sp_minimize')
+        self.do_ad = do_ad
 
         # Prepare bounds
         self.param_mins = self.param_id_info["param_mins"]
@@ -1377,8 +1405,10 @@ class MultiStartSciPyMinimizeOptimiser(Optimiser):
 
         self.do_ad = do_ad
         self.model_type = model_type
-        # a model without an analytic gradient falls back to finite differences
-        self.use_ad_gradient = do_ad and analytic_gradient_available(param_id_obj, model_type)
+        # do_ad: the exact gradient, or an error; otherwise finite differences
+        if do_ad:
+            require_analytic_gradient(param_id_obj, 'multi_start_sp_minimize', model_type)
+        self.use_ad_gradient = do_ad
 
         self.param_mins = self.param_id_info["param_mins"]
         self.param_maxs = self.param_id_info["param_maxs"]

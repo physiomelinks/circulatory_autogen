@@ -2768,31 +2768,23 @@ class YamlFileParser(object):
             inp_data_dict['param_id_method'] = DEFAULT_PARAM_ID_METHOD
         inp_data_dict.setdefault('do_ad', DEFAULT_DO_AD)
 
-        # cellml models get an AD gradient too, via Myokit CVODES forward sensitivity,
-        # when run through the Myokit solver with do_ad set.
-        _fsa_ad = (inp_data_dict.get('model_type') == 'cellml'
-                   and inp_data_dict.get('solver', 'CVODE_myokit') == 'CVODE_myokit'
-                   and inp_data_dict.get('do_ad'))
-        if inp_data_dict.get('param_id_method') == 'sp_minimize' and \
-                inp_data_dict.get('model_type') not in ('casadi_python', 'aadc_python') \
-                and not _fsa_ad and not inp_data_dict.get('use_emulator'):
-            # An emulator is exempt: its gradient comes from finite differences on its own
-            # evaluations, which is affordable in a way FD on a solver is not (#333).
+        # do_ad asks the gradient-based methods for an exact gradient: AD for casadi_python and
+        # aadc_python, Myokit CVODES forward sensitivities for cellml with CVODE_myokit. Without
+        # one it is refused here, as the optimisers refuse it; do_ad: false runs on finite
+        # differences. An emulator run is exempt: its gradient is finite differences on the
+        # emulator, and paramID turns do_ad off for it (#333).
+        method = inp_data_dict.get('param_id_method')
+        model_type = inp_data_dict.get('model_type')
+        exact_gradient = model_type in ('casadi_python', 'aadc_python') or (
+            model_type == 'cellml' and inp_data_dict.get('solver', 'CVODE_myokit') == 'CVODE_myokit')
+        if method in ('sp_minimize', 'multi_start_sp_minimize') and inp_data_dict.get('do_ad') \
+                and not exact_gradient and not inp_data_dict.get('use_emulator'):
             raise UserInputsError(
-                'Parameter identification with sp_minimize requires model_type to be '
-                '"casadi_python" or "aadc_python", or "cellml" with solver '
-                '"CVODE_myokit" and do_ad: true (Myokit CVODES forward sensitivity) -- or '
-                'use_emulator: true, whose gradient is finite differences on the emulator.')
-
-        # multi_start_sp_minimize runs on any model type: it uses the AD gradient for
-        # casadi_python (symbolic), aadc_python (tape), and cellml + Myokit CVODES FSA
-        # (do_ad), and falls back to finite differences for the others.
-        if inp_data_dict.get('param_id_method') == 'multi_start_sp_minimize' and \
-                inp_data_dict.get('model_type') not in ('casadi_python', 'aadc_python') and not _fsa_ad:
-            print('Note: multi_start_sp_minimize with model_type '
-                  f'"{inp_data_dict.get("model_type")}" will use finite-difference gradients. '
-                  'Set model_type to "casadi_python"/"aadc_python", or use "cellml" with '
-                  'solver "CVODE_myokit" and do_ad: true, to use automatic differentiation.')
+                f'{method} with do_ad: true needs an exact gradient, which model_type '
+                f'"{model_type}" with solver "{inp_data_dict.get("solver")}" does not have. One '
+                f'comes from model_type "casadi_python" or "aadc_python" (AD), or "cellml" with '
+                f'solver "CVODE_myokit" (forward sensitivities). Set do_ad: false to run on '
+                f'finite differences.')
 
         # The user's own funcs files and external_python model (see resolve_user_path for
         # the base each kind of caller gets).

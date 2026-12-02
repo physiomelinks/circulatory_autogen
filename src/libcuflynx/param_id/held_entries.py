@@ -47,6 +47,19 @@ class HeldEntries:
                 'param_mins': np.asarray(info['param_mins'], dtype=float)[self.free],
                 'param_maxs': np.asarray(info['param_maxs'], dtype=float)[self.free]}
 
+    @property
+    def model_type(self):
+        return getattr(self.param_id, 'model_type', None)
+
+    @property
+    def solver_info(self):
+        return getattr(self.param_id, 'solver_info', None)
+
+    def fsa_gradient_available(self):
+        """The param_id's: the held entries change the vector, not which gradient it has."""
+        available = getattr(self.param_id, 'fsa_gradient_available', None)
+        return callable(available) and available()
+
     def _reduced(self, gradient):
         return np.asarray(gradient, dtype=float).ravel()[self.free]
 

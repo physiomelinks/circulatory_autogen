@@ -997,8 +997,9 @@ optimiser_options:
 
 For an AD gradient use `model_type: casadi_python` (CasADi symbolic differentiation) or a
 `cellml` model run through `solver: CVODE_myokit` with `do_ad: true` (Myokit CVODES forward
-sensitivity — see the Solver section). Any other configuration falls back to a finite-difference
-gradient.
+sensitivity — see the Solver section). With `do_ad: false` the gradient comes from finite
+differences, on any model. `do_ad: true` on a model with no exact gradient is an error, not a
+quiet switch to finite differences.
 
 ### Multi-start Gradient-based Optimizer (multi_start_sp_minimize)
 
@@ -1011,7 +1012,7 @@ L-BFGS-B only ever finds the minimum of the basin it starts in, so on a multi-mo
 !!! note "Parallel multi-start pays off only for many starts"
     The starts are distributed statically round-robin over the MPI ranks (`run_param_id.sh` with `num_processors > 1`). Because individual L-BFGS-B descents vary a lot in length — some converge in a handful of iterations, some take many — the per-rank workloads only even out when **each rank runs many starts**, i.e. when `num_starts` is much larger than the number of ranks. With `num_starts ≤ num_processors` each rank runs a single descent and the wall-clock is bounded by the slowest one, so extra ranks buy little. As a rule of thumb, run with several times as many starts as ranks. Measured on a 20-core host with 100 starts: ~3.8× on 4 ranks, ~4× on 8. Once any start reaches `cost_convergence`, every rank stops launching new starts, so a converged run doesn't keep the other ranks busy needlessly. `run()` reports the achieved speedup in its final log line.
 
-This works for **any** `model_type`. The gradient comes from `get_gradient()`, which has an AD backend for `casadi_python` (symbolic jacobian), `cellml` run through `CVODE_myokit` with `do_ad: true` (Myokit CVODES forward sensitivity), and `aadc_python` (tape reverse pass — non-stiff, single-experiment problems with the observables listed in the AADC caveat in the Solver section). For every other configuration there is no AD gradient, so the cost is evaluated with the usual simulation cost and the gradient falls back to finite differences.
+This works for **any** `model_type`. The gradient comes from `get_gradient()`, which has an AD backend for `casadi_python` (symbolic jacobian), `cellml` run through `CVODE_myokit` with `do_ad: true` (Myokit CVODES forward sensitivity), and `aadc_python` (tape reverse pass — non-stiff, single-experiment problems with the observables listed in the AADC caveat in the Solver section). With `do_ad: false` the gradient comes from finite differences of the usual simulation cost, on any model; `do_ad: true` on a configuration with no exact gradient is an error.
 
 Example configuration:
 ```yaml
