@@ -1529,7 +1529,8 @@ class CVS0DParamID():
                 else:
                     mean = self.obs_info['ground_truth_const'][obs_idx]
                     std = self.obs_info['std_const_vec'][obs_idx]
-                    measured.extend(np.random.normal(mean, std, 20))
+                    if np.isfinite(mean):           # NaN: an item with no data
+                        measured.extend(np.random.normal(mean, std, 20))
 
     def save_posterior_predictions(self, values):
         """Write the predictive values to posterior_predictions.csv, long-format.

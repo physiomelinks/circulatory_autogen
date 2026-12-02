@@ -28,7 +28,6 @@ _VNAME = "aortic_root/u"  # an algebraic-variable observable (a pressure)
 @pytest.fixture(scope="module")
 def aadc_3compartment(tmp_path_factory, aadc_licensed):
     """Generate the aadc_python 3compartment model once for the module."""
-    pytest.importorskip("aadc_ode")
     from libcuflynx.utilities.utility_funcs import get_default_inp_data_dict
     from libcuflynx.scripts.script_generate_with_new_architecture import generate_with_new_architecture
 
@@ -44,7 +43,7 @@ def aadc_3compartment(tmp_path_factory, aadc_licensed):
 @pytest.fixture
 def kernel_only(monkeypatch):
     """Make the tape fallback fail, and count aadc_ode.bdf_solve calls."""
-    import aadc_ode
+    aadc_ode = pytest.importorskip("aadc_ode")
     from libcuflynx.param_id import aadc_backend
 
     def no_fallback(pid, param_vals):
@@ -205,3 +204,39 @@ def test_kernel_says_newton_iters_is_ignored(no_aadc_ode):
 
     with pytest.warns(UserWarning, match="newton_iters=2 is ignored"):
         aadc_backend.cost_and_grad(_stub_pid(newton_iters=2), [1.0])
+
+
+@pytest.mark.integration
+@pytest.mark.slow
+@pytest.mark.parametrize("strategy", ["kernel", "tape"])
+def test_a_weight_zero_item_with_no_data_leaves_the_cost_unchanged(aadc_3compartment, strategy,
+                                                                   tmp_path, monkeypatch):
+    """An item with weight 0 and no data has NaN for its value and std (#544). It is not
+    scored, so the cost and gradient are those of the study without it, and finite."""
+    from libcuflynx.param_id import aadc_backend
+
+    if strategy == "kernel":
+        pytest.importorskip("aadc_ode")
+    results = []
+    for with_item in (False, True):
+        # the tape's disk cache is keyed on the model, not the cost: one file per study
+        monkeypatch.setattr(aadc_backend, "_tape_cache_path",
+                            lambda sim_helper, f=str(tmp_path / f"tape_{with_item}.pkl"): f)
+        pid, p0 = _kernel_pid(aadc_3compartment, sim_time=0.1)
+        pid.sim_helper.solver_info["gradient_strategy"] = strategy
+        if with_item:
+            info = pid.obs_info
+            for key, extra in (("ground_truth_const", np.nan), ("std_const_vec", np.nan),
+                               ("operations", "mean"), ("operands", _VNAME),
+                               ("data_types", "constant")):
+                info[key] = list(info[key]) + [extra]
+            pid.cost_type = ["gaussian_MLE"] * 2
+        weights = [1.0, 0.0] if with_item else [1.0]
+        pid.protocol_info = {"scaled_weight_const_from_exp_sub": [[np.array(weights)]],
+                             "scaled_weight_series_from_exp_sub": [[np.zeros(len(weights))]]}
+        results.append(aadc_backend.cost_and_grad(pid, [p0]))
+
+    (cost, grad), (cost_with, grad_with) = results
+    assert np.isfinite(cost_with) and np.all(np.isfinite(grad_with))
+    assert cost_with == pytest.approx(cost, rel=1e-12)
+    np.testing.assert_allclose(grad_with, grad, rtol=1e-12)
