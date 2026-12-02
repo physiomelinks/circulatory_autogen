@@ -5,14 +5,6 @@ next release; add to that section as you land a change.
 
 ## Unreleased
 
-### Added
-
-- Series operations `series_minus_initial`, `series_over_initial` and `series_over_max`: a series
-  data item is compared after removing its baseline or scale. Differentiable, so gradient-based
-  calibration still works. (#545)
-- A constant or series data_item with `weight: 0` may have `"value": null` and no `std` (#544).
-  It is never scored, and its plot shows the model's trace or feature with no data beside it.
-
 ### Fixed
 
 - AADC's `tape` gradient strategy no longer keeps a disk cache of its tape (#748). The tape
@@ -32,6 +24,11 @@ delayed module (`delay_info`) now has to be generated as C++: read *Changed*.
   the generation's lowest costs) and the best parameters so far to
   `best_param_vals_history.csv`, so its cost can be plotted while it runs and each row lines up
   with its parameters.
+- Series operations `series_minus_initial`, `series_over_initial` and `series_over_max`: a series
+  data item is compared after removing its baseline or scale. Differentiable, so gradient-based
+  calibration still works. (#545)
+- A constant or series data_item with `weight: 0` may have `"value": null` and no `std` (#544).
+  It is never scored, and its plot shows the model's trace or feature with no data beside it.
 
 ### Changed
 
