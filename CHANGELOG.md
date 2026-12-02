@@ -5,6 +5,12 @@ next release; add to that section as you land a change.
 
 ## Unreleased
 
+### Added
+
+- Series operations `series_minus_initial`, `series_over_initial` and `series_over_max`: a series
+  data item is compared after removing its baseline or scale. Differentiable, so gradient-based
+  calibration still works. (#545)
+
 ## 0.8.1 — 2026-12-03
 
 CMA-ES, the default calibration method, now records its cost as it runs, as the genetic
