@@ -11,6 +11,11 @@ next release; add to that section as you land a change.
   could not be saved, so the first calibration left an empty file and the next one on the same
   model stopped with `EOFError`. Tapes are now cached in memory, keyed on the cost as well as
   the model, so one study's tape is never replayed for another.
+- A module file reached through more than one module source (a directory listed twice, one
+  inside another such as a workflow's `modules` and a working dir used as the module library,
+  or an external directory also listed as a library) is read once, from the most specific
+  source. It was counted as a second definition, and generation stopped with "defined 2 times".
+  (CUFLynx #457)
 
 ## 0.8.1 — 2026-12-03
 
