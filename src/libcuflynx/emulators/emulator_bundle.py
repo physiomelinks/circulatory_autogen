@@ -26,6 +26,9 @@ import numpy as np
 
 METADATA_FILE = 'emulator_metadata.json'
 MODEL_FILE = 'emulator'          # autoemulate's saver appends .joblib
+#: The ``emulator_settings`` read again when an emulator is used, with their defaults (the
+#: schema's): a run's own, else the emulator's, else these (:meth:`EmulatorBundle.use_time_setting`).
+USE_TIME_SETTINGS = {'min_r2': 0.9, 'out_of_bounds': 'error', 'fd_rel_step': 1e-3}
 #: How the fitted model is pickled. The file is called ``emulator.joblib``
 #: whichever is used -- that is the artefact's name, not a claim about the
 #: container -- and the bundle records which one wrote it so it can be read back.
@@ -277,6 +280,20 @@ class EmulatorBundle:
         return (np.asarray(y, dtype=float) - self._y_shift) / self._y_span
 
     # ------------------------------------------------------------------ checks
+
+    def use_time_setting(self, name, default, run_settings=None):
+        """An ``emulator_settings`` value read when the emulator is *used* (``USE_TIME_SETTINGS``).
+
+        The run's own ``emulator_settings`` when it names one, else what this emulator was
+        trained with (saved in ``meta['settings']``), else ``default``. A run that only uses an
+        emulator is configured by its own settings, which need say nothing about emulation, so
+        the emulator carries its own; an explicit setting still wins, which is what lets one
+        run accept a lower-quality emulator without retraining it.
+        """
+        if name in (run_settings or {}):
+            return run_settings[name]
+        trained_with = (self.meta or {}).get('settings') or {}
+        return trained_with.get(name, default)
 
     def check_quality(self, min_r2, labels=None):
         """Refuse an emulator whose worst held-out R2 is below ``min_r2``.

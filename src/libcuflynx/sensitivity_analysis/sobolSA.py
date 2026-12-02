@@ -469,7 +469,8 @@ class sobol_SA():
                 f'predicts scalar data_item features only.')
         helper.bundle.check_matches(
             fingerprint(self.param_id_info, self.obs_info, self.protocol_info, self.model_path))
-        helper.bundle.check_quality(self.emulator_settings.get('min_r2', 0.9))
+        min_r2 = helper.bundle.use_time_setting('min_r2', 0.9, self.emulator_settings)
+        helper.bundle.check_quality(min_r2)
         indices = self._prediction_indices()
         if indices:
             # The emulator must have been trained with include_prediction_items, for these
@@ -479,7 +480,7 @@ class sobol_SA():
                 fingerprint(self.param_id_info, self.obs_info, self.protocol_info,
                             self.model_path, prediction_info=self.prediction_info,
                             prediction_indices=indices),
-                min_r2=self.emulator_settings.get('min_r2', 0.9))
+                min_r2=min_r2)
         helper.set_obs_map(self.obs_info['const_idx_to_obs_idx'],
                            num_obs=len(self.obs_info['operations']))
 
@@ -527,7 +528,8 @@ class sobol_SA():
             pre_time=self.pre_time,
             use_emulator=self.use_emulator,
             emulator_dir=self.emulator_dir,
-            out_of_bounds=self.emulator_settings.get('out_of_bounds', 'error'),
+            # None -> what the emulator was trained with (the helper reads it).
+            out_of_bounds=self.emulator_settings.get('out_of_bounds'),
         )
 
     def set_output_dir(self, path):

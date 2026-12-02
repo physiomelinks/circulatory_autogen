@@ -2454,28 +2454,14 @@ class ParamID():
                                     num_obs=self.obs_info['num_obs'])
 
     def _use_time_setting(self, name, default, bundle=None):
-        """An ``emulator_settings`` value that is read when the emulator is *used*.
-
-        Most of that block only matters while training, and only training is given
-        it. ``min_r2`` and ``fd_rel_step`` are the exceptions: they are read again
-        by a calibration / SA / UQ run that evaluates the emulator -- and such a run
-        is configured by its own settings, which need say nothing about emulation.
-        Falling straight back to the schema default there meant a user who set
-        ``min_r2: 0.88`` was refused at 0.9 and told 0.9 was "the configured min_r2".
-
-        So the emulator carries its own configuration: the value comes from this
-        run's ``emulator_settings`` when it names one, else from the block saved in
-        the bundle when it was trained, else the default. An explicit setting still
-        wins, which is what lets one run accept a lower-quality emulator without
-        retraining it.
-        """
+        """An ``emulator_settings`` value read when the emulator is *used*: this run's own,
+        else the emulator's, else ``default`` (:meth:`EmulatorBundle.use_time_setting`)."""
         if name in (self.emulator_settings or {}):
             return self.emulator_settings[name]
         bundle = bundle if bundle is not None else getattr(self.sim_helper, 'bundle', None)
-        trained_with = (getattr(bundle, 'meta', None) or {}).get('settings') or {}
-        if name in trained_with:
-            return trained_with[name]
-        return default
+        if bundle is None:
+            return default
+        return bundle.use_time_setting(name, default)
 
     def add_user_operation_func(self, func):
         if self.model_type == "casadi_python" and not is_circulatory_differentiable(func):
