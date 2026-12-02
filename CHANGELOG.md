@@ -5,13 +5,6 @@ next release; add to that section as you land a change.
 
 ## Unreleased
 
-### Fixed
-- A module file reached through more than one module source (a directory listed twice, one
-  inside another such as a workflow's `modules` and a working dir used as the module library,
-  or an external directory also listed as a library) is read once, from the most specific
-  source. It was counted as a second definition, and generation stopped with "defined 2 times".
-  (CUFLynx #457)
-
 ## 0.8.1 — 2026-12-03
 
 CMA-ES, the default calibration method, now records its cost as it runs, as the genetic
@@ -69,6 +62,11 @@ delayed module (`delay_info`) now has to be generated as C++: read *Changed*.
   `KeyError` at the step's progress line, which now reads, for example, `select heart/lv, aorta`.
 - Profile likelihood results write a failed point's cost as `null`, so the file is valid JSON.
   It was written as `Infinity`, which strict JSON readers refuse; plots read `null` as NaN.
+- A module file reached through more than one module source (a directory listed twice, one
+  inside another such as a workflow's `modules` and a working dir used as the module library,
+  or an external directory also listed as a library) is read once, from the most specific
+  source. It was counted as a second definition, and generation stopped with "defined 2 times".
+  (CUFLynx #457)
 
 ## 0.8.0 — 2026-11-27
 
