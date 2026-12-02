@@ -1215,6 +1215,32 @@
             "$ref": "#/$defs/shape"
           },
           "description": "{name: shape}: the same inputs written as Myokit-style events or a ramp, expanded into protocol_traces on read. A name is defined in one of the two. Default: {}."
+        },
+        "subexperiment_types": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "array",
+            "items": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "description": "One list per experiment of a type label per sub-experiment (same shape as sim_times), e.g. \"exercise\". A chained emulator learns one emulator per type and uses it for every sub-experiment with that label. null leaves a sub-experiment untyped. Not read by a calibration with the model. Default: none."
+        },
+        "emulator_ranges": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "$ref": "#/$defs/emulatorTypeRanges"
+          },
+          "description": "{type: ranges}: what emulator training varies for each sub-experiment type in subexperiment_types. A calibration ignores it and uses the exact sim_times and params_to_change. Needs subexperiment_types. Default: none."
         }
       },
       "required": [
@@ -1357,6 +1383,45 @@
           ]
         }
       ]
+    },
+    "range": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "min",
+        "max"
+      ],
+      "properties": {
+        "min": {
+          "type": "number",
+          "description": "Lower bound."
+        },
+        "max": {
+          "type": "number",
+          "description": "Upper bound; greater than min."
+        }
+      },
+      "description": "A {min, max} range sampled by emulator training."
+    },
+    "emulatorTypeRanges": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "duration": {
+          "$ref": "#/$defs/range"
+        },
+        "pre_time": {
+          "$ref": "#/$defs/range"
+        },
+        "params_to_change": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/range"
+          },
+          "description": "{params_to_change qname: range}. Each name must be a params_to_change key with numbers (not trace names) in every sub-experiment of the type."
+        }
+      },
+      "description": "Ranges for one sub-experiment type. duration is the range of its sim_times; pre_time, only on the type that starts the experiments, the range of pre_times the warm-up is trained over (without it every experiment needs the same pre_time). A value with no range keeps the protocol's value."
     }
   }
 }

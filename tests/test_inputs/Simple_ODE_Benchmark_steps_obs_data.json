@@ -1,0 +1,243 @@
+{
+  "protocol_info": {
+    "comment": "Simple_ODE_Benchmark (dx/dt = -x + p, dy/dt = -3y + q) through baseline and step sub-experiments, q the step's input. For the chained (sub-experiment type) emulator tests.",
+    "pre_times": [
+      2.0
+    ],
+    "sim_times": [
+      [
+        1.0,
+        2.0,
+        1.0,
+        3.0,
+        1.0
+      ]
+    ],
+    "subexperiment_types": [
+      [
+        "baseline",
+        "step",
+        "baseline",
+        "step",
+        "baseline"
+      ]
+    ],
+    "params_to_change": {
+      "benchmark/q": [
+        [
+          1.0,
+          3.0,
+          1.0,
+          5.0,
+          1.0
+        ]
+      ]
+    },
+    "emulator_ranges": {
+      "baseline": {
+        "pre_time": {
+          "min": 1.0,
+          "max": 3.0
+        }
+      },
+      "step": {
+        "duration": {
+          "min": 0.5,
+          "max": 3.5
+        },
+        "params_to_change": {
+          "benchmark/q": {
+            "min": 0.0,
+            "max": 6.0
+          }
+        }
+      }
+    }
+  },
+  "data_items": [
+    {
+      "data_item_name": "mean x step 1",
+      "data_type": "constant",
+      "operation": "mean",
+      "operands": [
+        "benchmark/x"
+      ],
+      "unit": "dimensionless",
+      "value": 1.0,
+      "std": 0.1,
+      "weight": 1.0,
+      "plot_type": "horizontal",
+      "experiment_idx": 0,
+      "subexperiment_idx": 1
+    },
+    {
+      "data_item_name": "max y step 1",
+      "data_type": "constant",
+      "operation": "max",
+      "operands": [
+        "benchmark/y"
+      ],
+      "unit": "dimensionless",
+      "value": 1.0,
+      "std": 0.1,
+      "weight": 1.0,
+      "plot_type": "horizontal",
+      "experiment_idx": 0,
+      "subexperiment_idx": 1
+    },
+    {
+      "data_item_name": "first peak y step 1",
+      "data_type": "constant",
+      "operation": "first_peak_time",
+      "operands": [
+        "time",
+        "benchmark/y"
+      ],
+      "unit": "second",
+      "value": 1.0,
+      "std": 0.1,
+      "weight": 1.0,
+      "plot_type": "horizontal",
+      "experiment_idx": 0,
+      "subexperiment_idx": 1
+    },
+    {
+      "data_item_name": "mean x baseline 2",
+      "data_type": "constant",
+      "operation": "mean",
+      "operands": [
+        "benchmark/x"
+      ],
+      "unit": "dimensionless",
+      "value": 1.0,
+      "std": 0.1,
+      "weight": 1.0,
+      "plot_type": "horizontal",
+      "experiment_idx": 0,
+      "subexperiment_idx": 2
+    },
+    {
+      "data_item_name": "max y baseline 2",
+      "data_type": "constant",
+      "operation": "max",
+      "operands": [
+        "benchmark/y"
+      ],
+      "unit": "dimensionless",
+      "value": 1.0,
+      "std": 0.1,
+      "weight": 1.0,
+      "plot_type": "horizontal",
+      "experiment_idx": 0,
+      "subexperiment_idx": 2
+    },
+    {
+      "data_item_name": "first peak y baseline 2",
+      "data_type": "constant",
+      "operation": "first_peak_time",
+      "operands": [
+        "time",
+        "benchmark/y"
+      ],
+      "unit": "second",
+      "value": 1.0,
+      "std": 0.1,
+      "weight": 1.0,
+      "plot_type": "horizontal",
+      "experiment_idx": 0,
+      "subexperiment_idx": 2
+    },
+    {
+      "data_item_name": "mean x step 2",
+      "data_type": "constant",
+      "operation": "mean",
+      "operands": [
+        "benchmark/x"
+      ],
+      "unit": "dimensionless",
+      "value": 1.0,
+      "std": 0.1,
+      "weight": 1.0,
+      "plot_type": "horizontal",
+      "experiment_idx": 0,
+      "subexperiment_idx": 3
+    },
+    {
+      "data_item_name": "max y step 2",
+      "data_type": "constant",
+      "operation": "max",
+      "operands": [
+        "benchmark/y"
+      ],
+      "unit": "dimensionless",
+      "value": 1.0,
+      "std": 0.1,
+      "weight": 1.0,
+      "plot_type": "horizontal",
+      "experiment_idx": 0,
+      "subexperiment_idx": 3
+    },
+    {
+      "data_item_name": "first peak y step 2",
+      "data_type": "constant",
+      "operation": "first_peak_time",
+      "operands": [
+        "time",
+        "benchmark/y"
+      ],
+      "unit": "second",
+      "value": 1.0,
+      "std": 0.1,
+      "weight": 1.0,
+      "plot_type": "horizontal",
+      "experiment_idx": 0,
+      "subexperiment_idx": 3
+    },
+    {
+      "data_item_name": "mean x baseline 3",
+      "data_type": "constant",
+      "operation": "mean",
+      "operands": [
+        "benchmark/x"
+      ],
+      "unit": "dimensionless",
+      "value": 1.0,
+      "std": 0.1,
+      "weight": 1.0,
+      "plot_type": "horizontal",
+      "experiment_idx": 0,
+      "subexperiment_idx": 4
+    },
+    {
+      "data_item_name": "max y baseline 3",
+      "data_type": "constant",
+      "operation": "max",
+      "operands": [
+        "benchmark/y"
+      ],
+      "unit": "dimensionless",
+      "value": 1.0,
+      "std": 0.1,
+      "weight": 1.0,
+      "plot_type": "horizontal",
+      "experiment_idx": 0,
+      "subexperiment_idx": 4
+    },
+    {
+      "data_item_name": "first peak y baseline 3",
+      "data_type": "constant",
+      "operation": "first_peak_time",
+      "operands": [
+        "time",
+        "benchmark/y"
+      ],
+      "unit": "second",
+      "value": 1.0,
+      "std": 0.1,
+      "weight": 1.0,
+      "plot_type": "horizontal",
+      "experiment_idx": 0,
+      "subexperiment_idx": 4
+    }
+  ]
+}

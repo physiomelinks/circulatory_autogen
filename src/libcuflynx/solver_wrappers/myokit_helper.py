@@ -951,6 +951,14 @@ class SimulationHelper(ExperimentTimeMixin):
         self._refresh_initial_states_from_model()
         self.last_log = None
 
+    def get_state_names(self):
+        """State names ('component/variable'), in the order of get_state_values()."""
+        return [s.qname().replace('.', '/') for s in self._get_simulation_model().states()]
+
+    def get_state_values(self):
+        """The current state: the end of the last run, or the start of the next one."""
+        return np.asarray(self.simulation.state(), dtype=float)
+
     def get_all_variable_names(self):
         # Return variables that are actually logged (Myokit restrictions apply)
         if self.last_log is not None:
