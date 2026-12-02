@@ -16,6 +16,11 @@ next release; add to that section as you land a change.
   or an external directory also listed as a library) is read once, from the most specific
   source. It was counted as a second definition, and generation stopped with "defined 2 times".
   (CUFLynx #457)
+- A calibration stopped during a save (Ctrl+C, a killed MPI job, CUFLynx's Stop) keeps a whole
+  `best_param_vals.npy` and `best_cost.npy`: they, and `num_cost_evals.npy`, are written to a
+  temporary file and renamed into place, so a stop leaves the previous best or the new one. A
+  stop inside the save used to leave a torn file, so the run had no best so far to continue
+  from and no error vectors. (#754)
 
 ## 0.8.1 — 2026-12-03
 
