@@ -56,6 +56,15 @@ except ImportError:
 AD_GRADIENT_MODEL_TYPES = ('casadi_python', 'aadc_python')
 
 
+def analytic_gradient_available(param_id_obj, model_type=None):
+    """Whether ``param_id_obj.get_gradient()`` has an analytic arm (it raises otherwise): AD for
+    casadi and aadc models, Myokit CVODES forward sensitivities for cellml models that advertise
+    ``fsa_gradient_available``."""
+    model_type = model_type or getattr(param_id_obj, 'model_type', None)
+    fsa_available = getattr(param_id_obj, 'fsa_gradient_available', None)
+    return model_type in AD_GRADIENT_MODEL_TYPES or (callable(fsa_available) and fsa_available())
+
+
 class Optimiser(ABC):
     """
     Base class for all optimisers used in parameter identification.
@@ -1035,7 +1044,13 @@ class SciPyMinimizeOptimiser(Optimiser):
         super().__init__(param_id_obj, param_id_info, param_norm_obj, 
                         num_params, output_dir, optimiser_options, DEBUG)
         
-        self.do_ad = do_ad
+        # do_ad asks for the analytic gradient; a model without one uses finite differences (#542)
+        self.do_ad = do_ad and analytic_gradient_available(param_id_obj)
+        if do_ad and not self.do_ad:
+            warnings.warn('sp_minimize: this model has no analytic gradient (AD for casadi_python '
+                          'or aadc_python, forward sensitivities for cellml with CVODE_myokit), so '
+                          'the gradient comes from finite differences: two extra simulations per '
+                          'parameter per gradient.', stacklevel=2)
 
         # Prepare bounds
         self.param_mins = self.param_id_info["param_mins"]
@@ -1073,7 +1088,11 @@ class SciPyMinimizeOptimiser(Optimiser):
                 
                 init_cost = self.param_id_obj.get_cost(init_param_vals)
                 print(f'Cost before gradient-based optimisation: {init_cost}')
-                init_gradient = self.param_id_obj.get_gradient(init_param_vals)
+                if self.do_ad:
+                    init_gradient = self.param_id_obj.get_gradient(init_param_vals)
+                else:
+                    init_gradient = approx_fprime(self.param_norm_obj.normalise(init_param_vals),
+                                                  cost_fun, epsilon=1e-4) / self.param_ranges
 
                 if self.DEBUG:
                     print('[sp_minimize] initial parameters and gradient:')
@@ -1359,15 +1378,8 @@ class MultiStartSciPyMinimizeOptimiser(Optimiser):
 
         self.do_ad = do_ad
         self.model_type = model_type
-        # param_id_obj.get_gradient() has an AD backend for casadi (symbolic) and aadc
-        # (tape) models, and for cellml models run through Myokit CVODES forward
-        # sensitivity (advertised via fsa_gradient_available); for anything else it raises,
-        # so those fall back to finite differences.
-        fsa_available = getattr(param_id_obj, 'fsa_gradient_available', None)
-        self.use_ad_gradient = do_ad and (
-            model_type in AD_GRADIENT_MODEL_TYPES
-            or (callable(fsa_available) and fsa_available())
-        )
+        # a model without an analytic gradient falls back to finite differences
+        self.use_ad_gradient = do_ad and analytic_gradient_available(param_id_obj, model_type)
 
         self.param_mins = self.param_id_info["param_mins"]
         self.param_maxs = self.param_id_info["param_maxs"]
