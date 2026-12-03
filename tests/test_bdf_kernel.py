@@ -209,8 +209,7 @@ def test_kernel_says_newton_iters_is_ignored(no_aadc_ode):
 @pytest.mark.integration
 @pytest.mark.slow
 @pytest.mark.parametrize("strategy", ["kernel", "tape"])
-def test_a_weight_zero_item_with_no_data_leaves_the_cost_unchanged(aadc_3compartment, strategy,
-                                                                   tmp_path, monkeypatch):
+def test_a_weight_zero_item_with_no_data_leaves_the_cost_unchanged(aadc_3compartment, strategy):
     """An item with weight 0 and no data has NaN for its value and std (#544). It is not
     scored, so the cost and gradient are those of the study without it, and finite."""
     from libcuflynx.param_id import aadc_backend
@@ -219,9 +218,6 @@ def test_a_weight_zero_item_with_no_data_leaves_the_cost_unchanged(aadc_3compart
         pytest.importorskip("aadc_ode")
     results = []
     for with_item in (False, True):
-        # the tape's disk cache is keyed on the model, not the cost: one file per study
-        monkeypatch.setattr(aadc_backend, "_tape_cache_path",
-                            lambda sim_helper, f=str(tmp_path / f"tape_{with_item}.pkl"): f)
         pid, p0 = _kernel_pid(aadc_3compartment, sim_time=0.1)
         pid.sim_helper.solver_info["gradient_strategy"] = strategy
         if with_item:
