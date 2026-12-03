@@ -417,15 +417,61 @@ def _read_json(path):
 
 
 def read_step_result(path):
-    '''The step_result.json at ``path``. One whose records name their module ``vessel`` is
-    refused, naming the upgrade that renames it.'''
+    '''The step_result.json at ``path``, with every path it records into its step directory
+    moved onto where that directory is now (:func:`rebase_step_paths`), so a run directory
+    that was moved, unzipped or cloned reads its own outputs. One whose records name their
+    module ``vessel`` is refused, naming the upgrade that renames it.'''
     from libcuflynx.upgrade import hint, is_older_step_result
     result = _read_json(path)
     if is_older_step_result(result):
         run_dir = os.path.dirname(os.path.dirname(os.path.abspath(path)))
         raise WorkflowError(f'{path} names the module of each value "vessel" (now "module"). '
                             + hint('workflow', run_dir))
-    return result
+    return rebase_step_paths(result, os.path.dirname(os.path.abspath(path)))
+
+
+def rebase_step_paths(result, step_dir):
+    '''``result`` with each path under the step directory it was written in moved onto
+    ``step_dir``. That directory is ``result['step_dir']``; a result written without it uses
+    the first recorded path that has a directory named the step's id. Paths outside it (the
+    step's inputs) are kept.'''
+    written_in = result.get('step_dir')
+    if written_in is None:
+        step = str(result.get('step') or '')
+        for value in _strings(result):
+            parts = value.replace('\\', '/').split('/')
+            if step and os.path.isabs(value) and step in parts:
+                written_in = '/'.join(parts[:parts.index(step) + 1])
+                break
+    if not written_in or os.path.normpath(written_in) == os.path.normpath(step_dir):
+        return result
+    written_in = written_in.replace('\\', '/').rstrip('/')
+
+    def move(value):
+        if isinstance(value, dict):
+            return {key: move(item) for key, item in value.items()}
+        if isinstance(value, list):
+            return [move(item) for item in value]
+        if isinstance(value, str) and value.replace('\\', '/').startswith(written_in + '/'):
+            rest = value.replace('\\', '/')[len(written_in) + 1:]
+            return os.path.join(step_dir, *rest.split('/'))
+        if isinstance(value, str) and value == written_in:
+            return step_dir
+        return value
+
+    return move(result)
+
+
+def _strings(value):
+    '''Every string in a JSON value, depth first.'''
+    if isinstance(value, dict):
+        for item in value.values():
+            yield from _strings(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _strings(item)
+    elif isinstance(value, str):
+        yield value
 
 
 def given_values(result):
@@ -709,7 +755,8 @@ class _Run:
         record = run(step, self.workflow.step_settings(step))
 
         def finish():
-            result = dict({'step': step.id, 'kind': step.kind, 'status': 'done',
+            result = dict({'step': step.id, 'step_dir': self.step_dir(step.id),
+                           'kind': step.kind, 'status': 'done',
                            'model': step.model.as_dict() if step.model is not None else None,
                            'place': self.resolved.steps[step.id].place if step.model else '',
                            'started': started, 'finished': _now(),
