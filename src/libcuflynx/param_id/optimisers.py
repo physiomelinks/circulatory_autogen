@@ -23,9 +23,24 @@ import warnings
 import traceback
 from datetime import date
 from abc import ABC, abstractmethod
-from scipy.optimize import approx_fprime
 from scipy.optimize import minimize
 from scipy.stats import qmc
+
+
+def save_npy_atomic(path, values):
+    """``np.save(path, values)``, but a reader (or a run killed mid-save) only ever sees the
+    old file or the new one, never a half-written one: the run rewrites its best so far on
+    every improvement, and a stopped run's best is read back from that file. Writes a temp
+    file in the same folder and ``os.replace``s it over ``path`` (``.npy`` added as
+    ``np.save`` does)."""
+    if not str(path).endswith('.npy'):
+        path = f'{path}.npy'
+    tmp = f'{path}.{os.getpid()}.tmp'
+    with open(tmp, 'wb') as f:
+        np.save(f, values)
+    os.replace(tmp, path)
+
+
 try:
     from skopt import Optimizer
     SKOPT_AVAILABLE = True
@@ -78,6 +93,23 @@ def require_analytic_gradient(param_id_obj, method, model_type=None):
         f'model_type {model_type!r} with solver {solver!r} has none. One comes from '
         f'model_type casadi_python or aadc_python (AD), or cellml with solver CVODE_myokit '
         f'(forward sensitivities). Set do_ad: false to run on finite differences.')
+
+
+def fd_gradient_in_box(q_norm, cost_fun, epsilon, upper=1.0):
+    """dJ/dq by forward differences, as scipy's ``approx_fprime``, but inside the box: where a
+    forward step would pass ``upper`` (the normalised parameter's maximum, 1), the step is taken
+    backward instead. A gradient evaluated at a bound then never asks for a cost outside the
+    parameter ranges, which an emulator refuses (it is only valid in its training box) and a
+    model may not be fit to run."""
+    q_norm = np.asarray(q_norm, dtype=float)
+    base = cost_fun(q_norm)
+    grad = np.empty_like(q_norm)
+    for i in range(q_norm.size):
+        step = epsilon if q_norm[i] + epsilon <= upper else -epsilon
+        stepped = q_norm.copy()
+        stepped[i] += step
+        grad[i] = (cost_fun(stepped) - base) / step
+    return grad
 
 
 class Optimiser(ABC):
@@ -170,14 +202,26 @@ class Optimiser(ABC):
     def _save_best_params(self):
         """Helper method to save best parameters and cost."""
         if self.rank == 0 and self.output_dir is not None:
-            np.save(os.path.join(self.output_dir, 'best_cost'), self.best_cost)
-            np.save(os.path.join(self.output_dir, 'best_param_vals'), self.best_param_vals)
+            save_npy_atomic(os.path.join(self.output_dir, 'best_cost'), self.best_cost)
+            save_npy_atomic(os.path.join(self.output_dir, 'best_param_vals'), self.best_param_vals)
             # How much work this run actually did, for a scaling sweep to be checked against
             # (#344). Rank 0 only, and no collective: this is called from inside `if rank == 0`
             # blocks, so an allreduce here would hang every other rank.
             if self.num_cost_evals is not None:
-                np.save(os.path.join(self.output_dir, 'num_cost_evals'),
-                        np.array(int(self.num_cost_evals)))
+                save_npy_atomic(os.path.join(self.output_dir, 'num_cost_evals'),
+                                np.array(int(self.num_cost_evals)))
+
+    def _save_generation_history(self, best_cost, best_params, costs):
+        """Append one generation to the run history, as the genetic algorithm does: to
+        ``best_cost_history.csv`` the best cost so far, then this generation's lowest costs
+        (ten in all), and to ``best_param_vals_history.csv`` the best parameters so far,
+        normalised. CMA-ES and Bayesian optimisation call it once per generation. Rank 0 only."""
+        row = np.concatenate(([best_cost], np.sort(np.asarray(costs, dtype=float))[:9]))
+        with open(os.path.join(self.output_dir, 'best_cost_history.csv'), 'a') as file:
+            np.savetxt(file, row.reshape(1, -1), fmt='%1.9f', delimiter=', ')
+        param_vals_norm = self.param_norm_obj.normalise(np.asarray(best_params).reshape(-1, 1))
+        with open(os.path.join(self.output_dir, 'best_param_vals_history.csv'), 'a') as file:
+            np.savetxt(file, param_vals_norm.reshape(1, -1), fmt='%.5e', delimiter=', ')
 
 
 class GeneticAlgorithmOptimiser(Optimiser):
@@ -474,8 +518,8 @@ class GeneticAlgorithmOptimiser(Optimiser):
                 print('best params normed : {}'.format(param_vals_norm[:, 0]))
                 
                 if self.output_dir is not None:
-                    np.save(os.path.join(self.output_dir, 'best_cost'), cost[0])
-                    np.save(os.path.join(self.output_dir, 'best_param_vals'), param_vals[:, 0])
+                    save_npy_atomic(os.path.join(self.output_dir, 'best_cost'), cost[0])
+                    save_npy_atomic(os.path.join(self.output_dir, 'best_param_vals'), param_vals[:, 0])
 
                     with open(os.path.join(self.output_dir, 'best_cost_history.csv'), 'a') as file:
                         np.savetxt(file, cost[:10].reshape(1,-1), fmt='%1.9f', delimiter=', ')
@@ -682,14 +726,13 @@ class BayesianOptimiser(Optimiser):
                 
                 if best_cost_val < self.best_cost:
                     self.best_cost = best_cost_val
-                    self.best_param_vals = best_params
+                    self.best_param_vals = np.asarray(best_params, dtype=float)
                     if self.output_dir is not None:
-                        np.save(os.path.join(self.output_dir, 'best_cost'), self.best_cost)
-                        np.save(os.path.join(self.output_dir, 'best_param_vals'), self.best_param_vals)
-
-                        with open(os.path.join(self.output_dir, 'best_param_vals_history.csv'), 'a') as file:
-                            param_vals_norm = self.param_norm_obj.normalise(self.best_param_vals.reshape(-1, 1))
-                            np.savetxt(file, param_vals_norm.reshape(1,-1), fmt='%.5e', delimiter=', ')
+                        save_npy_atomic(os.path.join(self.output_dir, 'best_cost'), self.best_cost)
+                        save_npy_atomic(os.path.join(self.output_dir, 'best_param_vals'), self.best_param_vals)
+                if self.output_dir is not None and self.best_param_vals is not None:
+                    self._save_generation_history(self.best_cost, self.best_param_vals,
+                                                  cost[:num_procs])
         
         # Broadcast final results
         if rank == 0:
@@ -766,18 +809,6 @@ class CMAESOptimiser(Optimiser):
         if self.num_params != 1:
             return x0, lower, upper
         return np.append(x0, 0.5), np.append(lower, 0.0), np.append(upper, 1.0)
-
-    def _save_generation_history(self, best_cost, best_params, costs):
-        """Append one generation to the run history, as the genetic algorithm does: to
-        ``best_cost_history.csv`` the best cost so far, then this generation's lowest costs
-        (ten in all), and to ``best_param_vals_history.csv`` the best parameters so far,
-        normalised. Rank 0 only."""
-        row = np.concatenate(([best_cost], np.sort(np.asarray(costs, dtype=float))[:9]))
-        with open(os.path.join(self.output_dir, 'best_cost_history.csv'), 'a') as file:
-            np.savetxt(file, row.reshape(1, -1), fmt='%1.9f', delimiter=', ')
-        param_vals_norm = self.param_norm_obj.normalise(np.asarray(best_params).reshape(-1, 1))
-        with open(os.path.join(self.output_dir, 'best_param_vals_history.csv'), 'a') as file:
-            np.savetxt(file, param_vals_norm.reshape(1, -1), fmt='%.5e', delimiter=', ')
 
     def run(self):
         """Run the CMA-ES optimization."""
@@ -972,8 +1003,8 @@ class CMAESOptimiser(Optimiser):
                         self.best_cost = best_cost
                         self.best_param_vals = np.array(best_params)
                         if self.output_dir is not None:
-                            np.save(os.path.join(self.output_dir, 'best_cost'), self.best_cost)
-                            np.save(os.path.join(self.output_dir, 'best_param_vals'), self.best_param_vals)
+                            save_npy_atomic(os.path.join(self.output_dir, 'best_cost'), self.best_cost)
+                            save_npy_atomic(os.path.join(self.output_dir, 'best_param_vals'), self.best_param_vals)
 
                 if self.output_dir is not None:
                     self._save_generation_history(best_cost, best_params, all_costs)
@@ -1103,8 +1134,8 @@ class SciPyMinimizeOptimiser(Optimiser):
                 if self.do_ad:
                     init_gradient = self.param_id_obj.get_gradient(init_param_vals)
                 else:
-                    init_gradient = approx_fprime(self.param_norm_obj.normalise(init_param_vals),
-                                                  cost_fun, epsilon=1e-4) / self.param_ranges
+                    init_gradient = fd_gradient_in_box(self.param_norm_obj.normalise(init_param_vals),
+                                                       cost_fun, epsilon=1e-4) / self.param_ranges
 
                 if self.DEBUG:
                     print('[sp_minimize] initial parameters and gradient:')
@@ -1145,7 +1176,7 @@ class SciPyMinimizeOptimiser(Optimiser):
                     base_gradient_func = lambda q: _ad_cost_and_grad(q)[1] * self.param_ranges
                 else:
                     min_cost_fun = cost_fun
-                    base_gradient_func = lambda q: approx_fprime(q, cost_fun, epsilon=1e-4)
+                    base_gradient_func = lambda q: fd_gradient_in_box(q, cost_fun, epsilon=1e-4)
 
                 # Cache the last normalised-space jacobian L-BFGS-B computed so the progress
                 # callback can log the gradient at each iterate without a second (possibly
@@ -1278,7 +1309,7 @@ class SciPyMinimizeOptimiser(Optimiser):
                             self.param_id_obj.get_gradient(best_param_vals), dtype=float
                         ).flatten()
                     else:
-                        best_gradient_vals = approx_fprime(
+                        best_gradient_vals = fd_gradient_in_box(
                             last_iterate["x_norm"], cost_fun, epsilon=1e-4
                         ) / self.param_ranges
                 else:
@@ -1497,7 +1528,7 @@ class MultiStartSciPyMinimizeOptimiser(Optimiser):
         fd_step = float(self.optimiser_options['fd_step'])
 
         def fd_gradient(q_norm):
-            return approx_fprime(np.asarray(q_norm, dtype=float), cost_fun, epsilon=fd_step)
+            return fd_gradient_in_box(np.asarray(q_norm, dtype=float), cost_fun, epsilon=fd_step)
 
         if self.use_ad_gradient:
             def gradient_func(q_norm):

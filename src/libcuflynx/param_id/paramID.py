@@ -70,7 +70,7 @@ from datetime import date, datetime
 from libcuflynx.parsers.PrimitiveParsers import (CSVFileParser, ObsAndParamDataParser, PARAM_ID_METHODS,
                                       PARAM_PRIOR_TYPES, prior_param_default,
                                       check_dt_solver_and_max_step)
-from libcuflynx.param_id.optimisers import GeneticAlgorithmOptimiser, BayesianOptimiser, CMAESOptimiser, \
+from libcuflynx.param_id.optimisers import save_npy_atomic, GeneticAlgorithmOptimiser, BayesianOptimiser, CMAESOptimiser, \
     SciPyMinimizeOptimiser, MultiStartSciPyMinimizeOptimiser
 from libcuflynx.param_id.differentiable import (
     assert_casadi_differentiable,
@@ -2788,7 +2788,7 @@ class ParamID():
             # the full vector, as every reader of this run's best fit expects
             self.best_param_vals = held.full(optimiser.best_param_vals)
             if rank == 0:
-                np.save(os.path.join(self.output_dir, 'best_param_vals'), self.best_param_vals)
+                save_npy_atomic(os.path.join(self.output_dir, 'best_param_vals'), self.best_param_vals)
                 with open(os.path.join(self.output_dir, HELD_ENTRIES_FILE), 'w',
                           encoding='utf-8') as f:
                     json.dump({'calibrated': list(self.calibrated_entries),
@@ -4978,8 +4978,8 @@ class MCMC(ParamID):
             self.best_cost = median_cost
             document['source'] = 'posterior_median'
             document['calibration_best_cost'] = None
-            np.save(os.path.join(self.output_dir, 'best_cost'), self.best_cost)
-            np.save(os.path.join(self.output_dir, 'best_param_vals'), self.best_param_vals)
+            save_npy_atomic(os.path.join(self.output_dir, 'best_cost'), self.best_cost)
+            save_npy_atomic(os.path.join(self.output_dir, 'best_param_vals'), self.best_param_vals)
             print('No calibration best fit existed, so best_param_vals and best_cost were '
                   'written from the posterior median.')
         else:
