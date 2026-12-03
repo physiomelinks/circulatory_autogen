@@ -49,7 +49,7 @@ do_ad: false
 # generated_models_dir: /path/to/my_study/generated_models
 # param_id_output_dir: /path/to/my_study/param_id_output
 # external_modules_dir: /path/to/my_study/module_config
-# module_library_dirs: [/path/to/circulatory-autogen-modules/modules]  # searched recursively
+# module_library_dirs: [/path/to/physiome-modules/modules]  # searched recursively
 # use_builtin_modules: false  # only use external modules / module libraries
 
 # Every calibration, UQ, sensitivity analysis and emulator run from this config records itself in

@@ -14,6 +14,11 @@ next release; add to that section as you land a change.
   `cuflynx-upgrade user-inputs <user_inputs.yaml>` moves them into that obs_data's
   `protocol_info` when it has none, warns when it has different times, and removes them from
   the file. A configuration dict built in code may still set them. (#597)
+- The module library is now [physiome-modules](https://github.com/physiomelinks/physiome-modules)
+  (renamed from circulatory-autogen-modules; its reports are at
+  https://physiomelinks.github.io/physiome-modules/). The docs and CI use the new name; the tests
+  find a `physiome-modules` checkout beside this repository, or one still in a
+  `circulatory-autogen-modules` folder.
 
 ### Fixed
 
