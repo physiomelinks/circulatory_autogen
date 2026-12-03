@@ -3398,6 +3398,7 @@ def test_sp_minimize_streams_cost_history_per_iteration(temp_output_dir):
 
     class _ParamId:
         param_init = np.array([-1.2, 1.0])  # classic Rosenbrock start
+        model_type = 'casadi_python'  # an exact gradient, as get_gradient gives
 
         def __init__(self):
             self.best = None
@@ -4040,19 +4041,36 @@ def test_multi_start_finite_difference_fallback_without_casadi(temp_output_dir):
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize('do_ad', [True, False])
-def test_sp_minimize_falls_back_to_finite_differences_without_a_gradient(temp_output_dir, do_ad):
-    """#542: sp_minimize on a model with no analytic gradient (a cellml model without forward
-    sensitivities) runs on finite differences instead of failing; asking for do_ad warns."""
+@pytest.mark.parametrize('method', ['sp_minimize', 'multi_start_sp_minimize'])
+def test_do_ad_without_an_exact_gradient_is_an_error(temp_output_dir, method):
+    """do_ad asks for an exact gradient: on a model with none (a cellml model without forward
+    sensitivities) the optimiser refuses at once, naming do_ad: false, rather than running on
+    finite differences."""
+    from libcuflynx.errors import CAInputError
     from libcuflynx.param_id.optimisers import SciPyMinimizeOptimiser
     param_id_obj = _TwoWellParamId(param_init=(1.2, 1.2), model_type='cellml')
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter('always')
-        opt = SciPyMinimizeOptimiser(
-            param_id_obj=param_id_obj, param_id_info=_two_well_param_id_info(),
-            param_norm_obj=_TwoWellNorm(), num_params=2, output_dir=temp_output_dir,
-            optimiser_options={'cost_convergence': 1e-12}, do_ad=do_ad, DEBUG=False)
-    assert any('finite differences' in str(w.message) for w in caught) == do_ad
+    with pytest.raises(CAInputError, match=f"{method}: do_ad .*'cellml'.*do_ad: false"):
+        if method == 'sp_minimize':
+            SciPyMinimizeOptimiser(
+                param_id_obj=param_id_obj, param_id_info=_two_well_param_id_info(),
+                param_norm_obj=_TwoWellNorm(), num_params=2, output_dir=temp_output_dir,
+                optimiser_options={'cost_convergence': 1e-12}, do_ad=True, DEBUG=False)
+        else:
+            _make_multi_start_optimiser(temp_output_dir, param_id_obj, {'num_starts': 2},
+                                        model_type='cellml', do_ad=True)
+    assert param_id_obj.num_cost_calls == 0
+
+
+@pytest.mark.unit
+def test_sp_minimize_runs_on_finite_differences_without_do_ad(temp_output_dir):
+    """#542: with do_ad false, sp_minimize on a model with no exact gradient descends on
+    finite differences and never asks for the exact gradient."""
+    from libcuflynx.param_id.optimisers import SciPyMinimizeOptimiser
+    param_id_obj = _TwoWellParamId(param_init=(1.2, 1.2), model_type='cellml')
+    opt = SciPyMinimizeOptimiser(
+        param_id_obj=param_id_obj, param_id_info=_two_well_param_id_info(),
+        param_norm_obj=_TwoWellNorm(), num_params=2, output_dir=temp_output_dir,
+        optimiser_options={'cost_convergence': 1e-12}, do_ad=False, DEBUG=False)
     opt.run()
     assert param_id_obj.num_jac_calls == 0
     assert np.all(opt.best_param_vals > 0.0)

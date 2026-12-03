@@ -14,8 +14,8 @@ next release; add to that section as you land a change.
 
 ## 0.8.1 — 2026-12-03
 
-CMA-ES, the default calibration method, now records its cost as it runs, as the genetic
-algorithm does, so CUFLynx's Progress tab plots it. No input format changes, but a model with a
+CMA-ES, the default calibration method, and Bayesian optimisation now record their cost as they
+run, as the genetic algorithm does, so CUFLynx's Progress tab plots it. No input format changes, but a model with a
 delayed module (`delay_info`) now has to be generated as C++: read *Changed*.
 
 ### Added
@@ -24,6 +24,9 @@ delayed module (`delay_info`) now has to be generated as C++: read *Changed*.
   the generation's lowest costs) and the best parameters so far to
   `best_param_vals_history.csv`, so its cost can be plotted while it runs and each row lines up
   with its parameters.
+- Bayesian optimisation (`param_id_method: bayesian`) writes the same rows each generation, so
+  its cost can be plotted while it runs too. On one process it used to stop at its first
+  improvement with `'list' object has no attribute 'reshape'`. (#755)
 - Series operations `series_minus_initial`, `series_over_initial` and `series_over_max`: a series
   data item is compared after removing its baseline or scale. Differentiable, so gradient-based
   calibration still works. (#545)
@@ -32,6 +35,14 @@ delayed module (`delay_info`) now has to be generated as C++: read *Changed*.
 
 ### Changed
 
+- `sp_minimize` and `multi_start_sp_minimize` with `do_ad: true` stop at the start with a
+  `CAInputError` when the model has no exact gradient, naming its model type and solver and the
+  ones that have one (`casadi_python` and `aadc_python` by AD, `cellml` with `CVODE_myokit` by
+  forward sensitivities). Reading a user_inputs file refuses the same. `multi_start_sp_minimize`
+  used to switch to finite differences without saying so; `do_ad: false` is the way to run on
+  them, and a user_inputs file with `sp_minimize` and `do_ad: false` on such a model is no longer
+  refused. A profile likelihood's re-calibrations use the model's exact gradient again: since
+  #542 they had switched to finite differences on every model.
 - Generating a model with a module that has `delay_info` as `cellml` or `python` stops with a
   `CAInputError` that names the delayed modules. Those generators have no delay, so the delayed
   variable silently equalled the undelayed one; generate such a model with `model_type: cpp`.
@@ -42,9 +53,14 @@ delayed module (`delay_info`) now has to be generated as C++: read *Changed*.
 
 ### Fixed
 
-- `sp_minimize` on a model with no analytic gradient (a CellML model without forward sensitivities)
-  uses finite differences, with a warning when `do_ad` asked for the analytic one, instead of
-  stopping with "Gradient not available". (#542)
+- `sp_minimize` and `multi_start_sp_minimize` with `do_ad: false` take their finite-difference
+  gradient inside the parameter ranges: at a parameter's maximum the step is taken backward. A
+  descent that reached a bound on an emulator stopped with `EmulatorBoundsError` (the forward
+  step asked it for a value outside its training box), and a model was run just outside its
+  ranges (CUFLynx#356).
+- `sp_minimize` with `do_ad: false` runs on finite differences on any model. It called the
+  exact gradient at the start of every run, so a model without one (a CellML model without
+  forward sensitivities) stopped with "Gradient not available". (#542)
 - A calibration, sensitivity or UQ run on a trained emulator uses the `min_r2`,
   `out_of_bounds` and `fd_rel_step` the emulator was trained with when the run sets none.
   The settings parser filled in the defaults (0.9, `error`, 1e-3) for every run, so an
@@ -62,6 +78,11 @@ delayed module (`delay_info`) now has to be generated as C++: read *Changed*.
   `percent_error_vec.npy` (no bar in the error plots, `nan %` in the console) instead of about
   ±1e12 times its value from dividing by `value + 1e-10`. A percent error has no meaning there,
   as for a no-data term of a ratio (value 0, std 1e15). The std error is unchanged.
+- A module file reached through more than one module source (a directory listed twice, one
+  inside another such as a workflow's `modules` and a working dir used as the module library,
+  or an external directory also listed as a library) is read once, from the most specific
+  source. It was counted as a second definition, and generation stopped with "defined 2 times".
+  (CUFLynx #457)
 - The warning for a jsonschema that is installed but fails to import says so ("is installed
   but does not import: <error>"). It said jsonschema was missing, from a CUFLynx app bundled
   before libcuflynx required it, which only fits a jsonschema that is not installed.
@@ -69,6 +90,11 @@ delayed module (`delay_info`) now has to be generated as C++: read *Changed*.
   `KeyError` at the step's progress line, which now reads, for example, `select heart/lv, aorta`.
 - Profile likelihood results write a failed point's cost as `null`, so the file is valid JSON.
   It was written as `Infinity`, which strict JSON readers refuse; plots read `null` as NaN.
+- A calibration stopped during a save (Ctrl+C, a killed MPI job, CUFLynx's Stop) keeps a whole
+  `best_param_vals.npy` and `best_cost.npy`: they, and `num_cost_evals.npy`, are written to a
+  temporary file and renamed into place, so a stop leaves the previous best or the new one. A
+  stop inside the save used to leave a torn file, so the run had no best so far to continue
+  from and no error vectors. (#754)
 
 ## 0.8.0 — 2026-11-27
 

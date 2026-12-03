@@ -1,5 +1,6 @@
 """Tests for profile likelihood (``libcuflynx.identifiabilty_analysis.ProfileLikelihood``)."""
 
+import contextlib
 import json
 import os
 import shutil
@@ -27,6 +28,22 @@ from libcuflynx.scripts.param_id_run_script import run_param_id
 from libcuflynx.scripts.script_generate_with_new_architecture import generate_with_new_architecture
 from libcuflynx.utilities.mpi_utils import get_MPI
 from libcuflynx.utilities.utility_funcs import Normalise_class
+
+# Under mpiexec every rank runs each test. Rank 0 writes the profile files, gives the warnings
+# and runs sp_minimize's evaluations, so a test checks those on rank 0 and counts calls over all
+# ranks; every rank still reaches every collective, or the ranks fall out of step.
+_COMM = get_MPI().COMM_WORLD
+_RANK = _COMM.Get_rank()
+
+
+def _total(count):
+    """``count`` summed over the ranks."""
+    return _COMM.allreduce(count)
+
+
+def _warns_on_rank_0(*args, **kwargs):
+    """``pytest.warns`` on rank 0, which gives the warnings; nothing on the others."""
+    return pytest.warns(*args, **kwargs) if _RANK == 0 else contextlib.nullcontext([])
 
 
 @pytest.fixture(scope="function")
@@ -109,6 +126,7 @@ def _stub_param_id(tmp_dir, method="CMA-ES"):
     pid.get_cost_from_params = cost
     pid.get_cost = cost
     pid.get_gradient = gradient
+    pid.fsa_gradient_available = lambda: True  # an exact gradient, as get_gradient gives
     pid.get_cost_and_gradient = lambda vals: (cost(vals), 2.0 * np.asarray(vals, dtype=float))
     pid.get_lnlikelihood_lnprior_from_params = lambda vals: -cost(vals)
     return pid
@@ -172,7 +190,7 @@ def test_the_held_value_reaches_every_cost_call(tmp_path, method, options, idx, 
     profile.optimiser_options.update(options)
     cost, optimum = profile._optimize_with_fixed_parameter(idx, value)
 
-    assert len(pid.calls) > 2
+    assert _total(len(pid.calls)) > 2
     for vals in pid.calls:
         assert vals.shape == (3,) and vals[idx] == value
     assert optimum.shape == (2,)
@@ -295,6 +313,23 @@ def test_the_gradient_drops_the_held_component(tmp_path):
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("model_type, fsa, exact", [("casadi_python", False, True),
+                                                     ("cellml", True, True),
+                                                     ("cellml", False, False)])
+def test_held_entries_have_the_gradient_of_their_param_id(tmp_path, model_type, fsa, exact):
+    """An optimiser over held entries asks for the param_id's gradient: a do_ad profile of a
+    model with an exact gradient uses it, and one without is refused, never quietly FD."""
+    from libcuflynx.param_id.optimisers import analytic_gradient_available
+
+    pid = _stub_param_id(tmp_path, "sp_minimize")
+    pid.model_type = model_type
+    pid.fsa_gradient_available = lambda: fsa
+    held = HeldEntries(pid, [1], [2.0], [5.0, 5.0])
+    assert held.model_type == model_type
+    assert analytic_gradient_available(held) is exact
+
+
+@pytest.mark.unit
 def test_a_single_entry_profile_is_the_cost_itself(tmp_path, monkeypatch):
     pid = _stub_param_id(tmp_path)
     pid.num_params = 1
@@ -367,6 +402,8 @@ def test_each_profile_json_has_one_optimum_row_per_point(tmp_path, monkeypatch):
     monkeypatch.setattr(pid, "make_optimiser", _FakeOptimiser(optimum=optimum), raising=False)
     profile = _profile_for(pid)
     profile.run()
+    if _RANK != 0:
+        return  # rank 0 writes the files
 
     results_dir = os.path.join(str(tmp_path), "profile_likelihood")
     names = pid.param_id_info["param_names"]
@@ -476,13 +513,13 @@ def test_profile_converts_a_cost_to_its_mle_form_with_a_warning(tmp_path):
     used = _with_costs(pid, ["MSE", "gaussian_MLE"])
     original = pid.obs_info["cost_type"]
     profile = _profile_for(pid)
-    with pytest.warns(UserWarning) as record:
+    with _warns_on_rank_0(UserWarning) as record:
         profile.run()
 
     converted = [str(w.message) for w in record if "converting cost" in str(w.message)]
-    assert converted == [
+    assert converted == ([
         "profile likelihood: converting cost 'MSE' to its MLE form 'gaussian_MLE' for p_ao"
-    ]
+    ] if _RANK == 0 else [])
     # The best fit, every re-fit and each reset to the best fit are scored on the MLE form.
     assert len(used) == 1 + 3 * 3 + 3
     assert all(costs == ["gaussian_MLE", "gaussian_MLE"] for costs in used)
@@ -506,7 +543,7 @@ def test_profile_restores_the_costs_when_a_profile_point_fails(tmp_path):
     original = pid.obs_info["cost_type"]
 
     pid.make_optimiser = _FakeOptimiser(error=RuntimeError("solver blew up"))
-    with pytest.warns(UserWarning, match="converting cost 'MSE'"):
+    with _warns_on_rank_0(UserWarning, match="converting cost 'MSE'"):
         with pytest.raises(RuntimeError, match="solver blew up"):
             _profile_for(pid).run()
     assert pid.obs_info["cost_type"] is original
@@ -919,7 +956,7 @@ def test_a_group_and_a_modifier_are_held_whole_in_every_simulation(tmp_path, mon
     ):
         simulated.clear()
         profile._optimize_with_fixed_parameter(idx, value)
-        assert len(simulated) > 3
+        assert _total(len(simulated)) > 3
         for values in simulated:
             for name, held in expected.items():
                 assert values[name] == pytest.approx(held, rel=1e-12)

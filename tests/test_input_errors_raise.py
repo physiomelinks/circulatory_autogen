@@ -131,8 +131,14 @@ BAD_USER_INPUTS = {
                                  'solver solve_ivp not compatible with model_type cpp'),
     'solver_info key of another solver': ({'solver_info': {'not_a_key': 1}},
                                           "not supported by solver 'CVODE_myokit'"),
-    'sp_minimize without a gradient': ({'param_id_method': 'sp_minimize', 'do_ad': False},
-                                       'sp_minimize requires model_type'),
+    'sp_minimize, do_ad without an exact gradient': (
+        {'param_id_method': 'sp_minimize', 'do_ad': True, 'model_type': 'python',
+         'solver': 'solve_ivp'},
+        'sp_minimize with do_ad: true needs an exact gradient'),
+    'multi_start_sp_minimize, do_ad without an exact gradient': (
+        {'param_id_method': 'multi_start_sp_minimize', 'do_ad': True, 'model_type': 'python',
+         'solver': 'solve_ivp'},
+        'multi_start_sp_minimize with do_ad: true needs an exact gradient'),
 }
 
 # A path that does not exist may also be refused as a FileNotFoundError: still an ordinary
@@ -153,6 +159,15 @@ def test_a_bad_user_inputs_config_raises_with_its_message(tmp_path, overrides, m
     with pytest.raises(CAInputError, match=message):
         YamlFileParser().parse_user_inputs_file(_inputs(tmp_path, **overrides),
                                                 obs_path_needed=False)
+
+
+@pytest.mark.parametrize('method', ['sp_minimize', 'multi_start_sp_minimize'])
+def test_a_gradient_method_without_do_ad_is_accepted_on_any_model(tmp_path, method):
+    # do_ad: false runs on finite differences, so no model is refused for it.
+    YamlFileParser().parse_user_inputs_file(
+        _inputs(tmp_path, param_id_method=method, do_ad=False, model_type='python',
+                solver='solve_ivp'),
+        obs_path_needed=False)
 
 
 @pytest.mark.parametrize('overrides, message', list(MISSING_PATHS.values()),
