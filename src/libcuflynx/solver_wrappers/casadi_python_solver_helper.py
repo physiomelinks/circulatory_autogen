@@ -33,6 +33,24 @@ _GRID_METHODS = ('cvodes', 'idas')
 _INTEGRATORS = {}
 
 
+class _TaggedFloat(float):
+    """A variable's value as read from an _IndexTaggingList: a float that knows its index."""
+    __slots__ = ("var_idx",)
+
+
+class _IndexTaggingList(list):
+    """A variables array whose reads return _TaggedFloat, so a state assigned a variable as it
+    is shows which variable it came from (CasADiPythonSimulationHelper._discover_init_var_state_links)."""
+
+    def __getitem__(self, idx):
+        value = list.__getitem__(self, idx)
+        if isinstance(idx, int) and isinstance(value, (int, float)):
+            tagged = _TaggedFloat(value)
+            tagged.var_idx = idx
+            return tagged
+        return value
+
+
 _JIT_DIR = None
 _JIT_LOCK = threading.RLock()
 #: Prefix of the C source files CasADi writes for this process's jit builds.
@@ -306,9 +324,9 @@ class SimulationHelper(ExperimentTimeMixin):
 
         self.states_symb = self._compute_states_symb()
         self.variables_all_symb = self._compute_all_variables_symb()
+        self.variables_all_symb, self.rates_symb = self._compute_rates_symb()
         self._init_var_idx_to_state_idx = {}
         self._discover_init_var_state_links()
-        self.variables_all_symb, self.rates_symb = self._compute_rates_symb()
         self._build_integrator_symbols()
 
         self.model.initialise_variables(self.states, self.rates, self.variables)
@@ -431,17 +449,28 @@ class SimulationHelper(ExperimentTimeMixin):
         return ca.vertcat(*self.variables), rates_autonomous
 
     def _discover_init_var_state_links(self):
-        """Map *_init parameters to the state they initialise (see initialise_variables)."""
+        """Map each init parameter to the state it initialises, read from initialise_variables.
+
+        A state is linked to a constant whose name contains ``init`` when initialise_variables
+        sets the state to that constant as it is (``state.q_lv = var.q_lv_init``, or a
+        supermodule chamber's ``state.heart_lv_module_q = var.q_init_heart_lv``), whatever
+        the two are called. An unlinked init parameter never reaches x0, so its AD sensitivity
+        would be zero. A constant the rates also read stays an integrator parameter, unlinked:
+        CasADi takes each symbol as one input only. Runs after _compute_rates_symb."""
         constant_types = {"CONSTANT", "COMPUTED_CONSTANT"}
-        for var_idx, info in enumerate(self.model.VARIABLE_INFO):
+        states = self.model.create_states_array()
+        variables = _IndexTaggingList(self.model.create_variables_array())
+        self.model.initialise_variables(states, self.model.create_states_array(), variables)
+        for state_idx, value in enumerate(states):
+            var_idx = getattr(value, "var_idx", None)
+            if var_idx is None:
+                continue
+            info = self.model.VARIABLE_INFO[var_idx]
             vtype = info["type"]
             type_name = vtype.name if hasattr(vtype, "name") else str(vtype)
-            if type_name not in constant_types:
+            if type_name not in constant_types or "init" not in info["name"]:
                 continue
-            if not info["name"].endswith("_init"):
-                continue
-            state_kind, state_idx = self._resolver.resolve(info["name"][:-5])
-            if state_kind != "state":
+            if ca.depends_on(self.rates_symb_t, self._variables_all_symb_list()[var_idx]):
                 continue
             self._init_var_idx_to_state_idx[var_idx] = state_idx
 
@@ -466,7 +495,7 @@ class SimulationHelper(ExperimentTimeMixin):
         # re-roots x0_symb at the previous sub's symbolic end state (see update_times), so the
         # experiment boundary needs the original back. Built once -- this method is only called
         # from __init__ -- so caching it here is safe.
-        self._x0_symb_pristine = self.x0_symb
+        self._x0_symb_pristine = self._x0_symb_initial = self.x0_symb
 
         self._integrator_const_indices = [
             i for i in self.constant_indices if i not in self._init_var_idx_to_state_idx
@@ -954,6 +983,10 @@ class SimulationHelper(ExperimentTimeMixin):
         x0_p = ca.Function('x0_p', [self.states_symb, self.variables_symb],
                            [x0_symb, self.variables_symb_integrator])
         x0_num, p_num = x0_p(ca.DM(self._x0_numeric()), ca.DM(self.variables))
+        if not self._do_ad:
+            # The forward path starts from self.states: a sub-experiment carry or a warm-up
+            # writes it, and set_param_vals keeps it in step with an init parameter.
+            x0_num = ca.DM(self._x0_numeric())
         if total_steps <= 0:
             self.state_traj_dm = np.array(x0_num)
             self.state_traj_symb = x0_symb
@@ -1315,6 +1348,14 @@ class SimulationHelper(ExperimentTimeMixin):
         self._has_run = False
         self.states = copy.copy(self.default_state_inits)
         self.model.compute_computed_constants(self.variables_model)
+        # Runs now start from the warm-up's end state, not from the init parameters or the
+        # constants a state is computed from (which x0_symb otherwise follows).
+        self._x0_symb_pristine = self.x0_symb = self.states_symb
+
+    def clear_offline_default_state(self):
+        """Forget an offline warm-up: runs start from the model's initial values again."""
+        super().clear_offline_default_state()
+        self._x0_symb_pristine = self.x0_symb = self._x0_symb_initial
 
     def reset_and_clear(self, only_one_exp=-1):
         self._do_ad = False

@@ -144,3 +144,45 @@ def test_models_without_computed_states_keep_the_variables_only_signature(
                                human_readable=not flat).generate()
         with open(path) as fh:
             assert "def compute_computed_constants(variables):" in fh.read()
+
+
+_DECAY_CELLML = """<?xml version="1.0" encoding="UTF-8"?>
+<model xmlns="http://www.cellml.org/cellml/2.0#" xmlns:cellml="http://www.cellml.org/cellml/2.0#" name="decay">
+  <units name="per_s"><unit units="second" exponent="-1"/></units>
+  <component name="lv">
+    <variable name="t" units="second"/>
+    <variable name="q" units="dimensionless" initial_value="q_init_lv"/>
+    <variable name="q_init_lv" units="dimensionless" initial_value="2.0"/>
+    <variable name="k" units="per_s" initial_value="3.0"/>
+    <math xmlns="http://www.w3.org/1998/Math/MathML">
+      <apply><eq/><apply><diff/><bvar><ci>t</ci></bvar><ci>q</ci></apply>
+        <apply><minus/><apply><times/><ci>k</ci><ci>q</ci></apply></apply></apply>
+    </math>
+  </component>
+</model>
+"""
+
+
+def test_casadi_gradient_through_an_init_parameter_not_named_after_its_state(tmp_path):
+    """A state's initial value is linked to its parameter by initialise_variables, not by name:
+    a heart supermodule chamber's q starts at q_init_<instance> (not q_init), and without the
+    link its AD sensitivity was exactly zero (CA #362)."""
+    import casadi as ca
+    cellml = tmp_path / "decay.cellml"
+    cellml.write_text(_DECAY_CELLML)
+    path = PythonGenerator(str(cellml), output_dir=str(tmp_path), module_name="decay_casadi",
+                           casadi_compat=True).generate()
+    parameter, state = "lv/q_init_lv", "lv/q"
+
+    helper = _casadi(path)
+    q0 = float(helper.get_init_param_vals([[parameter]])[0])
+    helper._create_param_subset([[parameter]], [q0])
+    assert helper.run()
+    observable = helper.get_results([[state]])[0][0]
+    jacobian = ca.Function("j", [helper.states_symb, helper.variables_symb],
+                           [ca.jacobian(ca.sum2(observable) / observable.numel(),
+                                        helper.variables_symb_subset)])
+    ad = float(np.array(jacobian(ca.DM(helper._x0_numeric()), ca.DM(helper.variables))).ravel()[0])
+    t = np.asarray(helper.get_time(), dtype=float).ravel()
+    exact = float(np.mean(np.exp(-3.0 * (t - t[0]))))   # d(mean q)/d(q0), as q = q0 exp(-k t)
+    assert ad == pytest.approx(exact, rel=1e-6)
