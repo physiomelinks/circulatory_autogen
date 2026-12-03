@@ -46,6 +46,11 @@ delayed module (`delay_info`) now has to be generated as C++: read *Changed*.
 
 ### Fixed
 
+- `sp_minimize` and `multi_start_sp_minimize` with `do_ad: false` take their finite-difference
+  gradient inside the parameter ranges: at a parameter's maximum the step is taken backward. A
+  descent that reached a bound on an emulator stopped with `EmulatorBoundsError` (the forward
+  step asked it for a value outside its training box), and a model was run just outside its
+  ranges (CUFLynx#356).
 - `sp_minimize` with `do_ad: false` runs on finite differences on any model. It called the
   exact gradient at the start of every run, so a model without one (a CellML model without
   forward sensitivities) stopped with "Gradient not available". (#542)
