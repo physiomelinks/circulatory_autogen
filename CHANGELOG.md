@@ -26,11 +26,6 @@ next release; add to that section as you land a change.
   `workflow_model` looked in the folder the run was made in. Reading a step result now moves
   every path under the step's directory onto where it is now; the step's inputs outside it are
   kept. A step result also records its `step_dir`. (#735)
-- `sp_minimize` and `multi_start_sp_minimize` with `do_ad: false` take their finite-difference
-  gradient inside the parameter ranges: at a parameter's maximum the step is taken backward. A
-  descent that reached a bound on an emulator stopped with `EmulatorBoundsError` (the forward
-  step asked it for a value outside its training box), and a model was run just outside its
-  ranges (CUFLynx#356).
 - `casadi_python` AD differentiates through a state's initial value whatever its init
   parameter is called. It linked `q_lv_init` to `q_lv` by name only, so a heart supermodule
   chamber's `q_init` (state `q`) got an AD sensitivity of exactly zero. Outside AD mode a
@@ -81,6 +76,11 @@ delayed module (`delay_info`) now has to be generated as C++: read *Changed*.
 
 ### Fixed
 
+- `sp_minimize` and `multi_start_sp_minimize` with `do_ad: false` take their finite-difference
+  gradient inside the parameter ranges: at a parameter's maximum the step is taken backward. A
+  descent that reached a bound on an emulator stopped with `EmulatorBoundsError` (the forward
+  step asked it for a value outside its training box), and a model was run just outside its
+  ranges (CUFLynx#356).
 - `sp_minimize` with `do_ad: false` runs on finite differences on any model. It called the
   exact gradient at the start of every run, so a model without one (a CellML model without
   forward sensitivities) stopped with "Gradient not available". (#542)
