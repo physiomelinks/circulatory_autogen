@@ -20,27 +20,7 @@ next release; add to that section as you land a change.
   find a `physiome-modules` checkout beside this repository, or one still in a
   `circulatory-autogen-modules` folder.
 
-### Fixed
-
-- AADC's `tape` gradient strategy no longer keeps a disk cache of its tape (#748). The tape
-  could not be saved, so the first calibration left an empty file and the next one on the same
-  model stopped with `EOFError`. Tapes are now cached in memory, keyed on the cost as well as
-  the model, so one study's tape is never replayed for another.
-- A calibration workflow run directory that was moved, unzipped or cloned reads its own step
-  outputs. `step_result.json` recorded absolute paths, so a figure step's inputs and
-  `workflow_model` looked in the folder the run was made in. Reading a step result now moves
-  every path under the step's directory onto where it is now; the step's inputs outside it are
-  kept. A step result also records its `step_dir`. (#735)
-- `casadi_python` AD differentiates through a state's initial value whatever its init
-  parameter is called. It linked `q_lv_init` to `q_lv` by name only, so a heart supermodule
-  chamber's `q_init` (state `q`) got an AD sensitivity of exactly zero. Outside AD mode a
-  run starts from the helper's states, so an offline warm-up or a sub-experiment carry now
-  also moves a state that has an init parameter. (#362)
-- `test_local_observable_sensitivities_casadi_agrees_with_myokit` compares the mean
-  observables again (it matched an older label form, so it compared none) and no longer
-  expects a failure: Myokit and CasADi agree within 0.6% on the current heart. (#362)
-
-## 0.8.1 — 2026-12-03
+## 0.8.1 — 2026-12-04
 
 CMA-ES, the default calibration method, and Bayesian optimisation now record their cost as they
 run, as the genetic algorithm does, so CUFLynx's Progress tab plots it. No input format changes, but a model with a
@@ -80,6 +60,24 @@ delayed module (`delay_info`) now has to be generated as C++: read *Changed*.
   on one such variable spent 8 s of each cost evaluation there.
 
 ### Fixed
+
+- `casadi_python` AD differentiates through a state's initial value whatever its init
+  parameter is called. It linked `q_lv_init` to `q_lv` by name only, so a heart supermodule
+  chamber's `q_init` (state `q`) got an AD sensitivity of exactly zero. Outside AD mode a
+  run starts from the helper's states, so an offline warm-up or a sub-experiment carry now
+  also moves a state that has an init parameter. (#362)
+- `test_local_observable_sensitivities_casadi_agrees_with_myokit` compares the mean
+  observables again (it matched an older label form, so it compared none) and no longer
+  expects a failure: Myokit and CasADi agree within 0.6% on the current heart. (#362)
+- A calibration workflow run directory that was moved, unzipped or cloned reads its own step
+  outputs. `step_result.json` recorded absolute paths, so a figure step's inputs and
+  `workflow_model` looked in the folder the run was made in. Reading a step result now moves
+  every path under the step's directory onto where it is now; the step's inputs outside it are
+  kept. A step result also records its `step_dir`. (#735)
+- AADC's `tape` gradient strategy no longer keeps a disk cache of its tape (#748). The tape
+  could not be saved, so the first calibration left an empty file and the next one on the same
+  model stopped with `EOFError`. Tapes are now cached in memory, keyed on the cost as well as
+  the model, so one study's tape is never replayed for another.
 
 - `sp_minimize` and `multi_start_sp_minimize` with `do_ad: false` take their finite-difference
   gradient inside the parameter ranges: at a parameter's maximum the step is taken backward. A
