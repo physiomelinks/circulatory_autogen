@@ -14,6 +14,12 @@ next release; add to that section as you land a change.
 
 ### Changed
 
+- The module config, module array and parameters schemas are now
+  [physiome_schemas](https://github.com/physiomelinks/physiome_schemas) v0.1.0, shared with
+  PhLynx, CUFLynx and physiome-modules. Their rules are unchanged; their `$id` names
+  physiome_schemas. They ship in `libcuflynx/schemas/physiome_schemas/`, and
+  `libcuflynx.schemas.PHYSIOME_SCHEMAS` gives the pinned tag and commit. Format changes to these
+  files are physiome_schemas PRs; `python -m libcuflynx.schemas.pin_physiome_schemas` re-pins.
 - **Breaking:** `user_inputs.yaml` no longer holds `pre_time` or `sim_time`. Every run, a plain
   simulation too, takes its times from the `protocol_info` of the obs_data that
   `param_id_obs_path` names (a plain simulation runs experiment 0's first sub-experiment; its
