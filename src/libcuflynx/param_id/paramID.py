@@ -997,13 +997,14 @@ class CVS0DParamID():
         return None
 
     def plot_outputs(self):
-        """Generate and save calibration result plots (under ``output_dir/plots_param_id``)."""
-        if self.rank == 0:
-            param_vals = self._resolve_best_param_vals_for_outputs()
-            if param_vals is not None and not self.mcmc_instead:
-                self.param_id.save_all_outputs_per_experiment(
-                    param_vals, suffix="_plot"
-                )
+        """Generate and save calibration result plots (under ``output_dir/plots_param_id``).
+
+        Rank 0 plots; the other ranks return, as they have no output directories."""
+        if self.rank != 0:
+            return
+        param_vals = self._resolve_best_param_vals_for_outputs()
+        if param_vals is not None and not self.mcmc_instead:
+            self.param_id.save_all_outputs_per_experiment(param_vals, suffix="_plot")
         ParamIDPlotOutputs(self).plot_outputs()
 
     def get_mcmc_samples(self):

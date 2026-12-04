@@ -26,6 +26,10 @@ next release; add to that section as you land a change.
   annotations name variables by) generates. The ids were copied into the generated modules file,
   so two instances of the module repeated them in the flattened model, which libCellML and Myokit
   refuse, and a `cmeta:id` made the file invalid XML. The generated model leaves them out.
+- `CVS0DParamID.plot_outputs()` under MPI plots on rank 0 and returns on the other ranks. Every
+  other rank stopped with `AttributeError: ... no attribute 'plot_dir'`, as only rank 0 has the
+  output directories, so a calibration script calling it on every rank (as
+  `cuflynx-generate-pipeline`'s `run_pipeline.py` and `run_multiple_param_id` do) failed.
 
 ## 0.8.1 — 2026-12-04
 
