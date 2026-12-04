@@ -1066,11 +1066,14 @@ def read_study(path):
 def generation_inputs(study):
     """The user_inputs keys that generate a study's model again from its ``system``: a
     :func:`read_study` result in, ``{'file_prefix', 'resources_dir', 'input_param_file'}``
-    and the module source keys out, or None when the study records no generated model."""
+    and the module source keys out, or None when the study records no generated model.
+    ``file_prefix`` is the module array's (``aorta`` for ``aorta_module_array.json``), since
+    generation reads ``<file_prefix>_module_array``, whatever the study's own prefix is."""
+    from libcuflynx.utilities.config_schemas import module_array_prefix
     system = study.get('system') or {}
     if not system.get('module_array') or not system.get('parameters'):
         return None
-    inp = {'file_prefix': study.get('file_prefix'),
+    inp = {'file_prefix': module_array_prefix(system['module_array']),
            'resources_dir': os.path.dirname(system['module_array']),
            'input_param_file': os.path.relpath(system['parameters'],
                                                os.path.dirname(system['module_array']))}

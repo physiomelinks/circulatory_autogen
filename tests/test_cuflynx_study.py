@@ -1081,8 +1081,9 @@ def test_a_run_cut_short_stays_in_the_manifest(study, error, status):
 def test_an_archive_system_block_regenerates_from_its_own_files(tmp_path):
     """A study archive (CUFLynx to PhLynx) names the sent model's module array, parameters file
     and the packed workflow's module folders in ``system``, relative to the manifest:
-    ``generation_inputs`` resolves every one inside the unpacked archive."""
-    manifest = {'schema': 1, 'study_name': 's', 'file_prefix': 'target',
+    ``generation_inputs`` resolves every one inside the unpacked archive. Its ``file_prefix`` is
+    the module array's, which generation reads, not the manifest's own."""
+    manifest = {'schema': 1, 'study_name': 's', 'file_prefix': 'sent_tab',
                 'system': {'module_array': 'target_module_array.json',
                            'parameters': 'target_parameters.json',
                            'module_library_dirs': ['workflow/modules'],
