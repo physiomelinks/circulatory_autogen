@@ -718,6 +718,19 @@ jobs:
 
     # tests/test_phlynx_consistency.py reads PhLynx's CA-format files and its value lists with
     # CA's readers and schemas. main, not a pin: the point is to hear when the two drift.
+    # tests/test_physiome_schemas.py checks the vendored physiome_schemas copies against the
+    # tag pinned in src/libcuflynx/schemas/physiome_schemas/pin.json.
+    - name: Read the pinned physiome_schemas tag
+      id: physiome-schemas
+      run: echo "tag=$(python3 -c "import json; print(json.load(open('src/libcuflynx/schemas/physiome_schemas/pin.json'))['tag'])")" >> "$GITHUB_OUTPUT"
+
+    - name: Check out physiome_schemas
+      uses: actions/checkout@v4
+      with:
+        repository: physiomelinks/physiome_schemas
+        ref: ${{ steps.physiome-schemas.outputs.tag }}
+        path: _physiome_schemas
+
     - name: Check out PhLynx
       uses: actions/checkout@v4
       with:
@@ -761,6 +774,8 @@ jobs:
         CUFLYNX_MODULE_LIBRARY: ${{ github.workspace }}/_module_library/modules
         # a missing library fails these tests rather than skipping them green
         CUFLYNX_REQUIRE_MODULE_LIBRARY: "1"
+        PHYSIOME_SCHEMAS_DIR: ${{ github.workspace }}/_physiome_schemas
+        CUFLYNX_REQUIRE_PHYSIOME_SCHEMAS: "1"
         PHLYNX_DIR: ${{ github.workspace }}/_phlynx
         CUFLYNX_REQUIRE_PHLYNX: "1"
         # A test that skips because one of these is missing fails (tests/_required_backends.py):

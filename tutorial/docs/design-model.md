@@ -86,6 +86,14 @@ The module array can also be a JSON file, `[file_prefix]_module_array.json`: a l
 
 A record uses these keys. `name` and the type and subtype are required. The input and output lists are optional JSON lists; a space-separated string is accepted too. A record may also name the parameterisation whose parameters it uses, `"parameterisation": "[name]"` (see [Module versions and parameterisations](#module-versions-and-parameterisations)). Other keys are allowed, and keys holding plain values become extra columns, as extra CSV columns do.
 
+A connection couples every port type the two instances share. To couple only some, write the
+entry as an object naming them: `"inp_instances": [{"name": "aorta", "port_types": ["vessel_port"]}]`.
+Either instance's entry may name them; if both do, they must name the same ones, and each must be
+a port type of both instances' facing ports. A type the connection leaves out stays unconnected by
+it (its boundary conditions need values in the parameters file), and the connection is not counted
+in the port order above for that type. A CSV cannot hold this form, and neither can a model with
+1D vessels yet.
+
 A CSV module array is read by converting each row to this record first, so a CSV and its JSON conversion generate byte-identical models. The generator looks for the module array in this order: `[file_prefix]_module_array.json`, then `[file_prefix]_module_array.csv`. A `[file_prefix]_vessel_array.json` or `.csv` is refused; `cuflynx-upgrade module-array [file]` renames and converts it.
 
 To convert CSV arrays, run
@@ -96,7 +104,7 @@ python -m libcuflynx.utilities.config_schemas to-json resources/my_model_module_
 
 This writes `my_model_module_array.json` next to each CSV, one record per line. From Python, use `libcuflynx.utilities.config_schemas.module_array_to_json(csv_path, json_path=None)`, and `read_module_array_records(path)` to read either a CSV or a JSON array as records.
 
-JSON Schemas for the module array, for module config files and for the top level of obs_data files ship with the package, in `libcuflynx/schemas/`: `module_array.schema.json`, `module_config.schema.json` and `obs_data.schema.json`. libcuflynx checks every file against its schema when it reads it, so a file that an editor or PhLynx validates against the schema is one libcuflynx accepts. Errors name the file, the record (with its name) and the key, and say what the key is for.
+JSON Schemas for the module array, for module config files and for the top level of obs_data files ship with the package, in `libcuflynx/schemas/`: `module_array.schema.json`, `module_config.schema.json` and `obs_data.schema.json`. The module array, module config and parameters schemas are a pinned version of [physiome_schemas](https://github.com/physiomelinks/physiome_schemas), shared with PhLynx, CUFLynx and physiome-modules (`libcuflynx/schemas/physiome_schemas/`; `libcuflynx.schemas.PHYSIOME_SCHEMAS` names the version). libcuflynx checks every file against its schema when it reads it, so a file that an editor or PhLynx validates against the schema is one libcuflynx accepts. Errors name the file, the record (with its name) and the key, and say what the key is for.
 
 Below figure is an example of a module_array file.
 

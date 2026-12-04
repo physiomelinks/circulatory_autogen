@@ -293,8 +293,9 @@ def test_json_and_csv_give_the_same_frame(tmp_path):
         frames[fmt] = load_module_array(_write_array(str(directory), 'm', records, fmt))[0]
     assert frames['json'].equals(frames['csv'])
     assert list(frames['csv'].columns) == ['name', 'module_type', 'module_subtype', 'inp_instances',
-                                           'out_instances']
-    assert frames['csv'].iloc[2].tolist() == ['coll', 'collector', 'nn', ['src_a', 'src_b'], []]
+                                           'out_instances', 'inp_port_types', 'out_port_types']
+    assert frames['csv'].iloc[2].tolist() == ['coll', 'collector', 'nn', ['src_a', 'src_b'], [],
+                                              {}, {}]
 
 
 @pytest.mark.unit
@@ -519,6 +520,32 @@ def test_host_order_is_kept_and_hosts_are_prepended_and_appended(registry):
     # hosts come before the internal inputs, and after the internal outputs
     assert links['pair__coll'] == (['h1', 'pair__g'], [])
     assert links['pair__g'] == (['h1'], ['pair__coll', 'h2'])
+
+
+@pytest.mark.unit
+def test_port_types_follow_the_names_expansion_gives(registry):
+    """A host's port types for a supermodule instance go to each submodule it links to, a
+    submodule's for a sibling are prefixed, and the instance's for a host go to the submodules
+    that host links to; then each connection carries them on both sides."""
+    from libcuflynx.utilities.config_schemas import share_connection_port_types
+    config = copy.deepcopy(registry)
+    config[('flowpair', 'supermodule')]['submodules'] = read_records([
+        _rec('coll', 'collector', inp=['g']),
+        _rec('g', 'gain', out=[{'name': 'coll', 'port_types': ['t_inner']}])])
+    host = [
+        _rec('h1', 'flow_src', out=['x', {'name': 'pair', 'port_types': ['t_h1']}]),
+        _rec('pair', 'flowpair', subtype='supermodule',
+             out=[{'name': 'h2', 'port_types': ['t_h2']}],
+             per_submodule_inputs={'g': ['h1'], 'coll': ['h1']},
+             per_submodule_outputs={'g': ['h2']}),
+        _rec('h2', 'reader', inp=['pair']), _rec('x', 'reader'),
+    ]
+    expanded = {r['name']: r for r in share_connection_port_types(_expand(host, config)[0])}
+    assert expanded['h1']['out_port_types'] == {'pair__g': ['t_h1'], 'pair__coll': ['t_h1']}
+    assert expanded['pair__g']['out_port_types'] == {'pair__coll': ['t_inner'], 'h2': ['t_h2']}
+    assert expanded['pair__g']['inp_port_types'] == {'h1': ['t_h1']}
+    assert expanded['pair__coll']['inp_port_types'] == {'h1': ['t_h1'], 'pair__g': ['t_inner']}
+    assert expanded['h2']['inp_port_types'] == {'pair__g': ['t_h2']}
 
 
 @pytest.mark.unit

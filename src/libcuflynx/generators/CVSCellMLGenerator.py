@@ -14,7 +14,7 @@ from libcuflynx.utilities.paths import default_resources_dir
 from libcuflynx.utilities.parameters_file import CALIBRATED
 from libcuflynx.utilities.module_library import (ModuleSources, ModuleShadowWarning, collect_units,
                                                  CELLML_1_1_NS)
-from libcuflynx.generators.port_order import neighbour_port_index
+from libcuflynx.generators.port_order import couples, neighbour_port_index
 from libcuflynx.generators.vessel_nodes import check_vessel_nodes
 from libcuflynx.errors import CAInputError
 from libcuflynx.utilities.vessel_bc import is_vessel_module
@@ -74,8 +74,9 @@ def check_tissue_gas_mixing(module_df):
         edges = [(rows[name], mixer) for name in mixer.inp_instances if name in rows]
         edges += [(mixer, rows[name]) for name in mixer.out_instances if name in rows]
         for upstream, downstream in edges:
-            shared = (port_types(upstream, ['exit_ports', 'general_ports']) &
-                      port_types(downstream, ['entrance_ports', 'general_ports']))
+            shared = {t for t in (port_types(upstream, ['exit_ports', 'general_ports']) &
+                                  port_types(downstream, ['entrance_ports', 'general_ports']))
+                      if couples(getattr(upstream, 'out_port_types', None), downstream.name, t)}
             if not shared:
                 raise ValueError(
                     f'"{upstream.name}" ({upstream.module_type} {upstream.module_subtype}) is '
@@ -875,6 +876,11 @@ class CVS0DCellMLGenerator(object):
                                                 "port_type_count": 1})
                     
             for port_type_idx in range(len(port_types)):
+                if not couples(module_row.get("out_port_types"), out_module,
+                               port_types[port_type_idx]["port_type"]):
+                    # the connection names its port_types, and not this one: its ports stay
+                    # unconnected by it (their boundary conditions are parameters)
+                    continue
                 entrance_port_type_idx = -1
                 entrance_port_idx = -1
                 for II in range(len(entrance_port_types)):
@@ -1212,7 +1218,7 @@ class CVS0DCellMLGenerator(object):
             return [p["port_type"] for p in list(row["exit_ports"]) + list(row["general_ports"])]
         return neighbour_port_index(out_module_row["entrance_ports"],
                                     out_module_row["inp_instances"], main_module, port_type,
-                                    facing_port_types)
+                                    facing_port_types, out_module_row.get("inp_port_types"))
 
     @staticmethod
     def __is_per_variable_pair(main_port, out_port):
