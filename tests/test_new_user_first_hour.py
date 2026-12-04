@@ -565,3 +565,26 @@ def test_the_generated_cmake_says_how_to_give_sundials():
 def test_messages_that_misled_are_gone(relative_path, absent):
     with open(os.path.join(SRC, relative_path)) as f:
         assert absent not in f.read()
+
+
+# ---- do_ad with a gradient-based method -------------------------------------------------
+
+@pytest.mark.unit
+@pytest.mark.parametrize('method', ['sp_minimize', 'multi_start_sp_minimize'])
+@pytest.mark.parametrize('model_type, solver', [('python', 'solve_ivp'),
+                                                ('cellml', 'CVODE_libopencor')])
+def test_do_ad_without_an_exact_gradient_is_refused(tmp_path, method, model_type, solver):
+    config = dict(_study(tmp_path), param_id_method=method, model_type=model_type,
+                  solver=solver, do_ad=True)
+    with pytest.raises(UserInputsError, match=f'{method} with do_ad: true needs an exact '
+                                              f'gradient.*Set do_ad: false'):
+        YamlFileParser().parse_user_inputs_file(config)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize('method', ['sp_minimize', 'multi_start_sp_minimize'])
+def test_a_gradient_method_without_do_ad_runs_on_finite_differences(tmp_path, method):
+    config = dict(_study(tmp_path), param_id_method=method, model_type='python',
+                  solver='solve_ivp', do_ad=False)
+    parsed = YamlFileParser().parse_user_inputs_file(config)
+    assert parsed['param_id_method'] == method and parsed['do_ad'] is False
