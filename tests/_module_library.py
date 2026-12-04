@@ -100,3 +100,17 @@ def modules_dir_or_skip():
     if os.environ.get(ENV_REQUIRE):
         pytest.fail(message + f' {ENV_REQUIRE} is set, so this is a failure, not a skip.')
     pytest.skip(message)
+
+
+# Test models (resources/<prefix>_module_array.csv) whose heart is the library's
+# vp_wCont_mitral, with mitral regurgitation off (M_rg_miv 0); the other test models use the
+# built-in modules. tests/test_module_library_locator.py keeps this list and the arrays in step.
+LIBRARY_MODELS = ('control_phys', 'control_parasymp')
+
+
+def library_inputs(file_prefix):
+    """The user inputs a test model needs to generate: ``module_library_dirs`` for a model in
+    LIBRARY_MODELS (skipping, or failing when required, without the library), else none."""
+    if file_prefix not in LIBRARY_MODELS:
+        return {}
+    return {'module_library_dirs': [str(modules_dir_or_skip())]}

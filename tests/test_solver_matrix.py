@@ -22,6 +22,7 @@ import subprocess
 import numpy as np
 import pytest
 
+from _module_library import library_inputs
 from _reference_solutions import reference_solution, run_states, state_names
 from _solver_metrics import (COST_TOLERANCE, COST_TOLERANCE_DEFAULT, DIVISION_GUARD, ROUND_TRIP,
                              SHIFT_STEPS, TOLERANCES, convergence_order, feature_error,
@@ -149,7 +150,8 @@ class _Models:
                 generate_with_new_architecture
             from libcuflynx.utilities.utility_funcs import get_default_inp_data_dict
             inp = get_default_inp_data_dict(name, f'{name}_parameters.json', RESOURCES)
-            inp.update(generated_models_dir=self.folder, DEBUG=True, model_type='cellml')
+            inp.update(generated_models_dir=self.folder, DEBUG=True, model_type='cellml',
+                       **library_inputs(name))
             with contextlib.redirect_stdout(io.StringIO()):
                 assert generate_with_new_architecture(False, inp), f'generating {name} failed'
             self.paths[name] = os.path.join(self.folder, name, f'{name}.cellml')

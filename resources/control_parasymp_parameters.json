@@ -51,7 +51,6 @@
   "K_vc_aov": {"value": 0.12, "units": "m3_per_Js", "data_reference": "Mynard_2012"},
   "M_rg_trv": {"value": 0, "units": "dimensionless", "data_reference": "Mynard_2012"},
   "M_rg_puv": {"value": 0, "units": "dimensionless", "data_reference": "Mynard_2012"},
-  "M_rg_miv": {"value": 0, "units": "dimensionless", "data_reference": "Mynard_2012"},
   "M_rg_aov": {"value": 0, "units": "dimensionless", "data_reference": "Mynard_2012"},
   "M_st_trv": {"value": 1, "units": "dimensionless", "data_reference": "Mynard_2012"},
   "M_st_puv": {"value": 1, "units": "dimensionless", "data_reference": "Mynard_2012"},
@@ -157,7 +156,8 @@
   "Delta_C": {"value": 0.0, "units": "dimensionless", "data_reference": "user_defined"}
  },
  "heart": {
-  "u_intraThor": {"value": 0.0, "units": "J_per_m3", "data_reference": "TO_BE_COUPLED_TO_RESP"}
+  "u_intraThor": {"value": 0.0, "units": "J_per_m3", "data_reference": "TO_BE_COUPLED_TO_RESP"},
+  "M_rg_miv": {"value": 0, "units": "dimensionless", "data_reference": "Mynard_2012 (regurgitation off)"}
  },
  "ascending_aorta_A": {
   "E": {"value": 4.00e+05, "units": "J_per_m3", "data_reference": "ADAN_86"},
