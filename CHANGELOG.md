@@ -5,6 +5,15 @@ next release; add to that section as you land a change.
 
 ## Unreleased
 
+### Changed
+
+- The module config, module array and parameters schemas are now
+  [physiome_schemas](https://github.com/physiomelinks/physiome_schemas) v0.1.0, shared with
+  PhLynx, CUFLynx and physiome-modules. Their rules are unchanged; their `$id` names
+  physiome_schemas. They ship in `libcuflynx/schemas/physiome_schemas/`, and
+  `libcuflynx.schemas.PHYSIOME_SCHEMAS` gives the pinned tag and commit. Format changes to these
+  files are physiome_schemas PRs; `python -m libcuflynx.schemas.pin_physiome_schemas` re-pins.
+
 ## 0.8.1 — 2026-12-04
 
 CMA-ES, the default calibration method, and Bayesian optimisation now record their cost as they
