@@ -81,6 +81,12 @@ workflow holds them) and the ``external_modules_dir``. Built-in modules are not 
 come with libcuflynx, so ``use_builtin_modules`` and ``libcuflynx_version`` record them.
 :func:`generation_inputs` gives the generation keys from a :func:`read_study` result.
 
+A study archive CUFLynx sends to PhLynx (an OMEX, its manifest beside the files) uses ``system``
+the same way: it names the module array and the parameters file the sent model was generated
+with (the workflow's merged calibrated values, with any values the user chose applied on top),
+and ``module_library_dirs`` names the packed workflow's module folders (``workflow/modules``).
+The packed workflow under ``workflow/`` keeps its uncalibrated inputs, so a rerun is unchanged.
+
 ``cuflynx_study_copy_inputs: false`` copies nothing: inputs outside the study are recorded by
 absolute path, ``study_dir`` records where the study is, and the default sensitivity output
 and the dated user_inputs archives go where they went before the working dir
