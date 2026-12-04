@@ -180,14 +180,32 @@ def test_a_value_of_the_wrong_type_is_one_problem():
 
 @pytest.mark.unit
 def test_write_refuses_a_copy_outside_a_source_checkout(monkeypatch, tmp_path, capsys):
-    from importlib.resources import files
+    import libcuflynx.schemas as schemas
     installed = tmp_path / 'site-packages' / 'libcuflynx' / 'schemas'
     installed.mkdir(parents=True)
-    monkeypatch.setattr(registries, 'schema_file', lambda name: installed / name)
+    monkeypatch.setattr(schemas, 'schema_file', lambda name: installed / name)
     monkeypatch.setattr(registries, 'write', lambda: pytest.fail('wrote an installed copy'))
+    assert schemas.source_schemas_dir() is None
+    monkeypatch.setattr(registries, 'source_schemas_dir', schemas.source_schemas_dir)
     assert registries.main(['--write']) == 2
     assert 'not in a source checkout' in capsys.readouterr().out
-    assert files  # importlib.resources is what schema_file uses in the package
+
+
+@pytest.mark.unit
+def test_write_leaves_the_physiome_schemas_and_says_where_to_change_them(monkeypatch, capsys):
+    """A registry that a physiome_schemas schema lists is checked, never written: the schema
+    changes by a physiome_schemas PR."""
+    from libcuflynx.schemas import MODULE_CONFIG_SCHEMA, PHYSIOME_SCHEMA_NAMES
+    real = registries._registries()
+    key = next(k for k in real if k[1].endswith('/prefixItems/3/enum'))
+    assert key[0] == MODULE_CONFIG_SCHEMA and key[0] in PHYSIOME_SCHEMA_NAMES
+    changed = dict(real)
+    changed[key] = list(VARIABLE_KINDS) + ['state']
+    monkeypatch.setattr(registries, '_registries', lambda: changed)
+    assert registries.write() == []
+    assert registries.main(['--write']) == 1
+    out = capsys.readouterr().out
+    assert "change it there by PR" in out and MODULE_CONFIG_SCHEMA in out
 
 
 @pytest.mark.unit
