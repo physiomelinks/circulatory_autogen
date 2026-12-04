@@ -105,8 +105,8 @@ In `user_inputs.yaml`, use the folder holding the module config as an `external_
 file_prefix: microvasc_O2_ext
 model_type: cpp
 external_modules_dir: [/path/to/my_modules]
-pre_time: 0.0
-sim_time: 20.0
+param_id_obs_path: microvasc_O2_ext_obs_data.json   # its protocol_info gives the times:
+                                       # pre_times: [0.0], sim_times: [[20.0]]
 dt: 0.1                          # output step
 solver_info: {solver: CVODE, dt_solver: 0.001}
 ```

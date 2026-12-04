@@ -7,6 +7,7 @@ refuses the file and names the command here that converts it::
     cuflynx-upgrade module-config <*_modules_config.json>... [--module-library-dir <dir>]
     cuflynx-upgrade module-array <*_module_array|_vessel_array .json|.csv>...
     cuflynx-upgrade obs-data <*_obs_data.json>... --user-inputs <user_inputs.yaml>
+    cuflynx-upgrade user-inputs <user_inputs.yaml>...
     cuflynx-upgrade parameter-names --module-array <array> --module-library-dir <dir> ...
     cuflynx-upgrade parameters <parameters CSV | *_modules_config.json | directory>...
     cuflynx-upgrade supermodule-instances <*_module_array .json|.csv>... --module-library-dir <dir>
@@ -38,6 +39,10 @@ What each converts:
   vein; add ``par`` and ``pvn`` to the array if the model has them).
 * ``obs-data``: a bare list of data items, or an obs_data with no ``protocol_info``, gets the
   one-experiment ``protocol_info`` of ``pre_time`` and ``sim_time`` from user_inputs.yaml.
+* ``user-inputs``: a user_inputs file's ``pre_time`` and ``sim_time`` move into the obs_data it
+  names (``param_id_obs_path``), as ``obs-data`` does, when that has no ``protocol_info``, and
+  are removed from the file (comments kept). A run takes its times from its obs_data's
+  ``protocol_info``; when that differs from the file's times, it warns.
 * ``parameters``: a parameters CSV to nested JSON (``utilities/parameters_file.py``), the
   ``.json`` beside it, which replaces it:
 
@@ -510,6 +515,57 @@ def _times(args):
     return pre, sim
 
 
+# --------------------------------------------------------------------------------- user_inputs
+
+_TIME_LINE = re.compile(r'^(pre_time|sim_time)\s*:.*(?:\n|$)', re.M)
+
+
+def _user_inputs_obs_path(yaml_path, given):
+    '''The obs_data file a user_inputs file names, found as the parser finds it: from the
+    current directory, the yaml's directory, then the user directory.'''
+    from libcuflynx.utilities.paths import user_data_root
+    for base in ('', os.path.dirname(os.path.abspath(yaml_path)), user_data_root()):
+        candidate = os.path.join(base, given)
+        if os.path.isfile(candidate):
+            return candidate
+    raise SystemExit(f'{yaml_path}: its param_id_obs_path {given} was not found, so its '
+                     f'pre_time and sim_time have nowhere to go. Correct the path first.')
+
+
+def upgrade_user_inputs(path, dry_run=False):
+    '''Move the pre_time and sim_time of the user_inputs file at ``path`` into the
+    protocol_info of the obs_data it names (when that has none), and remove them from the
+    file; returns the changes made.'''
+    import yaml
+    text = open(path, encoding='utf-8-sig').read()
+    inputs = yaml.safe_load(text) or {}
+    if 'pre_time' not in inputs and 'sim_time' not in inputs:
+        return []
+    pre, sim = inputs.get('pre_time') or 0.0, inputs.get('sim_time')
+    changes = []
+    if not inputs.get('param_id_obs_path'):
+        raise SystemExit(f'{path} names no obs_data (param_id_obs_path), so its pre_time and '
+                         f'sim_time have nowhere to go: a run takes its times from its '
+                         f'obs_data\'s protocol_info. Name one, then run this again.')
+    obs_path = _user_inputs_obs_path(path, inputs['param_id_obs_path'])
+    doc = json.load(open(obs_path, encoding='utf-8-sig'))
+    protocol = doc.get('protocol_info') if isinstance(doc, dict) else None
+    if protocol is None:
+        if sim is None:
+            raise SystemExit(f'{path} sets pre_time but not sim_time, and {obs_path} has no '
+                             f'protocol_info: give it one with {COMMAND} obs-data --sim-time.')
+        changes += [f'{obs_path}: {c}' for c in upgrade_obs_data(obs_path, pre, sim, dry_run)]
+    else:
+        given = (protocol.get('pre_times') or [None])[0], \
+            ((protocol.get('sim_times') or [[None]])[0] or [None])[0]
+        if sim is not None and (float(pre), float(sim)) != tuple(map(float, given)):
+            print(f'WARNING: {path} has pre_time {pre} and sim_time {sim}, but {obs_path}\'s '
+                  f'protocol_info starts with {given[0]} and {given[1]}. A simulation now runs '
+                  f'with the protocol\'s times, as a calibration already did.')
+    _write(path, _TIME_LINE.sub('', text), dry_run, ['pre_time and sim_time removed'])
+    return changes + ['pre_time and sim_time removed']
+
+
 # ---------------------------------------------------------------------------------- parameters
 
 _PARAMETERS_CSV_COLUMNS = ('variable_name', 'value')
@@ -908,6 +964,8 @@ def main(argv=None):
     for name, help_text in (('module-config', 'convert module config files'),
                             ('module-array', 'convert module (or vessel) array files'),
                             ('obs-data', 'convert obs_data files'),
+                            ('user-inputs', "move user_inputs files' pre_time and sim_time "
+                                            "into the protocol_info of the obs_data they name"),
                             ('parameters', 'convert parameters CSVs (a model\'s, a '
                                            'parameterisation\'s, a module config\'s or a '
                                            'directory\'s) to nested JSON'),
@@ -982,6 +1040,8 @@ def main(argv=None):
             changed += bool(upgrade_junctions(path, dirs, args.external_modules_dir, args.dry_run))
         elif args.command == 'workflow':
             changed += bool(upgrade_workflow(path, args.dry_run))
+        elif args.command == 'user-inputs':
+            changed += bool(upgrade_user_inputs(path, args.dry_run))
         else:
             changed += bool(upgrade_obs_data(path, *_times(args), dry_run=args.dry_run))
     print(f'{changed} of {len(args.paths)} file(s) {"would be " if args.dry_run else ""}changed.')

@@ -2465,7 +2465,8 @@ def unknown_user_inputs_keys(inp_data_dict):
     """``{key: closest key a user sets, or None}`` for the top-level keys libcuflynx does not
     read. An optimiser option at the top level maps to ``'optimiser_options'``."""
     import difflib
-    candidates = sorted(KNOWN_USER_INPUTS_KEYS - DERIVED_USER_INPUTS_KEYS)
+    candidates = sorted(KNOWN_USER_INPUTS_KEYS - DERIVED_USER_INPUTS_KEYS
+                        - set(PROTOCOL_TIME_KEYS))
     unknown = {}
     for key in inp_data_dict:
         if key in KNOWN_USER_INPUTS_KEYS or key in REMOVED_USER_INPUTS_KEYS:
@@ -2478,11 +2479,53 @@ def unknown_user_inputs_keys(inp_data_dict):
     return unknown
 
 
+# Times a run takes from its obs_data's protocol_info. A user_inputs file may not set them; a
+# dict built in code may, and then they win over the protocol (protocol_times).
+PROTOCOL_TIME_KEYS = ('pre_time', 'sim_time')
+
+
+def refuse_protocol_time_keys(inp_data_dict, source):
+    """Raise UserInputsError when a user_inputs file sets pre_time or sim_time."""
+    found = [key for key in PROTOCOL_TIME_KEYS if key in inp_data_dict]
+    if found:
+        raise UserInputsError(
+            f'{source} sets {" and ".join(found)}, which user_inputs no longer holds: a run '
+            f'takes its times from the pre_times and sim_times of its obs_data\'s protocol_info '
+            f'(param_id_obs_path). Run `cuflynx-upgrade user-inputs {source}` to move them '
+            f'there.')
+
+
+def protocol_times(inp_data_dict):
+    """``(pre_time, sim_time)`` for a run: the dict's own values where it sets them, else the
+    first sub-experiment of experiment 0 of its obs_data's protocol_info (``obs_data_dict``,
+    or the file at ``param_id_obs_path``). ``(0.0, None)`` with no obs_data."""
+    pre, sim = inp_data_dict.get('pre_time'), inp_data_dict.get('sim_time')
+    if pre is not None and sim is not None:
+        return pre, sim
+    obs = inp_data_dict.get('obs_data_dict')
+    path = inp_data_dict.get('param_id_obs_path')
+    if obs is None and path and os.path.isfile(path):
+        # An unreadable file leaves the times unset: the obs_data reader names what is wrong.
+        try:
+            with open(path, encoding='utf-8-sig') as handle:
+                obs = json.load(handle)
+        except (OSError, ValueError):
+            obs = None
+    protocol = obs.get('protocol_info') if isinstance(obs, dict) else None
+    if protocol:
+        if pre is None:
+            pre = (protocol.get('pre_times') or [None])[0]
+        if sim is None:
+            sim = ((protocol.get('sim_times') or [[None]])[0] or [None])[0]
+    return (0.0 if pre is None else pre), sim
+
+
 def refuse_unknown_user_inputs_keys(inp_data_dict, source):
     """Raise UserInputsError naming each key of a user_inputs file that libcuflynx does not
     read, with the closest key it does read, so a mistyped key cannot silently leave its
     default in place. For a file a user wrote: a dict built in code may carry keys of its own.
     Every MPI rank raises, as every rank reads the same file."""
+    refuse_protocol_time_keys(inp_data_dict, source)
     lines = []
     for key, close in unknown_user_inputs_keys(inp_data_dict).items():
         if key in OPTIMISER_OPTION_KEYS:
@@ -2601,8 +2644,9 @@ def solver_alias_note(inp_data_dict):
 
 def user_inputs_as_written(inp_data_dict):
     """A copy of ``inp_data_dict`` with the solver the user wrote in place of the one a shorthand
-    was read as (resolve_solver_alias), for writing user_inputs back."""
-    out = dict(inp_data_dict)
+    was read as (resolve_solver_alias), for writing user_inputs back. It leaves out pre_time and
+    sim_time, which come from the obs_data."""
+    out = {key: value for key, value in inp_data_dict.items() if key not in PROTOCOL_TIME_KEYS}
     written = out.pop(SOLVER_AS_WRITTEN_KEY, None)
     if written:
         if 'solver' in out:
@@ -2916,16 +2960,7 @@ class YamlFileParser(object):
                 raise UserInputsError(f'dt must be a float (e.g. 0.01 or 1.0), but is '
                                       f'{inp_data_dict["dt"]!r} ({type(inp_data_dict["dt"]).__name__}).')
             
-        if 'pre_time' in inp_data_dict.keys():
-            inp_data_dict['pre_time'] = inp_data_dict['pre_time']
-        else:
-            inp_data_dict['pre_time'] = 0.0
-
-        if 'sim_time' in inp_data_dict.keys():
-            inp_data_dict['sim_time'] = inp_data_dict['sim_time']
-        else:
-            print(f'sim_time not found in inp_data_dict, setting to None so it can be set in protocol_info')
-            inp_data_dict['sim_time'] = None
+        inp_data_dict['pre_time'], inp_data_dict['sim_time'] = protocol_times(inp_data_dict)
 
         # Parse and validate the solver parameter
         # Supported solvers: SOLVER_SCHEMA['solvers_by_model_type']
