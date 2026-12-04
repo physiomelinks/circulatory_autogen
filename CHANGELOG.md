@@ -39,6 +39,12 @@ next release; add to that section as you land a change.
   other rank stopped with `AttributeError: ... no attribute 'plot_dir'`, as only rank 0 has the
   output directories, so a calibration script calling it on every rank (as
   `cuflynx-generate-pipeline`'s `run_pipeline.py` and `run_multiple_param_id` do) failed.
+- After a `CVODE_myokit` model compiled, every warning sent through Python's logging (such as
+  matplotlib's PostScript one when `plot_outputs` saves `.eps` figures) printed
+  `--- Logging error --- ValueError: I/O operation on closed file` instead of the warning.
+  setuptools set up the root logger during Myokit's compile, while Myokit had pointed stdout
+  and stderr at temporary files it then closed. Those handlers are now removed after each
+  compile; logging the user configured is left alone.
 
 ## 0.8.1 — 2026-12-04
 
