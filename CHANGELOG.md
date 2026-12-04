@@ -5,6 +5,18 @@ next release; add to that section as you land a change.
 
 ## Unreleased
 
+### Added
+
+- A CellML model with no variable of integration (algebraic: no `<diff/>`, no `time`) runs under
+  `CVODE_myokit`: the solver's copy gets an `environment.time`, the file is unchanged, and each
+  output is its value at the current parameters, at every output time. The python, casadi and
+  `BE_batched_c` generators refuse one, naming `CVODE_myokit`.
+
+### Changed
+
+- `CVODE_myokit` returns a constant output (one Myokit cannot log) at every output time, not as
+  a single value, so it lines up with the time series.
+
 ## 0.8.1 — 2026-12-04
 
 CMA-ES, the default calibration method, and Bayesian optimisation now record their cost as they
