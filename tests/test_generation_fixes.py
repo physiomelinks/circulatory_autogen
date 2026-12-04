@@ -624,3 +624,52 @@ def test_flattening_keeps_units_and_one_definition_of_each(tmp_path):
     names = [flat.units(index).name() for index in range(flat.unitsCount())]
     assert names.count('flux') == 1
     assert not [name for name in names if name.startswith('flux_')]
+
+
+# ---------------------------------------------------------------------------------------
+# Module versions whose variables carry CellML ids (PhLynx annotation sidecars name them)
+# ---------------------------------------------------------------------------------------
+
+@pytest.mark.integration
+def test_a_module_with_ids_used_by_two_instances_generates(tmp_path):
+    """Ids in a module's CellML (``id`` and the CellML 1.1 ``cmeta:id``) are not written into
+    the generated modules file: two instances of the component would repeat them in the
+    flattened model, which libCellML and Myokit refuse, and ``cmeta`` is not declared there."""
+    cellml = LOGIC_MODULES_CELLML.replace(
+        'xmlns:cellml="http://www.cellml.org/cellml/1.1#"',
+        'xmlns:cellml="http://www.cellml.org/cellml/1.1#" '
+        'xmlns:cmeta="http://www.cellml.org/metadata/1.0#"').replace(
+        '<variable initial_value="0" name="y" ',
+        '<variable id="logic_y" initial_value="0" name="y" ').replace(
+        '<variable initial_value="0" name="z" ',
+        '<variable cmeta:id="logic_z" initial_value="0" name="z" ')
+    assert 'id="logic_y"' in cellml and 'cmeta:id="logic_z"' in cellml
+    modules_dir = tmp_path / 'external_modules'
+    modules_dir.mkdir()
+    (modules_dir / 'logic_test_modules.cellml').write_text(cellml)
+    (modules_dir / 'logic_test_modules_config.json').write_text(LOGIC_MODULES_CONFIG)
+
+    generated_dir = _generate(
+        tmp_path, 'ids_test',
+        """\
+        name,module_subtype,module_type,inp_instances,out_instances
+        logic1,nn,logic_rate,,
+        logic2,nn,logic_rate,,
+        """,
+        """\
+        variable_name,units,value,data_reference
+        logic1/k,dimensionless,1.0,test
+        logic1/a,per_s,2.0,test
+        logic1/b,per_s,0.5,test
+        logic2/k,dimensionless,3.0,test
+        logic2/a,per_s,2.0,test
+        logic2/b,per_s,0.5,test
+        """,
+        external_modules_dir=str(modules_dir))
+
+    modules = (generated_dir / 'ids_test_modules.cellml').read_text()
+    assert 'logic_y' not in modules and 'logic_z' not in modules
+    # dy/dt = min(a, b) = 0.5 for k = 1 and k = 3 alike
+    t, results = _run(generated_dir / 'ids_test.cellml', ['logic1/y', 'logic2/y'])
+    assert results['logic1/y'][-1] == pytest.approx(0.5 * t[-1], rel=1e-6)
+    assert results['logic2/y'][-1] == pytest.approx(0.5 * t[-1], rel=1e-6)
