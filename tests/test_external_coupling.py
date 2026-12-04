@@ -12,7 +12,7 @@ The fixture (tests/data/external_coupling) is two capillaries exchanging O2 with
   both capillaries, with the same equations.
 
 So the coupled run must reproduce the all-CellML model. The FEniCS examples, which follow the
-same pattern, are tested in circulatory-autogen-modules.
+same pattern, are tested in physiome-modules.
 """
 import copy
 import json
