@@ -5,6 +5,13 @@ next release; add to that section as you land a change.
 
 ## Unreleased
 
+### Added
+
+- A CellML model with no variable of integration (algebraic: no `<diff/>`, no `time`) runs under
+  `CVODE_myokit`: the solver's copy gets an `environment.time`, the file is unchanged, and each
+  output is its value at the current parameters, at every output time. The python, casadi and
+  `BE_batched_c` generators refuse one, naming `CVODE_myokit`.
+
 ### Changed
 
 - **Breaking:** `user_inputs.yaml` no longer holds `pre_time` or `sim_time`. Every run, a plain
@@ -19,6 +26,8 @@ next release; add to that section as you land a change.
   https://physiomelinks.github.io/physiome-modules/). The docs and CI use the new name; the tests
   find a `physiome-modules` checkout beside this repository, or one still in a
   `circulatory-autogen-modules` folder.
+- `CVODE_myokit` returns a constant output (one Myokit cannot log) at every output time, not as
+  a single value, so it lines up with the time series.
 
 ### Fixed
 
