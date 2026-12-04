@@ -5,6 +5,13 @@ next release; add to that section as you land a change.
 
 ## Unreleased
 
+### Added
+
+- A module-array connection may name the port types it couples:
+  `{"name": "aorta", "port_types": ["vessel_port"]}` in `inp_instances`/`out_instances`
+  (physiome_schemas module_array). Without them a connection couples every shared port type, as
+  before. The two sides must agree, and each type must be on both modules' facing ports.
+
 ### Changed
 
 - The module config, module array and parameters schemas are now
