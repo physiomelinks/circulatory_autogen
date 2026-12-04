@@ -15,7 +15,7 @@ the ``calls`` of an ``api`` block (see ``api.py`` and the FV1D entries in
 import re
 from dataclasses import dataclass, field
 
-from libcuflynx.generators.port_order import neighbour_port_index
+from libcuflynx.generators.port_order import neighbour_port_index, row_couples
 from libcuflynx.generators.cpp.api import is_api, call_whens, unit_factor, APIConfigError
 
 HOOKS = ('init', 'step_start', 'rhs_start', 'rhs', 'step_end')
@@ -110,7 +110,9 @@ def _select_vessel_port(vessels_df, row, side, neighbour_name):
             return []
         return [p['port_type'] for key in facing for p in list(match.iloc[0][key] or [])]
 
-    idx = neighbour_port_index(ports, neighbours, neighbour_name, 'vessel_port', port_types)
+    idx = neighbour_port_index(ports, neighbours, neighbour_name, 'vessel_port', port_types,
+                               getattr(row, 'out_port_types' if side == 'outlet'
+                                       else 'inp_port_types', None))
     if idx is not None:
         return ports[idx]
     raise ExternalsError(
@@ -399,7 +401,8 @@ def provider_port_refs(vessels_df, prow, flat_model):
     for own_kind, neighbours, partner_kinds in sides:
         for port in prow[own_kind] if isinstance(prow[own_kind], list) else []:
             found = [(comp, pp) for comp, pp in partner_ports(neighbours, partner_kinds)
-                     if pp['port_type'] == port['port_type']]
+                     if pp['port_type'] == port['port_type']
+                     and row_couples(prow, comp, port['port_type'])]
             if not found:
                 raise ExternalsError(f"Port '{port['port_type']}' of external module '{prow['name']}' is not "
                                      f"connected to a CellML module with a matching port; check the module array.")
@@ -507,6 +510,8 @@ def _all_port_refs(vessels_df, prow, flat_model):
                 if len(match) != 1 or match.iloc[0]['module_format'] != 'cellml':
                     continue
                 partner = match.iloc[0]
+                if not row_couples(prow, name, port['port_type']):
+                    continue
                 for kind in partner_kinds:
                     for pp in partner[kind] if isinstance(partner[kind], list) else []:
                         if pp['port_type'] == port['port_type']:
