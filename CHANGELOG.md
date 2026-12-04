@@ -5,6 +5,13 @@ next release; add to that section as you land a change.
 
 ## Unreleased
 
+### Fixed
+
+- `CVS0DParamID.plot_outputs()` under MPI plots on rank 0 and returns on the other ranks. Every
+  other rank stopped with `AttributeError: ... no attribute 'plot_dir'`, as only rank 0 has the
+  output directories, so a calibration script calling it on every rank (as
+  `cuflynx-generate-pipeline`'s `run_pipeline.py` and `run_multiple_param_id` do) failed.
+
 ## 0.8.1 — 2026-12-04
 
 CMA-ES, the default calibration method, and Bayesian optimisation now record their cost as they
