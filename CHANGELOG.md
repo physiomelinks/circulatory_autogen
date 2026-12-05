@@ -13,6 +13,15 @@ next release; add to that section as you land a change.
   find a `physiome-modules` checkout beside this repository, or one still in a
   `circulatory-autogen-modules` folder.
 
+### Fixed
+
+- After a `CVODE_myokit` model compiled, every warning sent through Python's logging (such as
+  matplotlib's PostScript one when `plot_outputs` saves `.eps` figures) printed
+  `--- Logging error --- ValueError: I/O operation on closed file` instead of the warning.
+  setuptools set up the root logger during Myokit's compile, while Myokit had pointed stdout
+  and stderr at temporary files it then closed. Those handlers are now removed after each
+  compile; logging the user configured is left alone.
+
 ## 0.8.1 — 2026-12-04
 
 CMA-ES, the default calibration method, and Bayesian optimisation now record their cost as they
