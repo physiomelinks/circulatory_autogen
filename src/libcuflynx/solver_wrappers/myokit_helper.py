@@ -237,6 +237,28 @@ CA_DEFAULT_ABS_TOL = 1e-8
 CA_DEFAULT_REL_TOL = 1e-6
 
 
+def add_time_if_missing(model):
+    """Give a model with no variable of integration a ``time`` to run against.
+
+    Myokit binds ``time`` only to the CellML variable of integration, so a purely algebraic
+    model (no ``<diff/>``) imports without one and ``myokit.Simulation`` refuses it. The
+    added ``environment.time`` (``environment_<n>.time`` if that name is taken) exists only
+    in the solver's copy; the CellML file is untouched. Every output of such a model is a
+    constant, which ``_extract`` evaluates at the current parameter values.
+    """
+    if model.time() is not None:
+        return None
+    name, n = "environment", 1
+    while model.has_component(name):
+        n += 1
+        name = f"environment_{n}"
+    time = model.add_component(name).add_variable("time")
+    time.set_rhs(0)
+    time.set_binding("time")
+    time.set_unit(myokit.units.s)
+    return time
+
+
 def apply_cvodes_tolerances(simulation, solver_info, fsa_enabled):
     """Apply solver_info's ``rtol``/``atol`` to a myokit Simulation.
 
@@ -459,6 +481,7 @@ class SimulationHelper(ExperimentTimeMixin):
             raise e
         scale_derivatives_to_free_time(model, self._last_flat_model)
         del self._last_flat_model
+        add_time_if_missing(model)
         # Don't remove temp file for debugging
         try:
             self._apply_post_import_initial_expressions(model, prepared_path)
@@ -1472,16 +1495,16 @@ class SimulationHelper(ExperimentTimeMixin):
             return data
         if kind == "state":
             return np.asarray([self.simulation.state()[self.state_index[qname]]])
-        if kind == "var":
-            # if qname in self.default_values:
-            #     return np.asarray([self.default_values[qname]])
-            # Evaluate algebraic variable from current model state  
-            if qname in self.qname_to_var:  
-                try:  
-                    current_value = self.qname_to_var[qname].eval()  
-                    return np.asarray([current_value])  
-                except Exception:  
-                    pass  
+        if kind == "var" and qname in self.qname_to_var:
+            # A constant (never logged) is evaluated at the current parameter values and
+            # returned at every logged time, so it lines up with the logged series.
+            try:
+                current_value = self.qname_to_var[qname].eval()
+            except Exception:
+                current_value = None
+            if current_value is not None:
+                n = len(self._get_log_time_series()) if self.last_log else 1
+                return np.full(max(n, 1), float(current_value))
         raise ValueError(self._not_found('variable', name))
 
     def _not_found(self, what, name):
