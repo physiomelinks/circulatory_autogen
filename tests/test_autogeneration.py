@@ -7,6 +7,8 @@ import os
 import pytest
 import yaml
 
+from _module_library import library_inputs
+
 import libcuflynx.parsers.PrimitiveParsers as primitive_parsers
 from libcuflynx.scripts.script_generate_with_new_architecture import generate_with_new_architecture
 
@@ -60,8 +62,9 @@ def test_generate_cellml_model_succeeds(file_prefix, input_param_file, model_typ
         'model_type': model_type,
         'solver': solver,
         'generated_models_dir': temp_generated_models_dir,
+        **library_inputs(file_prefix),
     })
-    
+
     # Verify parameter file exists
     param_file_path = os.path.join(resources_dir, input_param_file)
     assert os.path.exists(param_file_path), f"Parameter file not found: {param_file_path}"

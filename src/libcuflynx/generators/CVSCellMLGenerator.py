@@ -114,6 +114,8 @@ class CVS0DCellMLGenerator(object):
         Constructor
         '''
         self._units_line_re = re.compile('[ \t]*<units .*/>')
+        # an element's id or cmeta:id attribute, which the modules file leaves out
+        self._id_attribute_re = re.compile(r'''\s(?:cmeta:)?id\s*=\s*(?:"[^"]*"|'[^']*')''')
 
         self.model = model
         self.output_dir = inp_data_dict['generated_models_subdir']
@@ -644,7 +646,10 @@ class CVS0DCellMLGenerator(object):
                         if component_type in used_component_types \
                                 and self.module_sources.uses_component(module_file_path, component_type):
                             # (a type a more specific module source defines is written from there)
-                            wf.write(line)
+                            # Ids are left out: each instance imports the component, so the
+                            # flattened model would repeat them (libCellML and Myokit refuse
+                            # that), and this file does not declare the cmeta namespace.
+                            wf.write(self._id_attribute_re.sub('', line))
             wf.write('</model>\n')
 
         self._write_text_file_atomic(output_path, _write_modules)

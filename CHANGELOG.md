@@ -7,6 +7,12 @@ next release; add to that section as you land a change.
 
 ### Changed
 
+- The module config, module array and parameters schemas are now
+  [physiome_schemas](https://github.com/physiomelinks/physiome_schemas) v0.1.0, shared with
+  PhLynx, CUFLynx and physiome-modules. Their rules are unchanged; their `$id` names
+  physiome_schemas. They ship in `libcuflynx/schemas/physiome_schemas/`, and
+  `libcuflynx.schemas.PHYSIOME_SCHEMAS` gives the pinned tag and commit. Format changes to these
+  files are physiome_schemas PRs; `python -m libcuflynx.schemas.pin_physiome_schemas` re-pins.
 - The module library is now [physiome-modules](https://github.com/physiomelinks/physiome-modules)
   (renamed from circulatory-autogen-modules; its reports are at
   https://physiomelinks.github.io/physiome-modules/). The docs and CI use the new name; the tests
@@ -15,6 +21,16 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- After a `CVODE_myokit` model compiled, every warning sent through Python's logging (such as
+  matplotlib's PostScript one when `plot_outputs` saves `.eps` figures) printed
+  `--- Logging error --- ValueError: I/O operation on closed file` instead of the warning.
+  setuptools set up the root logger during Myokit's compile, while Myokit had pointed stdout
+  and stderr at temporary files it then closed. Those handlers are now removed after each
+  compile; logging the user configured is left alone.
+- A module whose CellML gives its elements ids (`id`, or the CellML 1.1 `cmeta:id` that PhLynx
+  annotations name variables by) generates. The ids were copied into the generated modules file,
+  so two instances of the module repeated them in the flattened model, which libCellML and Myokit
+  refuse, and a `cmeta:id` made the file invalid XML. The generated model leaves them out.
 - `CVS0DParamID.plot_outputs()` under MPI plots on rank 0 and returns on the other ranks. Every
   other rank stopped with `AttributeError: ... no attribute 'plot_dir'`, as only rank 0 has the
   output directories, so a calibration script calling it on every rank (as
