@@ -21,3 +21,45 @@ def computed_initial_states(model, variables):
     states = model.create_states_array()
     model.compute_computed_constants(variables, states)
     return {i: v for i, v in enumerate(states) if not (isinstance(v, float) and math.isnan(v))}
+
+
+class _VarRef(float):
+    """A constant's value that remembers which variable it was read from."""
+    __slots__ = ("var_idx",)
+
+    def __new__(cls, value, var_idx):
+        obj = float.__new__(cls, value)
+        obj.var_idx = var_idx
+        return obj
+
+
+class _TaggingVariables(list):
+    """A variables array whose reads return ``_VarRef``s, so an assignment ``state = var``
+    in ``initialise_variables`` can be traced back to the variable."""
+
+    def __getitem__(self, idx):
+        val = list.__getitem__(self, idx)
+        if isinstance(idx, int) and isinstance(val, float) and not isinstance(val, _VarRef):
+            return _VarRef(val, idx)
+        return val
+
+
+def initial_value_links(model):
+    """``{variable index: state index}`` for every state whose initial value IS a variable.
+
+    Read from the model, not from names: ``initialise_variables`` is run on an array whose
+    reads are tagged, and a state assigned the tagged value of a variable (``state.x =
+    var.x_start``) is linked to it. A state initialised by any arithmetic on variables, or by a
+    literal, is not a plain link and is not reported (those are ``computed_initial_states``).
+    This holds whatever the variables are called -- the generated pipeline models name module
+    parameters ``x_init_<module>``, which a ``<state>_init`` name rule does not recognise.
+    """
+    states = model.create_states_array()
+    rates = model.create_states_array()
+    variables = _TaggingVariables(model.create_variables_array())
+    model.initialise_variables(states, rates, variables)
+    links = {}
+    for s_idx, val in enumerate(states):
+        if isinstance(val, _VarRef):
+            links.setdefault(val.var_idx, s_idx)
+    return links

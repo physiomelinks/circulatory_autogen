@@ -24,7 +24,7 @@ import copy
 import warnings
 import numpy as np
 
-from libcuflynx.solver_wrappers.computed_states import computed_initial_states
+from libcuflynx.solver_wrappers.computed_states import computed_initial_states, initial_value_links
 from libcuflynx.solver_wrappers.param_grouping import pair_names_with_values
 from libcuflynx.parsers.PrimitiveParsers import AADC_FORWARD_METHODS
 from libcuflynx.solver_wrappers.experiment_time import ExperimentTimeMixin
@@ -375,12 +375,27 @@ class SimulationHelper(ExperimentTimeMixin):
         gradient driver differentiates through the same link, so the two cannot disagree on
         which parameter seeds which initial state.
         """
-        var_name = self.var_idx_to_name.get(var_idx, "")
-        var_part = var_name.split("/")[-1] if "/" in var_name else var_name
-        if not var_part.endswith("_init"):
-            return None
-        state_kind, state_idx = self._resolve_name(var_part[:-5])
-        return state_idx if state_kind == "state" else None
+        links = getattr(self, '_init_links', None)
+        if links is None:
+            links = self._init_links = self._discover_init_links()
+        return links.get(var_idx)
+
+    def _discover_init_links(self):
+        """{variable index: state index} of the states initialised to a constant. Read from
+        the model's initialise_variables (any name); the ``<state>_init`` name rule is kept as
+        a fallback for a model that cannot be probed."""
+        try:
+            return dict(initial_value_links(self.model))
+        except Exception:
+            pass
+        links = {}
+        for var_idx, var_name in self.var_idx_to_name.items():
+            var_part = var_name.split("/")[-1] if "/" in var_name else var_name
+            if var_part.endswith("_init"):
+                state_kind, state_idx = self._resolve_name(var_part[:-5])
+                if state_kind == "state":
+                    links[var_idx] = state_idx
+        return links
 
     def _refresh_computed_constants(self, keep_vars=(), keep_states=None):
         """Recompute the computed constants from the current constants.
