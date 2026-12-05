@@ -18,7 +18,7 @@ are refused.
 obs_data files may carry a top-level ``obs_data_name``; one filed under
 ``parameterisations/<name>/`` is warned about when the name differs.
 
-Most tests run against the real module library, circulatory-autogen-modules, at the commit CI
+Most tests run against the real module library, physiome-modules, at the commit CI
 pins (``tests/MODULE_LIBRARY_REF``; found as ``tests/_module_library.py`` describes, skipped
 without it). They read what they expect from the library's own parameterisation files, so a value
 that is recalibrated there changes nothing here. The modules they use:

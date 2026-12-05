@@ -5,6 +5,14 @@ next release; add to that section as you land a change.
 
 ## Unreleased
 
+### Changed
+
+- The module library is now [physiome-modules](https://github.com/physiomelinks/physiome-modules)
+  (renamed from circulatory-autogen-modules; its reports are at
+  https://physiomelinks.github.io/physiome-modules/). The docs and CI use the new name; the tests
+  find a `physiome-modules` checkout beside this repository, or one still in a
+  `circulatory-autogen-modules` folder.
+
 ### Fixed
 
 - `CVS0DParamID.plot_outputs()` under MPI plots on rank 0 and returns on the other ranks. Every
