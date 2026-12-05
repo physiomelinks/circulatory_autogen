@@ -25,6 +25,7 @@ import warnings
 import numpy as np
 
 from libcuflynx.solver_wrappers.computed_states import computed_initial_states
+from libcuflynx.solver_wrappers.param_grouping import pair_names_with_values
 from libcuflynx.parsers.PrimitiveParsers import AADC_FORWARD_METHODS
 from libcuflynx.solver_wrappers.experiment_time import ExperimentTimeMixin
 
@@ -331,12 +332,11 @@ class SimulationHelper(ExperimentTimeMixin):
                     f"given: {', '.join(offenders)}. change_states=False exists for mid-protocol "
                     "updates that must preserve the evolved state.")
         for idx, name_or_list in enumerate(param_names):
-            vals = param_vals[idx]
-            if not isinstance(name_or_list, (list, tuple)):
-                name_or_list = [name_or_list]
-            if not isinstance(vals, (list, tuple)):
-                vals = [vals]
-            for name, val in zip(name_or_list, vals):
+            # A grouped entry (N names) takes one shared value for all its names, or one value
+            # per name. zip(names, [val]) set the first name alone and silently left the rest
+            # of the group at their old values.
+            for name, val in pair_names_with_values(name_or_list, param_vals[idx],
+                                                    'set_param_vals'):
                 if isinstance(val, str):
                     # An unchecked string silently corrupts the parameter vector rather
                     # than failing where the mistake is.

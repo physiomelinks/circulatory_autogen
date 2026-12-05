@@ -21,6 +21,7 @@ except ImportError:
     ca = None
 from .name_resolver import VariableNameResolver
 from libcuflynx.solver_wrappers.computed_states import computed_initial_states
+from libcuflynx.solver_wrappers.param_grouping import pair_names_with_values
 from libcuflynx.solver_wrappers.experiment_time import ExperimentTimeMixin
 from libcuflynx.utilities.protocol_shapes import materialise_shapes
 
@@ -647,10 +648,11 @@ class SimulationHelper(ExperimentTimeMixin):
                     pass
                 return [x]
 
-            name_or_list = _to_list(name_or_list)
-            vals = _to_list(vals)
-
-            for name, val in zip(name_or_list, vals):
+            # A grouped entry (N names) takes one shared value for all its names, or one value
+            # per name. zip(names, [val]) set the first name alone and silently left the rest
+            # of the group at their old values.
+            for name, val in pair_names_with_values(_to_list(name_or_list), _to_list(vals),
+                                                    'set_param_vals'):
                 if isinstance(val, str):
                     self._set_trace(name, val)
                     continue
