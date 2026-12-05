@@ -421,7 +421,8 @@ def cost_and_grad(pid, param_vals):
                     continue
                 gt_val = _aadc.idouble(float(gt_const[const_idx]))
                 std_val = _aadc.idouble(float(std_const[const_idx]))
-                w = _aadc.idouble(float(weights_const[const_idx]))
+                # weights are indexed by data_item row (jj), not the per-type counter (#349)
+                w = _aadc.idouble(float(weights_const[jj]))
                 diff = (obs_val - gt_val) / std_val
                 cost = cost + diff * diff * w * _aadc.idouble(_cost_scale(jj))
                 const_idx += 1
@@ -441,7 +442,7 @@ def cost_and_grad(pid, param_vals):
                     if series_idx < len(std_series) else np.asarray(1.0)
                 if std_raw.ndim == 0:
                     std_raw = np.full(len(gt_s), float(std_raw))
-                w_s = float(weights_series[series_idx]) if series_idx < len(weights_series) else 1.0
+                w_s = float(weights_series[jj])   # by data_item row (#349)
 
                 if w_s > 0 and gt_s is not None:
                     # trajectory[k] is the state at time k*dt, and ground-truth sample k is
@@ -495,6 +496,43 @@ def cost_and_grad(pid, param_vals):
     # Run forward + reverse on AADC tape. Both the cost and the gradient come out of the
     # same evaluation, so get_cost_aadc and get_jac_cost_aadc cannot drift apart.
     return pid.sim_helper.compute_cost_and_gradient_tape(cost_on_tape)
+
+
+def _row_weights_and_denominator(pid, n_items):
+    """Constant-observable weights indexed by data_item ROW, and the weighted-observable count
+    get_cost_obs_and_pred_from_params divides by.
+
+    The pipeline builds the weight vectors full length over all data_items (zeros on the rows
+    of the other type) and the cost_type list per data_item, so both are read with the row
+    index jj -- reading them by a per-type counter picks up another row's entry whenever the
+    types are interleaved (#349)."""
+    weights = pid.protocol_info["scaled_weight_const_from_exp_sub"][0][0] \
+        if pid.protocol_info and "scaled_weight_const_from_exp_sub" in pid.protocol_info \
+        else np.ones(n_items)
+    denom = None
+    _nwb = getattr(pid, '_num_weighted_obs_by_exp_sub', None)
+    if _nwb is not None:
+        try:
+            denom = float(_nwb[0][0])
+        except Exception:
+            denom = None
+    if not denom:
+        denom = float(sum(1 for w in weights if w != 0)) or 1.0
+    return weights, denom
+
+
+def _refuse_non_constant(path, operand_names, data_types):
+    """These paths score constant observables only; a series (or frequency) item would drop
+    out of their cost while the pipeline's cost keeps it, so refuse instead of silently
+    differentiating a different function."""
+    bad = [f"{operand_names[jj][0] if isinstance(operand_names[jj], (list, tuple)) else operand_names[jj]}"
+           f" (data_type={data_types[jj]})"
+           for jj in range(len(operand_names))
+           if (data_types[jj] if jj < len(data_types) else 'constant') != 'constant']
+    if bad:
+        raise NotImplementedError(
+            f"{path} scores constant observables only and cannot represent {bad}. Use "
+            f"gradient_strategy='vbdf' (series supported) or a constant-only observable set.")
 
 
 def _cost_and_grad_bdf_newton(pid, param_vals):
@@ -669,10 +707,8 @@ def _cost_and_grad_bdf_newton(pid, param_vals):
     operand_names = obs_info.get("operands", [])
     data_types = obs_info.get("data_types", [])
     cost_types = pid.cost_type if hasattr(pid, 'cost_type') else ['gaussian_MLE'] * len(gt_const)
-    weights = pid.protocol_info["scaled_weight_const_from_exp_sub"][0][0] \
-        if pid.protocol_info and "scaled_weight_const_from_exp_sub" in pid.protocol_info \
-        else np.ones(len(gt_const))
-    weighted_obs_denom = sum(1 for w in weights if w > 0) if len(weights) > 0 else 1
+    _refuse_non_constant("method 'bdf_newton'", operand_names, data_types)
+    weights, weighted_obs_denom = _row_weights_and_denominator(pid, len(operand_names))
 
     grad = np.zeros(n_p)
     const_idx = 0
@@ -691,8 +727,8 @@ def _cost_and_grad_bdf_newton(pid, param_vals):
 
         gt = float(gt_const[const_idx])
         std = float(std_const[const_idx])
-        w = float(weights[const_idx])
-        scale = 0.5 if (const_idx < len(cost_types) and cost_types[const_idx] == 'gaussian_MLE') else 1.0
+        w = float(weights[jj])
+        scale = 0.5 if (jj < len(cost_types) and cost_types[jj] == 'gaussian_MLE') else 1.0
 
         if kind == 'var' and si is not None and var_traj is not None:
             # Algebraic variable: du/dp = (du/dx)*S + du/dp_direct
@@ -836,10 +872,9 @@ def _cost_and_grad_bdf_tape(pid, param_vals):
     operand_names = obs_info.get("operands", [])
     data_types = obs_info.get("data_types", [])
     cost_types = pid.cost_type if hasattr(pid, 'cost_type') else ['gaussian_MLE'] * len(gt_const)
-    weights = pid.protocol_info["scaled_weight_const_from_exp_sub"][0][0] \
-        if pid.protocol_info and "scaled_weight_const_from_exp_sub" in pid.protocol_info \
-        else np.ones(len(gt_const))
-    weighted_obs_denom = sum(1 for w in weights if w > 0) if len(weights) > 0 else 1
+    _refuse_non_constant("gradient_strategy 'tape' of method 'semi_implicit_signed'",
+                         operand_names, data_types)
+    weights, weighted_obs_denom = _row_weights_and_denominator(pid, len(operand_names))
 
     # Resolve observables: which state/var indices to track
     # kind='state': read from x[si] directly
@@ -857,8 +892,8 @@ def _cost_and_grad_bdf_tape(pid, param_vals):
         kind, si = sim_helper._resolve_name(op_name)
         gt = float(gt_const[const_idx])
         std = float(std_const[const_idx])
-        w = float(weights[const_idx])
-        scale = 0.5 if (const_idx < len(cost_types) and cost_types[const_idx] == 'gaussian_MLE') else 1.0
+        w = float(weights[jj])
+        scale = 0.5 if (jj < len(cost_types) and cost_types[jj] == 'gaussian_MLE') else 1.0
         if kind in ('state', 'var') and si is not None:
             var_raw_idx = sim_helper.var_name_to_idx.get(op_name) if kind == 'var' else None
             obs_list.append((kind, si, var_raw_idx, operation, gt, std, w, scale))
@@ -1100,10 +1135,7 @@ def _cost_and_grad_bdf_kernel(pid, param_vals):
     operand_names = obs_info.get("operands", [])
     data_types = obs_info.get("data_types", [])
     cost_types = pid.cost_type if hasattr(pid, 'cost_type') else ['gaussian_MLE'] * len(gt_const)
-    weights = pid.protocol_info["scaled_weight_const_from_exp_sub"][0][0] \
-        if pid.protocol_info and "scaled_weight_const_from_exp_sub" in pid.protocol_info \
-        else np.ones(len(gt_const))
-    weighted_obs_denom = sum(1 for w in weights if w > 0) if len(weights) > 0 else 1
+    weights, weighted_obs_denom = _row_weights_and_denominator(pid, len(operand_names))
 
     # (kind, idx, operation, gt, std, weight): idx is a state index for kind 'state' and an
     # index into the variables list for kind 'var'.
@@ -1126,8 +1158,8 @@ def _cost_and_grad_bdf_kernel(pid, param_vals):
             continue
         gt = float(gt_const[const_idx])
         std = float(std_const[const_idx])
-        w = float(weights[const_idx])
-        scale = 0.5 if (const_idx < len(cost_types) and cost_types[const_idx] == 'gaussian_MLE') else 1.0
+        w = float(weights[jj])
+        scale = 0.5 if (jj < len(cost_types) and cost_types[jj] == 'gaussian_MLE') else 1.0
         obs_list.append((kind, si, operation, gt, std, w * scale / weighted_obs_denom))
         const_idx += 1
     if unsupported:

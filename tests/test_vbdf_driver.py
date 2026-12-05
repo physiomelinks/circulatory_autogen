@@ -147,8 +147,9 @@ _PROBE_OBS = {
 }
 
 
-def _probe_pid(tmp_path, obs_items, vbdf_rtol=1e-10):
-    """A ParamID on the inline probe model, built by the pipeline."""
+def _probe_pid(tmp_path, obs_items, vbdf_rtol=1e-10, params=None, solver_info=None):
+    """A ParamID on the inline probe model, built by the pipeline. ``params`` /
+    ``solver_info`` default to the vbdf set-up (also used for the other AADC paths)."""
     import json
     pytest.importorskip("aadc")
     from libcuflynx.generators.PythonGenerator import PythonGenerator
@@ -163,13 +164,13 @@ def _probe_pid(tmp_path, obs_items, vbdf_rtol=1e-10):
                           "sim_times": [[_PROBE_TIMES["sim_time"]]], "params_to_change": {}},
         "data_items": obs_items}))
     pfi_path = tmp_path / "params_for_id.json"
-    pfi_path.write_text(json.dumps({"version": 1, "params": _PROBE_PARAMS}))
+    pfi_path.write_text(json.dumps({"version": 1, "params": params or _PROBE_PARAMS}))
     out = tmp_path / "out"
     out.mkdir(exist_ok=True)
     pid = CVS0DParamID.init_from_dict(dict(
         model_path=model_path, model_type="aadc_python", param_id_method="sp_minimize",
         file_name_prefix="vbdfprobe", params_for_id_path=str(pfi_path),
-        param_id_obs_path=str(obs_path), solver_info={
+        param_id_obs_path=str(obs_path), solver_info=solver_info or {
             "solver": "aadc_semi_implicit", "method": "semi_implicit_signed",
             "gradient_strategy": "vbdf", "vbdf_rtol": vbdf_rtol},
         do_ad=True, DEBUG=False, param_id_output_dir=str(out), resources_dir=str(tmp_path),
