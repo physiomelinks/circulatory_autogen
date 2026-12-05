@@ -4782,8 +4782,7 @@ class MCMC(ParamID):
 
         A gaussian ball of relative width ``ball_scale`` around the calibrated fit, in
         normalised space, or a uniform draw over the prior box when there is no fit to start
-        from. Was written out twice, once per branch of ``run``, with the two copies differing
-        only in ``ball_scale`` -- a third branch is not worth a third copy.
+        from. Walkers the ball puts outside the box are reflected back into it.
         """
         num_walkers = self.UQ_options['num_walkers']
         if self.best_param_vals is not None:
@@ -4791,7 +4790,14 @@ class MCMC(ParamID):
             # create initial params in gaussian ball around best_param_vals estimate
             init_param_vals_norm = (np.ones((num_walkers, self.num_params))*best_param_vals_norm).T + \
                                ball_scale*np.random.randn(self.num_params, num_walkers)
-            init_param_vals_norm = np.clip(init_param_vals_norm, 0.001, 0.999)
+            # Reflect, not clip, into the box: clipped, the walkers past a bound the fit sits
+            # on share one value, and when all do emcee refuses the ensemble as dependent.
+            lo, hi = 0.001, 0.999
+            init_param_vals_norm = np.where(init_param_vals_norm > hi,
+                                            2*hi - init_param_vals_norm, init_param_vals_norm)
+            init_param_vals_norm = np.where(init_param_vals_norm < lo,
+                                            2*lo - init_param_vals_norm, init_param_vals_norm)
+            init_param_vals_norm = np.clip(init_param_vals_norm, lo, hi)
         else:
             init_param_vals_norm = np.random.rand(self.num_params, num_walkers)
         return self.param_norm_obj.unnormalise(init_param_vals_norm).T
