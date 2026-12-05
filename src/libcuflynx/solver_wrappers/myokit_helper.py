@@ -59,6 +59,25 @@ import re
 import os
 
 
+def compile_simulation(*args, **kwargs):
+    """``myokit.Simulation(*args, **kwargs)``, leaving the root logger as it found it.
+
+    Myokit compiles inside its output capture, which points ``sys.stdout`` and ``sys.stderr``
+    at temporary files and closes them afterwards. setuptools' build configures logging on
+    the root logger the first time it runs, so its handlers write to those closed files, and
+    every later warning that reaches the root logger fails with "--- Logging error ---".
+    Root handlers the compile added whose stream is then closed are removed.
+    """
+    root = logging.getLogger()
+    before = set(root.handlers)
+    try:
+        return myokit.Simulation(*args, **kwargs)
+    finally:
+        for handler in [h for h in root.handlers if h not in before]:
+            if getattr(getattr(handler, 'stream', None), 'closed', False):
+                root.removeHandler(handler)
+
+
 # Where flattened CellML goes. A flattened model is a pure function of its input file, so
 # it is written under one stable name per input and overwritten on each run. Every model
 # path adds a file (~100 kB), so after each write only the newest
@@ -596,12 +615,12 @@ class SimulationHelper(ExperimentTimeMixin):
             # d(dependent)/d(independent). Only FSA-eligible params are independents; params
             # that appear in a state's initial-value expression raise NotImplementedError in
             # Myokit and are handled by finite differences instead (see enable_fsa).
-            self.simulation = myokit.Simulation(
+            self.simulation = compile_simulation(
                 self.model, protocols,
                 sensitivities=(self._fsa_dependent_specs, self._fsa_independent_specs),
             )
         else:
-            self.simulation = myokit.Simulation(self.model, protocols)
+            self.simulation = compile_simulation(self.model, protocols)
         # Store baseline initial state used before any pre-simulation.
         self.original_state = self._get_simulation_model().initial_values(as_floats=True)
 
@@ -1607,7 +1626,7 @@ class SimulationHelper(ExperimentTimeMixin):
         if not cand_specs:
             return [], [], []
         try:
-            myokit.Simulation(self.model, sensitivities=(dep_specs, list(cand_specs)))
+            compile_simulation(self.model, sensitivities=(dep_specs, list(cand_specs)))
             return list(cand_specs), list(cand_names), []
         except Exception:
             pass
@@ -1616,7 +1635,7 @@ class SimulationHelper(ExperimentTimeMixin):
         eligible_specs, eligible_names, ineligible_names = [], [], []
         for spec, name in zip(cand_specs, cand_names):
             try:
-                myokit.Simulation(self.model, sensitivities=(probe_dep, [spec]))
+                compile_simulation(self.model, sensitivities=(probe_dep, [spec]))
                 eligible_specs.append(spec)
                 eligible_names.append(name)
             except Exception:

@@ -1,6 +1,6 @@
 """
 The built-in heart modules' chamber phase clocks (generators/resources/heart_modules.cellml) compute the atrial and
-ventricular phase from the beat phase s, as the module library's heart versions do (circulatory-autogen-modules
+ventricular phase from the beat phase s, as the module library's heart versions do (physiome-modules
 docs/heart/cardiac_clock_phase.md):
     chi_floor = P(s), piecewise linear over contraction, relaxation and rest with durations scaled by the period
     chi = 0 before the first onset, then floor(s - t_start/T) + P(s)

@@ -1,7 +1,7 @@
 '''
 Module *parameterisations*: named parameter sets of one module version.
 
-A module library (e.g. circulatory-autogen-modules) lays a module out as::
+A module library (e.g. physiome-modules) lays a module out as::
 
     modules/<category>/<module_type>/versions/<version>/
         <module_type>_<version>_modules.cellml

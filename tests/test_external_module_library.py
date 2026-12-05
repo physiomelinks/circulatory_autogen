@@ -1,6 +1,6 @@
 """
 Tests for ``module_library_dirs`` / ``use_builtin_modules``: generating models from an
-external, per-module-directory library (e.g. circulatory-autogen-modules) instead of, or as
+external, per-module-directory library (e.g. physiome-modules) instead of, or as
 well as, the built-in modules.
 """
 import os

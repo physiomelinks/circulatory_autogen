@@ -702,7 +702,7 @@ jobs:
     - uses: actions/checkout@v4
 
     # The module-library tests (tests/test_parameterisations.py) run against the real
-    # circulatory-autogen-modules, at the commit pinned in tests/MODULE_LIBRARY_REF. Only its
+    # physiome-modules, at the commit pinned in tests/MODULE_LIBRARY_REF. Only its
     # modules/ directory is needed.
     - name: Read the pinned module library commit
       id: module-library
@@ -711,7 +711,7 @@ jobs:
     - name: Check out the module library
       uses: actions/checkout@v4
       with:
-        repository: physiomelinks/circulatory-autogen-modules
+        repository: physiomelinks/physiome-modules
         ref: ${{ steps.module-library.outputs.ref }}
         path: _module_library
         sparse-checkout: modules

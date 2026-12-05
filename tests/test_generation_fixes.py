@@ -417,7 +417,7 @@ def test_constant_pressure_into_vessel_drained_by_constant_flow(tmp_path):
 # #524: generic junctions include boundary-condition neighbours
 # ---------------------------------------------------------------------------------------
 
-# Min_junction vp geometry and wall law as in circulatory-autogen-modules (modules/BG,
+# Min_junction vp geometry and wall law as in physiome-modules (modules/BG,
 # Min_junction vp), with the library's test viscosity/density (mu = rho = 1) so the
 # resistive pressure drop across the junction is large enough to check.
 JUNCTION_PARAMETERS = """\
