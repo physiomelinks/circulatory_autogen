@@ -81,6 +81,12 @@ workflow holds them) and the ``external_modules_dir``. Built-in modules are not 
 come with libcuflynx, so ``use_builtin_modules`` and ``libcuflynx_version`` record them.
 :func:`generation_inputs` gives the generation keys from a :func:`read_study` result.
 
+A study archive CUFLynx sends to PhLynx (an OMEX, its manifest beside the files) uses ``system``
+the same way: it names the module array and the parameters file the sent model was generated
+with (the workflow's merged calibrated values, with any values the user chose applied on top),
+and ``module_library_dirs`` names the packed workflow's module folders (``workflow/modules``).
+The packed workflow under ``workflow/`` keeps its uncalibrated inputs, so a rerun is unchanged.
+
 ``cuflynx_study_copy_inputs: false`` copies nothing: inputs outside the study are recorded by
 absolute path, ``study_dir`` records where the study is, and the default sensitivity output
 and the dated user_inputs archives go where they went before the working dir
@@ -1060,11 +1066,14 @@ def read_study(path):
 def generation_inputs(study):
     """The user_inputs keys that generate a study's model again from its ``system``: a
     :func:`read_study` result in, ``{'file_prefix', 'resources_dir', 'input_param_file'}``
-    and the module source keys out, or None when the study records no generated model."""
+    and the module source keys out, or None when the study records no generated model.
+    ``file_prefix`` is the module array's (``aorta`` for ``aorta_module_array.json``), since
+    generation reads ``<file_prefix>_module_array``, whatever the study's own prefix is."""
+    from libcuflynx.utilities.config_schemas import module_array_prefix
     system = study.get('system') or {}
     if not system.get('module_array') or not system.get('parameters'):
         return None
-    inp = {'file_prefix': study.get('file_prefix'),
+    inp = {'file_prefix': module_array_prefix(system['module_array']),
            'resources_dir': os.path.dirname(system['module_array']),
            'input_param_file': os.path.relpath(system['parameters'],
                                                os.path.dirname(system['module_array']))}

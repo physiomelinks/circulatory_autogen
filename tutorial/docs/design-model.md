@@ -56,7 +56,8 @@ its exit ports in `out_instances` order (an instance with no port of that type i
 monolithic heart's three `vessel_port` entrances are `v_ivc`, `v_svc` and `v_pvn`, so its
 vessel inputs are listed inferior vena cava, superior vena cava, pulmonary vein; its two exits
 are the aorta and the pulmonary artery. The rows' order in the array does not matter. A port
-left unconnected is a boundary condition, which needs a value in the parameters file; to leave
+left unconnected is a boundary condition, which takes its value from the parameters file or else
+its module's default parameterisation (see [boundary conditions](#boundary-condition-values)); to leave
 an earlier port out while connecting a later one, list a module that sets it in its place, e.g.
 a `zero_flow` instance (`module_type` `zero_flow`, `module_subtype` `nn`) first among a heart's
 vessel inputs for a heart with one vena cava.
@@ -96,7 +97,7 @@ python -m libcuflynx.utilities.config_schemas to-json resources/my_model_module_
 
 This writes `my_model_module_array.json` next to each CSV, one record per line. From Python, use `libcuflynx.utilities.config_schemas.module_array_to_json(csv_path, json_path=None)`, and `read_module_array_records(path)` to read either a CSV or a JSON array as records.
 
-JSON Schemas for the module array, for module config files and for the top level of obs_data files ship with the package, in `libcuflynx/schemas/`: `module_array.schema.json`, `module_config.schema.json` and `obs_data.schema.json`. libcuflynx checks every file against its schema when it reads it, so a file that an editor or PhLynx validates against the schema is one libcuflynx accepts. Errors name the file, the record (with its name) and the key, and say what the key is for.
+JSON Schemas for the module array, for module config files and for the top level of obs_data files ship with the package, in `libcuflynx/schemas/`: `module_array.schema.json`, `module_config.schema.json` and `obs_data.schema.json`. The module array, module config and parameters schemas are a pinned version of [physiome_schemas](https://github.com/physiomelinks/physiome_schemas), shared with PhLynx, CUFLynx and physiome-modules (`libcuflynx/schemas/physiome_schemas/`; `libcuflynx.schemas.PHYSIOME_SCHEMAS` names the version). libcuflynx checks every file against its schema when it reads it, so a file that an editor or PhLynx validates against the schema is one libcuflynx accepts. Errors name the file, the record (with its name) and the key, and say what the key is for.
 
 Below figure is an example of a module_array file.
 
@@ -153,13 +154,13 @@ In the `[CA_dir]/src/libcuflynx/generators/resources` directory, there are sever
 
 If you want to create a new module, create or add to a `module_config_user/[module_category]_modules.cellml` file and a matching JSON config file (e.g. `module_config_user/[module_category]_modules_config.json`). You can also keep these files outside the repo by setting `external_modules_dir` in your `user_inputs.yaml` to a directory containing `*_modules.cellml`, `*_modules_config.json`, and optionally any `*units.cellml` files (e.g. `user_units.cellml`).
 
-To use a module library laid out one module per directory (for example [circulatory-autogen-modules](https://github.com/physiomelinks/circulatory-autogen-modules)), set `module_library_dirs` to one or more directories. Each one is searched recursively for `*_modules.cellml`, `*_modules_config.json` (or `*_module_config.json`) and `*units.cellml` files; other JSON files, such as parameter or obs_data files kept next to a module, are ignored. Set `use_builtin_modules: false` to use only external modules. The built-in and `module_config_user` modules are then not loaded. Units defined identically in several files are written once; a unit defined differently in two files is an error.
+To use a module library laid out one module per directory (for example [physiome-modules](https://github.com/physiomelinks/physiome-modules)), set `module_library_dirs` to one or more directories. Each one is searched recursively for `*_modules.cellml`, `*_modules_config.json` (or `*_module_config.json`) and `*units.cellml` files; other JSON files, such as parameter or obs_data files kept next to a module, are ignored. Set `use_builtin_modules: false` to use only external modules. The built-in and `module_config_user` modules are then not loaded. Units defined identically in several files are written once; a unit defined differently in two files is an error.
 
 A `(module_type, module_subtype)` defined in more than one source comes from the most specific source: `external_modules_dir` first, then `module_library_dirs` in the order you list them, then `module_config_user`, then the built-in modules. The other definitions' config entries and CellML components are left out of the model. Because one module silently replacing another is easy to miss, a `ModuleShadowWarning` lists every type defined more than once and which source won. For a library that replaces the built-in modules, set `use_builtin_modules: false` to avoid the warning. A type defined twice within one source (two files of one library, say) is an error.
 
 ```yaml
 module_library_dirs:
-  - /path/to/circulatory-autogen-modules/modules
+  - /path/to/physiome-modules/modules
 use_builtin_modules: false
 ```
 
@@ -219,8 +220,7 @@ The keys are PhLynx's. An entry with the older keys `vessel_type`, `BC_type` or 
     - [1] **variable unit**: corresponsing to the unit specification in `units.cellml`
     - [2] **access or no_access**: whether the variable can be accessed within the cellml simulation. This should always be "access" for accessibility, unless you want to decrease memory usage.
     - [3] **parameter type**: can be constant, global_constant, variable, or boundary_condition.
-      - If parameter_type is boundary_condition it will be set to a variable accesses from another module if the corresponding port is connected. However, if the 
-        corresponding port is not connected, the boundary_condition will be set to a constant, and required to be set in the `[resources_dir]/[file_prefix]_parameters.json` file 
+      - <a id="boundary-condition-values"></a>If parameter_type is boundary_condition, a connected port sets it from the module on the other side, and it needs no value. An unconnected one is a constant, whose value comes from `[resources_dir]/[file_prefix]_parameters.json` (`[vessel_name]/[variable_name]`) or, when that file does not set it, from the module's default parameterisation. A default is recommended but optional: with neither, generation stops and writes `[file_prefix]_parameters_unfinished.json`, where the value to fill in is `EMPTY_MUST_BE_FILLED`.
 
     !!! Note
         All constants are required to be entered in the `[resources_dir]/[file_prefix]_parameters.json` file, under their vessel: **[vessel_name]/[variable_name]** (see [Naming parameters](#naming-parameters)).
@@ -396,7 +396,7 @@ Expansion stops with an error that names the file, the instance and the key when
 
 ### Module versions and parameterisations
 
-A module library (such as [circulatory-autogen-modules](https://github.com/physiomelinks/circulatory-autogen-modules)) lays out each version of a module with its *parameterisations*, named parameter sets:
+A module library (such as [physiome-modules](https://github.com/physiomelinks/physiome-modules)) lays out each version of a module with its *parameterisations*, named parameter sets:
 
 ```
 modules/<category>/<module_type>/versions/<version>/

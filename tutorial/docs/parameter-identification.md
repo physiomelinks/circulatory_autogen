@@ -77,7 +77,8 @@ over several parameters at once, from an earlier step's posterior (see
 Every input file has a JSON Schema shipped in `libcuflynx/schemas/` (`params_for_id.schema.json`,
 `obs_data.schema.json`, `parameters.schema.json`, `module_config.schema.json`,
 `module_array.schema.json`; load one with `libcuflynx.schemas.load_schema`), describing each key
-and its default. libcuflynx checks every file against its schema when it reads it, so editors and
+and its default. The parameters, module config and module array schemas are a pinned version of
+[physiome_schemas](https://github.com/physiomelinks/physiome_schemas) (`libcuflynx.schemas.PHYSIOME_SCHEMAS`). libcuflynx checks every file against its schema when it reads it, so editors and
 other tools validating against the schema agree with libcuflynx. An error lists every problem,
 each with where it is (an item by its name, e.g. `data_items[2] ('systolic').value`) and what the
 field is for.

@@ -13,7 +13,7 @@ same parameter is ``param_name_for_gen('mod_<path>[_x]', param_name)`` there. In
 supermodule's own parameterisation it is at ``<path>/<var>`` (``i_M/rho_M``, ``soma/i_M/rho_M``
 when nested; ``utilities/parameters_file.py``).
 
-These are the rules circulatory-autogen-modules' ``calibrate apply`` follows by hand.
+These are the rules physiome-modules' ``calibrate apply`` follows by hand.
 '''
 
 from libcuflynx.parsers.PrimitiveParsers import param_name_for_gen
