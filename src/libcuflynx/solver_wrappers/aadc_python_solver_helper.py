@@ -358,19 +358,29 @@ class SimulationHelper(ExperimentTimeMixin):
                 elif kind == "var":
                     set_vars.add(idx_res)
                     self.variables[self._var_idx_to_const_pos(idx_res)] = val
-                    var_name = self.var_idx_to_name.get(idx_res, "")
-                    var_part = var_name.split("/")[-1] if "/" in var_name else var_name
-                    if change_states and var_part.endswith("_init"):
-                        state_var = var_part[:-5]
-                        state_kind, state_idx = self._resolve_name(state_var)
-                        if state_kind == "state":
-                            self.states[state_idx] = val
-                            self.default_state_inits[state_idx] = val
-                            set_states.add(state_idx)
+                    state_idx = self.init_state_index(idx_res) if change_states else None
+                    if state_idx is not None:
+                        self.states[state_idx] = val
+                        self.default_state_inits[state_idx] = val
+                        set_states.add(state_idx)
                 else:
                     raise ValueError(f"parameter name {name} not found")
         self._refresh_computed_constants(keep_vars=set_vars,
                                          keep_states=set_states if change_states else None)
+
+    def init_state_index(self, var_idx):
+        """The state a ``<state>_init`` constant initialises, or None.
+
+        The single rule for the link: set_param_vals moves the state with it, and the AADC vbdf
+        gradient driver differentiates through the same link, so the two cannot disagree on
+        which parameter seeds which initial state.
+        """
+        var_name = self.var_idx_to_name.get(var_idx, "")
+        var_part = var_name.split("/")[-1] if "/" in var_name else var_name
+        if not var_part.endswith("_init"):
+            return None
+        state_kind, state_idx = self._resolve_name(var_part[:-5])
+        return state_idx if state_kind == "state" else None
 
     def _refresh_computed_constants(self, keep_vars=(), keep_states=None):
         """Recompute the computed constants from the current constants.

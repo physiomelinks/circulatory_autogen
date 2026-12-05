@@ -52,6 +52,217 @@ def test_vbdf_is_a_registered_gradient_strategy():
 
 
 # --------------------------------------------------------------------------- #
+# Self-contained consistency: the vbdf cost IS the pipeline's cost, and its
+# gradient IS the derivative of that cost.
+#
+# A small smooth model written inline (no files outside the repo), built through
+# the pipeline's own ParamID. The pipeline's forward integrator is swapped for a
+# converged one (scipy DOP853, rtol 1e-12) so the only thing left between the
+# two numbers is the vbdf discretisation (rtol 1e-10). Everything else -- the
+# time window and pre_time, which samples are scored, operations, weights and
+# their indexing, the weighted-observable denominator, the series alignment and
+# its interpolation weights, grouped targets, *_init parameters and computed
+# constants -- is the pipeline's code on one side and the driver's on the other.
+#
+#   dx/dt = alpha x - P,  dy/dt = delta x y - gamma y,  P = beta x y (algebraic),
+#   gamma = k / C (computed constant),  x(0) = x_init.
+# --------------------------------------------------------------------------- #
+
+_PROBE_CELLML = """<?xml version="1.0" encoding="UTF-8"?>
+<model xmlns="http://www.cellml.org/cellml/2.0#" name="vbdfprobe">
+  <units name="per_second"><unit units="second" exponent="-1"/></units>
+  <component name="m">
+    <variable name="t" units="second"/>
+    <variable name="x" units="dimensionless" initial_value="x_init"/>
+    <variable name="y" units="dimensionless" initial_value="10"/>
+    <variable name="x_init" units="dimensionless" initial_value="20"/>
+    <variable name="alpha" units="per_second" initial_value="5"/>
+    <variable name="beta" units="per_second" initial_value="0.2"/>
+    <variable name="delta" units="per_second" initial_value="0.2"/>
+    <variable name="k" units="dimensionless" initial_value="0.03"/>
+    <variable name="C" units="second" initial_value="0.01"/>
+    <variable name="gamma" units="per_second"/>
+    <variable name="P" units="per_second"/>
+    <math xmlns="http://www.w3.org/1998/Math/MathML">
+      <apply><eq/><ci>gamma</ci><apply><divide/><ci>k</ci><ci>C</ci></apply></apply>
+      <apply><eq/><ci>P</ci><apply><times/><ci>beta</ci><ci>x</ci><ci>y</ci></apply></apply>
+      <apply><eq/>
+        <apply><diff/><bvar><ci>t</ci></bvar><ci>x</ci></apply>
+        <apply><minus/><apply><times/><ci>alpha</ci><ci>x</ci></apply><ci>P</ci></apply>
+      </apply>
+      <apply><eq/>
+        <apply><diff/><bvar><ci>t</ci></bvar><ci>y</ci></apply>
+        <apply><minus/><apply><times/><ci>delta</ci><ci>x</ci><ci>y</ci></apply>
+                        <apply><times/><ci>gamma</ci><ci>y</ci></apply></apply>
+      </apply>
+    </math>
+  </component>
+</model>
+"""
+
+# Calibrated: a plain constant, a GROUPED row (one value drives beta AND delta), an
+# *_init parameter (its gradient flows through the initial state) and a constant that
+# acts only through a computed constant (gamma = k / C).
+_PROBE_PARAMS = [
+    {"targets": ["m/alpha"], "min": 0.1, "max": 10.0},
+    {"targets": ["m/beta", "m/delta"], "min": 0.01, "max": 2.0},
+    {"targets": ["m/x_init"], "min": 1.0, "max": 40.0},
+    {"targets": ["m/C"], "min": 1e-3, "max": 1.0},
+]
+_PROBE_P0 = np.array([5.0, 0.2, 20.0, 0.01])
+# pre_time 0.5 s (5 steps) before a 2 s scored window, dt 0.1; the series is observed
+# every 0.15 s, so every other observation sits half-way between two samples.
+_PROBE_TIMES = dict(pre_time=0.5, sim_time=2.0, dt=0.1)
+
+
+def _item(name, operation, operand, value, std, weight=1.0, data_type="constant", **kw):
+    d = dict(data_item_name=name, data_type=data_type, operation=operation,
+             operands=[operand], unit="dimensionless", weight=weight, value=value, std=std,
+             cost_type="gaussian_MLE", experiment_idx=0, subexperiment_idx=0)
+    d.update(kw)
+    return d
+
+
+_SERIES = _item("x series", None, "m/x", list(np.linspace(18.0, 8.0, 10)), 2.0,
+                data_type="series", obs_dt=0.15)
+_PROBE_OBS = {
+    "mean": [_item("mean x", "mean", "m/x", 15.0, 3.0, weight=2.0)],
+    "max": [_item("max y", "max", "m/y", 30.0, 2.0)],
+    "min": [_item("min P", "min", "m/P", 4.0, 1.0)],              # algebraic operand
+    "max_minus_min": [_item("range y", "max_minus_min", "m/y", 20.0, 4.0, weight=0.5)],
+    "series": [_SERIES],
+    # several observables at once, the series FIRST (weights are indexed by data_item row,
+    # not by the per-type counter) and a zero-weight item (excluded from the denominator)
+    "mixed": [_SERIES,
+              _item("mean x", "mean", "m/x", 15.0, 3.0, weight=2.0),
+              _item("unweighted", "mean", "m/y", 1.0, 1.0, weight=0.0),
+              _item("max y", "max", "m/y", 30.0, 2.0),
+              _item("min P", "min", "m/P", 4.0, 1.0),
+              _item("range y", "max_minus_min", "m/y", 20.0, 4.0, weight=0.5)],
+}
+
+
+def _probe_pid(tmp_path, obs_items, vbdf_rtol=1e-10):
+    """A ParamID on the inline probe model, built by the pipeline."""
+    import json
+    pytest.importorskip("aadc")
+    from libcuflynx.generators.PythonGenerator import PythonGenerator
+    from libcuflynx.param_id.paramID import CVS0DParamID
+    cellml = tmp_path / "vbdfprobe.cellml"
+    cellml.write_text(_PROBE_CELLML)
+    model_path = PythonGenerator(str(cellml), output_dir=str(tmp_path),
+                                 module_name="vbdfprobe_aadc", aadc_compat=True).generate()
+    obs_path = tmp_path / "obs.json"
+    obs_path.write_text(json.dumps({
+        "protocol_info": {"pre_times": [_PROBE_TIMES["pre_time"]],
+                          "sim_times": [[_PROBE_TIMES["sim_time"]]], "params_to_change": {}},
+        "data_items": obs_items}))
+    pfi_path = tmp_path / "params_for_id.json"
+    pfi_path.write_text(json.dumps({"version": 1, "params": _PROBE_PARAMS}))
+    out = tmp_path / "out"
+    out.mkdir(exist_ok=True)
+    pid = CVS0DParamID.init_from_dict(dict(
+        model_path=model_path, model_type="aadc_python", param_id_method="sp_minimize",
+        file_name_prefix="vbdfprobe", params_for_id_path=str(pfi_path),
+        param_id_obs_path=str(obs_path), solver_info={
+            "solver": "aadc_semi_implicit", "method": "semi_implicit_signed",
+            "gradient_strategy": "vbdf", "vbdf_rtol": vbdf_rtol},
+        do_ad=True, DEBUG=False, param_id_output_dir=str(out), resources_dir=str(tmp_path),
+        write_cuflynx_study=False, **_PROBE_TIMES)).param_id
+    return pid
+
+
+def _converged_pipeline_cost(pid, p, rtol=1e-12):
+    """The pipeline's own cost (get_cost_from_params: its time grid, operations, weights,
+    denominator and series alignment), with its forward integrator replaced by a converged
+    one. Nothing of the vbdf driver is involved."""
+    from scipy.integrate import solve_ivp
+    sh = pid.sim_helper
+
+    def integrate(states, variables_all, total_steps, dt):
+        n = sh.STATE_COUNT
+        v = list(variables_all)
+
+        def f(t, y):
+            r = [0.0] * n
+            sh.model.compute_rates(t, list(y), r, v)
+            return r
+        t_eval = np.arange(total_steps + 1) * dt
+        sol = solve_ivp(f, (0.0, t_eval[-1]), np.asarray(states[:n], float), method="DOP853",
+                        rtol=rtol, atol=rtol * 1e-3, t_eval=t_eval)
+        assert sol.success, sol.message
+        return [list(c) for c in sol.y.T][sh.pre_steps:]
+
+    sh._integrate_semi_implicit_signed = integrate   # instance attribute shadows the method
+    try:
+        return float(pid.get_cost_from_params(np.asarray(p, float)))
+    finally:
+        del sh._integrate_semi_implicit_signed
+
+
+def _vbdf_cost_and_grad(pid, p):
+    cost, grad = AB.cost_and_grad(pid, np.asarray(p, float))
+    # the vbdf driver ran (not a silent fall-back to another strategy)
+    assert getattr(pid, "_aadc_vbdf", None) is not None
+    return cost, grad
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("case", sorted(_PROBE_OBS))
+def test_vbdf_cost_and_grad_match_the_pipeline_cost(aadc_licensed, tmp_path, case):
+    """(a) the vbdf cost equals the pipeline's own cost of the same setup, and (b) every
+    gradient component equals a central finite difference of that pipeline cost.
+
+    The comparison is parameter-scaled: p_i * dJ/dp_i is the change in J for a relative change
+    in p_i, so components of wildly different magnitude are judged on one scale (an absolute
+    filter would drop a small-|dJ/dp| parameter that matters)."""
+    pytest.importorskip("aadc_ode")
+    if not AB._vbdf_available():
+        pytest.skip("aadc-ode >= 0.15 not installed")
+    pid = _probe_pid(tmp_path, _PROBE_OBS[case])
+    p0 = _PROBE_P0
+    cost, grad = _vbdf_cost_and_grad(pid, p0)
+    ref = _converged_pipeline_cost(pid, p0)
+    assert ref > 1e-3, "a cost near zero would make the comparison vacuous"
+    assert abs(cost - ref) <= 1e-7 * abs(ref), (case, cost, ref)
+
+    fd = np.zeros_like(p0)
+    for i in range(len(p0)):
+        h = 1e-5 * abs(p0[i])
+        a = p0.copy(); a[i] += h
+        b = p0.copy(); b[i] -= h
+        fd[i] = (_converged_pipeline_cost(pid, a) - _converged_pipeline_cost(pid, b)) / (2 * h)
+    scaled_fd, scaled_ad = p0 * fd, p0 * grad
+    # every parameter matters in every case (no component may be checked against ~0)
+    assert np.all(np.abs(scaled_fd) > 1e-3 * np.max(np.abs(scaled_fd))), (case, scaled_fd)
+    err = np.abs(scaled_ad - scaled_fd)
+    assert np.all(err <= 1e-5 * np.abs(scaled_fd) + 1e-7 * np.max(np.abs(scaled_fd))), \
+        (case, grad, fd, err / np.abs(scaled_fd))
+
+
+@pytest.mark.integration
+def test_vbdf_passes_library_warnings_through(aadc_licensed, tmp_path, monkeypatch):
+    """A VbdfWarning raised by the integrator's forward solve reaches the caller; the driver
+    used to record and drop every one of them."""
+    aadc_ode = pytest.importorskip("aadc_ode")
+    if not AB._vbdf_available():
+        pytest.skip("aadc-ode >= 0.15 not installed")
+    VbdfWarning = aadc_ode.VbdfWarning
+    Real = aadc_ode._aadcode.VbdfIntegrator
+
+    class Warning_(Real):
+        def forward(self, *a, **k):
+            import warnings
+            warnings.warn("probe: forward diagnostic", VbdfWarning)
+            return super().forward(*a, **k)
+
+    monkeypatch.setattr(aadc_ode._aadcode, "VbdfIntegrator", Warning_)
+    pid = _probe_pid(tmp_path, _PROBE_OBS["mean"], vbdf_rtol=1e-6)
+    with pytest.warns(VbdfWarning, match="probe: forward diagnostic"):
+        AB.cost_and_grad(pid, _PROBE_P0)
+
+
+# --------------------------------------------------------------------------- #
 # Integration: the driver on the 3compartment aadc_python model.
 # --------------------------------------------------------------------------- #
 
