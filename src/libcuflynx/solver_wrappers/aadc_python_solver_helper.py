@@ -331,6 +331,8 @@ class SimulationHelper(ExperimentTimeMixin):
                     "set_param_vals(change_states=False) cannot set states directly, but was "
                     f"given: {', '.join(offenders)}. change_states=False exists for mid-protocol "
                     "updates that must preserve the evolved state.")
+        set_states = set()  # states named directly: not refreshed from computed constants
+        set_vars = set()    # variables named directly: a computed constant named here is kept
         for idx, name_or_list in enumerate(param_names):
             # A grouped entry (N names) takes one shared value for all its names, or one value
             # per name. zip(names, [val]) set the first name alone and silently left the rest
@@ -352,7 +354,9 @@ class SimulationHelper(ExperimentTimeMixin):
                 kind, idx_res = self._resolve_name(name)
                 if kind == "state":
                     self.states[idx_res] = val
+                    set_states.add(idx_res)
                 elif kind == "var":
+                    set_vars.add(idx_res)
                     self.variables[self._var_idx_to_const_pos(idx_res)] = val
                     var_name = self.var_idx_to_name.get(idx_res, "")
                     var_part = var_name.split("/")[-1] if "/" in var_name else var_name
@@ -362,8 +366,42 @@ class SimulationHelper(ExperimentTimeMixin):
                         if state_kind == "state":
                             self.states[state_idx] = val
                             self.default_state_inits[state_idx] = val
+                            set_states.add(state_idx)
                 else:
                     raise ValueError(f"parameter name {name} not found")
+        self._refresh_computed_constants(keep_vars=set_vars,
+                                         keep_states=set_states if change_states else None)
+
+    def _refresh_computed_constants(self, keep_vars=(), keep_states=None):
+        """Recompute the computed constants from the current constants.
+
+        libCellML evaluates a computed constant (3compartment's ``R_v = 0.01 / C``) once, in
+        ``compute_computed_constants``; run() reads the stored value. Without this refresh a
+        calibrated ``C`` moved ``C`` but integrated the stale ``R_v``. A computed constant named
+        directly in the same set_param_vals call (``keep_vars``) is an explicit override and is
+        kept. With ``keep_states`` (a set) the states libCellML computes from the constants are
+        refreshed as well, except those indices; ``None`` leaves every state alone (mid-protocol
+        updates, change_states=False).
+        """
+        computed = getattr(self, '_computed_constant_indices', None)
+        if computed is None:
+            computed = [i for i, info in enumerate(self.VARIABLE_INFO)
+                        if info["type"].name == "COMPUTED_CONSTANT"]
+            self._computed_constant_indices = computed
+        if not computed and keep_states is None:
+            return
+        full = [float(v) for v in self._numeric_variables_all]
+        for pos, idx in enumerate(self.constant_indices):
+            full[idx] = float(self.variables[pos])
+        state_vals = computed_initial_states(self.model, full)
+        for idx in computed:
+            if idx not in keep_vars:
+                self.variables[self._var_idx_to_const_pos(idx)] = full[idx]
+        if keep_states is not None:
+            for idx, val in state_vals.items():
+                if idx not in keep_states:
+                    self.states[idx] = val
+                    self.default_state_inits[idx] = val
 
     # ---- ODE integration ----
     def _integrate_implicit_euler_ift(self, states, variables_all, total_steps, dt):
