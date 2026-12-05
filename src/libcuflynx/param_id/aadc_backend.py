@@ -1260,13 +1260,12 @@ def _cost_and_grad_bdf_kernel(pid, param_vals):
 
 
 # ---------------------------------------------------------------------------
-# Variable-order BDF driver (aadc-ode >= 0.15) -- the recommended gradient
-# strategy for stiff circulation models.
+# Variable-order BDF driver (aadc-ode >= 0.15).
 #
 # This replaces the fixed-step, frozen-diagonal-Jacobian kernel loop of
 # ``_cost_and_grad_bdf_kernel`` with aadc-ode's ``VbdfIntegrator``: an adaptive,
 # variable-ORDER (1-5) BDF with a full (sparse, coloured, or -- on aadc-ng
-# >= 2.27 -- forward-mode) Newton Jacobian and an EXACT discrete adjoint over the
+# >= 2.27 -- forward-mode) Newton Jacobian and a discrete adjoint over the
 # accepted (step, order) sequence. The error controller picks the internal steps;
 # ``dt``/``n_steps`` only fix the OUTPUT grid the cost is sampled on. Two
 # differences from the kernel path that matter for a calibration:
@@ -1277,18 +1276,21 @@ def _cost_and_grad_bdf_kernel(pid, param_vals):
 #     (the summer "0.01 % vs CasADi" was agreement at a shared coarse step, not
 #     error against a converged reference). Here the step is chosen to meet
 #     ``rtol``, so the cost converges to the reference as ``rtol`` tightens.
-#   * The gradient is exact for that computed discrete solution -- no dropped
+#   * The gradient is the discrete adjoint of that computed solution -- no dropped
 #     Jacobian-diagonal parameter dependence (the old "<1 % AD/FD gap", issue of
-#     the frozen preconditioner). The remaining non-smoothness is the model's own
-#     (max/argmax kinks at switches -- see control_parasymp), not the solver's.
+#     the frozen preconditioner). It is not the exact derivative of the continuous
+#     problem: at a switch it carries no explicit switch-time (saltation) term, so
+#     its error vs a converged reference is measured, and shrinks with ``rtol``
+#     (docs/aadc-ode-0.15-vbdf-driver.md). The model's own non-smoothness
+#     (max/argmax kinks -- see control_parasymp) remains.
 #
 # Switching models (valves, a heart clock: ``kernel.jacobian_branch_count > 0``)
-# are integrated with ``controller='cvode'`` + ``switch_stops='auto'`` -- the
-# CVODES-style step/order controller with a Newton convergence test and stops
-# snapped onto switch surfaces, which is what keeps the adaptive step from
-# chattering to h_min at a valve. Smooth stiff models use the default 'classic'
-# controller. ``solver_info['vbdf_controller']`` ('auto'|'classic'|'cvode')
-# overrides the choice.
+# are integrated with ``controller='cvode'`` -- the CVODES-style step/order
+# controller with a Newton convergence test, which keeps the adaptive step from
+# chattering at a valve -- stepping THROUGH the switches (``switch_stops='off'``).
+# Located switch stops (``vbdf_switch_stops: auto``) freeze the crossing times in
+# the adjoint and measured worse. Smooth stiff models use 'classic'.
+# ``solver_info['vbdf_controller']`` ('auto'|'classic'|'cvode') overrides the choice.
 #
 # Computed constants are recomputed on the kernel tape from the calibrated
 # parameters (``compute_computed_constants``), so a parameter that feeds a
@@ -1302,9 +1304,15 @@ def _resolve_vbdf_controller(solver_info, branch_count):
     """(controller, switch_stops) for the vbdf solve.
 
     'auto' (the default): a switching rhs -- one with at least one branch in its
-    recorded Jacobian -- gets the CVODES-style controller and switch stops; a
-    smooth stiff rhs gets the plain 'classic' controller. An explicit
-    ``vbdf_controller`` in solver_info wins.
+    recorded Jacobian -- gets the CVODES-style controller; a smooth stiff rhs gets the
+    plain 'classic' controller. An explicit ``vbdf_controller`` in solver_info wins.
+
+    switch_stops defaults to 'off' for both: the solve steps THROUGH the switches. With
+    'auto' the located crossing times enter the adjoint as frozen grid nodes, so the
+    switch-time (saltation) term is missing; measured against converged references
+    (docs/aadc-ode-0.15-vbdf-driver.md) that costs gradient accuracy -- 3compartment
+    E_lv_A 3.4e-3 vs 4.6e-5 at rtol 1e-8 -- and the stops bought no speed on the
+    circulation models. ``vbdf_switch_stops: auto`` opts back in.
     """
     choice = (solver_info or {}).get('vbdf_controller', 'auto')
     if choice not in ('auto', 'classic', 'cvode'):
@@ -1315,16 +1323,28 @@ def _resolve_vbdf_controller(solver_info, branch_count):
         controller = 'cvode' if branch_count > 0 else 'classic'
     else:
         controller = choice
-    # switch_stops default: on for the switching controller, off for the smooth one.
-    switch_stops = (solver_info or {}).get('vbdf_switch_stops')
-    if switch_stops is None:
-        switch_stops = 'auto' if controller == 'cvode' else 'off'
+    switch_stops = (solver_info or {}).get('vbdf_switch_stops') or 'off'
+    if switch_stops not in ('auto', 'off'):
+        raise ValueError(
+            f"solver_info['vbdf_switch_stops'] must be 'auto' or 'off', got {switch_stops!r}.")
     return controller, switch_stops
+
+
+# Default error-control tolerance. 1e-8, not 1e-6: measured against converged CVODES references
+# (docs/VALIDATION_vbdf_4models.md) 1e-6 leaves gradient components up to ~3e-3 off on the
+# switching models; 1e-8 brings every component of all four benchmark models to within 1e-4
+# (the references' own uncertainty) for ~1-1.6x the time.
+DEFAULT_VBDF_RTOL = 1e-8
+
+
+def _resolve_vbdf_rtol(solver_info):
+    si = solver_info or {}
+    return float(si.get('vbdf_rtol', si.get('rtol', DEFAULT_VBDF_RTOL)))
 
 
 def _cost_and_grad_vbdf(pid, param_vals):
     """Cost and gradient via aadc-ode ``VbdfIntegrator`` (adaptive variable-order
-    BDF, exact discrete adjoint). aadc-ode >= 0.15; selected by
+    BDF, discrete adjoint of the computed solution). aadc-ode >= 0.15; selected by
     ``solver_info['gradient_strategy'] = 'vbdf'`` on ``semi_implicit_signed``.
 
     Dependencies: ``pip install aadc aadc-ode`` (aadc-ode >= 0.15). The caller
@@ -1600,8 +1620,7 @@ def _cost_and_grad_vbdf(pid, param_vals):
             cache['scale'] = None
     scale = cache['scale']
 
-    rtol = float(sim_helper.solver_info.get('vbdf_rtol',
-                 sim_helper.solver_info.get('rtol', 1e-6)))
+    rtol = _resolve_vbdf_rtol(sim_helper.solver_info)
     # The Jacobian provider is not chosen here: aadc-ode 0.15 uses its ForwardJacobian
     # (forward-mode, core >= 2.27) automatically for every Kernel-driven solver and has no
     # VbdfOptions.jacobian field.

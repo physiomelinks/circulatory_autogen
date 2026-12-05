@@ -503,11 +503,12 @@ SOLVER_INFO_FIELDS = {
                         "(faster; needs the [aadc] extra, and falls back to 'tape' with a "
                         "warning when aadc-ode is not installed); 'vbdf' drives the "
                         "integration with aadc-ode's adaptive variable-order BDF "
-                        "(VbdfIntegrator, exact discrete adjoint) -- the cost converges with "
-                        "vbdf_rtol instead of sitting at a fixed-step offset, and the gradient "
-                        "is exact for the computed solution. 'vbdf' needs aadc-ode >= 0.15 "
-                        "(in aadc-ode's open PRs, from the next aadc-ode release); on an older "
-                        "aadc-ode it warns and falls back to 'kernel'. Same integration either "
+                        "(VbdfIntegrator) -- the cost converges with vbdf_rtol instead of "
+                        "sitting at a fixed-step offset, and the gradient is the discrete "
+                        "adjoint of the computed solution (on a switching model it omits the "
+                        "switch-time term; aadc-ode warns, see docs/aadc-ode-0.15-vbdf-driver.md). "
+                        "'vbdf' needs aadc-ode >= 0.15; on an older aadc-ode it warns and falls "
+                        "back to 'kernel'. Same integration either "
                         "way -- this chooses how the loop runs, not what it solves. Ignored by "
                         "every other method."},
         # The vbdf_* fields below are read only when gradient_strategy=='vbdf'
@@ -518,18 +519,23 @@ SOLVER_INFO_FIELDS = {
          'choices': ['auto', 'classic', 'cvode'],
          'description': "vbdf step/order controller. 'auto' (default): a switching rhs (valves, "
                         "a heart clock -- at least one branch in the recorded Jacobian) gets the "
-                        "CVODES-style 'cvode' controller with switch stops, a smooth stiff rhs "
+                        "CVODES-style 'cvode' controller, a smooth stiff rhs "
                         "gets 'classic'. Set 'classic'/'cvode' to force it. "
                         "Only read when gradient_strategy=='vbdf'."},
-        {'name': 'vbdf_switch_stops', 'type': 'enum', 'default': 'auto', 'required': False,
+        {'name': 'vbdf_switch_stops', 'type': 'enum', 'default': 'off', 'required': False,
          'choices': ['auto', 'off'],
-         'description': "Whether the vbdf solve snaps internal step ends onto switch surfaces "
-                        "('auto') or not ('off'). Defaults on for the 'cvode' controller, off "
-                        "for 'classic'. Only read when gradient_strategy=='vbdf'."},
-        {'name': 'vbdf_rtol', 'type': 'float', 'default': 1e-6, 'required': False,
+         'description': "Whether the vbdf solve steps through switch crossings ('off', the "
+                        "default) or lands its steps on located crossings ('auto'). With "
+                        "'auto' the located times are frozen in the adjoint, which then omits "
+                        "the switch-time (saltation) term (aadc-ode warns); measured on the "
+                        "circulation models that costs gradient accuracy and gains no speed. "
+                        "Only read when gradient_strategy=='vbdf'."},
+        {'name': 'vbdf_rtol', 'type': 'float', 'default': 1e-8, 'required': False,
          'description': "Error-control tolerance for the vbdf adaptive step/order. Tightening it "
-                        "converges the cost toward a reference. Only read when "
-                        "gradient_strategy=='vbdf'."},
+                        "converges cost and gradient toward a converged reference: at the "
+                        "default 1e-8 every gradient component of the four benchmark models is "
+                        "within 1e-4 of converged CVODES (1e-6 is ~1.5x faster on 3compartment "
+                        "but up to 3e-3 off). Only read when gradient_strategy=='vbdf'."},
         # No 'gradient_method' here: nothing reads it. AD vs FD is chosen by the `do_ad` flag
         # (see SciPyMinimizeOptimiser.run, which falls back to finite differences when it is off),
         # and which AD backend runs follows from model_type/solver in

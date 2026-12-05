@@ -20,8 +20,13 @@ from libcuflynx.param_id import aadc_backend as AB
 # --------------------------------------------------------------------------- #
 
 def test_resolve_vbdf_controller_auto_switching():
-    # a switching rhs (>=1 Jacobian branch) -> CVODES controller + switch stops
+    # a switching rhs (>=1 Jacobian branch) -> CVODES controller, stepping THROUGH the switches:
+    # located switch stops freeze the crossing times in the adjoint (no switch-time term), and
+    # measured against converged references that costs gradient accuracy at no speed gain
+    # (docs/aadc-ode-0.15-vbdf-driver.md); stops stay available as an explicit opt-in.
     ctrl, ss = AB._resolve_vbdf_controller({}, branch_count=34)
+    assert ctrl == 'cvode' and ss == 'off'
+    ctrl, ss = AB._resolve_vbdf_controller({'vbdf_switch_stops': 'auto'}, branch_count=34)
     assert ctrl == 'cvode' and ss == 'auto'
 
 
@@ -266,9 +271,23 @@ def test_vbdf_passes_library_warnings_through(aadc_licensed, tmp_path, monkeypat
 # Integration: the driver on the 3compartment aadc_python model.
 # --------------------------------------------------------------------------- #
 
-def _build_3compartment_pid(tmp_path, resources_dir):
-    """A ParamID for the 3compartment aadc_python model, or skip if the pipeline
-    cannot generate/run it in this environment."""
+def _p_vector(pid):
+    """One float per calibrated row (a grouped row's shared value)."""
+    return np.array([float(v[0]) if isinstance(v, (list, tuple, np.ndarray)) else float(v)
+                     for v in pid.param_init], float)
+
+
+def _build_3compartment_pid(tmp_path, resources_dir, pre_time=0.1, sim_time=0.3, dt=0.01,
+                            model_type="aadc_python", solver="aadc_semi_implicit",
+                            solver_info=None):
+    """A ParamID for the 3compartment aadc_python model.
+
+    Skips only when the generation toolchain is genuinely absent (libCellML / aadc not
+    importable). Any other failure -- generation returning False, an exception inside the
+    generator or the ParamID -- is a real failure and is reported as one, not hidden as a
+    skip."""
+    pytest.importorskip("libcellml")
+    pytest.importorskip("aadc" if model_type == "aadc_python" else "casadi")
     from libcuflynx.utilities.utility_funcs import get_default_inp_data_dict
     from libcuflynx.scripts.script_generate_with_new_architecture import \
         generate_with_new_architecture
@@ -281,23 +300,21 @@ def _build_3compartment_pid(tmp_path, resources_dir):
     inp = get_default_inp_data_dict("3compartment", "3compartment_parameters.json",
                                     str(resources_dir))
     inp.update({
-        "model_type": "aadc_python", "solver": "aadc_semi_implicit",
-        "solver_info": {"method": "semi_implicit_signed", "gradient_strategy": "vbdf",
-                        "max_step": 1e-3, "jac_lag": 10, "vbdf_rtol": 1e-6},
+        "model_type": model_type, "solver": solver,
+        "solver_info": solver_info or {"method": "semi_implicit_signed",
+                                       "gradient_strategy": "vbdf",
+                                       "max_step": 1e-3, "jac_lag": 10, "vbdf_rtol": 1e-6},
         "params_for_id_path": os.path.join(str(resources_dir),
                                             "3compartment_params_for_id.json"),
         "param_id_method": "sp_minimize", "do_ad": True,
-        "pre_time": 0.1, "sim_time": 0.3, "dt": 0.01, "DEBUG": False,
+        "pre_time": pre_time, "sim_time": sim_time, "dt": dt, "DEBUG": False,
         "cost_type": "gaussian_MLE",
         "param_id_obs_path": os.path.join(str(resources_dir), "3compartment_obs_data.json"),
         "param_id_output_dir": out, "generated_models_dir": gen,
         "resources_dir": str(resources_dir),
     })
-    try:
-        if not generate_with_new_architecture(False, inp):
-            pytest.skip("3compartment aadc_python generation failed in this environment")
-    except Exception as e:  # libCellML / myokit toolchain not fully present
-        pytest.skip(f"3compartment generation unavailable: {e}")
+    assert generate_with_new_architecture(False, inp), \
+        f"3compartment {model_type} generation failed"
     pid = CVS0DParamID.init_from_dict(inp).param_id
     pid.param_init = pid.sim_helper.get_init_param_vals(pid.param_id_info["param_names"])
     return pid
@@ -325,38 +342,48 @@ def test_vbdf_cost_and_grad_3compartment(aadc_licensed, resources_dir, tmp_path)
     cache = pid._aadc_vbdf
     assert int(cache['f'].jacobian_branch_count) > 0
     assert cache['controller'] == 'cvode'
-    assert cache['switch_stops'] == 'auto'
+    assert cache['switch_stops'] == 'off'
+
+
+_REF_3C = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "references",
+                       "vbdf_3compartment_reference.json")
 
 
 @pytest.mark.integration
 @pytest.mark.slow
 def test_vbdf_grad_matches_converged_reference_3compartment(aadc_licensed, resources_dir,
                                                             tmp_path):
-    """If a converged CVODES reference is available (fair harness results_v4), the
-    vbdf cost and gradient match it at matched accuracy (rel < 1e-2). This is the
-    right yardstick for an adaptive adjoint; a naive FD is not (it differentiates a
-    re-gridded map). Skipped when the reference is not present."""
+    """On the switching 3compartment model the vbdf cost and EVERY gradient component match a
+    converged reference of the same setup.
+
+    The reference (tests/data/references/vbdf_3compartment_reference.json, generated by
+    scripts/make_vbdf_3compartment_reference.py) is the pipeline's own cost with the forward
+    integrated by scipy BDF at rtol 1e-10/1e-11, differentiated by central FD at two steps; its
+    spread over those is stored per component. It is independent of aadc-ode. The setup
+    (window, parameters) is read from the fixture and the test refuses a fixture whose p0
+    differs from the model it builds."""
     import json
-    pytest.importorskip("aadc")
     pytest.importorskip("aadc_ode")
     if not AB._vbdf_available():
         pytest.skip("aadc-ode >= 0.15 not installed")
-    ref_path = os.environ.get("VBDF_REF_3C")  # path to results_v4/3compartment/reference.json
-    if not ref_path or not os.path.exists(ref_path):
-        pytest.skip("no converged reference.json (set VBDF_REF_3C to the fair-harness one)")
-
-    ref = json.load(open(ref_path))
-    gref = np.asarray(ref["grad"], float)
-    gspread = np.asarray(ref.get("grad_rel_spread", np.zeros_like(gref)), float)
-    meaningful = np.abs(gref) > np.maximum(10 * gspread, 1e-6 * np.max(np.abs(gref)))
-
-    pid = _build_3compartment_pid(tmp_path, resources_dir)
-    p0 = np.array([float(v[0]) if isinstance(v, (list, tuple, np.ndarray)) else float(v)
-                   for v in pid.param_init], float)
+    ref = json.load(open(_REF_3C))
+    pid = _build_3compartment_pid(tmp_path, resources_dir, **ref["setup"])
+    p0 = _p_vector(pid)
+    np.testing.assert_allclose(p0, ref["p0"], rtol=1e-12,
+                               err_msg="fixture is for a different setup; regenerate it")
+    pid.sim_helper.solver_info["vbdf_rtol"] = 1e-8
     cost, grad = AB.cost_and_grad(pid, p0)
-    assert abs(cost - ref["cost"]) / abs(ref["cost"]) < 1e-2
-    for i in np.where(meaningful)[0]:
-        assert abs(grad[i] - gref[i]) / (abs(gref[i]) + 1e-30) < 1e-2
+    gref = np.asarray(ref["grad"], float)
+    spread = np.asarray(ref["grad_rel_spread"], float)
+
+    assert abs(cost - ref["cost"]) <= 1e-6 * abs(ref["cost"]), (cost, ref["cost"])
+    # Parameter-scaled: p_i dJ/dp_i is the cost change per relative change of p_i, so a
+    # parameter with a tiny |dJ/dp| in SI units (E_lv_A ~ 1e-8 per Pa/m3) is still judged.
+    scaled = np.abs(p0 * gref)
+    assert np.all(scaled > 1e-3 * scaled.max()), "every component is meaningful here"
+    rel = np.abs(grad - gref) / np.abs(gref)
+    tol = np.maximum(1e-3, 5 * spread)
+    assert np.all(rel <= tol), dict(rel=rel.tolist(), tol=tol.tolist(), grad=grad.tolist())
 
 
 # --------------------------------------------------------------------------- #
@@ -367,7 +394,7 @@ def test_vbdf_grad_matches_converged_reference_3compartment(aadc_licensed, resou
 
 @pytest.mark.integration
 @pytest.mark.slow
-def test_vbdf_series_observables_teusink():
+def test_vbdf_series_observables_teusink(aadc_licensed):
     """Teusink uses four *series* observables (G6P/F16P/PYR/NADH). The vbdf driver
     (1) accepts them instead of raising NotImplementedError, and (2) its exact
     discrete adjoint of the series cost matches central finite differences of the
@@ -413,3 +440,15 @@ def test_vbdf_series_observables_teusink():
     for i in range(len(pp)):
         if abs(fd[i]) > 1e-6 * scale:
             assert abs(g[i] - fd[i]) / (abs(fd[i]) + 1e-30) < 1e-3
+
+
+def test_vbdf_default_rtol_is_the_validated_one():
+    """The default tolerance is the one the validation backs (every gradient component of the
+    four benchmark models within 1e-4 of converged CVODES), and the schema advertises the same
+    number the driver uses."""
+    from libcuflynx.parsers.PrimitiveParsers import SOLVER_INFO_FIELDS
+    assert AB._resolve_vbdf_rtol({}) == 1e-8
+    assert AB._resolve_vbdf_rtol({'vbdf_rtol': 1e-6}) == 1e-6
+    fields = [f for group in SOLVER_INFO_FIELDS.values() for f in group
+              if f.get('name') == 'vbdf_rtol']
+    assert fields and all(f['default'] == AB._resolve_vbdf_rtol({}) for f in fields)
