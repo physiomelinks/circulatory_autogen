@@ -16,7 +16,7 @@ Modules come from up to four places, in this order:
    obs_data or other JSON files can live next to a module.
 
 ``use_builtin_modules: false`` switches off (1) and (2) so a module library such as
-circulatory-autogen-modules can be the only source of modules.
+physiome-modules can be the only source of modules.
 
 A (module_type, module_subtype) defined in more than one source is taken from the most specific:
 

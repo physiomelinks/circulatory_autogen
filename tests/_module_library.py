@@ -1,6 +1,6 @@
-"""Where the tests find circulatory-autogen-modules, the module library they run against.
+"""Where the tests find physiome-modules, the module library they run against.
 
-Tests about module libraries use the real one (physiomelinks/circulatory-autogen-modules)
+Tests about module libraries use the real one (physiomelinks/physiome-modules)
 rather than one written into a temporary directory, so they check libcuflynx against the
 layouts, instances and supermodules a library actually has. CI checks the library out at the
 commit pinned in ``tests/MODULE_LIBRARY_REF`` (a commit of its ``main`` branch). Move the pin deliberately, when libcuflynx should be
@@ -10,8 +10,9 @@ The library's ``modules/`` directory is found from, in order:
 
 * ``CUFLYNX_MODULE_LIBRARY`` -- the checkout, or its ``modules/`` directory; when it is set,
   nowhere else is looked;
-* otherwise a ``circulatory-autogen-modules`` checkout beside this repository, or beside the
-  main checkout when this is a git worktree.
+* otherwise a ``physiome-modules`` checkout (or one in a folder with the library's old name,
+  ``circulatory-autogen-modules``) beside this repository, or beside the main checkout when
+  this is a git worktree.
 
 Without one a test that needs it is skipped, saying where it looked -- unless
 ``CUFLYNX_REQUIRE_MODULE_LIBRARY`` is set (CI sets it), in which case it fails: a library
@@ -25,7 +26,8 @@ import subprocess
 import pytest
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
-LIBRARY_REPO = 'circulatory-autogen-modules'
+LIBRARY_REPO = 'physiome-modules'
+LIBRARY_FOLDERS = (LIBRARY_REPO, 'circulatory-autogen-modules')  # checkout folder names looked for
 REF_FILE = REPO_ROOT / 'tests' / 'MODULE_LIBRARY_REF'
 ENV_DIR = 'CUFLYNX_MODULE_LIBRARY'
 ENV_REQUIRE = 'CUFLYNX_REQUIRE_MODULE_LIBRARY'
@@ -71,12 +73,11 @@ def candidates():
     """
     if os.environ.get(ENV_DIR):
         return [(f'${ENV_DIR}', pathlib.Path(os.environ[ENV_DIR]))]
-    found = []
-    found.append(('beside this repository', REPO_ROOT.parent / LIBRARY_REPO))
+    parents = [('beside this repository', REPO_ROOT.parent)]
     main = _main_checkout()
     if main is not None and main != REPO_ROOT:
-        found.append(('beside the main checkout', main.parent / LIBRARY_REPO))
-    return found
+        parents.append(('beside the main checkout', main.parent))
+    return [(where, parent / folder) for where, parent in parents for folder in LIBRARY_FOLDERS]
 
 
 def find_modules_dir():
