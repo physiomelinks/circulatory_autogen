@@ -135,6 +135,21 @@ def test_positions_cluster_around_the_calibrated_fit_when_there_is_one():
     assert positions.std(axis=0).max() < 0.05, 'a tight ball, not a draw over the whole box'
 
 
+@pytest.mark.parametrize('best', [[1.0, 0.5], [0.0, 0.5]])
+def test_a_fit_on_a_bound_still_gives_emcee_independent_walkers(best):
+    """A fit on a bound of its range: each walker that the ball puts past it would clip to the
+    same value, and when all 8 do (0.54**8, about 1 seed in 140) that parameter has no spread
+    and emcee refuses the start ("Initial state has a large condition number")."""
+    from emcee.ensemble import walkers_independent
+
+    for seed in range(1000):
+        np.random.seed(seed)
+        positions = _engine(num_walkers=8,
+                            best_param_vals=np.array(best))._initial_walker_positions(0.01)
+        assert walkers_independent(positions), f'seed {seed}: walkers not independent'
+        assert positions.min() > 0.0 and positions.max() < 1.0, f'seed {seed}: outside the box'
+
+
 def test_positions_spread_over_the_prior_box_when_there_is_no_fit():
     positions = _engine(num_walkers=400)._initial_walker_positions(0.01)
 

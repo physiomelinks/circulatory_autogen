@@ -49,6 +49,10 @@ next release; add to that section as you land a change.
   other rank stopped with `AttributeError: ... no attribute 'plot_dir'`, as only rank 0 has the
   output directories, so a calibration script calling it on every rank (as
   `cuflynx-generate-pipeline`'s `run_pipeline.py` and `run_multiple_param_id` do) failed.
+- An MCMC started from a calibration whose best fit sits on a bound of a parameter's range no
+  longer fails, now and then, with emcee's `ValueError: Initial state has a large condition
+  number`. The walkers the starting ball puts past the bound are reflected back inside, rather
+  than clipped to one shared value.
 - After a `CVODE_myokit` model compiled, every warning sent through Python's logging (such as
   matplotlib's PostScript one when `plot_outputs` saves `.eps` figures) printed
   `--- Logging error --- ValueError: I/O operation on closed file` instead of the warning.

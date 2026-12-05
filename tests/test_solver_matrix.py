@@ -54,17 +54,17 @@ LARGE = ['physiological', 'cvs_model_0d', 'control_parasymp']
 def _solver_info(backend, dt):
     if backend == 'CVODE_myokit':
         return {'rtol': 1e-8, 'atol': 1e-10, 'MaximumStep': dt, 'MaximumNumberOfSteps': 10 ** 6}
-    if backend == 'CVODE_libopencor':
-        # MaximumStep dt/10, as the reference runs, for 3compartment's valve switches: a valve
-        # opens where its pressure difference crosses zero, with no event location, and at
-        # MaximumStep dt the switch time lands late in about 1 run in 30 (scaled RMS 1.74e-5 on
-        # heart_module/zeta_miv_pre), with none at dt/3 or below. The valve law is a follow-up.
+    if backend in ('CVODE_libopencor', 'CVODES_batched_c'):
+        # MaximumStep dt/10, as the reference runs, for the valve switches: a valve opens where
+        # its pressure difference crosses zero, with no event location, so at MaximumStep dt the
+        # switch can land a step late. CVODE_libopencor: in about 1 run in 30 on 3compartment
+        # (scaled RMS 1.74e-5 on heart_module/zeta_miv_pre), none at dt/3 or below.
+        # CVODES_batched_c: every run on CI's SUNDIALS on control_parasymp, whose mitral valve
+        # starts near its switching point (scaled RMS 3.96e-5). The valve law is a follow-up.
         return {'rtol': 1e-8, 'atol': 1e-10, 'MaximumStep': dt / 10,
                 'MaximumNumberOfSteps': 10 ** 6}
     if backend == 'BE_batched_c':
         return {'method': 'trbdf2', 'rtol': 1e-6}
-    if backend == 'CVODES_batched_c':
-        return {'rtol': 1e-8, 'atol': 1e-10, 'MaximumStep': dt}
     if backend == 'casadi_integrator':
         return {'method': 'cvodes', 'reltol': 1e-8, 'abstol': 1e-10, 'max_step_size': dt,
                 'max_num_steps': 100000}
