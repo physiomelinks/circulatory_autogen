@@ -1,36 +1,53 @@
-# vbdf CA-driver validation — 4 models, expected-release build (aadc-ode 0.15 / SDK-core 2.29.0)
+# vbdf driver validation — 4 models, every gradient component
 
-Driver: `gradient_strategy='vbdf'` on `aadc_python` + `semi_implicit_signed`.
-Build: the local expected-release integration (`finbar4/aadc-ode-expected`,
-VERSION 0.15.0, SDK/core 2.29.0). **ForwardJacobian is ACTIVE on all four**
-(`fjac active: True`) — the gain over the earlier review, run on SDK 2.25.2 where
-fjac was inactive.
+Driver: `gradient_strategy='vbdf'` on `aadc_python` + `semi_implicit_signed`, at its
+defaults (`vbdf_rtol` 1e-8; `cvode` controller stepping through the switches on the
+switching models, `classic` on Teusink). Build: aadc-ode **0.15.0 release-candidate**
+wheel, aadc core 2.29.0 (ForwardJacobian active on all four). 2 threads on a shared
+host, so the times are indicative.
 
-Reference: `benchmarks/fair/results_v4/<model>/reference.json` is the converged
-CVODES reference built by the fair harness. For the two cardiovascular models it
-is the SAME cost the CA driver computes, so it is a direct CVODES comparison. For
-Teusink and control_parasymp the fair reference is the aadc-ode-level cost
-(circulation_wp.py), NOT the CA series cost, so for those the CA-driver gradient
-is validated against central finite differences of the CA-driver cost instead.
+Reference: the fair harness's converged CVODES reference
+(`benchmarks/fair/results_v4/<model>/reference.json`, outside this repo): CVODES at
+rtol 1e-9…1e-11, central FD at several steps, the spread over those stored per
+component. The harness scores the pipeline's own cost (it checks itself against
+`cost_calc`) at the reference point — including Teusink's perturbed evaluation point
+and control_parasymp's synthetic obs data — so every row is a like-for-like comparison
+of the CA driver's cost and gradient. (The previous version of this table said the
+Teusink / control_parasymp references were not the CA cost; that was wrong — the
+control_parasymp mismatch it saw was the harness's synthetic obs file missing from the
+work directory.)
 
-| model | n_p | controller | branch | cost (rel vs CVODES ref) | grad check | verdict |
-|---|---|---|---|---|---|---|
-| 3compartment | 4 | cvode | 20 | 32.460414 (rel 4.1e-7) vs CVODES | max rel-err 7.6e-4 vs CVODES ref | PASS |
-| simple_physiological | 5 | cvode | 20 | 46.209672 (rel 1.3e-6) vs CVODES | max rel-err 1.3e-6 vs CVODES ref | PASS |
-| Teusink (SERIES) | 4 | classic | 0 | ~0 at p0 (synthetic obs: sim==obs) | adjoint vs central-FD max rel-err 1.3e-7 at a perturbed point (cost 0.2246) | PASS |
-| control_parasymp | 4 | cvode | 69 | finite (4.44e9); fair ref 0.15 is aadc-ode-level, not CA-driver | cost-only: gradient NON-differentiable at p0 (argmax kink — known, see fair v4) | COST-ONLY |
+A component passes when its relative error is within **max(1e-3, 5 × the reference's
+own spread)**: the reference cannot certify agreement tighter than its spread.
+Produced by `scripts/verify_vbdf_3compartment.py <model>` (exit status 0 = all pass).
+
+| model | n_p | controller | cost rel err | gradient rel err per component | bar | time | verdict |
+|---|---|---|---|---|---|---|---|
+| 3compartment | 4 | cvode | 4.4e-8 | q_lv_init 3.0e-7 · C 2.4e-6 · E_lv_A 4.0e-5 · E_lv_B 1.7e-6 | 1e-3 (E_lv_A 3.8e-3) | 1.0 s | PASS |
+| simple_physiological | 5 | cvode | 2.3e-10 | q_lv_init 8.7e-6 · R_T leg 1.2e-4 · arm 6.6e-6 · head 1.6e-5 · trunk 8.4e-6 | 1e-3 | 3.2 s | PASS |
+| Teusink (series) | 4 | classic | 7.4e-9 | GLK 9.4e-7 · PGI 2.8e-7 · PYK 4.7e-5 · GAPDH 1.2e-6 | 1e-3 (PYK 3.8e-3) | 0.02 s | PASS |
+| control_parasymp | 4 | cvode | 4.6e-5 | q_lv_init 5.1e-2 · E_lv_A 4.0e-5 · E_rv_A 1.4e-3 · par/R 4.5e-4 | 7e-2…2.7e-1 (ref spread 1.4–5.4 %) | 257 s | PASS, but see notes |
+
+Same check at `vbdf_rtol` 1e-6 (the previous default): 3compartment passes (max
+7.2e-4, E_lv_A); **simple_physiological fails** — the two-sided leg resistance is
+2.6e-3 off (head 4.9e-4, trunk 2.7e-4). This is why the default is now 1e-8.
 
 Notes
-- **3compartment / simple_physiological** reproduce (and tighten) the review's
-  numbers on the new build: cost rel 4.1e-7 / 1.3e-6 (review: 1.1e-4 / 2.5e-6)
-  and grad 7.6e-4 / 1.3e-6 (review: 1.6e-4 / 2.9e-4) — the differences are the
-  active ForwardJacobian and the 2.29.0 adaptive path.
-- **Teusink** now RUNS through the CA driver via the new series-observable
-  support (4 series: G6P/F16P/PYR/NADH, 21 pts each, obs_dt 0.25 vs dt 0.05,
-  linear-interpolated onto the obs grid). Its obs_data is synthetic, so the cost
-  at p0 is ~0 (sim==obs). The series adjoint is exact: at a perturbed point it
-  matches central FD of the vbdf cost to 1.3e-7. (Before this work the driver
-  raised NotImplementedError on Teusink — review finding I4.)
-- **control_parasymp** is cost-only by construction (the task): its cost has an
-  argmax kink at p0, so the gradient is not defined there; this matches the fair
-  v4 analysis. The driver still runs it (finite cost, cvode controller).
+
+- **simple_physiological**: three of its five rows are GROUPED (one value drives the
+  left and right vessel). Before this round the driver differentiated only the first
+  target of each, which put those three components at exactly half the reference
+  (rel 5.0e-1); the earlier "1.3e-6 vs CVODES, PASS" covered `q_lv_init` alone.
+- **3compartment** additionally has a self-contained check in the test suite against a
+  committed CVODES reference of the test's own setup (1 s + 1 s): every component
+  within 4.6e-5 at the default settings (`tests/test_vbdf_driver.py`).
+- **control_parasymp**: the reference itself is only good to 1.4–5.4 % (its cost has an
+  argmax/`max_minus_min` kink near p0, which the FD steps straddle), so the PASS says
+  "agrees as far as the reference can tell", not "accurate to 1e-3". `q_lv_init` is the
+  kink-dominated component (5.1e-2 against a 5.4e-2 spread). The run time — 257 s per
+  cost+gradient on this host, against the ~2.6 s aadc-ode's own circulation benchmark
+  reports for the same model — is not explained yet and is left open.
+- With `vbdf_switch_stops: auto` (the previous default) the four-model numbers at 1e-8
+  are similar (3compartment E_lv_A 9.4e-5, simple_physiological leg 6.2e-5), but on the
+  3compartment test fixture the stops leave E_lv_A 3.4e-3 off; see
+  `docs/aadc-ode-0.15-vbdf-driver.md`, "Switching models".

@@ -1,177 +1,165 @@
 # AADC backend: the `vbdf` gradient strategy (aadc-ode ≥ 0.15)
 
-Branch `feat/aadc-ode-0.15-drivers`. Internal draft — not submitted upstream.
+Internal draft — not submitted upstream.
 
-This adds a new `gradient_strategy` to the `semi_implicit_signed` AADC method,
-`'vbdf'`, that drives cost and gradient through aadc-ode's **variable-order (1–5),
+This adds a `gradient_strategy` to the `semi_implicit_signed` AADC method, `'vbdf'`,
+that computes cost and gradient through aadc-ode's **variable-order (1–5),
 variable-step BDF** (`VbdfIntegrator`) instead of the fixed-step, frozen-diagonal
-kernel loop of the `'kernel'` strategy. It is the recommended strategy for the
-stiff circulation models.
+kernel loop of the `'kernel'` strategy.
 
-> **Availability.** aadc-ode 0.15 is **not yet released** — it exists in aadc-ode's
-> open PRs (the `switching-performance` + `forward-jacobian` work) and will be in the
-> next aadc-ode release. On any currently installable aadc-ode (PyPI 0.6.x), the guard
-> below sends `gradient_strategy='vbdf'` back to `'kernel'` with a loud warning, so
-> **nobody can actually run vbdf until 0.15 ships or is built locally**. See the
-> "Before an upstream PR" checklist at the end.
+> **Availability.** It needs aadc-ode **0.15.0** (validated here on the 0.15.0
+> release-candidate wheel, aadc core 2.29.0). On an older aadc-ode the guard
+> (`_vbdf_available()`) sends `gradient_strategy='vbdf'` back to `'kernel'` with a
+> loud warning; with a grouped parameter row it refuses instead (see "Known limits").
 
-## Why
+## What it computes
 
-The `'kernel'` strategy (the aadc-ode `bdf_solve` path landed for #596) takes a
-**fixed** sub-step and freezes the **diagonal** of the Jacobian. Two consequences
-the earlier public comments on PRs #579/#596 got wrong (the internal correction and
-report drafts on branch `drafts/finbar-2026-11` spell this out):
-
-- its cost sits a fixed distance from a converged solve (the "matched CVODE/CasADi
-  to ~0.01 %" was agreement at a **shared coarse step**, never error against a
-  converged reference);
-- its gradient drops the parameter dependence of the frozen Jacobian diagonal (the
-  "<1 % AD/FD gap", and up to tens of % on one component on the switching models).
-
-`vbdf` fixes both: the step and order are chosen by error control to meet `rtol`,
-so the cost **converges** to the reference as `rtol` tightens, and the adjoint is
-**exact for the computed discrete solution** over the accepted (step, order)
-sequence — no dropped Jacobian dependence.
-
-It also, as a side effect, fixes two older issues on this path: computed constants
-are recomputed on the kernel tape from the calibrated parameters (so a parameter
-feeding e.g. `R_v = 0.01 / C` gets its gradient — the stale-constant bug), and
-`*_init` parameters get their gradient through the adjoint's initial-state seed.
-It additionally handles `max_minus_min` observables, on which the `'kernel'` path
-raises `KeyError` (its accumulator never initialises that reduction).
-
-## Required aadc-ode version / PRs
-
-- **aadc-ode ≥ 0.15** (`matlogica/aadc-bdf`): the merge of
-  `feat/switching-performance` (the selectable `controller`, `switch_stops`,
-  `nominal_scale`, CVODES-style Newton test — PRs behind #107/#109/#113 plus the
-  switching controller) **with** `feat/forward-jacobian` (#106: the aadc-ng
-  `ForwardJacobian` path, `VbdfOptions.jacobian`). On the internal Forgejo this is
-  branch `feat/forward-jacobian-vbdf`, `VERSION.txt` = 0.15.0.
-- **aadc-ng / `aadc`**: SDK ≥ 2.25.2 works. The **forward-mode Jacobian**
-  (`jacobian=2` "auto", requested by this driver) only *activates* on **SDK ≥ 2.27**
-  (it needs the `CAADNG_Ctl_TapeTransform` export + `ForwardJacobian.h`); on 2.25.2
-  `Kernel.forward_jacobian_available()` is `False` and the solver transparently
-  falls back to the coloured/dense reverse Jacobian — **same numbers, slightly
-  slower on the large smooth models only**.
-
-The driver is guarded: `_vbdf_available()` checks the installed aadc-ode actually
-exposes `vbdf` with `controller`/`switch_stops` and `VbdfIntegrator.adjoint_multi`.
-If an **older aadc-ode** is installed, `gradient_strategy='vbdf'` warns and falls
-back to `'kernel'` rather than failing a running calibration.
+- **Cost.** The step and order are chosen by error control to meet `vbdf_rtol`, so
+  the cost converges to the converged-solve cost as `vbdf_rtol` tightens (the
+  `'kernel'` path's cost sits a fixed distance from it). The cost is assembled
+  exactly as the pipeline's `get_cost_from_params` assembles it: same time window
+  (`pre_time` is integrated and not scored), same operations, weights (indexed by
+  data_item row), weighted-observable denominator and series alignment.
+- **Gradient.** The discrete adjoint of the computed solution over the accepted
+  (step, order) sequence — no dropped Jacobian dependence. It is **not** the exact
+  derivative of the continuous problem: at a moving switch it has no explicit
+  switch-time term (see "Switching models" for how large the difference is measured
+  to be, and why the defaults are what they are).
+- Every target of a **grouped** params_for_id row (one value driving several
+  vessels) is differentiated; `dJ/dθ` is the sum over the row's targets.
+- **`*_init` parameters** get their gradient through the adjoint's initial-state
+  seed, using the same `<state>_init` link the forward's `set_param_vals` applies
+  (`SimulationHelper.init_state_index`).
+- **Computed constants** (e.g. 3compartment `R_v = 0.01 / C`) are recomputed on the
+  kernel tape from the calibrated parameters, so a parameter acting only through
+  one gets its gradient. (The AADC helper's forward now refreshes them too; before,
+  it integrated the stale value.)
 
 ## How to use
 
 ```yaml
-# user_inputs.yaml
 model_type: aadc_python
 solver: aadc_semi_implicit
 solver_info:
   method: semi_implicit_signed
-  gradient_strategy: vbdf        # the new strategy
+  gradient_strategy: vbdf
+  vbdf_rtol: 1.0e-8              # error-control tolerance (default 1e-8)
   vbdf_controller: auto          # auto | classic | cvode   (default auto)
-  vbdf_rtol: 1.0e-6              # error-control tolerance   (default 1e-6)
+  vbdf_switch_stops: off         # off | auto               (default off)
 ```
 
-`vbdf_controller: auto` (the default) inspects the recorded Jacobian: a **switching**
-rhs (valves, a heart clock — `kernel.jacobian_branch_count > 0`) gets
-`controller='cvode'` + `switch_stops='auto'` (the CVODES-style controller with a
-Newton convergence test and stops snapped onto the switch surfaces, which keeps the
-adaptive step from chattering to `h_min` at a valve); a **smooth stiff** rhs gets the
-plain `'classic'` controller. Override with `vbdf_controller: classic|cvode` and
-`vbdf_switch_stops: auto|off`.
+`vbdf_controller: auto` inspects the recorded right-hand side: a **switching** rhs
+(`kernel.jacobian_branch_count > 0`: valves, a heart clock) gets the CVODES-style
+`'cvode'` controller (conservative step growth and a CVODES Newton test, which stops
+the controller chattering at the valves); a **smooth** rhs gets `'classic'`. In both
+cases the solve **steps through** the switches; `vbdf_switch_stops: auto` makes it
+land its steps on located crossings instead (see below for why that is not the default).
 
-### Observable coverage (scalar and series)
+### Observables
 
-This driver samples two observable kinds, both on a state or algebraic-variable
-operand with cost type `gaussian_MLE` or `MSE`:
+State or algebraic-variable operands, cost type `gaussian_MLE` or `MSE`:
 
-- **scalar** (`data_type: constant`): the operand reduced by
-  `mean`/`max`/`min`/`max_minus_min` (or a final value);
-- **series** (`data_type: series`): the operand's whole sampled trajectory scored
-  against a target series, point by point. The simulation grid (`dt`) is aligned
-  to the observation grid (`obs_dt`) by linear interpolation — the same on-grid
-  interpolation the `'tape'` path uses — so the cost matches
-  `get_cost_obs_and_pred_from_params` and the two bracketing samples are seeded
-  with the interpolation weights, which depend only on the grids (never the
-  parameters), making the adjoint seed **exact**.
+- **constant** (`data_type: constant`): `mean` / `max` / `min` / `max_minus_min`
+  (or the final value) of the sampled operand;
+- **series** (`data_type: series`): the sampled operand against a target series,
+  aligned to `obs_dt` by the pipeline's linear interpolation; the two bracketing
+  samples are seeded with the interpolation weights (grid-only), so the seed is exact.
 
-Anything else — frequency features, a multi-experiment / sub-experiment protocol,
-or an unsupported cost type — still raises `NotImplementedError` naming the
-offending observable, rather than silently minimising a different cost.
+Anything else (frequency features, several experiments / sub-experiments, other
+cost types) raises `NotImplementedError` naming the observable.
 
-Because series observables are now supported, **Teusink** (four series:
-`G6P`/`F16P`/`PYR`/`NADH`) **runs through `gradient_strategy='vbdf'`** (this closes
-review finding I4). Its exact series adjoint matches central finite differences of
-the vbdf cost to `1.3e-7` (its obs_data is synthetic, so the cost is ~0 at the
-default parameters and the check is done at a perturbed point). 3compartment /
-simple_physiological / control_parasymp use scalar observables.
+## Switching models: the switch-time term, and the choice of defaults
 
-## Validation (this branch)
+The adjoint is that of the computed discrete solution. At a switch whose crossing
+time moves with the parameters the continuous gradient has a switch-time
+(saltation) term `(f⁻ − f⁺)·dt*/dp`; the discrete adjoint has no explicit such term.
 
-`scripts/verify_vbdf_3compartment.py` runs the driver on the cached 3compartment
-`aadc_python` model and scores cost **and** gradient against the converged CVODES
-reference (`reference.json`, CVODES at rtol 1e-9…1e-11). Measured, aadc-ode 0.15
-build (SDK 2.25.2, forward-Jacobian inactive → colour fallback), `vbdf_rtol=1e-6`:
+- With **`switch_stops='auto'`** the located crossing times are frozen grid nodes in
+  the adjoint, so the term is simply missing; aadc-ode says so on every gradient call
+  (`VbdfWarning`: "OMITS the switch-time (saltation) term … can even have the WRONG
+  SIGN"). The driver passes this and every other `VbdfWarning` through.
+- With **`switch_stops='off'`** (the default) the step straddling a crossing is
+  resolved by error control and the adjoint differentiates through it; the missing
+  part is confined to that (small) step and shrinks with `rtol`. aadc-ode does not
+  warn here — so the measurements below are the evidence, not a guarantee.
+- The aadc-ode route that **does** carry the term (`aadc_ode.events.switch_events` +
+  `EventIntegrator(segment='vbdf')`) was tried on 3compartment: 532 events over the
+  22 s window, 102 dropped as unclassifiable plus "missed event" / "located only to …"
+  warnings, **132 s** (vs ~1 s) and 2 % off in cost, up to 47 % off in gradient. The
+  event layer is pure Python and documented for "a handful of events"; a beating heart
+  has hundreds. Not usable here.
 
-```
-[3compartment] n_p=4  controller=cvode  switch_stops=auto  branch=34  (fjac active: False)
-cost  vbdf=32.46398  (rel 1.1e-04)   ref=32.460428
- gradient (meaningful components) vs converged CVODES reference:
-  component                         vbdf      rel |          ref
-  global/q_lv_init                 53609  4.1e-05 |        53607
-  aortic_root/C                -4.29e+09  1.6e-04 | -4.2907e+09
-vbdf adjoint vs converged reference: max meaningful rel-err = 1.62e-04  -> PASS
-```
+Measured against converged references, all gradient components, max relative error
+(aadc-ode 0.15.0 RC, core 2.29.0, 2 threads on a shared host; times are one
+cost+gradient call after recording):
 
-So at matched accuracy the cost is 1.1e-4 from the converged reference and the
-gradient is within **1.6e-4** on every meaningful component — versus the `'kernel'`
-path's fixed cost offset and biased gradient. (A naive finite difference is **not**
-a valid check of an adaptive-vbdf adjoint: perturbing a parameter changes the
-accepted step/order sequence, so the FD differentiates a re-gridded discrete map.
-The converged reference is the right yardstick; `aadc_ode.vbdf`'s
-`frozen_grid_costgrad` is the exact-FD route if needed.)
+| setup (reference spread) | option | rtol 1e-6 | rtol 1e-8 | rtol 1e-10 | time @1e-6 / 1e-8 |
+|---|---|---|---|---|---|
+| 3compartment, fair harness 20 s + 2 s, CVODES ref (≤ 7.5e-4) | cvode, stops off **(default)** | 7.2e-4 | 4.0e-5 | — | 0.57 s / 1.02 s |
+| | cvode, stops auto | 3.1e-3 | 9.4e-5 | — | 0.73 s / 1.14 s |
+| | classic | 1.8e-3 | 1.9e-5 | — | 1.22 s / 2.56 s |
+| | events path (saltation) | 4.7e-1 | — | — | 132 s / — |
+| 3compartment, test fixture 1 s + 1 s, CVODES ref (≤ 2.3e-4) | cvode, stops off **(default)** | — | 4.6e-5 | 7.4e-6 | — / 0.98 s |
+| | cvode, stops auto | 5.4e-2 | 3.4e-3 | 1.8e-4 | 0.68 s / 1.11 s |
+| | classic | — | 1.1e-4 | 1.0e-5 | — / 0.98 s |
+| simple_physiological, 20 s + 2 s (≤ 1.3e-4) | cvode, stops off **(default)** | 2.6e-3 | 1.2e-4 | — | 2.30 s / 3.21 s |
+| | cvode, stops auto | 1.3e-3 | 6.2e-5 | — | — / 3.30 s |
 
-### Four-model matched-accuracy table
+Reading:
 
-The full cost+gradient-vs-converged-CVODES, WIN/MATCH/LOSS table over all four
-models (Teusink / 3compartment / simple_physiological / control_parasymp) is the
-independently reviewed **v5** table (the internal `REPORT_fair_comparison_v5.md`;
-summarised in the Finbar report draft on branch `drafts/finbar-2026-11`), now
-re-measured on the expected-release build as **v6** (`REPORT_fair_comparison_v6.md`).
-**These are aadc-ode-level benchmark numbers** (`circulation_wp.py`); the CA driver
-now also runs all four (Teusink included, via the series support above), validated
-cost+gradient vs the converged CVODES references / central FD (see the
-`VALIDATION_vbdf_4models` summary). Reproduced on this
-0.15 build: Teusink and 3compartment reproduce v5's vbdf numbers to the step count
-(e.g. 3compartment `cvode` 1e-6 → 29258 internal steps, cost_err 1.83e-6) with
-`fjac active: False` (colour fallback on SDK 2.25.2). The verdicts are unchanged:
-vbdf wins every reachable target — modestly on smooth Teusink (~1.2–2.4×), ~2–7× on
-the switching models — against a correctly configured CVODES (scaled, single-call,
-1e6 steps). It is **not** the 15–50× of the first draft, and CVODES does **not**
-fail (it reaches every cost target in the swept range except the tightest, 1e-6, on
-the two large models).
+- With the stops the gradient error is large on the short-window fixture (5 % on
+  `E_lv_A` at 1e-6, 3.4e-3 at 1e-8) and only converges slowly with `rtol` — the
+  signature of a missing term. Stepping through, it falls to the reference's own
+  uncertainty. On simple_physiological both settings are within ~1e-4 at 1e-8.
+  The stops buy no speed on these models (1.0 vs 1.1 s, 3.2 vs 3.3 s). Hence the
+  default: **`cvode` stepping through the switches**.
+- **`vbdf_rtol` defaults to 1e-8.** At 1e-6 one component of simple_physiological is
+  2.6e-3 off and 3compartment's `E_lv_A` 7.2e-4; at 1e-8 every component of every
+  benchmark model is within 1.2e-4 of converged CVODES, for ~1.4–1.8× the time.
+- These are measurements on these models and parameters. A model whose calibrated
+  parameters move a field-discontinuous switch more strongly could show a larger
+  error; check against a converged reference (scripts/verify_vbdf_3compartment.py,
+  scripts/make_vbdf_3compartment_reference.py) before trusting a new model.
+- aadc-ode also warns "under-resolves the sensitivity near an equilibrium … near
+  t ≈ 3e-17" on 3compartment: the first BDF1 start-up steps from a flat initial
+  state. The agreement above shows no corresponding error.
 
-## Before an upstream PR
+## Validation
 
-This branch is an internal draft, **not ready to open against upstream**. Why, and
-what has to happen first (review findings I1–I4):
+- **Self-contained tests** (`tests/test_vbdf_driver.py`, run in the repo, no
+  outside files):
+  - on an inline smooth model built through the pipeline, for each of mean / max /
+    min (algebraic operand) / max_minus_min / series (`obs_dt = 1.5 dt`) / a mixed
+    set (series first, a zero-weight item), with `pre_time > 0`, a grouped row, an
+    `*_init` parameter and a computed-constant parameter: the vbdf cost equals the
+    pipeline's own cost (forward converged with scipy DOP853) to 1e-7, and every
+    gradient component equals a central FD of that pipeline cost to 1e-5
+    (parameter-scaled);
+  - on 3compartment (1 s + 1 s): cost (1e-6) and **every** gradient component
+    (within max(1e-3, 5 × the reference spread)) against a committed converged
+    reference of the same setup (`tests/data/references/vbdf_3compartment_reference.json`:
+    the same model as `casadi_python` on CVODES at rtol 1e-10/1e-11, the pipeline's
+    own cost, central FD; generated by `scripts/make_vbdf_3compartment_reference.py`);
+  - library warnings reach the caller.
+  These catch 14 of the 15 driver mutations of the review (the 15th, dropping the
+  `*_init` value from `x0`, is equivalent: `set_param_vals` has already put it in
+  the state); the earlier tests caught 2.
+- **Four benchmark models vs converged CVODES**: `docs/VALIDATION_vbdf_4models.md`,
+  produced by `scripts/verify_vbdf_3compartment.py`.
 
-1. **A released aadc-ode ≥ 0.15.** The feature is unreachable from any installable
-   aadc-ode today (PyPI 0.6.x; the internal registry tops out at 0.6.6). Until 0.15
-   ships (and the 0.15-vs-0.6.x version-line numbering is reconciled), every user who
-   sets `gradient_strategy: vbdf` gets the loud fallback to `'kernel'`. Do not open a
-   PR that tells people to install something that does not exist yet.
-2. **Rebase onto current upstream `devel`.** This branch's base is ~6 weeks stale. The
-   integration test fixture uses the **CSV** resource convention
-   (`3compartment_parameters.csv`, `3compartment_params_for_id.csv`); current upstream
-   has moved to **JSON** params files and refuses CSV, so `tests/test_vbdf_driver.py`
-   won't run there until the fixture is migrated to JSON. On rebase, re-verify the
-   `obs_info` / `_resolve_name` / `protocol_info` key names the driver reads directly
-   against the newer tree.
-3. **Document the scalar-observable limit in user-facing docs** (done here; carry it
-   into any upstream docs) so nobody assumes `vbdf` calibrates series-observable models.
-4. The discoverable schema (`PrimitiveParsers.py`: the `gradient_strategy` enum +
-   `vbdf_controller` / `vbdf_switch_stops` / `vbdf_rtol`) is updated on this branch;
-   confirm `tests/test_solver_info_validation.py` still passes after the rebase (the
-   newer upstream test also locks the schema↔code correspondence).
+## Known limits
+
+- The AADC `'tape'` / `'kernel'` / `bdf_newton` paths differentiate one variable
+  per params_for_id row; they now **refuse** a grouped row instead of returning the
+  derivative with respect to its first target only.
+- The kernel is recorded at `t = 0`; the generated circulation models are
+  autonomous (time enters through a state), a model whose rates read `voi`
+  directly would be integrated with time frozen.
+- aadc-ode's own `vbdf.nominal_scale` (called by the driver once per model) emits
+  its "switch_stops='auto' runs the 'cvode' controller" warning even though the
+  driver's own solve does not use stops; it comes from aadc-ode's internal pre-run
+  (an aadc-ode issue, not this driver's).
+- Not vbdf, found while testing it: the AADC `'tape'`, `'kernel'` and `bdf_newton`
+  cost paths read the constant/series weights by the per-type counter rather than the
+  data_item row (the #349 pattern fixed here for vbdf), so an obs set that does not
+  list one type first gets the wrong weights there. Left for a separate fix.
