@@ -581,6 +581,19 @@ jobs:
     steps:
     - uses: actions/checkout@v4
 
+    # control_phys and control_parasymp take their heart from the module library (as in `test`).
+    - name: Read the pinned module library commit
+      id: module-library
+      run: echo "ref=$(grep -v '^#' tests/MODULE_LIBRARY_REF | grep -m1 .)" >> "$GITHUB_OUTPUT"
+
+    - name: Check out the module library
+      uses: actions/checkout@v4
+      with:
+        repository: physiomelinks/physiome-modules
+        ref: ${{ steps.module-library.outputs.ref }}
+        path: _module_library
+        sparse-checkout: modules
+
     - name: Set up Python
       uses: actions/setup-python@v5
       with:
@@ -606,6 +619,8 @@ jobs:
 
     - name: Run the ${{ matrix.shard }} tests
       env:
+        CUFLYNX_MODULE_LIBRARY: ${{ github.workspace }}/_module_library/modules
+        CUFLYNX_REQUIRE_MODULE_LIBRARY: "1"
         CUFLYNX_REQUIRED_BACKENDS: myokit,casadi,mpi4py,cmake,sundials
         CUFLYNX_TEST_CACHE: /home/runner/.cache/cuflynx-test-references
       run: |
@@ -701,8 +716,9 @@ jobs:
     steps:
     - uses: actions/checkout@v4
 
-    # The module-library tests (tests/test_parameterisations.py) run against the real
-    # circulatory-autogen-modules, at the commit pinned in tests/MODULE_LIBRARY_REF. Only its
+    # The module-library tests (tests/test_parameterisations.py), and the test models whose
+    # heart is the library's (tests/_module_library.py LIBRARY_MODELS), run against the real
+    # physiome-modules, at the commit pinned in tests/MODULE_LIBRARY_REF. Only its
     # modules/ directory is needed.
     - name: Read the pinned module library commit
       id: module-library
@@ -711,7 +727,7 @@ jobs:
     - name: Check out the module library
       uses: actions/checkout@v4
       with:
-        repository: physiomelinks/circulatory-autogen-modules
+        repository: physiomelinks/physiome-modules
         ref: ${{ steps.module-library.outputs.ref }}
         path: _module_library
         sparse-checkout: modules
