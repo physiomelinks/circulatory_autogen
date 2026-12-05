@@ -38,7 +38,7 @@ _CELLML = """<?xml version="1.0" encoding="UTF-8"?>
 """
 
 
-def _helper(tmp_path, backend):
+def _helper(tmp_path, backend, method="rk"):
     from libcuflynx.generators.PythonGenerator import PythonGenerator
     from libcuflynx.solver_wrappers import get_simulation_helper
     cellml = tmp_path / "initlink.cellml"
@@ -55,7 +55,7 @@ def _helper(tmp_path, backend):
                            casadi_compat=True).generate()
     return get_simulation_helper(model_path=path, solver="casadi_integrator",
                                  model_type="casadi_python", dt=0.01, sim_time=0.1,
-                                 pre_time=0.0, solver_info={"method": "rk", "jit": False})
+                                 pre_time=0.0, solver_info={"method": method, "jit": False})
 
 
 def _state(helper, name):
@@ -92,3 +92,25 @@ def test_aadc_init_state_index_reads_the_model(tmp_path):
     kk, ik = h._resolve_name("m/k")
     assert h.init_state_index(iv) == ix
     assert h.init_state_index(ik) is None
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("method", ["rk", "cvodes", "bdf", "semi_implicit_euler"])
+def test_casadi_forward_carries_an_init_linked_state_across_sub_experiments(tmp_path, method):
+    """The second sub-experiment continues from the first one's end state, including the
+    states initialised from a constant. CasADi's numeric start evaluated its symbolic x0, which
+    reads the initial-value constant for such a state, so the linked states restarted from
+    x(0) at every sub-experiment while the others continued."""
+    h = _helper(tmp_path, "casadi_python", method)
+    h.set_protocol_info({"pre_times": [0.0], "sim_times": [[0.1, 0.1]], "params_to_change": {}})
+    h.reset_states()
+    ends, starts, cur = [], [], 0.0
+    for _ in range(2):
+        h.update_times(0.01, cur, 0.1, 0.0)
+        assert h.run()
+        traj = np.asarray(h.state_traj_dm, float)
+        starts.append(traj[:, 0].copy())
+        ends.append(traj[:, -1].copy())
+        cur += 0.1
+    np.testing.assert_allclose(starts[1], ends[0], rtol=1e-12)
+    np.testing.assert_allclose(ends[1], np.array(starts[0]) * np.exp(-0.5 * 0.2), rtol=1e-2)

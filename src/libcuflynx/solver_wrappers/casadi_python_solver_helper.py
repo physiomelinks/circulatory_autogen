@@ -873,7 +873,7 @@ class SimulationHelper(ExperimentTimeMixin):
             # Constant integrator params are broadcast across all steps (single column).
             return maps[-1](x, p_sym)
 
-        result = self._chain_segments(self.x0_symb, segment)
+        result = self._chain_segments(self._run_start_symb(), segment)
         self.F_map = maps[0] if maps else None
         return result
 
@@ -960,7 +960,7 @@ class SimulationHelper(ExperimentTimeMixin):
             out_idx = [k * n_sub for k in range(1, steps + 1)]
             return full[:, out_idx]  # x at output steps 1..steps
 
-        return self._chain_segments(self.x0_symb, segment)
+        return self._chain_segments(self._run_start_symb(), segment)
 
     def _run_sundials_grid(self, total_steps):
         """One CVODES/IDAS integration over the whole output grid; sets state_traj_dm.
@@ -1112,6 +1112,14 @@ class SimulationHelper(ExperimentTimeMixin):
                 f"{self.start_time}. Use method 'cvodes' or 'idas', which pass the time to "
                 f"the model.")
 
+    def _run_start_symb(self):
+        """The symbolic start of this run's trajectory. Under do_ad it is x0_symb, which ties a
+        state to the initial-value constant that sets it (and, after a sub-experiment, to the
+        previous sub's end state). A forward run starts from the helper's state instead: x0_symb
+        evaluated there would restart every state linked to a constant from that constant at a
+        sub-experiment carry or a change_states=False update."""
+        return self.x0_symb if self._do_ad else self.states_symb
+
     def run(self):
         if self._traces and self.solve_ivp_method not in _GRID_METHODS:
             raise NotImplementedError(
@@ -1147,12 +1155,12 @@ class SimulationHelper(ExperimentTimeMixin):
                     maps.append((F, F.mapaccum(n)))
                 return maps[-1][1](x0=x, p=self.variables_symb_integrator)["xf"]
 
-            res_xf = self._chain_segments(self.x0_symb, segment)
+            res_xf = self._chain_segments(self._run_start_symb(), segment)
             self.F, self.F_map = maps[0] if maps else (None, None)
 
         if res_xf is not None:
             # Symbolic trajectory — SX function of (states_symb, variables_symb); required for AD
-            self.state_traj_symb = ca.horzcat(self.x0_symb, res_xf)
+            self.state_traj_symb = ca.horzcat(self._run_start_symb(), res_xf)
 
             # Numeric trajectory — evaluate symbolic graph at current param values for get_results()
             x0 = self._x0_numeric()
