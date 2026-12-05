@@ -1369,6 +1369,22 @@ def _resolve_vbdf_controller(solver_info, branch_count):
 DEFAULT_VBDF_RTOL = 1e-8
 
 
+# Floor of the per-state error scale (passed to aadc-ode's vbdf.nominal_scale as floor_rel),
+# relative to the largest state magnitude. aadc-ode's default, 1e-12, gives a state that stays
+# ~1e-7 (a small compliance volume next to a 1e7 state) an absolute error weight ~1e-5 x 1e-12
+# times rtol: below the round-off of the coupled Newton solve, so Newton fails over and over
+# and the step collapses -- control_parasymp took ~460k steps and ~260 s per cost+gradient
+# (24k Newton failures in its first 0.4 s). Measured over 1e-12..1e-3 and unscaled on the four
+# benchmark models (docs/aadc-ode-0.15-vbdf-driver.md): 1e-9 is the most accurate setting that
+# removes the collapse (control_parasymp 11.5k steps, 2.4 s), and changes nothing measurable on
+# Teusink / 3compartment / simple_physiological at the default rtol.
+DEFAULT_VBDF_SCALE_FLOOR = 1e-9
+
+
+def _resolve_vbdf_scale_floor(solver_info):
+    return float((solver_info or {}).get('vbdf_scale_floor', DEFAULT_VBDF_SCALE_FLOOR))
+
+
 def _resolve_vbdf_rtol(solver_info):
     si = solver_info or {}
     return float(si.get('vbdf_rtol', si.get('rtol', DEFAULT_VBDF_RTOL)))
@@ -1643,13 +1659,17 @@ def _cost_and_grad_vbdf(pid, param_vals):
     # Per-state nominal magnitude scale (so the error test means the same for a
     # large pressure and a small volume; essential on the switching models where
     # an unscaled test collapses to h_min at the valves). Computed once.
-    if cache.get('scale') is None:
+    scale_floor = _resolve_vbdf_scale_floor(sim_helper.solver_info)
+    if cache.get('scale') is None or cache.get('scale_floor') != scale_floor:
         try:
             cache['scale'] = list(aadc_ode.vbdf.nominal_scale(
                 f_kernel, _x0(p_values).tolist(), list(p_values), dt, total_steps,
-                rtol=1e-4, switch_stops='auto'))
-        except Exception:
+                rtol=1e-4, switch_stops='auto', floor_rel=scale_floor))
+        except Exception as e:
+            warnings.warn(f"gradient_strategy='vbdf': the per-state scale pre-run failed ({e}); "
+                          f"integrating with aadc-ode's relative error weights instead.")
             cache['scale'] = None
+        cache['scale_floor'] = scale_floor
     scale = cache['scale']
 
     rtol = _resolve_vbdf_rtol(sim_helper.solver_info)

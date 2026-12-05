@@ -453,3 +453,37 @@ def test_vbdf_default_rtol_is_the_validated_one():
     fields = [f for group in SOLVER_INFO_FIELDS.values() for f in group
               if f.get('name') == 'vbdf_rtol']
     assert fields and all(f['default'] == AB._resolve_vbdf_rtol({}) for f in fields)
+
+
+def test_vbdf_default_scale_floor_is_the_validated_one():
+    """The per-state error-scale floor the driver hands aadc-ode's nominal_scale. aadc-ode's
+    own default (1e-12) made control_parasymp take ~460k steps / ~260 s per cost+gradient
+    (Newton failing on ~1e-7 states held to ~1e-18 absolute); 1e-9 takes 11.5k steps / 2.4 s
+    and is the most accurate floor measured on all four benchmark models. The schema
+    advertises the same number."""
+    from libcuflynx.parsers.PrimitiveParsers import SOLVER_INFO_FIELDS
+    assert AB._resolve_vbdf_scale_floor({}) == 1e-9
+    assert AB._resolve_vbdf_scale_floor({'vbdf_scale_floor': 1e-6}) == 1e-6
+    fields = [f for group in SOLVER_INFO_FIELDS.values() for f in group
+              if f.get('name') == 'vbdf_scale_floor']
+    assert fields and all(f['default'] == AB._resolve_vbdf_scale_floor({}) for f in fields)
+
+
+@pytest.mark.integration
+def test_vbdf_passes_the_scale_floor_to_nominal_scale(aadc_licensed, tmp_path, monkeypatch):
+    aadc_ode = pytest.importorskip("aadc_ode")
+    if not AB._vbdf_available():
+        pytest.skip("aadc-ode >= 0.15 not installed")
+    seen = []
+    real = aadc_ode.vbdf.nominal_scale
+
+    def spy(*a, **k):
+        seen.append(k.get('floor_rel'))
+        return real(*a, **k)
+    monkeypatch.setattr(aadc_ode.vbdf, "nominal_scale", spy)
+    pid = _probe_pid(tmp_path, _PROBE_OBS["mean"], vbdf_rtol=1e-6)
+    AB.cost_and_grad(pid, _PROBE_P0)
+    assert seen == [1e-9]
+    pid.sim_helper.solver_info['vbdf_scale_floor'] = 1e-6   # a changed floor re-scales
+    AB.cost_and_grad(pid, _PROBE_P0)
+    assert seen == [1e-9, 1e-6]

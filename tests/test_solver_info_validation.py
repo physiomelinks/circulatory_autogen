@@ -180,7 +180,7 @@ def test_solver_integrator_keys_derived_from_schema():
     # The vbdf_* keys are read only by the vbdf strategy (aadc-ode >= 0.15); added with it.
     assert _SOLVER_INTEGRATOR_KEYS['aadc_semi_implicit'] == {
         'tol', 'threads', 'max_step', 'gradient_strategy', 'jac_lag',
-        'vbdf_controller', 'vbdf_switch_stops', 'vbdf_rtol'}
+        'vbdf_controller', 'vbdf_switch_stops', 'vbdf_rtol', 'vbdf_scale_floor'}
 
 
 def test_schema_settings_are_actually_read_by_the_code():

@@ -530,6 +530,12 @@ SOLVER_INFO_FIELDS = {
                         "the switch-time (saltation) term (aadc-ode warns); measured on the "
                         "circulation models that costs gradient accuracy and gains no speed. "
                         "Only read when gradient_strategy=='vbdf'."},
+        {'name': 'vbdf_scale_floor', 'type': 'float', 'default': 1e-9, 'required': False,
+         'description': "Floor of the vbdf per-state error scale, relative to the largest state "
+                        "magnitude (aadc-ode vbdf.nominal_scale floor_rel). Too small (aadc-ode's "
+                        "own 1e-12) holds tiny states to an absolute tolerance below the Newton "
+                        "round-off and the step collapses (control_parasymp: ~100x slower); too "
+                        "large loosens them. Only read when gradient_strategy=='vbdf'."},
         {'name': 'vbdf_rtol', 'type': 'float', 'default': 1e-8, 'required': False,
          'description': "Error-control tolerance for the vbdf adaptive step/order. Tightening it "
                         "converges cost and gradient toward a converged reference: at the "
