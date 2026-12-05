@@ -149,7 +149,9 @@ where = ["src"]
 "libcuflynx.scripts" = ["example_data/*.csv", "starter/*.yaml", "starter/*.csv",
                        "starter/*.json"]
 # JSON Schemas of the input files: every reader validates its file against its schema.
-"libcuflynx.schemas" = ["*.schema.json"]
+# physiome_schemas/ holds the pinned physiome_schemas version's schemas and its pin.json.
+"libcuflynx.schemas" = ["*.schema.json", "physiome_schemas/*.schema.json",
+                        "physiome_schemas/pin.json"]
 
 [project.optional-dependencies]
 # Parallel runs -- issue #435. mpi4py is only 5 MB, but it compiles against a system MPI

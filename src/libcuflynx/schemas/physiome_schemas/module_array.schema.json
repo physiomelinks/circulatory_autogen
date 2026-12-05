@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/physiomelinks/circulatory_autogen/schemas/module_array.schema.json",
-  "title": "libcuflynx module array (<prefix>_module_array.json)",
+  "$id": "https://github.com/physiomelinks/physiome_schemas/schemas/module_array.schema.json",
+  "title": "module array (<prefix>_module_array.json)",
   "description": "A list of module instance records. Each record has name, module_type, module_subtype, and optional inp_instances and out_instances. Other keys are allowed. A record may name its parameterisation (\"parameterisation\"). A supermodule instance may add per_submodule_inputs / per_submodule_outputs. See libcuflynx/utilities/config_schemas.py.",
   "type": "array",
   "items": {
