@@ -46,6 +46,7 @@ solver_info:
   vbdf_rtol: 1.0e-8              # error-control tolerance (default 1e-8)
   vbdf_controller: auto          # auto | classic | cvode   (default auto)
   vbdf_switch_stops: off         # off | auto               (default off)
+  vbdf_scale_floor: 1.0e-9       # error-scale floor, see below (default 1e-9)
 ```
 
 `vbdf_controller: auto` inspects the recorded right-hand side: a **switching** rhs
@@ -124,6 +125,51 @@ Reading:
   t ≈ 3e-17" on 3compartment: the first BDF1 start-up steps from a flat initial
   state. The agreement above shows no corresponding error.
 
+## Per-state error scale (`vbdf_scale_floor`)
+
+The error and Newton tests weigh each state by a per-state magnitude from aadc-ode's
+`vbdf.nominal_scale` (max |x| over a short pre-run), floored at `floor_rel` × the largest
+magnitude. aadc-ode's default `floor_rel` is 1e-12. On control_parasymp the largest state is
+~1.8e7 and 159 of 295 states are compliance volumes of ~1e-7…1e-9, so their weights sit at
+~1.8e-5 or below and, at rtol 1e-8, the 'cvode' Newton test asks for corrections far below the
+round-off of the coupled linear solve. Newton then fails on most attempts and the step stays
+at ~1e-5 s: **460k steps and ~260 s per cost+gradient** (forward 155 s, adjoint 108 s).
+Measured on its first 0.4 s:
+
+| setting | steps | Newton-rejected | Newton failures | error-test rejected | time |
+|---|---|---|---|---|---|
+| floor 1e-12 (aadc-ode default) | 32,870 | 17,630 | 24,193 | 198 | 26 s |
+| ForwardJacobian off (coloured/dense fallback) | 32,794 | 17,349 | 23,762 | 230 | 38 s |
+| structural row-coloured pattern installed | same as default | | | | 26 s |
+| floor 1e-9 | 1,060 | 0 | 95 | 63 | 0.18 s |
+| floor 1e-6 | 592 | 0 | 7 | 48 | 0.08 s |
+| no scale (aadc-ode's relative weights) | 667 | 0 | 4 | 49 | 0.12 s |
+
+The Jacobian provider, the sparsity pattern and the controller are not the cause; the scale
+is. The driver now passes `floor_rel = vbdf_scale_floor` (default **1e-9**). Swept over
+1e-12 / 1e-9 / 1e-6 / 1e-3 / unscaled at rtol 1e-6 and 1e-8 on all four models: 1e-9 is the
+most accurate floor that removes the collapse (control_parasymp 11.5k steps, 2.4 s, every
+component within its reference spread; 1e-6 is faster there but puts `q_lv_init` 23 % off at
+1e-8); it changes nothing on Teusink / 3compartment / simple_physiological at the default rtol.
+Unscaled is not an option: 60 s on simple_physiological. (simple_physiological alone would
+prefer 1e-6: all components within 5e-5 already at rtol 1e-6.)
+
+**Proposed aadc-ode fix** (not applied here): the 'cvode' Newton convergence test
+`max_i |dy_i| / w_i <= 0.1·rtol` (`vbdf_impl.inc`, `newton()`) has no round-off floor, so
+a weight below what the linear solve can resolve turns every step into a Newton failure.
+Either floor each component's tolerance at the attainable precision (e.g. accept when
+`|dy_i| <= max(0.1·rtol·w_i, c·eps·(|J||y|)_i)`, or treat a correction that has stopped
+decreasing at that level as converged, as the replay path already does with
+`kReplayRoundoff`), or raise `nominal_scale`'s default `floor_rel` (with rtol 1e-8 a 1e-12 floor asks the
+smallest states for 1e-20 of the largest state's magnitude). Separately, `nominal_scale` runs its pre-run
+with `switch_stops='auto'`, which emits aadc-ode's own "switch_stops='auto' runs the 'cvode'
+controller" warning on every first call.
+
+Note on the comparison with aadc-ode's own benchmark (~2.5 s for control_parasymp): that ran
+an older 297-state build of this model whose heart activation `chi_a`/`chi_v` are smooth
+ODE states; this branch's model (295 states) computes them with `floor()` of the cardiac
+phase. Same cost to 1e-5, different numerics, so the two timings are not directly comparable.
+
 ## Validation
 
 - **Self-contained tests** (`tests/test_vbdf_driver.py`, run in the repo, no
@@ -155,11 +201,15 @@ Reading:
 - The kernel is recorded at `t = 0`; the generated circulation models are
   autonomous (time enters through a state), a model whose rates read `voi`
   directly would be integrated with time frozen.
-- aadc-ode's own `vbdf.nominal_scale` (called by the driver once per model) emits
+- aadc-ode's own `vbdf.nominal_scale` (called by the driver once per scale floor) emits
   its "switch_stops='auto' runs the 'cvode' controller" warning even though the
   driver's own solve does not use stops; it comes from aadc-ode's internal pre-run
   (an aadc-ode issue, not this driver's).
-- Not vbdf, found while testing it: the AADC `'tape'`, `'kernel'` and `bdf_newton`
-  cost paths read the constant/series weights by the per-type counter rather than the
-  data_item row (the #349 pattern fixed here for vbdf), so an obs set that does not
-  list one type first gets the wrong weights there. Left for a separate fix.
+- Found while testing this and fixed in their own commits: the AADC `'tape'`, `'kernel'`
+  and `bdf_newton` cost paths read weights by a per-type counter (now by data_item row; the
+  constant-only ones refuse a series instead of dropping it), the AADC rk4 forward and tape
+  scored x(0) as the first sample when `pre_time > 0`, and the AADC/CasADi helpers linked an
+  initial-value constant to its state by name (`x_init_<module>` never matched).
+- Not fixed: the AADC `'tape'` / `'kernel'` / `bdf_newton` paths give a zero gradient for an
+  `*_init` parameter and for a parameter acting only through a computed constant (the vbdf
+  driver handles both).
