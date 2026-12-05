@@ -24,6 +24,7 @@ from libcuflynx.external_testing.workflow_library import Y_A, Z_C, build_workflo
 from libcuflynx.reporting.methods import workflow_methods_latex
 from libcuflynx.reporting.provenance import provenance_graph, provenance_svg
 from libcuflynx.utilities import mpi_utils
+from libcuflynx.utilities.mpi_utils import launcher_environment
 from libcuflynx.utilities.parameters_file import model_parameter_rows, read_parameters_file
 
 REASON = 'the fitted amount is too low for the sugar flux'
@@ -761,7 +762,8 @@ def test_a_sweep_spreads_over_ranks_and_keeps_its_order(library, tmp_path):
         'mod__C/q': {'min': 1.0, 'max': 3.0, 'points': 5}})]
     path, out = _write(library, raw), str(tmp_path / 'out')
     done = subprocess.run(['mpiexec', '-n', '2', sys.executable, '-c', _MPI_SCRIPT, path, out],
-                          capture_output=True, text=True, timeout=300, env=dict(os.environ))
+                          capture_output=True, text=True, timeout=300,
+                          env=launcher_environment(os.environ))
     assert done.returncode == 0, done.stdout + done.stderr
     step = _read_json(os.path.join(out, 'scan', 'step_result.json'))
     with np.load(step['sweep_results']) as results:
