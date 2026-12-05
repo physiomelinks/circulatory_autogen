@@ -432,13 +432,19 @@ def test_launcher_environment_drops_every_variable_that_marks_a_launch():
 
 @pytest.mark.unit
 def test_no_test_hands_a_child_process_this_jobs_environment():
-    """A copy of ``os.environ`` for a subprocess goes through ``launcher_environment``."""
+    """A copy of ``os.environ`` for a subprocess goes through ``launcher_environment``.
+
+    ``tests/executable/`` is left out: its job runs a frozen CUFLynx without libcuflynx
+    installed, and not under mpiexec.
+    """
     import ast
     from pathlib import Path
 
     tests_dir = Path(__file__).resolve().parent
     found = []
     for path in sorted(tests_dir.rglob('*.py')):
+        if path.parent.name == 'executable':
+            continue
         for node in ast.walk(ast.parse(path.read_text(), str(path))):
             if not isinstance(node, ast.Call):
                 continue
