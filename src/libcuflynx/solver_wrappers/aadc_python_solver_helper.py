@@ -853,7 +853,10 @@ class SimulationHelper(ExperimentTimeMixin):
         st = [float(s) for s in states[:n]]
         vars_all = list(variables_all)
 
-        traj = [list(st)]
+        # Samples from the END of pre_time: x(pre_steps*dt), ..., matching tSim and every other
+        # integrator's traj[pre_steps:]. (x(0) used to be kept as the first sample whatever
+        # pre_time was.) The tape loop below records the same samples.
+        traj = [list(st)] if self.pre_steps == 0 else []
         for step in range(total_steps):
             t = step * dt
             k1 = [0.0] * n
@@ -869,7 +872,7 @@ class SimulationHelper(ExperimentTimeMixin):
             self.model.compute_rates(t + dt, st4, k4, vars_all)
             for i in range(n):
                 st[i] = st[i] + dt / 6.0 * (k1[i] + 2.0 * k2[i] + 2.0 * k3[i] + k4[i])
-            if step >= self.pre_steps:
+            if step + 1 >= self.pre_steps:      # st is now x((step + 1) * dt)
                 traj.append(list(st))
 
         self.states = np.array(st, dtype=float)
@@ -1688,9 +1691,10 @@ class SimulationHelper(ExperimentTimeMixin):
                 # RK4 on tape (for non-stiff models)
                 # Collect trajectory for trajectory-based cost functions (max, min, mean)
                 _needed_vars = getattr(self, '_needed_var_indices', [])
-                self._tape_trajectory = [list(st)]  # initial state
+                # Samples from the END of pre_time, as the rk4 forward (_integrate_rk4).
+                self._tape_trajectory = [list(st)] if self.pre_steps == 0 else []
                 self._tape_var_trajectory = []
-                if _needed_vars:
+                if _needed_vars and self.pre_steps == 0:
                     # Initial algebraic variables
                     rates_cv = [aadc.idouble(0.0) for _ in range(n)]
                     vars_cv = list(vars_rec)
@@ -1715,8 +1719,8 @@ class SimulationHelper(ExperimentTimeMixin):
                     self.model.compute_rates(t + dt, st4, k4, list(vars_rec))
                     for i in range(n):
                         st[i] = st[i] + dt / 6.0 * (k1[i] + 2.0 * k2[i] + 2.0 * k3[i] + k4[i])
-                    # Store post-pre_time trajectory on tape
-                    if step >= self.pre_steps:
+                    # Store post-pre_time trajectory on tape (st is now x((step + 1) * dt))
+                    if step + 1 >= self.pre_steps:
                         self._tape_trajectory.append(list(st))
                         if _needed_vars:
                             t_now = (step + 1) * dt
