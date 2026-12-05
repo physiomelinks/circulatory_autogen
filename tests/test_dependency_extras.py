@@ -74,11 +74,9 @@ def _run_without(module, body, env=None):
         sys.meta_path[:] = [_Hidden(finder) for finder in sys.meta_path]
         sys.path.insert(0, %r)
     ''' % (module, module, SRC))
-    full_env = dict(os.environ)
     # The suite itself may be running under mpiexec; start from a clean slate so each case
     # controls whether this process looks like a rank.
-    for var in mpi_utils.LAUNCHER_ENV_VARS:
-        full_env.pop(var, None)
+    full_env = mpi_utils.launcher_environment(os.environ)
     full_env.update(env or {})
     return subprocess.run([sys.executable, '-c', blocker + textwrap.dedent(body)],
                           capture_output=True, text=True, timeout=600, env=full_env)

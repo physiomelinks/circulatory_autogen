@@ -63,7 +63,10 @@ def test_passes():
 
 def _run(tmp_path, required):
     (tmp_path / 'test_example.py').write_text(textwrap.dedent(_EXAMPLE))
-    env = dict(os.environ, PYTHONPATH=TESTS + os.pathsep + os.environ.get('PYTHONPATH', ''),
+    from libcuflynx.utilities.mpi_utils import launcher_environment
+
+    env = dict(launcher_environment(os.environ),
+               PYTHONPATH=TESTS + os.pathsep + os.environ.get('PYTHONPATH', ''),
                CUFLYNX_REQUIRED_BACKENDS=required)
     return subprocess.run(
         [sys.executable, '-m', 'pytest', '-p', '_required_backends', '-p', 'no:cacheprovider',

@@ -63,6 +63,7 @@ from pathlib import Path
 from libcuflynx.calibration_workflow.spec import (ALLOWED_SETTINGS, PATH_SETTINGS,
                                                   WORKFLOW_FILE_NAME, WorkflowError,
                                                   parse_workflow)
+from libcuflynx.utilities.mpi_utils import launcher_environment
 from libcuflynx.utilities.user_funcs_file import (FUNCS_SETTINGS, HEADER_NAMES,
                                                   funcs_file_source, is_unedited,
                                                   read_funcs_file, unkept_statements)
@@ -92,18 +93,6 @@ _MARKS = {'operation': [('series_to_constant', 'series_to_constant'),
                    ('_circulatory_differentiable', 'differentiable')],
           'modifier': []}
 
-#: the environment variables an MPI launcher sets for one job (by prefix): run(ranks=N) leaves
-#: them out of the environment it gives its own mpiexec. A user's settings (OMPI_MCA_*,
-#: OMPI_ALLOW_*, PRTE_MCA_*, HYDRA_*, I_MPI_*) are not among them.
-_JOB_ENV_PREFIXES = (
-    'PMIX_', 'PMI_', 'HYDI_', 'OMPI_COMM_WORLD_', 'OMPI_APP_CTX_', 'OMPI_MCA_orte_',
-    'OMPI_MCA_ess', 'OMPI_MCA_pmix', 'OMPI_MCA_shmem_RUNTIME_QUERY_hint',
-    'OMPI_MCA_initial_wdir', 'OMPI_UNIVERSE_SIZE',
-    'OMPI_NUM_APP_CTX', 'OMPI_FIRST_RANKS', 'OMPI_ARGV', 'OMPI_COMMAND', 'OMPI_FILE_LOCATION',
-    'OPAL_OUTPUT_STDERR_FD', 'PRTE_LAUNCHED', 'MPI_LOCALNRANKS', 'MPI_LOCALRANKID')
-#: of those, what a user sets and a launcher only passes on
-_USER_ENV = ('OMPI_MCA_orte_tmpdir_base', 'OMPI_MCA_orte_default_hostfile',
-             'OMPI_MCA_orte_rsh_agent')
 #: the step ids a run's output directory uses for itself (runner.MODELS_DIR, TARGET_VIEW,
 #: TARGET_DIR, cuflynx_study.INPUTS_DIR); the schema refuses them too
 _RESERVED_IDS = frozenset({'models', 'target', '_target', 'inputs'})
@@ -302,14 +291,6 @@ def set_theta(entry, theta, *, reason):
         the entry, ``{'entry', 'theta', 'reason'}``.
     '''
     return {'entry': entry, 'theta': theta, 'reason': reason}
-
-
-def launcher_environment(environ):
-    '''``environ`` without the variables an MPI launcher set for the job this process is in
-    (it may be under mpiexec, or have initialised MPI as a singleton), which a new mpiexec must
-    not inherit. The user's MPI settings stay.'''
-    return {k: v for k, v in environ.items()
-            if k in _USER_ENV or not k.startswith(_JOB_ENV_PREFIXES)}
 
 
 def jsonable(value):
