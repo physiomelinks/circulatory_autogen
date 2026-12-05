@@ -158,9 +158,7 @@ def app(tmp_path_factory):
     for fixture in (MODEL, OBS, PARAMS):
         assert fixture.is_file(), f"fixture missing: {fixture}"
 
-    from libcuflynx.utilities.mpi_utils import launcher_environment
-
-    env = launcher_environment(os.environ)
+    env = dict(os.environ)
     env["CIRCULATORY_AUTOGEN_SRC"] = str(ROOT)
     env["CUFLYNX_CONFIG_DIR"] = str(config_dir)
 
