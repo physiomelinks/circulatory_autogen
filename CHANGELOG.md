@@ -21,6 +21,10 @@ next release; add to that section as you land a change.
   setuptools set up the root logger during Myokit's compile, while Myokit had pointed stdout
   and stderr at temporary files it then closed. Those handlers are now removed after each
   compile; logging the user configured is left alone.
+- A module whose CellML gives its elements ids (`id`, or the CellML 1.1 `cmeta:id` that PhLynx
+  annotations name variables by) generates. The ids were copied into the generated modules file,
+  so two instances of the module repeated them in the flattened model, which libCellML and Myokit
+  refuse, and a `cmeta:id` made the file invalid XML. The generated model leaves them out.
 
 ## 0.8.1 — 2026-12-04
 
