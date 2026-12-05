@@ -34,6 +34,12 @@ next release; add to that section as you land a change.
   longer fails, now and then, with emcee's `ValueError: Initial state has a large condition
   number`. The walkers the starting ball puts past the bound are reflected back inside, rather
   than clipped to one shared value.
+- A calibration workflow's `run(ranks=N)` also leaves MPICH's `HYDRA_CONTROL_FD` out of the
+  environment of the `mpiexec` it starts. `launcher_environment` (the environment of a child
+  process started from inside an MPI job) moves to `libcuflynx.utilities.mpi_utils`.
+- Tests that start a child process now give it the environment without the suite's MPI job.
+  Under `mpiexec` the child had tried to join the job, failed in `MPI_Init`, and left the run
+  hanging in `MPI_Finalize` after its tests had finished (#772).
 
 ### Fixed
 

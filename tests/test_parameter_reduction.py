@@ -19,6 +19,7 @@ from libcuflynx.sensitivity_analysis.parameter_reduction import (
     SensitivityFilesError,
     run_param_reduction, sobol_run_files)
 from libcuflynx.sensitivity_analysis.sobolSA import jacobian_options
+from libcuflynx.utilities.mpi_utils import launcher_environment
 from libcuflynx.utilities.params_for_id_file import write_params_for_id
 
 PARAMS = ['m/A', 'm/B', 'm/C', 'm/D']
@@ -219,7 +220,7 @@ def test_a_failing_reduction_raises_on_every_rank_instead_of_hanging_them(tmp_pa
     import sys
     script = tmp_path / 'run.py'
     script.write_text(_RAISING_REDUCTION_SCRIPT)
-    env = dict(os.environ, OMP_NUM_THREADS='1')
+    env = dict(launcher_environment(os.environ), OMP_NUM_THREADS='1')
     try:
         proc = subprocess.run(['mpiexec', '-n', '2', sys.executable, str(script)], env=env,
                               capture_output=True, text=True, timeout=60)

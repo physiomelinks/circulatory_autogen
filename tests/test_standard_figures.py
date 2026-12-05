@@ -17,6 +17,7 @@ from libcuflynx.calibration_workflow import figures, run_calibration_workflow
 from libcuflynx.calibration_workflow.resolve import resolve_workflow
 from libcuflynx.calibration_workflow.spec import WORKFLOW_FILE_NAME, load_workflow
 from libcuflynx.external_testing.workflow_library import Y_A, build_workflow_library
+from libcuflynx.utilities.mpi_utils import launcher_environment
 
 SCRIPT = f'figures/{figures.STANDARD_FIGURES}'
 
@@ -50,7 +51,8 @@ def _draw_both_ways(run_dir, step, tmp_path):
     alone = str(tmp_path / f'{step["id"]}_alone')
     done = subprocess.run([sys.executable, script, run_dir, '--step', step['id'],
                            '--out-dir', alone],
-                          capture_output=True, text=True, timeout=300, env=dict(os.environ))
+                          capture_output=True, text=True, timeout=300,
+                          env=launcher_environment(os.environ))
     assert done.returncode == 0, done.stdout + done.stderr
     assert done.stdout.split() == [os.path.join(alone, os.path.basename(p)) for p in paths]
     assert figures.output_differences(here, alone) == []
