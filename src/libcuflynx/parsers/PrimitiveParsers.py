@@ -3070,9 +3070,8 @@ class YamlFileParser(object):
             solver_method = inp_data_dict['solver_info']['method']
         else:
             if inp_data_dict.get('model_type') == 'cpp':
-                # each cpp solver is its own one method; a prefix (RK4_cpp) names it too
-                solver_method = next(
-                    (s for s in valid_cpp_solvers if solver_name.startswith(s)), None)
+                # each cpp solver is its own one method
+                solver_method = solver_name if solver_name in valid_cpp_solvers else None
                 if solver_method is not None:
                     inp_data_dict['solver_info']['method'] = solver_method
                 else:
