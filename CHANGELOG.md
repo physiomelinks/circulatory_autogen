@@ -30,6 +30,9 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- UQ with `library: pymc` and `pymc_method: smc` runs. `pm.sample_smc` pickles the model for its
+  worker process, even with `cores=1`, and the log posterior's pytensor Op could not be pickled,
+  so every SMC run aborted with `Can't pickle as_op()` (CUFLynx#360).
 - An MCMC started from a calibration whose best fit sits on a bound of a parameter's range no
   longer fails, now and then, with emcee's `ValueError: Initial state has a large condition
   number`. The walkers the starting ball puts past the bound are reflected back inside, rather

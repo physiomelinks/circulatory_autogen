@@ -45,10 +45,50 @@ def _import_pymc():
     try:
         import pymc as pm
         import pytensor.tensor as pt
-        from pytensor.compile.ops import as_op
     except ImportError as exc:
         raise ImportError(f"{_INSTALL_HINT} (underlying error: {exc})") from exc
-    return pm, pt, as_op
+    return pm, pt
+
+
+def _log_posterior_op_class():
+    """``_LogPosteriorOp``: a pytensor Op evaluating CA's log posterior, a 0-d float64.
+
+    ``pm.sample_smc`` runs every chain in a worker process, even with ``cores=1``, so it
+    pickles the model and this Op with it. The class is found by name (module ``__getattr__``
+    below builds it on first use, pytensor being optional), and its only state is the log
+    posterior function, so it pickles whenever that function does: CA's
+    ``paramID.calculate_lnlikelihood`` is module-level and pickles by reference.
+    """
+    cls = globals().get('_LogPosteriorOp')
+    if cls is not None:
+        return cls
+    import pytensor.tensor as pt
+    from pytensor.graph.basic import Apply
+    from pytensor.graph.op import Op
+
+    class _LogPosteriorOp(Op):
+        def __init__(self, log_posterior_fn):
+            self.log_posterior_fn = log_posterior_fn
+
+        def make_node(self, param_vals):
+            param_vals = pt.as_tensor_variable(param_vals)
+            return Apply(self, [param_vals], [pt.dscalar()])
+
+        def perform(self, node, inputs, outputs):
+            value = np.asarray(self.log_posterior_fn(np.asarray(inputs[0], dtype=float)),
+                               dtype=float)
+            outputs[0][0] = np.array(float(np.sum(value)))
+
+    _LogPosteriorOp.__module__ = __name__
+    _LogPosteriorOp.__qualname__ = '_LogPosteriorOp'
+    globals()['_LogPosteriorOp'] = _LogPosteriorOp
+    return _LogPosteriorOp
+
+
+def __getattr__(name):
+    if name == '_LogPosteriorOp':
+        return _log_posterior_op_class()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def _progressbar_wanted(progress, rank):
@@ -196,7 +236,7 @@ class PyMCSampler:
         self.method = method
         self.chain = None
         # Fail here rather than after a model has already been built and a pool opened.
-        self.pm, self.pt, self._as_op = _import_pymc()
+        self.pm, self.pt = _import_pymc()
 
     # ------------------------------------------------------------------
     # model
@@ -232,8 +272,7 @@ class PyMCSampler:
         maxs = self.param_id_info.get('param_maxs')
         unbounded = self.param_id_info.get('param_unbounded')
 
-        log_posterior_op = self._as_op(
-            itypes=[self.pt.dvector], otypes=[self.pt.dscalar])(self._evaluate_log_posterior)
+        log_posterior_op = _log_posterior_op_class()(self.log_posterior_fn)
 
         with pm.Model() as model:
             variables = []
@@ -247,14 +286,6 @@ class PyMCSampler:
                         pm.Uniform(name, lower=float(mins[idx]), upper=float(maxs[idx])))
             pm.Potential('log_posterior', log_posterior_op(pm.math.stack(variables)))
         return model
-
-    def _evaluate_log_posterior(self, param_vals):
-        """The pytensor-facing wrapper: always a 0-d float64, whatever the cost returns."""
-        value = np.asarray(self.log_posterior_fn(np.asarray(param_vals, dtype=float)),
-                           dtype=float)
-        if value.shape != ():
-            value = np.sum(value)
-        return np.array(float(value))
 
     # ------------------------------------------------------------------
     # sampling
