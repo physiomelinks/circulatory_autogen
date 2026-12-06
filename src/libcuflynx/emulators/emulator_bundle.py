@@ -471,7 +471,7 @@ class EmulatorBundle:
             self.model, os.path.join(directory, MODEL_FILE),
             serialiser=(self.meta.get('settings') or {}).get('model_serialiser'))
         with open(os.path.join(directory, METADATA_FILE), 'w') as file:
-            json.dump(self.meta, file, indent=2, default=str)
+            json.dump(_json_safe(self.meta), file, indent=2, default=str, allow_nan=False)
         if self.x_train is not None and self.y_train is not None:
             # Kept so the design can be extended or refitted without paying for the
             # simulations again -- the expensive half of training is the runs, not the fit.
@@ -524,11 +524,23 @@ class EmulatorBundle:
         return _as_numpy_mean(raw).reshape(len(x_scaled), -1)
 
 
+def _json_safe(value):
+    """``value`` with every nan or infinity as None: strict JSON (a browser's JSON.parse,
+    CUFLynx) refuses a bare ``NaN``, and readers take None as "no value"."""
+    if isinstance(value, dict):
+        return {key: _json_safe(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(item) for item in value]
+    if isinstance(value, (float, np.floating)) and not np.isfinite(value):
+        return None
+    return value
+
+
 def _stat(values, index):
     """One statistic, as a float, or None when the emulator did not record it.
 
-    None rather than nan: an older bundle simply has no value for a statistic
-    added later, and that is different from a value that could not be computed.
+    None when the bundle predates the statistic, or when it could not be computed (saved
+    as null: a feature with no spread has no NRMSE).
     """
     try:
         value = float(values[index])
