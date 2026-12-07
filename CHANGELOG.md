@@ -49,6 +49,9 @@ next release; add to that section as you land a change.
   other rank stopped with `AttributeError: ... no attribute 'plot_dir'`, as only rank 0 has the
   output directories, so a calibration script calling it on every rank (as
   `cuflynx-generate-pipeline`'s `run_pipeline.py` and `run_multiple_param_id` do) failed.
+- The AADC gradient (`model_type: aadc_python` with `do_ad`) refuses a params_for_id grouped row
+  or modifier entry, naming the backends that support them. It had returned the gradient for the
+  entry's first member only, and set a modifier's members to theta itself (#391).
 - UQ with `library: pymc` and `pymc_method: smc` runs. `pm.sample_smc` pickles the model for its
   worker process, even with `cores=1`, and the log posterior's pytensor Op could not be pickled,
   so every SMC run aborted with `Can't pickle as_op()` (CUFLynx#360).
