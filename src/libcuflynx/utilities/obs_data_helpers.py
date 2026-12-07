@@ -348,7 +348,7 @@ class ObsDataCreator:
         experiment_labels: list of labels for each experiment
         offline_pre_time: optional scalar; unlogged warmup before experiments (see parameter-identification docs)
         subexperiment_types: optional, a type label per sub-experiment (same shape as sim_times)
-        emulator_ranges: optional, {type: {duration, params_to_change}} ranges for emulator training
+        emulator_ranges: optional, {type: {sim_times, pre_times, params_to_change}} ranges for emulator training
             (see utilities/subexperiment_types.py)
         """
         # check pre_times is list and sim_times 2D list of lists

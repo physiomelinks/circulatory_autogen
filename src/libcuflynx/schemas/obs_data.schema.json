@@ -1349,10 +1349,10 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "duration": {
+        "sim_times": {
           "$ref": "#/$defs/range"
         },
-        "pre_time": {
+        "pre_times": {
           "$ref": "#/$defs/range"
         },
         "params_to_change": {
@@ -1363,7 +1363,7 @@
           "description": "{params_to_change qname: range}. Each name must be a params_to_change key with numbers (not trace names) in every sub-experiment of the type."
         }
       },
-      "description": "Ranges for one sub-experiment type. duration is the range of its sim_times; pre_time, only on the type that starts the experiments, the range of pre_times the warm-up is trained over (without it every experiment needs the same pre_time). A value with no range keeps the protocol's value."
+      "description": "Ranges for one sub-experiment type. sim_times is the range of its sim_times values (its sub-experiments' durations); pre_times, only on the type that starts the experiments, the range of pre_times values the warm-up is trained over (without it every experiment needs the same pre_time). A value with no range keeps the protocol's value."
     }
   }
 }

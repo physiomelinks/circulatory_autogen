@@ -9,11 +9,11 @@
 and ``protocol_info.emulator_ranges`` gives, per type, what emulator training varies::
 
     "emulator_ranges": {
-        "step": {"duration": {"min": 0.5, "max": 3.5},
+        "step": {"sim_times": {"min": 0.5, "max": 3.5},
                  "params_to_change": {"benchmark/q": {"min": 0.0, "max": 6.0}}}
     }
 
-``pre_time`` (a range like ``duration``) is allowed only on the type that starts the
+``pre_times`` (a range like ``sim_times``) is allowed only on the type that starts the
 experiments: the warm-up before them is then trained over that range, so experiments can
 have different pre_times. Without it they all need the same one.
 
@@ -30,7 +30,7 @@ import math
 
 from libcuflynx.errors import CAInputError
 
-RANGE_KEYS = ("duration", "pre_time", "params_to_change")
+RANGE_KEYS = ("sim_times", "pre_times", "params_to_change")
 
 
 def subexperiment_type_list(protocol_info):
@@ -100,15 +100,15 @@ def validate_emulator_ranges(protocol_info):
         if unknown:
             errors.append(f"  '{sub_type}': unknown key(s) {sorted(unknown)}; "
                           f"expected {list(RANGE_KEYS)}")
-        if type_ranges.get("duration") is not None:
-            _check_range(f"'{sub_type}'.duration", type_ranges["duration"], errors)
-        if type_ranges.get("pre_time") is not None:
-            _check_range(f"'{sub_type}'.pre_time", type_ranges["pre_time"], errors)
-            if (type_ranges["pre_time"].get("min") or 0) < 0:
-                errors.append(f"  '{sub_type}'.pre_time: min must not be negative")
+        if type_ranges.get("sim_times") is not None:
+            _check_range(f"'{sub_type}'.sim_times", type_ranges["sim_times"], errors)
+        if type_ranges.get("pre_times") is not None:
+            _check_range(f"'{sub_type}'.pre_times", type_ranges["pre_times"], errors)
+            if (type_ranges["pre_times"].get("min") or 0) < 0:
+                errors.append(f"  '{sub_type}'.pre_times: min must not be negative")
             if sub_type not in first_types:
-                errors.append(f"  '{sub_type}'.pre_time: '{sub_type}' starts no experiment "
-                              f"(they start with {sorted(first_types)}); a pre_time range "
+                errors.append(f"  '{sub_type}'.pre_times: '{sub_type}' starts no experiment "
+                              f"(they start with {sorted(first_types)}); a pre_times range "
                               f"goes on the type that does")
         subs = subexperiments_of_type(protocol_info, sub_type)
         for name, rng in (type_ranges.get("params_to_change") or {}).items():

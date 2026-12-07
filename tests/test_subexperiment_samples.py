@@ -95,27 +95,27 @@ def test_what_training_varies_and_keeps_per_type(tmp_path):
     obs_info, protocol_info = _infos(_doc(), tmp_path)
     types = subexperiment_types_from_protocol(protocol_info, type_features(obs_info,
                                                                            protocol_info)[0])
-    assert types['step'].input_names == [Q, 'duration']
+    assert types['step'].input_names == [Q, 'sim_times']
     assert types['baseline'].input_names == [] and types['baseline'].fixed_duration == 1.0
     assert types['baseline'].fixed_params == {Q: 1.0}
-    # baseline starts the experiment, and its pre_time range makes pre_time a warm-up input
-    assert types['baseline'].warmup_input_names == ['pre_time']
-    assert types['step'].warmup_input_names == [Q, 'duration']
+    # baseline starts the experiment, and its pre_times range makes pre_times a warm-up input
+    assert types['baseline'].warmup_input_names == ['pre_times']
+    assert types['step'].warmup_input_names == [Q, 'sim_times']
 
 
 @pytest.mark.unit
 @pytest.mark.parametrize('change, message', [
     (lambda p: p['params_to_change'][Q][0].__setitem__(4, 0.9),
      r"'baseline': benchmark/q differs between its sub-experiments"),
-    (lambda p: p['emulator_ranges']['step'].pop('duration'),
-     r"'step': durations differ \(\[2.0, 3.0\]\) but have no range"),
+    (lambda p: p['emulator_ranges']['step'].pop('sim_times'),
+     r"'step': sim_times differ \(\[2.0, 3.0\]\) but have no range"),
     (lambda p: p['emulator_ranges'].pop('baseline') and p.update({'pre_times': [2.0, 1.0],
                          'sim_times': p['sim_times'] * 2,
                          'subexperiment_types': p['subexperiment_types'] * 2,
                          'params_to_change': {k: v * 2 for k, v in
                                               p['params_to_change'].items()}}),
      r"pre_times differ between experiments .* unless the type the experiments start "
-     r"with has a pre_time range"),
+     r"with has a pre_times range"),
     (lambda p: p.update({'pre_times': [2.0, 2.0],
                          'sim_times': p['sim_times'] * 2,
                          'subexperiment_types': [p['subexperiment_types'][0],
@@ -139,11 +139,11 @@ def test_a_realization_draws_only_the_ranged_values(tmp_path):
     again, _ = draw_realization(protocol_info, realization_rng(0, 3))
     assert real == again
     sims, ptc = real['sim_times'][0], real['params_to_change']
-    assert sims[0] == 1.0 and drawn[(0, 0)] == {'pre_time': real['pre_times'][0]}
+    assert sims[0] == 1.0 and drawn[(0, 0)] == {'pre_times': real['pre_times'][0]}
     assert 1.0 <= real['pre_times'][0] <= 3.0
     for s in (1, 3):
         assert 0.5 <= sims[s] <= 3.5 and 0.0 <= ptc[Q][0][s] <= 6.0
-        assert drawn[(0, s)] == {Q: ptc[Q][0][s], 'duration': sims[s]}
+        assert drawn[(0, s)] == {Q: ptc[Q][0][s], 'sim_times': sims[s]}
     for s in (2, 4):
         assert sims[s] == 1.0 and ptc[Q][0][s] == 1.0
     assert protocol_info['sim_times'][0][1] == 2.0      # the protocol itself is unchanged
@@ -161,7 +161,7 @@ def test_experiments_may_have_different_pre_times_with_a_pre_time_range(tmp_path
     types = subexperiment_types_from_protocol(protocol_info, {})
     assert types['baseline'].ranged_pre_time
     real, drawn = draw_realization(protocol_info, realization_rng(0, 0))
-    assert real['pre_times'] == [drawn[(0, 0)]['pre_time'], drawn[(1, 0)]['pre_time']]
+    assert real['pre_times'] == [drawn[(0, 0)]['pre_times'], drawn[(1, 0)]['pre_times']]
     assert real['pre_times'][0] != real['pre_times'][1]
 
 
@@ -179,9 +179,9 @@ class _StubSampler:
         if theta[0] in self.fail:
             return None
         d = drawn[(0, 1)]
-        state = np.array([theta[0], d['duration']])
+        state = np.array([theta[0], d['sim_times']])
         warmups = [WarmupSample(0, np.zeros(0), state)]
-        segments = [SegmentSample(0, s, t, np.array([d[Q], d['duration']])
+        segments = [SegmentSample(0, s, t, np.array([d[Q], d['sim_times']])
                                   if t == 'step' else np.zeros(0),
                                   state, state + 1, np.array([theta[0] * 10]), 0.0)
                     for s, t in ((1, 'step'), (2, 'baseline'))]
@@ -204,7 +204,7 @@ def test_realizations_become_one_table_per_type_and_failures_are_dropped(tmp_pat
     assert ts.x['baseline'].shape == (4, 1 + 0 + 2) and ts.warmup_x.shape == (4, 1)
     # realization i is drawn the same way however the work is split
     _, drawn = draw_realization(protocol_info, realization_rng(7, 4))
-    np.testing.assert_allclose(st[3, 1:3], [drawn[(0, 1)][Q], drawn[(0, 1)]['duration']])
+    np.testing.assert_allclose(st[3, 1:3], [drawn[(0, 1)][Q], drawn[(0, 1)]['sim_times']])
 
 
 @pytest.mark.mpi
@@ -280,7 +280,7 @@ def test_samples_match_an_ordinary_run_of_the_same_protocol(
     for before, after in zip(segments, segments[1:]):
         np.testing.assert_allclose(before.end_state, after.start_state)
     assert [s.type for s in segments] == ['baseline', 'step', 'baseline', 'step', 'baseline']
-    np.testing.assert_allclose(segments[3].inputs, [drawn[(0, 3)][Q], drawn[(0, 3)]['duration']])
+    np.testing.assert_allclose(segments[3].inputs, [drawn[(0, 3)][Q], drawn[(0, 3)]['sim_times']])
     feats = sampler.features
     assert [f.time_behaviour for f in feats['step']] == [INVARIANT, INVARIANT, SHIFTS]
 

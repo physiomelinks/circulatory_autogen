@@ -226,6 +226,10 @@ class EmulatorTrainer:
         # The parsed config, when built through init_from_dict, so a trained emulator can be
         # declared in the study manifest. A trainer built directly has no study to record in.
         self.study_inp = None
+        # Set by init_from_dict: the folder a chained emulator checks the obs_data of before
+        # training (check_obs_data_coverage), and the training obs_data, which it skips.
+        self.obs_data_dir = None
+        self.training_obs_path = None
         self.comm = comm if comm is not None else _discover_comm()
         self.rank = self.comm.Get_rank() if self.comm is not None else 0
         self.num_procs = self.comm.Get_size() if self.comm is not None else 1
@@ -260,6 +264,10 @@ class EmulatorTrainer:
         trainer = cls(engine.param_id, inp_data_dict.get('emulator_settings') or {}, comm=comm)
         trainer.output_dir = resolve_emulator_dir(inp_data_dict)
         trainer.study_inp = dict(inp_data_dict)
+        # where a chained emulator's training looks for the obs_data it must cover
+        trainer.obs_data_dir = engine.resources_dir
+        trainer.training_obs_path = (None if inp_data_dict.get('obs_data_dict') is not None
+                                     else inp_data_dict.get('param_id_obs_path'))
         return trainer
 
     def _check_observables_are_scalar(self):

@@ -9,7 +9,7 @@ next release; add to that section as you land a change.
 
 - An obs_data can label its sub-experiments (`protocol_info.subexperiment_types`) and give, per
   type, the `{min, max}` ranges an emulator is trained over (`protocol_info.emulator_ranges`:
-  `duration`, `params_to_change` values, and `pre_time` on the type the experiments start
+  `sim_times`, `params_to_change` values, and `pre_times` on the type the experiments start
   with). A calibration with the model ignores both.
 - Training from such an obs_data fits a **chained emulator**: a warm-up emulator (θ → states
   after `pre_time`) and one per type ((θ, inputs, start states) → (features, end states)),
@@ -18,6 +18,9 @@ next release; add to that section as you land a change.
   serves protocols of any length and layout. Whole realizations are held out and run through
   the chain (chain validation), and a calibration refuses a feature whose chain-validation R²
   is below `min_r2`. See `tutorial/docs/emulators.md`.
+- Before a chained emulator's training simulations, the values in every obs_data in
+  `resources_dir` are checked against `emulator_ranges`, and training is refused, listing the
+  files, when one is outside (`emulator_settings.check_obs_data_coverage`, default true).
 - `get_state_names()` / `get_state_values()` on the `CVODE_myokit` and `solve_ivp` helpers,
   which training reads the states through. Other solvers are refused for a chained emulator.
 - Calibration (param id, MCMC) uses a chained emulator; Sobol SA refuses one for now.

@@ -81,6 +81,7 @@ emulator_settings:
   out_of_bounds: error       # error | warn | clip
   fd_rel_step: 1.0e-3        # step for the finite-difference gradient over the emulator
   include_prediction_items: false  # also emulate prediction items that have an operation
+  check_obs_data_coverage: true    # chained: check emulator_ranges cover the resources_dir obs_data first
 ```
 
 The available `models` names come from the installed autoemulate and are discoverable in code:
@@ -270,16 +271,16 @@ stepped up and back down:
   "subexperiment_types": [["baseline", "step", "baseline", "step", "baseline"]],
   "params_to_change": {"benchmark/q": [[1.0, 3.0, 1.0, 5.0, 1.0]]},
   "emulator_ranges": {
-    "baseline": {"pre_time": {"min": 1.0, "max": 3.0}},
-    "step":     {"duration": {"min": 0.5, "max": 3.5},
+    "baseline": {"pre_times": {"min": 1.0, "max": 3.0}},
+    "step":     {"sim_times": {"min": 0.5, "max": 3.5},
                  "params_to_change": {"benchmark/q": {"min": 0.0, "max": 6.0}}}
   }
 }
 ```
 
 * `subexperiment_types` has one label per sub-experiment, the same shape as `sim_times`.
-* `emulator_ranges` gives, per type, the `{min, max}` ranges training draws from: `duration`
-  (its `sim_times`), any `params_to_change` value, and `pre_time` on the type the experiments
+* `emulator_ranges` gives, per type, the `{min, max}` ranges training draws from: `sim_times`
+  (its sub-experiments' durations), any `params_to_change` value, and `pre_times` on the type the experiments
   start with (without it every experiment needs the same `pre_time`). A value without a range
   keeps the protocol's value and must be the same in every sub-experiment of its type.
 * A type's **features** are the distinct `operation` / `operands` / `operation_kwargs` of the
@@ -301,6 +302,23 @@ value from `emulator_ranges`, and runs the whole protocol through the model once
 sub-experiment of it is one training sample for its type, with the start states the model
 actually reached, so the states need no ranges. Longer training protocols give more samples
 per realization.
+
+Before the first simulation, training checks that `emulator_ranges` cover the values in
+every obs_data under `resources_dir` (the default resources directory when none is given): in
+each sub-experiment of a type with ranges, its `sim_times` and each ranged `params_to_change`
+value, and each experiment's `pre_times` value when its first type has a `pre_times` range. When a
+value is outside, training stops and lists the files and sub-experiments, so a range can be
+widened before the simulations are paid for:
+
+```
+1 of the 21 obs_data file(s) in resources have values outside emulator_ranges, ...:
+  obs_data/protocol_7/obs_cal03.json:
+    [0][12] step: sim_times 4.0 outside 0.5-3.5
+```
+
+Only ranged values are checked: types without ranges, values without a range, obs_data with
+none of the ranged types, and the training obs_data itself are left alone. Set
+`emulator_settings.check_obs_data_coverage: false` to train without the check.
 
 `test_fraction` holds out whole realizations. Each emulator is scored on them, and they are
 run through the chain from the *predicted* states (**chain validation**), so the error that
@@ -347,7 +365,7 @@ evaluation CA checks it and refuses, naming the sub-experiment or data item, whe
 
 * a sub-experiment is untyped or of a type that was not trained,
 * an experiment starts with a different type from the training protocol's,
-* a value without a range (a duration, a `params_to_change` value, `pre_time`) differs from
+* a value without a range (a `sim_times` value, a `params_to_change` value, `pre_time`) differs from
   training, or `params_to_change` names a parameter training never set or misses one it did,
 * a data item's definition is not one of its type's features,
 * the chain-validation R² of a feature it reads is below `min_r2`.
@@ -372,6 +390,7 @@ refuses rather than proceeding quietly:
 | `reuse_samples: true` after the bounds, obs_data, protocol or model changed | refused as **stale** — retrain with `reuse_samples: false` |
 | `autoemulate` not installed | refused, naming the install command |
 | A chained emulator: an untyped or untrained sub-experiment, a fixed value that differs from training, a data item that is not one of its type's features, or a chain-validation R² below `min_r2` | refused at setup, naming the sub-experiment or data item ([Chained emulators](#calibrating-with-it)) |
+| Training a chained emulator when an obs_data in `resources_dir` has a value outside `emulator_ranges` | refused before the training simulations, listing the files and sub-experiments (`check_obs_data_coverage: false` turns it off) |
 | A chained emulator given a start state outside what training reached (plus a 10% margin) | refused (or warns/clips, per `out_of_bounds`), naming the type and the state |
 | A folder holding both a chained and a whole-protocol emulator | refused: keep each in its own `emulator_dir` |
 

@@ -236,7 +236,7 @@ def test_training_writes_a_chained_emulator_that_reads_back(
     meta = ChainedEmulator.load(emulator_dir).meta
     assert sorted(meta['type_dirs']) == ['baseline', 'step']
     assert meta['first_type'] == 'baseline' and meta['pre_time'] is None   # pre_time is ranged
-    assert meta['types']['step']['input_names'] == ['benchmark/q', 'duration']
+    assert meta['types']['step']['input_names'] == ['benchmark/q', 'sim_times']
     assert [f['time_behaviour'] for f in meta['types']['step']['features']] == \
         ['invariant', 'invariant', 'shifts']
     assert len(meta['design']['held_out_realizations']) == 2
@@ -256,7 +256,7 @@ def test_training_writes_a_chained_emulator_that_reads_back(
     assert step.feature_labels[:3] == [f['label'] for f in meta['types']['step']['features']]
     # theta, inputs and states are bounded by the box, the ranges and what training saw
     assert step.param_mins[:3].tolist() == [0.5, 0.0, 0.5]
-    assert again.warmup.param_entry_labels[-1] == 'pre_time'
+    assert again.warmup.param_entry_labels[-1] == 'pre_times'
 
     # a whole-protocol emulator's folder is not overwritten by a chained one
     with open(os.path.join(temp_output_dir, 'emulator_metadata.json'), 'w') as f:

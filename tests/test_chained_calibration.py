@@ -50,7 +50,7 @@ PEAK = {'operation': 'first_peak_time', 'operands': ['time', 'a/s'], 'operation_
 def _chain(r2=0.99):
     warmup = _bundle(lambda x: [x[0]], ['a/a'], [0.0], [10.0], ['end a/s'])
     up = _bundle(lambda x: [x[3] + x[1] * x[2], x[2], x[3] + x[1] * x[2]],
-                 ['a/a', 'a/u', 'duration', 'start a/s'], [0.0, 0.0, 0.5, -100.0],
+                 ['a/a', 'a/u', 'sim_times', 'start a/s'], [0.0, 0.0, 0.5, -100.0],
                  [10.0, 2.0, 10.0, 100.0], ['max(a/s)', 'first_peak_time(time, a/s)',
                                             'end a/s'])
     hold = _bundle(lambda x: [x[1]], ['a/a', 'start a/s'], [0.0, -100.0], [10.0, 100.0],
@@ -62,7 +62,7 @@ def _chain(r2=0.99):
         'types': {
             'hold': {'input_names': [], 'warmup_input_names': [], 'fixed_params': {'a/u': 0.0},
                      'fixed_duration': 1.0, 'features': []},
-            'up': {'input_names': ['a/u', 'duration'], 'fixed_params': {},
+            'up': {'input_names': ['a/u', 'sim_times'], 'fixed_params': {},
                    'fixed_duration': None, 'features': [MAX, PEAK]}},
         'type_dirs': {'hold': 'types/0_hold', 'up': 'types/1_up'},
         'settings': {'out_of_bounds': 'error'},
@@ -128,7 +128,7 @@ def test_any_protocol_of_the_trained_types_is_answered(tmp_path):
      r"experiment 0 starts with 'up'; the warm-up was trained for experiments starting "
      r"with 'hold'"),
     (lambda d: d['protocol_info']['sim_times'][0].__setitem__(2, 1.5),
-     r"sub-experiment 2: duration 1.5 but 'hold' was trained for 1.0 only"),
+     r"sub-experiment 2: sim_times 1.5 but 'hold' was trained for 1.0 only"),
     (lambda d: d['protocol_info']['params_to_change']['a/u'][0].__setitem__(2, 0.3),
      r"sub-experiment 2: a/u is 0.3 but 'hold' was trained with 0.0 only"),
     (lambda d: d['protocol_info'].update({'pre_times': [7.0]}),

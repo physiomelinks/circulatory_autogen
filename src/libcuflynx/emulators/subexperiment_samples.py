@@ -74,13 +74,13 @@ class SubexperimentType:
 
     @property
     def input_names(self):
-        return list(self.ranged_params) + (['duration'] if self.ranged_duration else [])
+        return list(self.ranged_params) + (['sim_times'] if self.ranged_duration else [])
 
     @property
     def warmup_input_names(self):
         """The warm-up's inputs (besides theta) when this type starts the experiments:
-        pre_time when it has a range, and this type's inputs, which the warm-up runs with."""
-        return (['pre_time'] if self.ranged_pre_time else []) + self.input_names
+        pre_times when it has a range, and this type's inputs, which the warm-up runs with."""
+        return (['pre_times'] if self.ranged_pre_time else []) + self.input_names
 
 
 def _kwargs(raw):
@@ -161,11 +161,11 @@ def subexperiment_types_from_protocol(protocol_info, features):
     errors = []
     first_types = sorted({str(row[0]) for row in protocol_info.get('subexperiment_types') or []
                           if row})
-    pre_ranged = any((ranges.get(t) or {}).get('pre_time') is not None for t in first_types)
+    pre_ranged = any((ranges.get(t) or {}).get('pre_times') is not None for t in first_types)
     if not pre_ranged and len(set(float(p) for p in pre_times)) > 1:
         errors.append(f'  pre_times differ between experiments ({pre_times}); the warm-up '
                       f'emulator is trained for one pre_time unless the type the experiments '
-                      f'start with has a pre_time range in emulator_ranges')
+                      f'start with has a pre_times range in emulator_ranges')
     out = {}
     slots = subexperiment_type_list(protocol_info)
     for name in dict.fromkeys(t for _, _, t in slots if t is not None):
@@ -173,13 +173,13 @@ def subexperiment_types_from_protocol(protocol_info, features):
         type_ranges = ranges.get(name) or {}
         st = SubexperimentType(name, features=features.get(name, []))
         st.ranged_params = list((type_ranges.get('params_to_change') or {}).keys())
-        st.ranged_duration = type_ranges.get('duration') is not None
-        st.ranged_pre_time = type_ranges.get('pre_time') is not None
+        st.ranged_duration = type_ranges.get('sim_times') is not None
+        st.ranged_pre_time = type_ranges.get('pre_times') is not None
         if not st.ranged_duration:
             durations = sorted({float(sim_times[e][s]) for e, s in subs})
             if len(durations) > 1:
-                errors.append(f"  '{name}': durations differ ({durations}) but have no "
-                              f"range; give '{name}' a duration range")
+                errors.append(f"  '{name}': sim_times differ ({durations}) but have no "
+                              f"range; give '{name}' a sim_times range")
             st.fixed_duration = durations[0]
         for param, rows in ptc.items():
             if param in st.ranged_params:
@@ -213,8 +213,8 @@ def subexperiment_types_from_protocol(protocol_info, features):
 
 def draw_realization(protocol_info, rng):
     """A copy of protocol_info with every emulator_ranges value drawn uniformly, and the
-    drawn values by (exp, sub): {name: value}, 'duration' for a duration and, on an
-    experiment's first sub-experiment, 'pre_time' for its pre_time."""
+    drawn values by (exp, sub): {name: value}, 'sim_times' for a sim_times value and, on an
+    experiment's first sub-experiment, 'pre_times' for its pre_time."""
     ranges = protocol_info.get('emulator_ranges') or {}
     out = copy.deepcopy({k: protocol_info[k] for k in ('pre_times', 'sim_times',
                                                         'params_to_change')})
@@ -226,14 +226,14 @@ def draw_realization(protocol_info, rng):
         for name, rng_ in (type_ranges.get('params_to_change') or {}).items():
             values[name] = float(rng.uniform(rng_['min'], rng_['max']))
             out['params_to_change'][name][e][s] = values[name]
-        if type_ranges.get('duration') is not None:
-            d = type_ranges['duration']
-            values['duration'] = float(rng.uniform(d['min'], d['max']))
-            out['sim_times'][e][s] = values['duration']
-        if s == 0 and type_ranges.get('pre_time') is not None:
-            p = type_ranges['pre_time']
-            values['pre_time'] = float(rng.uniform(p['min'], p['max']))
-            out['pre_times'][e] = values['pre_time']
+        if type_ranges.get('sim_times') is not None:
+            d = type_ranges['sim_times']
+            values['sim_times'] = float(rng.uniform(d['min'], d['max']))
+            out['sim_times'][e][s] = values['sim_times']
+        if s == 0 and type_ranges.get('pre_times') is not None:
+            p = type_ranges['pre_times']
+            values['pre_times'] = float(rng.uniform(p['min'], p['max']))
+            out['pre_times'][e] = values['pre_times']
         drawn[(e, s)] = values
     return out, drawn
 

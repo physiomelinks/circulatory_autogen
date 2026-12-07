@@ -30,9 +30,9 @@ def _protocol(**changes):
                                 ["baseline", "step", "washout"]],
         "params_to_change": {Q: [[1.0, 3.0, 1.0], [1.0, 5.0, 1.0]]},
         "emulator_ranges": {
-            "step": {"duration": {"min": 0.5, "max": 3.5},
+            "step": {"sim_times": {"min": 0.5, "max": 3.5},
                      "params_to_change": {Q: {"min": 0.0, "max": 6.0}}},
-            "washout": {"duration": {"min": 1.0, "max": 3.0}},
+            "washout": {"sim_times": {"min": 1.0, "max": 3.0}},
         },
     }
     protocol.update(changes)
@@ -80,10 +80,10 @@ def test_a_protocol_without_them_reads_as_before():
 
 
 def test_a_pre_time_range_on_the_type_that_starts_the_experiments():
-    ranges = dict(_protocol()["emulator_ranges"], baseline={"pre_time": {"min": 1.0, "max": 4.0}})
+    ranges = dict(_protocol()["emulator_ranges"], baseline={"pre_times": {"min": 1.0, "max": 4.0}})
     doc = _doc(emulator_ranges=ranges, pre_times=[2.0, 3.0])
     assert _schema_ok(doc)
-    assert _protocol_info(_parse(doc))["emulator_ranges"]["baseline"]["pre_time"]["max"] == 4.0
+    assert _protocol_info(_parse(doc))["emulator_ranges"]["baseline"]["pre_times"]["max"] == 4.0
 
 
 def test_types_without_ranges_and_untyped_subexperiments_are_allowed():
@@ -110,14 +110,14 @@ def test_type_helpers():
     ({"subexperiment_types": [["baseline", "", "washout"], ["baseline", "step", "washout"]]},
      r"\[0\]\[1\]: an empty label"),
     ({"subexperiment_types": None}, r"emulator_ranges needs subexperiment_types"),
-    ({"emulator_ranges": {"sleep": {"duration": {"min": 1.0, "max": 2.0}}}},
+    ({"emulator_ranges": {"sleep": {"sim_times": {"min": 1.0, "max": 2.0}}}},
      r"'sleep' labels no sub-experiment"),
-    ({"emulator_ranges": {"step": {"duration": {"min": 5.0, "max": 5.0}}}},
-     r"'step'.duration: min \(5.0\) must be less than max"),
-    ({"emulator_ranges": {"step": {"pre_time": {"min": 1.0, "max": 4.0}}}},
-     r"'step'.pre_time: 'step' starts no experiment \(they start with \['baseline'\]\)"),
-    ({"emulator_ranges": {"baseline": {"pre_time": {"min": -1.0, "max": 4.0}}}},
-     r"'baseline'.pre_time: min must not be negative"),
+    ({"emulator_ranges": {"step": {"sim_times": {"min": 5.0, "max": 5.0}}}},
+     r"'step'.sim_times: min \(5.0\) must be less than max"),
+    ({"emulator_ranges": {"step": {"pre_times": {"min": 1.0, "max": 4.0}}}},
+     r"'step'.pre_times: 'step' starts no experiment \(they start with \['baseline'\]\)"),
+    ({"emulator_ranges": {"baseline": {"pre_times": {"min": -1.0, "max": 4.0}}}},
+     r"'baseline'.pre_times: min must not be negative"),
     ({"emulator_ranges": {"step": {"params_to_change": {"benchmark/p": {"min": 0, "max": 1}}}}},
      r"\['benchmark/p'\]: not a params_to_change key"),
 ])
@@ -139,9 +139,9 @@ def test_a_trace_cannot_be_ranged():
 # shapes the schema refuses, and the reader with it
 @pytest.mark.parametrize("ranges, message", [
     ({"step": {"durations": {"min": 1.0, "max": 2.0}}}, r"'durations' was unexpected"),
-    ({"step": {"duration": {"min": 1.0}}}, r"'max' is a required property"),
-    ({"step": {"duration": {"min": 1.0, "max": 2.0, "step": 1}}}, r"'step' was unexpected"),
-    ({"step": {"duration": [1.0, 2.0]}}, r"is not of type 'object'"),
+    ({"step": {"sim_times": {"min": 1.0}}}, r"'max' is a required property"),
+    ({"step": {"sim_times": {"min": 1.0, "max": 2.0, "step": 1}}}, r"'step' was unexpected"),
+    ({"step": {"sim_times": [1.0, 2.0]}}, r"is not of type 'object'"),
 ])
 def test_the_schema_refuses(ranges, message):
     doc = _doc(emulator_ranges=ranges)

@@ -2307,6 +2307,12 @@ ANALYSIS_OPTIONS = {
              'choices': ['error', 'warn', 'clip'],
              'description': ('What to do when a parameter falls outside the box the emulator '
                              'was trained in: refuse, warn and extrapolate, or clip to the box.')},
+            # Read by chained_emulator.train_chained, before the training simulations.
+            {'name': 'check_obs_data_coverage', 'type': 'bool', 'default': True,
+             'required': False,
+             'description': ('Chained emulators: before training, check that emulator_ranges '
+                             'cover the values in every obs_data in resources_dir, and refuse '
+                             'to train when one is outside.')},
             {'name': 'fd_rel_step', 'type': 'float', 'default': 1e-3, 'required': False,
              'description': ('Relative step for the finite-difference gradient over the '
                              'emulator, which is the only gradient source an emulator has.')},
@@ -3270,6 +3276,7 @@ class YamlFileParser(object):
         emulator_settings.setdefault('tuning_metric', 'r2')
         emulator_settings.setdefault('min_r2', 0.9)
         emulator_settings.setdefault('out_of_bounds', 'error')
+        emulator_settings.setdefault('check_obs_data_coverage', True)
         emulator_settings.setdefault('fd_rel_step', 1e-3)
         emulator_settings.setdefault('include_prediction_items', False)
 

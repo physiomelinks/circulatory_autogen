@@ -31,6 +31,7 @@ import numpy as np
 
 from libcuflynx.emulators.emulator_bundle import (METADATA_FILE, EmulatorBoundsError,
                                                   EmulatorBundle, model_content_digest)
+from libcuflynx.emulators.obs_coverage import check_obs_data_coverage
 from libcuflynx.emulators.subexperiment_samples import (SHIFTS, SubexperimentSampler,
                                                         collect_training_set)
 from libcuflynx.errors import CAInputError
@@ -193,7 +194,7 @@ def _range_bounds(protocol_info, sub_type, names):
     ranges = (protocol_info.get('emulator_ranges') or {}).get(sub_type) or {}
     lo, hi = [], []
     for name in names:
-        rng = ranges.get(name) if name in ('duration', 'pre_time') else \
+        rng = ranges.get(name) if name in ('sim_times', 'pre_times') else \
             (ranges.get('params_to_change') or {}).get(name)
         lo.append(float(rng['min']))
         hi.append(float(rng['max']))
@@ -328,6 +329,11 @@ def train_chained(trainer):
                            f'its own emulator_dir')
     sampler = SubexperimentSampler(pid)
     protocol_info = pid.protocol_info
+    if trainer.obs_data_dir and trainer._setting('check_obs_data_coverage', True):
+        # refuse now, not after training, when an obs_data has values outside the ranges
+        check_obs_data_coverage(protocol_info.get('emulator_ranges') or {},
+                                trainer.obs_data_dir, exclude=[trainer.training_obs_path],
+                                comm=trainer.comm)
     n = trainer.num_train_samples
     seed = int(trainer._setting('random_seed', 0))
     design = trainer.design(n)
@@ -359,7 +365,7 @@ def train_chained(trainer):
               f'training and are held constant, not carried: {sorted(fixed_states)}')
     types_meta = _types_meta(sampler, protocol_info)
     first_type = protocol_info['subexperiment_types'][0][0]
-    pre_ranged = 'pre_time' in types_meta[first_type]['warmup_input_names']
+    pre_ranged = 'pre_times' in types_meta[first_type]['warmup_input_names']
     core = {'param_entry_labels': theta_labels, 'param_mins': p_lo, 'param_maxs': p_hi,
             'state_names': states, 'first_type': first_type,
             'pre_time': None if pre_ranged else float(protocol_info['pre_times'][0]),
@@ -545,7 +551,7 @@ class ChainPlan:
 
     Built once per obs_data, before the first evaluation, and refuses everything the
     emulator cannot answer for: an untyped or unknown sub-experiment, a value fixed in
-    training that differs here, a pre_time or duration it was not trained for, a data_item
+    training that differs here, a pre_time or sim_times value it was not trained for, a data_item
     whose definition is not one of its type's features, or a chain-validation R2 below
     min_r2 for a feature the calibration reads.
     """
@@ -574,7 +580,7 @@ class ChainPlan:
         trained_ptc = set()
         for info in meta['types'].values():
             trained_ptc |= set(info['input_names']) | set(info['fixed_params'])
-        trained_ptc -= {'duration', 'pre_time'}
+        trained_ptc -= {'sim_times', 'pre_times'}
         missing_ptc = sorted(trained_ptc - set(ptc))
         extra_ptc = sorted(set(ptc) - trained_ptc)
         if missing_ptc:
@@ -593,12 +599,12 @@ class ChainPlan:
             first = meta['types'][meta['first_type']]
             warm = []
             for name in first['warmup_input_names']:
-                warm.append(float(pre_times[e]) if name == 'pre_time' else
+                warm.append(float(pre_times[e]) if name == 'pre_times' else
                             self._input(name, e, 0, sim_times, ptc))
             if meta.get('pre_time') is not None and not _close(pre_times[e], meta['pre_time']):
                 errors.append(f'  experiment {e}: pre_time {pre_times[e]} but the warm-up was '
                               f'trained for {meta["pre_time"]} only (give the first type a '
-                              f'pre_time range in emulator_ranges and retrain to vary it)')
+                              f'pre_times range in emulator_ranges and retrain to vary it)')
             segments = []
             starts = [protocol_clock_start(sim_times[e], s) for s in range(len(row))]
             for s, sub_type in enumerate(row):
@@ -610,7 +616,7 @@ class ChainPlan:
                 info = meta['types'][sub_type]
                 if info['fixed_duration'] is not None and not _close(sim_times[e][s],
                                                                      info['fixed_duration']):
-                    errors.append(f"  {where}: duration {sim_times[e][s]} but '{sub_type}' "
+                    errors.append(f"  {where}: sim_times {sim_times[e][s]} but '{sub_type}' "
                                   f"was trained for {info['fixed_duration']} only")
                 for name, value in info['fixed_params'].items():
                     here = ptc.get(name, [[None]])[e][s] if name in ptc else None
@@ -693,7 +699,7 @@ class ChainPlan:
 
     @staticmethod
     def _input(name, e, s, sim_times, ptc):
-        if name == 'duration':
+        if name == 'sim_times':
             return float(sim_times[e][s])
         value = ptc[name][e][s] if name in ptc else None
         return None if value is None or isinstance(value, str) else float(value)
