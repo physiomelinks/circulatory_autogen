@@ -3167,12 +3167,16 @@ class YamlFileParser(object):
             else:
                 inp_data_dict['external_modules_dir'] = resolved[0]
 
-        # module_library_dirs: one path or a list, each searched recursively for modules;
-        # relative paths are relative to the user_inputs.yaml directory, like external_modules_dir.
+        # module_library_dirs: one entry or a list, each searched recursively for modules. An
+        # entry is a path, relative to the user_inputs.yaml directory like external_modules_dir,
+        # or a release {"url", "sha256"}, downloaded into the user cache on first use.
+        from libcuflynx.utilities.library_download import resolve_library_entry
         module_library_dirs = []
-        for library_dir in as_dir_list(inp_data_dict.get('module_library_dirs')):
-            if not os.path.isabs(library_dir):
-                library_dir = os.path.join(user_files_dir, library_dir)
+        library_entries = inp_data_dict.get('module_library_dirs')
+        if isinstance(library_entries, dict):
+            library_entries = [library_entries]
+        for entry in as_dir_list(library_entries):
+            library_dir = resolve_library_entry(entry, user_files_dir)
             if not os.path.isdir(library_dir):
                 raise FileNotFoundError(f'module_library_dirs entry {library_dir} does not exist.')
             module_library_dirs.append(library_dir)

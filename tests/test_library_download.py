@@ -1,0 +1,193 @@
+"""Module libraries downloaded as release archives (``libcuflynx.utilities.library_download``):
+the sha256 check, the cache, refused archives, ``module_library_dirs`` releases in user inputs
+and calibration workflows, and ``cuflynx-modules``.
+
+Archives are served from ``file://`` URLs, so no test needs a network.
+"""
+import hashlib
+import io
+import json
+import os
+import pathlib
+import tarfile
+import zipfile
+
+import pytest
+
+from libcuflynx.errors import CAInputError
+from libcuflynx.utilities import library_download as ld
+
+from test_external_module_library import _config, _write_module, _write_resources
+
+
+@pytest.fixture(autouse=True)
+def cache(tmp_path, monkeypatch):
+    path = tmp_path / 'cache'
+    monkeypatch.setenv(ld.CACHE_ENV, str(path))
+    return path
+
+
+def _tar(path, files, top='physiome-modules-v2026.12.0', extra=None):
+    '''A release archive like physiome-modules': ``files`` ({relative path: bytes}) under one
+    top directory, with physiome_modules_release.json listing their sha256.'''
+    release = {'schema_version': 1, 'tag': 'v2026.12.0',
+               'sha256': {p: hashlib.sha256(b).hexdigest() for p, b in files.items()}}
+    members = dict(files, **{ld.RELEASE_FILE: json.dumps(release).encode()})
+    with tarfile.open(path, 'w:gz') as tar:
+        for name, data in members.items():
+            info = tarfile.TarInfo(f'{top}/{name}')
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+        for info in extra or []:
+            tar.addfile(info, io.BytesIO(b''))
+    return path
+
+
+def _release(path):
+    data = pathlib.Path(path).read_bytes()
+    return {'url': pathlib.Path(path).as_uri(), 'sha256': hashlib.sha256(data).hexdigest()}
+
+
+def _library_archive(tmp_path):
+    '''A release archive of one decay module, as tests/test_external_module_library writes it.'''
+    src = tmp_path / 'library_src'
+    _write_module(str(src / 'modules'), 'decay', 'decay', 'decay_type')
+    files = {p.relative_to(src).as_posix(): p.read_bytes() for p in src.rglob('*') if p.is_file()}
+    return _tar(tmp_path / 'library.tar.gz', files)
+
+
+def test_fetch_checks_unpacks_and_caches(tmp_path, cache, monkeypatch):
+    release = _release(_library_archive(tmp_path))
+    assert not ld.is_downloaded(release)
+    modules = ld.library_dir(release)
+    assert modules == os.path.join(cache, 'module_libraries', release['sha256'],
+                                   'physiome-modules-v2026.12.0', 'modules')
+    assert os.path.isfile(os.path.join(modules, 'decay', 'decay_modules_config.json'))
+    assert ld.is_downloaded(release)
+    # nothing left from the download beside the release
+    assert os.listdir(os.path.join(cache, 'module_libraries')) == [release['sha256']]
+
+    def no_network(url, dest):
+        raise AssertionError('a cached release was downloaded again')
+    monkeypatch.setattr(ld, '_download', no_network)
+    assert ld.library_dir(dict(release, sha256=release['sha256'].upper())) == modules
+
+
+def test_wrong_sha256_is_refused_and_nothing_cached(tmp_path, cache):
+    release = dict(_release(_library_archive(tmp_path)), sha256='0' * 64)
+    with pytest.raises(CAInputError, match='does not match'):
+        ld.library_dir(release)
+    assert os.listdir(os.path.join(cache, 'module_libraries')) == []
+
+
+def test_a_file_that_does_not_match_the_release_file_is_refused(tmp_path):
+    path = tmp_path / 'tampered.tar.gz'
+    _tar(path, {'modules/a.json': b'[]'})
+    with tarfile.open(path) as tar:   # rewrite with a.json changed, the release file kept
+        members = {m.name: tar.extractfile(m).read() for m in tar.getmembers()}
+    with tarfile.open(path, 'w:gz') as tar:
+        for name, data in members.items():
+            data = b'[1]' if name.endswith('a.json') else data
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+    with pytest.raises(CAInputError, match='modules/a.json is missing or does not match'):
+        ld.fetch(_release(path))
+
+
+@pytest.mark.parametrize('name, kind', [('../outside.json', tarfile.REGTYPE),
+                                        ('/abs.json', tarfile.REGTYPE),
+                                        ('top/link', tarfile.SYMTYPE)])
+def test_unsafe_members_are_refused(tmp_path, name, kind):
+    info = tarfile.TarInfo(name)
+    info.type = kind
+    info.linkname = '/etc/passwd' if kind == tarfile.SYMTYPE else ''
+    path = _tar(tmp_path / 'bad.tar.gz', {'modules/a.json': b'[]'}, extra=[info])
+    with pytest.raises(CAInputError, match='outside its folder|link or special file'):
+        ld.fetch(_release(path))
+    assert not (tmp_path / 'outside.json').exists()
+
+
+def test_zip_archives(tmp_path):
+    path = tmp_path / 'library.zip'
+    with zipfile.ZipFile(path, 'w') as z:
+        z.writestr('lib/modules/a/a_modules_config.json', '[]')
+    root = ld.fetch(_release(path))
+    assert ld.modules_dir(root).endswith(os.path.join('lib', 'modules'))
+
+
+@pytest.mark.parametrize('bad', [{'url': 'x'}, {'url': 'x', 'sha256': 'abc'},
+                                 {'url': 'x', 'sha256': '0' * 64, 'other': 1}])
+def test_malformed_releases_are_refused(bad):
+    with pytest.raises(CAInputError):
+        ld.check_release(bad)
+
+
+def test_status(tmp_path):
+    release = _release(_library_archive(tmp_path))
+    assert ld.library_status(release) == {'source': release['url'], 'kind': 'release',
+                                          'downloaded': False, 'path': None}
+    assert ld.library_status(release)['downloaded'] is False
+    ld.fetch(release)
+    assert ld.library_status(release)['downloaded'] is True
+    assert ld.library_status('nope', str(tmp_path)) == {
+        'source': 'nope', 'kind': 'dir', 'downloaded': False, 'path': str(tmp_path / 'nope')}
+
+
+def test_the_pin_file_is_shipped_and_read():
+    pin = ld.read_pin()
+    assert set(pin) >= {'repository', 'tag', 'url', 'sha256'}
+    release = ld.pinned_release()
+    if pin['tag'] is None:
+        assert release is None
+    else:
+        assert pin['tag'] in release['url'] and len(release['sha256']) == 64
+
+
+@pytest.mark.integration
+def test_a_model_generates_from_a_downloaded_library(tmp_path):
+    """A release in user inputs' module_library_dirs is downloaded and generated from."""
+    from libcuflynx.scripts.script_generate_with_new_architecture import \
+        generate_with_new_architecture
+    release = _release(_library_archive(tmp_path))
+    _write_resources(str(tmp_path / 'resources'), 'lib_decay', 'decay')
+    config = _config(tmp_path, 'lib_decay', release, use_builtin_modules=False)
+    assert generate_with_new_architecture(False, config)
+    modules = (tmp_path / 'generated_models' / 'lib_decay' / 'lib_decay_modules.cellml')
+    assert '<component name="decay_type"' in modules.read_text()
+    assert ld.is_downloaded(release)
+
+
+def test_a_workflow_reads_its_modules_from_a_release(tmp_path):
+    """A release in a calibration workflow's module_library_dirs passes the schema and is
+    read as the downloaded modules folder."""
+    from libcuflynx.calibration_workflow.spec import parse_workflow
+    from libcuflynx.external_testing.workflow_library import build_workflow_library
+    library = build_workflow_library(str(tmp_path / 'library'))
+    src = pathlib.Path(library['modules'])
+    files = {('modules/' + p.relative_to(src).as_posix()): p.read_bytes()
+             for p in src.rglob('*') if p.is_file()}
+    release = _release(_tar(tmp_path / 'workflow_library.tar.gz', files))
+    with open(library['chain_rest']) as f:
+        raw = json.load(f)
+    raw['module_library_dirs'] = [release]
+    workflow = parse_workflow(raw, path=library['chain_rest'])
+    assert workflow.module_library_dirs == [ld.library_dir(release, download=False)]
+    raw['module_library_dirs'] = [{'url': release['url']}]
+    with pytest.raises(ValueError, match='sha256'):
+        parse_workflow(raw, path=library['chain_rest'])
+
+
+def test_cli_fetch_and_status(tmp_path, capsys):
+    from libcuflynx.scripts.modules_script import main
+    release = _release(_library_archive(tmp_path))
+    config = tmp_path / 'user_inputs.yaml'
+    config.write_text(f"module_library_dirs:\n  - mods\n  - {{url: '{release['url']}', "
+                      f"sha256: '{release['sha256']}'}}\n")
+    assert main(['status', '--config', str(config)]) == 0
+    out = capsys.readouterr().out
+    assert 'mods: missing' in out and f"{release['url']}: not downloaded" in out
+    assert main(['fetch', '--config', str(config)]) == 0
+    assert f"{release['url']}: downloaded (" in capsys.readouterr().out
+    assert main(['fetch', '--url', release['url']]) == 2
+    assert '--url and --sha256 go together' in capsys.readouterr().err

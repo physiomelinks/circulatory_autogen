@@ -47,6 +47,7 @@ EXPECTED_ENTRY_POINTS = {
     "cuflynx-couple",
     "cuflynx-derive",
     "cuflynx-init",
+    "cuflynx-modules",
 }
 
 
@@ -411,6 +412,8 @@ NON_STAGE_COMMANDS = {
     "cuflynx-derive",
     # writes the starter user_inputs.yaml itself
     "cuflynx-init",
+    # fetches module libraries; --config names a user_inputs yaml or a workflow to read them from
+    "cuflynx-modules",
 }
 
 
