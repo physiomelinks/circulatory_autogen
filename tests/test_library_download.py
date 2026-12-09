@@ -176,6 +176,24 @@ def test_unset_use_builtin_modules_means_the_pinned_release(tmp_path, monkeypatc
     assert not from_builtin(ModuleSources({'use_builtin_modules': False}))
 
 
+def test_a_study_records_the_modules_an_unset_use_builtin_modules_used(tmp_path, monkeypatch):
+    '''A study's system block says where the modules came from, so its working dir regenerates
+    the model: the built-ins while nothing is pinned, the pinned release once one is.'''
+    from libcuflynx.utilities.cuflynx_study import _study_level
+    array, params = tmp_path / 'm_module_array.json', tmp_path / 'm_parameters.json'
+    array.write_text('[]')
+    params.write_text('{}')
+    inp = {'file_prefix': 'm', 'vessels_csv_abs_path': str(array),
+           'parameters_csv_abs_path': str(params), 'use_builtin_modules': None}
+    _pin(monkeypatch, None)
+    assert _study_level(inp, str(tmp_path))['system']['use_builtin_modules'] is True
+    release = _release(_library_archive(tmp_path))
+    _pin(monkeypatch, release)
+    system = _study_level(dict(inp, module_library_dirs=['mine']), str(tmp_path))['system']
+    assert system['use_builtin_modules'] is False
+    assert system['module_library_dirs'] == ['mine', ld.library_dir(release)]
+
+
 def test_a_library_listed_takes_precedence_over_the_pinned_release(tmp_path, monkeypatch):
     from libcuflynx.utilities.module_library import ModuleShadowWarning, ModuleSources
     _pin(monkeypatch, _release(_library_archive(tmp_path)))

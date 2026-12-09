@@ -212,12 +212,13 @@ def test_a_generated_models_system_is_copied(study, tmp_path):
     folder, name = _dated(raw['system']['module_array'], 'system')
     assert raw['system'] == {
         'module_array': os.path.join(folder, 'demo_module_array.json'),
-        'parameters': os.path.join(folder, 'demo_parameters.json')}
+        'parameters': os.path.join(folder, 'demo_parameters.json'),
+        'use_builtin_modules': True}     # unset, with nothing pinned: the built-ins
     [version] = [v for v in cuflynx_study.read_index(study['param_id_output_dir'])
                  if v['kind'] == 'system']
     assert version['folder'] == folder and version['file'] == 'demo_module_array.json'
     read = cuflynx_study.read_study(study['param_id_output_dir'])
-    assert all(os.path.isfile(p) for p in read['system'].values())
+    assert all(os.path.isfile(read['system'][k]) for k in ('module_array', 'parameters'))
 
 
 def test_a_nested_study_copies_into_the_larger_working_dir(study, tmp_path):
