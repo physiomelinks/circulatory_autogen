@@ -21,7 +21,7 @@ from libcuflynx.scripts.script_generate_with_new_architecture import generate_wi
 from libcuflynx.solver_wrappers import get_simulation_helper
 from libcuflynx.utilities import libcellml_helper_funcs as cellml_helpers
 
-REPO_RESOURCES_DIR = os.path.join(os.path.dirname(__file__), '..', 'resources')
+REPO_RESOURCES_DIR = os.path.join(os.path.dirname(__file__), '..', 'tests', 'test_inputs', 'resources')
 
 
 def _read_resource(filename):

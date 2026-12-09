@@ -41,7 +41,7 @@ from libcuflynx.utilities import parameters_file
 from _parameters import MODULE, read_parameters, write_parameters
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-RESOURCES_DIR = os.path.join(REPO_ROOT, 'resources')
+RESOURCES_DIR = os.path.join(REPO_ROOT, 'tests', 'test_inputs', 'resources')
 
 
 # --------------------------------------------------------------------------------------------

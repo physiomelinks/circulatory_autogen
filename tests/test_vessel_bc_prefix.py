@@ -425,7 +425,7 @@ def test_renaming_junction_non_vessel_neighbours_changes_nothing(tmp_path):
                  component_file='K_tube_lv_test_modules.cellml')
     (module_dir / 'K_tube_lv_test_modules_config.json').write_text(json.dumps([entry]))
 
-    resources = os.path.join(os.path.dirname(__file__), '..', 'resources')
+    resources = os.path.join(os.path.dirname(__file__), '..', 'tests', 'test_inputs', 'resources')
     module_array = open(os.path.join(resources, 'generic_junction_test_open_loop_module_array.csv')).read()
     parameters = open(os.path.join(resources, 'generic_junction_test_open_loop_parameters.json')).read()
     renamed = re.sub(r'^(K_tube_\w+),nn,material_prop_visco_const,', r'\1,lv_test,material_prop_visco_const,',
