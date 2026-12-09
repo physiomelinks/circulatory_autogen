@@ -262,7 +262,7 @@ and the others, which then owns the node. A node with several ends on **both** s
 owned by one end and is refused: join those vessels through a `vv` vessel they merge into and
 split from, whose inlet and outlet then each own a node. Nodes with a
 1D (`FV1D_vessel`) end are coupled by the 1D coupler and are not checked. See issue #616.
-`resources/generic_junction_test_open_loop_module_array.csv` follows the rule at every split;
+`tests/test_inputs/resources/generic_junction_test_open_loop_module_array.csv` follows the rule at every split;
 `generic_junction_test2_open_loop` is the same network with four of its splits mixed, and is refused.
 
 **Models made with the junction module types.** The module library had junction module types
