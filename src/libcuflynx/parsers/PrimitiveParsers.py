@@ -3182,9 +3182,6 @@ class YamlFileParser(object):
             module_library_dirs.append(library_dir)
         inp_data_dict['module_library_dirs'] = module_library_dirs or None
 
-        if inp_data_dict.get('use_builtin_modules') is None:
-            inp_data_dict['use_builtin_modules'] = True
-
         # for sensitivity analysis and parameter identification
         if not 'sa_options' in inp_data_dict.keys():
             inp_data_dict['sa_options'] = None

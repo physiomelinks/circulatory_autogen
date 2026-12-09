@@ -9,6 +9,7 @@ import io
 import json
 import os
 import pathlib
+import re
 import tarfile
 import zipfile
 
@@ -141,7 +142,51 @@ def test_the_pin_file_is_shipped_and_read():
     if pin['tag'] is None:
         assert release is None
     else:
-        assert pin['tag'] in release['url'] and len(release['sha256']) == 64
+        assert re.fullmatch(r'v\d{4}\.\d{2}\.\d+', pin['tag']), 'physiome-modules tags are vYYYY.MM.N'
+        assert release['url'] == (f'https://github.com/{pin["repository"]}/releases/download/'
+                                  f'{pin["tag"]}/physiome-modules-{pin["tag"]}.tar.gz')
+        assert len(release['sha256']) == 64
+
+
+def _pin(monkeypatch, release):
+    '''Pins ``release`` (None: no release pinned) in place of module_library_pin.json.'''
+    monkeypatch.setattr(ld, 'pinned_release', lambda: release)
+
+
+def test_unset_use_builtin_modules_means_the_pinned_release(tmp_path, monkeypatch):
+    from libcuflynx.utilities.module_library import ModuleSources
+    from libcuflynx.utilities.package_resources import builtin_modules_dir
+    builtin = os.path.realpath(builtin_modules_dir())
+
+    def from_builtin(sources):
+        return any(os.path.realpath(p).startswith(builtin + os.sep) for p in sources.config_files)
+
+    _pin(monkeypatch, None)
+    assert from_builtin(ModuleSources({}))
+
+    release = _release(_library_archive(tmp_path))
+    _pin(monkeypatch, release)
+    sources = ModuleSources({})
+    assert not from_builtin(sources)
+    assert any(p.endswith('decay_modules_config.json') for p in sources.config_files)
+    assert ld.is_downloaded(release)
+    # set either way, use_builtin_modules is kept and the pin is not read
+    _pin(monkeypatch, {'url': 'file:///nowhere.tar.gz', 'sha256': '0' * 64})
+    assert from_builtin(ModuleSources({'use_builtin_modules': True}))
+    assert not from_builtin(ModuleSources({'use_builtin_modules': False}))
+
+
+def test_a_library_listed_takes_precedence_over_the_pinned_release(tmp_path, monkeypatch):
+    from libcuflynx.utilities.module_library import ModuleShadowWarning, ModuleSources
+    _pin(monkeypatch, _release(_library_archive(tmp_path)))
+    mine = tmp_path / 'mine'
+    _write_module(str(mine), 'decay', 'decay', 'decay_type')
+    with pytest.warns(ModuleShadowWarning, match='pinned physiome-modules release'):
+        sources = ModuleSources({'module_library_dirs': [str(mine)]})
+    decay = [p for p in sources.config_files if p.endswith('decay_modules_config.json')]
+    kept = [p for p in decay
+            if not any(e[0] == p for e in sources.excluded_entries)]
+    assert kept == [p for p in decay if p.startswith(str(mine))]
 
 
 @pytest.mark.integration

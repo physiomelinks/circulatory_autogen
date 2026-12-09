@@ -71,6 +71,13 @@ def pinned_release():
                          where=PIN_FILE)
 
 
+def pinned_library_dir():
+    '''The modules folder of the pinned release, downloading it on first use, or None while
+    libcuflynx pins none.'''
+    pinned = pinned_release()
+    return None if pinned is None else library_dir(pinned)
+
+
 def cache_dir():
     '''The folder downloaded libraries are kept in.'''
     if os.environ.get(CACHE_ENV):
