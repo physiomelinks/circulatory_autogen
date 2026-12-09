@@ -22,6 +22,16 @@ next release; add to that section as you land a change.
   (physiome_schemas module_array). Without them a connection couples every shared port type, as
   before. The two sides must agree, and each type must be on both modules' facing ports.
 
+- `cuflynx-upgrade heart <module_array> --module-library-dir <library>/modules` moves a model's
+  flat heart (`heart vp`, `vp_LVprop`, `vp_wCont`, `vp_wCont_ASD`, `vp_wCont_nonstiff`, or their
+  older types) onto the module library's heart supermodule, as the library's `renames.json`
+  `heart_parameters` says: the module array (neighbours per submodule, the ASD shunt as an
+  instance; a neighbour under an older name whose ports the submodules do not take, such as
+  an `nn_lv` elastance effector, takes the library's name; a CSV becomes JSON), the parameters
+  file, and the names in obs_data and
+  params_for_id. The converted models give the same pressures, volumes and flows. See
+  "Models made with the flat heart" in the design-model docs.
+
 ### Changed
 
 - The module config, module array and parameters schemas are now

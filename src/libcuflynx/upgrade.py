@@ -13,6 +13,7 @@ refuses the file and names the command here that converts it::
     cuflynx-upgrade supermodule-instances <*_module_array .json|.csv>... --module-library-dir <dir>
     cuflynx-upgrade params-for-id <params_for_id CSV | directory>...
     cuflynx-upgrade junctions <*_module_array .json|.csv>... --module-library-dir <dir>
+    cuflynx-upgrade heart <*_module_array .json|.csv>... --module-library-dir <dir>
     cuflynx-upgrade workflow <calibration workflow .json | directory>...
 
 Each converts its files in place (a ``_vessel_array`` file is renamed; a parameters CSV becomes
@@ -78,6 +79,11 @@ What each converts:
   vessels whose ports sum over a node: its module array, its ``<prefix>_parameters.json`` and its
   ``<prefix>_obs_data*.json``/``<prefix>_params_for_id*.json`` (``junction_upgrade.py``; the
   library's ``renames.json`` says what replaces each junction). Run it after ``module-names``.
+* ``heart``: a model's flat heart (``heart vp``, ``vp_LVprop``, ``vp_wCont``, ``vp_wCont_ASD``,
+  ``vp_wCont_nonstiff``, or their older type names) onto the heart supermodule: its module array
+  (a CSV becomes JSON), its ``<prefix>_parameters.json`` and its
+  ``<prefix>_obs_data*.json``/``<prefix>_params_for_id*.json`` (``heart_upgrade.py``; the
+  ``heart_parameters`` of the library's ``renames.json`` says what each flat name becomes).
 * ``parameter-names``: ``{variable}_{vessel}`` parameter names to ``<vessel>/<variable>``, and
   names joined with a single ``_`` across nested levels to ``__`` (see
   ``scripts/migrate_parameter_names.py``).
@@ -976,17 +982,19 @@ def main(argv=None):
                                               'to JSON'),
                             ('junctions', 'move models off the junction module types, onto '
                                           'vessels whose ports sum over a node'),
+                            ('heart', "move models' flat hearts onto the heart supermodule"),
                             ('workflow', 'convert calibration workflow files and the '
                                          'step_result.json files of their runs (or a '
                                          'directory\'s)')):
         sub = commands.add_parser(name, help=help_text)
         sub.add_argument('paths', nargs='+')
         sub.add_argument('--dry-run', action='store_true', help='print, do not write')
-        if name == 'junctions':
+        if name in ('junctions', 'heart'):
+            replaced = 'junction' if name == 'junctions' else 'flat heart'
             sub.add_argument('--module-library-dir', dest='module_library_dirs', action='append',
                              default=[], metavar='DIR',
                              help='a module library (repeatable; its modules/ directory), whose '
-                                  'renames.json says what replaces each junction; default: '
+                                  f'renames.json says what replaces each {replaced}; default: '
                                   '$CUFLYNX_MODULE_LIBRARY')
             sub.add_argument('--external-modules-dir', metavar='DIR',
                              help="the model's external_modules_dir")
@@ -1033,11 +1041,13 @@ def main(argv=None):
             changed += bool(upgrade_parameters(path, args.dry_run))
         elif args.command == 'params-for-id':
             changed += bool(upgrade_params_for_id(path, args.dry_run))
-        elif args.command == 'junctions':
+        elif args.command in ('junctions', 'heart'):
+            from libcuflynx.heart_upgrade import upgrade_heart
             from libcuflynx.junction_upgrade import upgrade_junctions
             dirs = args.module_library_dirs or [d for d in os.environ.get(
                 'CUFLYNX_MODULE_LIBRARY', '').split(os.pathsep) if d]
-            changed += bool(upgrade_junctions(path, dirs, args.external_modules_dir, args.dry_run))
+            upgrade = upgrade_junctions if args.command == 'junctions' else upgrade_heart
+            changed += bool(upgrade(path, dirs, args.external_modules_dir, args.dry_run))
         elif args.command == 'workflow':
             changed += bool(upgrade_workflow(path, args.dry_run))
         elif args.command == 'user-inputs':
