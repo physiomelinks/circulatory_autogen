@@ -473,14 +473,8 @@ def max_in_range(x, start_frac=0.0,end_frac=1.0,series_output=False):
 
 @series_to_constant
 def max_first_half(x, series_output=False, start_frac=0.0, end_frac=0.5):
-    print('max_first_half called')
-    if series_output:
-        return x
-    else:
-        start_idx = int(start_frac * (len(x) - 1))
-        end_idx = int(end_frac * (len(x) - 1))
-        range_values = x[start_idx:end_idx]
-        return mb.min(range_values)
+    """The maximum of the first half of the sub-experiment: max_in_range over [0, 0.5]."""
+    return max_in_range(x, start_frac, end_frac, series_output)
 
 @series_to_constant
 def V_plateau(t, V, series_output=False, spike_min_thresh=None, distance=None,
