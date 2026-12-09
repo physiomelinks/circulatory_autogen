@@ -7,6 +7,12 @@ next release; add to that section as you land a change.
 
 ### Added
 
+- Module libraries as downloaded releases: a `module_library_dirs` entry can be
+  `{url, sha256}`, a library archive downloaded on first use, sha256-checked and kept in the
+  user cache (`$CUFLYNX_CACHE_DIR`, else the platform's). libcuflynx pins one physiome-modules
+  release (`module_library_pin.json`), and an unset `use_builtin_modules` means that release in
+  place of the built-in modules once the pin names one. `cuflynx-modules fetch|status` downloads
+  them ahead of time for offline machines.
 - A CellML model with no variable of integration (algebraic: no `<diff/>`, no `time`) runs under
   `CVODE_myokit`: the solver's copy gets an `environment.time`, the file is unchanged, and each
   output is its value at the current parameters, at every output time. The python, casadi and

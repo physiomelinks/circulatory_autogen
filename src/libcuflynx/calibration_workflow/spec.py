@@ -493,7 +493,10 @@ def parse_workflow(raw, path=None, module_library_dirs=None):
         raise WorkflowError(str(exc)) from exc
 
     base_dir = os.path.dirname(path) if path else os.getcwd()
-    library_dirs = [_path(d, base_dir) for d in raw.get('module_library_dirs', [])]
+    # a path, relative to this file, or a release {"url", "sha256"}, downloaded on first use
+    from libcuflynx.utilities.library_download import resolve_library_entry
+    library_dirs = [resolve_library_entry(d, base_dir, where)
+                    for d in raw.get('module_library_dirs', [])]
     for extra in module_library_dirs or []:
         extra = os.path.abspath(str(extra))
         if extra not in library_dirs:
