@@ -794,6 +794,13 @@ def _study_level(inp, study_dir):
     if system.get('module_array'):
         system.update({key: inp[key] for key in MODULE_SOURCE_KEYS
                        if inp.get(key) not in (None, [], '')})
+        if inp.get('use_builtin_modules') is None:
+            # unset: what ModuleSources used, so the working dir regenerates the same model
+            from libcuflynx.utilities.library_download import pinned_library_dir
+            pinned = pinned_library_dir()
+            if pinned is not None:
+                system['module_library_dirs'] = list(system.get('module_library_dirs', [])) + [pinned]
+            system['use_builtin_modules'] = pinned is None
     emulator = None
     if inp.get('use_emulator') and inp.get('emulator_dir'):
         emulator = inp['emulator_dir']
