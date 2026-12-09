@@ -7,6 +7,10 @@ next release; add to that section as you land a change.
 
 ### Added
 
+- `plot_type: separate_vs_subexp` for a constant data_item whose units are not its trace's
+  (a period, a ratio): it is drawn on a figure of its own, the data (+-1 std) and the best fit
+  at each subexperiment index (`subexp_features_<prefix>_<obs>_<n>`, and the workflow's
+  `best_fit` standard figure), and no longer on its trace's page.
 - Module libraries as downloaded releases: a `module_library_dirs` entry can be
   `{url, sha256}`, a library archive downloaded on first use, sha256-checked and kept in the
   user cache (`$CUFLYNX_CACHE_DIR`, else the platform's). libcuflynx pins one physiome-modules

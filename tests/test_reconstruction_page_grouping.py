@@ -264,3 +264,60 @@ def test_a_series_std_error_is_its_mean_misfit_in_stds(tmp_path, monkeypatch):
     _, percent, std = _run(tmp_path, items, 1, monkeypatch, obs_info=info)
     assert std[0] == pytest.approx(1.0)
     assert percent[0] == pytest.approx(100 * 2.0 / 3.0)
+
+
+def _separate_vs_subexp_case(tmp_path):
+    """p_max on the trace, and a period measured on subexperiments 0 and 1 drawn
+    separate_vs_subexp: data 1.0 and 2.0 (std 0.1, 0.2), best fit 1.5 and 2.5."""
+    items = [("p_max", "p", 0), ("T_0", "p", 0), ("T_1", "p", 1)]
+    info = _obs_info(items)
+    info.update(plot_type=["horizontal", "separate_vs_subexp", "separate_vs_subexp"],
+                item_names_for_plotting=["p (max)", "period", "period"],
+                units=["J_per_m3", "second", "second"],
+                ground_truth_const=np.array([1.0, 1.0, 2.0]),
+                std_const_vec=np.array([1.0, 0.1, 0.2]))
+    obs_dicts = [{"const": np.array([1.0, 1.5, 2.5]), "series": None, "amp": [], "phase": []}
+                 for _ in range(2)]
+    plotter = ParamIDPlotOutputs.__new__(ParamIDPlotOutputs)
+    plotter.client = _Client(tmp_path, info, _protocol_info(2))
+    return items, info, plotter, obs_dicts
+
+
+def test_separate_vs_subexp_items_are_off_the_trace_page_but_scored(tmp_path, monkeypatch):
+    """Their units are not the trace's, so no line is drawn on it; they still have errors."""
+    items, info, _, _ = _separate_vs_subexp_case(tmp_path)
+    pages, _, std = _run(tmp_path, items, 2, monkeypatch, obs_info=info)
+    (page,) = pages
+    assert [label for label in page["labels"] if not label.startswith("_")].count("max output") == 1
+    assert page["labels"].count("max gt") == 1
+    # _run's best fit is 1.0 for every item
+    np.testing.assert_allclose(std, [0.0, 0.0, (1.0 - 2.0) / 0.2])
+
+
+def test_separate_vs_subexp_items_get_a_page_against_the_subexperiment(tmp_path, monkeypatch):
+    """One page per group: the data at each subexperiment index with its std bar, and the
+    best fit beside it."""
+    import matplotlib.figure
+    _, _, plotter, obs_dicts = _separate_vs_subexp_case(tmp_path)
+    axes = []
+    save = matplotlib.figure.Figure.savefig
+
+    def _capture(fig, *args, **kwargs):
+        axes.append(fig.axes[0])
+        return save(fig, *args, **kwargs)
+
+    monkeypatch.setattr(matplotlib.figure.Figure, "savefig", _capture)
+    paths = plotter.plot_subexp_feature_pages(obs_dicts)
+    assert [os.path.basename(path) for path in paths] == ["subexp_features_model_obs_0.png"]
+    assert os.path.isfile(paths[0])
+    ax = axes[-1]
+    (data,) = ax.containers
+    np.testing.assert_allclose(data.lines[0].get_xdata(), [-0.1, 0.9])
+    np.testing.assert_allclose(data.lines[0].get_ydata(), [1.0, 2.0])
+    segments = data.lines[2][0].get_segments()
+    np.testing.assert_allclose([seg[:, 1] for seg in segments], [[0.9, 1.1], [1.8, 2.2]])
+    (model,) = [line for line in ax.get_lines() if line.get_label() == "model output"]
+    np.testing.assert_allclose(model.get_xdata(), [0.1, 1.1])
+    np.testing.assert_allclose(model.get_ydata(), [1.5, 2.5])
+    assert (ax.get_xlabel(), ax.get_ylabel()) == ("subexperiment", "period [second]")
+    assert list(ax.get_xticks()) == [0, 1]
