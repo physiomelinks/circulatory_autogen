@@ -498,7 +498,7 @@ SOLVER_INFO_FIELDS = {
                         "either way -- this chooses where the loop runs, not what it solves. "
                         "Ignored by every other method."},
         # No 'gradient_method' here: nothing reads it. AD vs FD is chosen by the `do_ad` flag
-        # (see SciPyMinimizeOptimiser.run, which falls back to approx_fprime when it is off),
+        # (see SciPyMinimizeOptimiser.run, which falls back to finite differences when it is off),
         # and which AD backend runs follows from model_type/solver in
         # ParamID.get_gradient. Advertising a setting the code never reads makes CUFLynx
         # render a control that silently does nothing.
@@ -2768,31 +2768,23 @@ class YamlFileParser(object):
             inp_data_dict['param_id_method'] = DEFAULT_PARAM_ID_METHOD
         inp_data_dict.setdefault('do_ad', DEFAULT_DO_AD)
 
-        # cellml models get an AD gradient too, via Myokit CVODES forward sensitivity,
-        # when run through the Myokit solver with do_ad set.
-        _fsa_ad = (inp_data_dict.get('model_type') == 'cellml'
-                   and inp_data_dict.get('solver', 'CVODE_myokit') == 'CVODE_myokit'
-                   and inp_data_dict.get('do_ad'))
-        if inp_data_dict.get('param_id_method') == 'sp_minimize' and \
-                inp_data_dict.get('model_type') not in ('casadi_python', 'aadc_python') \
-                and not _fsa_ad and not inp_data_dict.get('use_emulator'):
-            # An emulator is exempt: its gradient comes from finite differences on its own
-            # evaluations, which is affordable in a way FD on a solver is not (#333).
+        # do_ad asks the gradient-based methods for an exact gradient: AD for casadi_python and
+        # aadc_python, Myokit CVODES forward sensitivities for cellml with CVODE_myokit. Without
+        # one it is refused here, as the optimisers refuse it; do_ad: false runs on finite
+        # differences. An emulator run is exempt: its gradient is finite differences on the
+        # emulator, and paramID turns do_ad off for it (#333).
+        method = inp_data_dict.get('param_id_method')
+        model_type = inp_data_dict.get('model_type')
+        exact_gradient = model_type in ('casadi_python', 'aadc_python') or (
+            model_type == 'cellml' and inp_data_dict.get('solver', 'CVODE_myokit') == 'CVODE_myokit')
+        if method in ('sp_minimize', 'multi_start_sp_minimize') and inp_data_dict.get('do_ad') \
+                and not exact_gradient and not inp_data_dict.get('use_emulator'):
             raise UserInputsError(
-                'Parameter identification with sp_minimize requires model_type to be '
-                '"casadi_python" or "aadc_python", or "cellml" with solver '
-                '"CVODE_myokit" and do_ad: true (Myokit CVODES forward sensitivity) -- or '
-                'use_emulator: true, whose gradient is finite differences on the emulator.')
-
-        # multi_start_sp_minimize runs on any model type: it uses the AD gradient for
-        # casadi_python (symbolic), aadc_python (tape), and cellml + Myokit CVODES FSA
-        # (do_ad), and falls back to finite differences for the others.
-        if inp_data_dict.get('param_id_method') == 'multi_start_sp_minimize' and \
-                inp_data_dict.get('model_type') not in ('casadi_python', 'aadc_python') and not _fsa_ad:
-            print('Note: multi_start_sp_minimize with model_type '
-                  f'"{inp_data_dict.get("model_type")}" will use finite-difference gradients. '
-                  'Set model_type to "casadi_python"/"aadc_python", or use "cellml" with '
-                  'solver "CVODE_myokit" and do_ad: true, to use automatic differentiation.')
+                f'{method} with do_ad: true needs an exact gradient, which model_type '
+                f'"{model_type}" with solver "{inp_data_dict.get("solver")}" does not have. One '
+                f'comes from model_type "casadi_python" or "aadc_python" (AD), or "cellml" with '
+                f'solver "CVODE_myokit" (forward sensitivities). Set do_ad: false to run on '
+                f'finite differences.')
 
         # The user's own funcs files and external_python model (see resolve_user_path for
         # the base each kind of caller gets).
@@ -3043,9 +3035,8 @@ class YamlFileParser(object):
             solver_method = inp_data_dict['solver_info']['method']
         else:
             if inp_data_dict.get('model_type') == 'cpp':
-                # each cpp solver is its own one method; a prefix (RK4_cpp) names it too
-                solver_method = next(
-                    (s for s in valid_cpp_solvers if solver_name.startswith(s)), None)
+                # each cpp solver is its own one method
+                solver_method = solver_name if solver_name in valid_cpp_solvers else None
                 if solver_method is not None:
                     inp_data_dict['solver_info']['method'] = solver_method
                 else:
@@ -3176,19 +3167,20 @@ class YamlFileParser(object):
             else:
                 inp_data_dict['external_modules_dir'] = resolved[0]
 
-        # module_library_dirs: one path or a list, each searched recursively for modules;
-        # relative paths are relative to the user_inputs.yaml directory, like external_modules_dir.
+        # module_library_dirs: one entry or a list, each searched recursively for modules. An
+        # entry is a path, relative to the user_inputs.yaml directory like external_modules_dir,
+        # or a release {"url", "sha256"}, downloaded into the user cache on first use.
+        from libcuflynx.utilities.library_download import resolve_library_entry
         module_library_dirs = []
-        for library_dir in as_dir_list(inp_data_dict.get('module_library_dirs')):
-            if not os.path.isabs(library_dir):
-                library_dir = os.path.join(user_files_dir, library_dir)
+        library_entries = inp_data_dict.get('module_library_dirs')
+        if isinstance(library_entries, dict):
+            library_entries = [library_entries]
+        for entry in as_dir_list(library_entries):
+            library_dir = resolve_library_entry(entry, user_files_dir)
             if not os.path.isdir(library_dir):
                 raise FileNotFoundError(f'module_library_dirs entry {library_dir} does not exist.')
             module_library_dirs.append(library_dir)
         inp_data_dict['module_library_dirs'] = module_library_dirs or None
-
-        if inp_data_dict.get('use_builtin_modules') is None:
-            inp_data_dict['use_builtin_modules'] = True
 
         # for sensitivity analysis and parameter identification
         if not 'sa_options' in inp_data_dict.keys():

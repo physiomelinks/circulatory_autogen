@@ -417,15 +417,75 @@ def _read_json(path):
 
 
 def read_step_result(path):
-    '''The step_result.json at ``path``. One whose records name their module ``vessel`` is
-    refused, naming the upgrade that renames it.'''
+    '''The step_result.json at ``path``, with every path it records into its step directory
+    moved onto where that directory is now (:func:`rebase_step_paths`), so a run directory
+    that was moved, unzipped or cloned reads its own outputs. One whose records name their
+    module ``vessel`` is refused, naming the upgrade that renames it.'''
     from libcuflynx.upgrade import hint, is_older_step_result
     result = _read_json(path)
     if is_older_step_result(result):
         run_dir = os.path.dirname(os.path.dirname(os.path.abspath(path)))
         raise WorkflowError(f'{path} names the module of each value "vessel" (now "module"). '
                             + hint('workflow', run_dir))
-    return result
+    return rebase_step_paths(result, os.path.dirname(os.path.abspath(path)))
+
+
+def rebase_step_paths(result, step_dir):
+    '''``result`` with each path under the step directory it was written in moved onto
+    ``step_dir``. That directory is ``result['step_dir']``; a result written without it uses
+    the first recorded path that has a directory named the step's id. Paths outside it (the
+    step's inputs) are kept.'''
+    written_in = result.get('step_dir')
+    if written_in is None:
+        step = str(result.get('step') or '')
+        for value in _strings(result):
+            parts = value.replace('\\', '/').split('/')
+            if step and os.path.isabs(value) and step in parts:
+                written_in = '/'.join(parts[:parts.index(step) + 1])
+                break
+    return _move_paths(result, written_in, step_dir)
+
+
+def read_workflow_result(path):
+    '''The workflow_result.json at ``path``, with every path it records under the run
+    directory it was written in (``output_dir``) moved onto where that directory is now, as
+    :func:`read_step_result` does for a step.'''
+    result = _read_json(path)
+    return _move_paths(result, result.get('output_dir'), os.path.dirname(os.path.abspath(path)))
+
+
+def _move_paths(result, written_in, now_dir):
+    '''``result`` with each string that is ``written_in`` or a path under it moved onto
+    ``now_dir``; unchanged when ``written_in`` is empty or already ``now_dir``.'''
+    if not written_in or os.path.normpath(written_in) == os.path.normpath(now_dir):
+        return result
+    written_in = written_in.replace('\\', '/').rstrip('/')
+
+    def move(value):
+        if isinstance(value, dict):
+            return {key: move(item) for key, item in value.items()}
+        if isinstance(value, list):
+            return [move(item) for item in value]
+        if isinstance(value, str) and value.replace('\\', '/').startswith(written_in + '/'):
+            rest = value.replace('\\', '/')[len(written_in) + 1:]
+            return os.path.join(now_dir, *rest.split('/'))
+        if isinstance(value, str) and value == written_in:
+            return now_dir
+        return value
+
+    return move(result)
+
+
+def _strings(value):
+    '''Every string in a JSON value, depth first.'''
+    if isinstance(value, dict):
+        for item in value.values():
+            yield from _strings(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _strings(item)
+    elif isinstance(value, str):
+        yield value
 
 
 def given_values(result):
@@ -709,7 +769,8 @@ class _Run:
         record = run(step, self.workflow.step_settings(step))
 
         def finish():
-            result = dict({'step': step.id, 'kind': step.kind, 'status': 'done',
+            result = dict({'step': step.id, 'step_dir': self.step_dir(step.id),
+                           'kind': step.kind, 'status': 'done',
                            'model': step.model.as_dict() if step.model is not None else None,
                            'place': self.resolved.steps[step.id].place if step.model else '',
                            'started': started, 'finished': _now(),
@@ -1757,6 +1818,7 @@ class _Run:
         target = self.resolved.target
         workflow_result = {
             'workflow_name': self.workflow.name,
+            'output_dir': os.path.abspath(self.output_dir),
             'workflow_file': self.workflow.path,
             'workflow_sha256': workflow_digest(self.workflow.path) if self.workflow.path else None,
             'target': self.workflow.target.as_dict(),
@@ -1951,7 +2013,7 @@ def write_calibrated_parameters_to(source, output_dir, path, module_library_dirs
         raise WorkflowError(f'workflow "{workflow.name}": steps {waiting} have no current result '
                             f'in {output_dir} (not run, or their inputs changed since); run '
                             f'them before writing the calibrated parameters.')
-    result = _read_json(result_path)
+    result = read_workflow_result(result_path)
     resolved = resolve_workflow(workflow, target_overlap='error')
     return write_calibrated_parameters(resolved.target, result['merged_parameters'],
                                        workflow.name, path=path,
@@ -2576,5 +2638,5 @@ def load_workflow_run(output_dir):
         path = os.path.join(output_dir, step.get('id', ''), STEP_RESULT)
         steps[step.get('id')] = read_step_result(path) if os.path.isfile(path) else None
     return {'output_dir': output_dir, 'workflow': raw,
-            'result': _read_json(result_path) if os.path.isfile(result_path) else None,
+            'result': read_workflow_result(result_path) if os.path.isfile(result_path) else None,
             'steps': steps}

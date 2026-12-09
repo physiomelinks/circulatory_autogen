@@ -138,12 +138,11 @@ def calc_spike_frequency_windowed(t, V, series_output=False, spike_min_thresh=-1
     if series_output:
         return V
     # get the start and end of the window
-    start_idx = int(start_frac*(len(t)-1))
-    end_idx = int(end_frac*(len(t)-1))
-    peak_idxs, peak_properties = find_peaks(V[start_idx:end_idx], height=spike_min_thresh)
+    w = _window(t, start_frac, end_frac)
+    peak_idxs, peak_properties = find_peaks(V[w], height=spike_min_thresh)
 
     # TODO maybe check peak properties here
-    spikes_per_s = len(peak_idxs)/(t[end_idx] - t[start_idx])
+    spikes_per_s = len(peak_idxs)/(t[w][-1] - t[w][0])
     return spikes_per_s
 
 @series_to_constant
@@ -165,9 +164,8 @@ def calc_spike_count_windowed(t, V, series_output=False, spike_min_thresh=-10,
     """
     if series_output:
         return V
-    start_idx = int(start_frac*(len(t)-1))
-    end_idx = int(end_frac*(len(t)-1))
-    peak_idxs, peak_properties = find_peaks(V[start_idx:end_idx], height=spike_min_thresh)
+    w = _window(t, start_frac, end_frac)
+    peak_idxs, peak_properties = find_peaks(V[w], height=spike_min_thresh)
     return float(len(peak_idxs))
 
 
@@ -210,28 +208,16 @@ def first_peak_time_from_subexp_start(t, V, series_output=False, spike_min_thres
 @differentiable
 @series_to_constant
 def steady_state_min(x, series_output=False):
-    """
-    finds the min of the second half of this subexperiment. 
-    The aim of this is to allow the dynamics to reach steady state
-    or periodic steady state before getting the minimum
-    """
-    if series_output:
-        return x
-    else:
-        return mb.min(x[len(x)//2:])
+    """The minimum of the second half of the sub-experiment: ``min_in_range(x, 0.5, 1.0)``.
+    Lets the dynamics reach a (periodic) steady state before taking the minimum."""
+    return min_in_range(x, 0.5, 1.0, series_output)
     
 @differentiable
 @series_to_constant
 def steady_state_avg(x, series_output=False):
-    """
-    finds the average of the second half of this subexperiment. 
-    The aim of this is to allow the dynamics to reach steady state
-    or periodic steady state before getting the average
-    """
-    if series_output:
-        return x
-    else:
-        return mb.mean(x[len(x)//2:])
+    """The average of the second half of the sub-experiment: ``mean_in_range(x, 0.5, 1.0)``.
+    Lets the dynamics reach a (periodic) steady state before taking the average."""
+    return mean_in_range(x, 0.5, 1.0, series_output)
 
 @series_to_constant
 def calc_min_to_max_period_diff(t, V, series_output=False, spike_min_thresh=None):
@@ -453,9 +439,8 @@ def mean_in_range(x, start_frac=0.0,end_frac=1.0, series_output=False):
     if series_output:
         return x
     else:
-        start_idx = int(start_frac*(len(x)-1))
-        end_idx = int(end_frac*(len(x)-1))
-        range_values = x[start_idx:end_idx]
+        w = _window(x, start_frac, end_frac)
+        range_values = x[w]
         return mb.mean(range_values)
 
 @exact_tangent(lambda xs, ts, start_frac=0.0, end_frac=1.0:
@@ -466,21 +451,14 @@ def max_in_range(x, start_frac=0.0,end_frac=1.0,series_output=False):
     if series_output:
         return x
     else:
-        start_idx = int(start_frac*(len(x)-1))
-        end_idx = int(end_frac*(len(x)-1))
-        range_values = x[start_idx:end_idx]
+        w = _window(x, start_frac, end_frac)
+        range_values = x[w]
         return mb.max(range_values)
 
 @series_to_constant
 def max_first_half(x, series_output=False, start_frac=0.0, end_frac=0.5):
-    print('max_first_half called')
-    if series_output:
-        return x
-    else:
-        start_idx = int(start_frac * (len(x) - 1))
-        end_idx = int(end_frac * (len(x) - 1))
-        range_values = x[start_idx:end_idx]
-        return mb.min(range_values)
+    """The maximum of the first half of the sub-experiment: max_in_range over [0, 0.5]."""
+    return max_in_range(x, start_frac, end_frac, series_output)
 
 @series_to_constant
 def V_plateau(t, V, series_output=False, spike_min_thresh=None, distance=None,
@@ -591,9 +569,8 @@ def mean_AP_threshold(t, V, series_output=False, spike_min_thresh=None, distance
     """
     if series_output:
         return V
-    start_idx = int(start_frac * (len(t) - 1))
-    end_idx = int(end_frac * (len(t) - 1)) + 1
-    t, V = t[start_idx:end_idx], V[start_idx:end_idx]
+    w = _window(t, start_frac, end_frac)
+    t, V = t[w], V[w]
     peak_idxs, _ = find_peaks(V, height=spike_min_thresh, distance=distance)
     thresholds = [v for _, v in _ap_thresholds(t, V, peak_idxs, dV_dt_thresh) if v is not None] \
         if len(peak_idxs) else []
@@ -635,11 +612,10 @@ def max_minus_min_divided_by_mean_in_range(x, start_frac=0.0, end_frac=1.0, seri
     # calculate the max minus min for the first max and min in a range.
     # for example: tidal volume = max(x) - min(x)
        
-    start_idx = int(start_frac*(len(x)-1))
-    end_idx = int(end_frac*(len(x)-1))
-    range_values_max = mb.max(x[start_idx:end_idx])
-    range_values_min = mb.min(x[start_idx:end_idx])
-    range_values_mean = mb.mean(x[start_idx:end_idx])
+    w = _window(x, start_frac, end_frac)
+    range_values_max = mb.max(x[w])
+    range_values_min = mb.min(x[w])
+    range_values_mean = mb.mean(x[w])
     max_minus_min_divided_by_mean = (range_values_max - range_values_min)/range_values_mean
 
     if series_output:
@@ -670,10 +646,9 @@ def max_minus_min_in_range(x, start_frac=0.0, end_frac=1.0, series_output=False)
     # calculate the max minus min for the first max and min in a range.
     # for example: tidal volume = max(x) - min(x)
        
-    start_idx = int(start_frac*(len(x)-1))
-    end_idx = int(end_frac*(len(x)-1))
-    range_values_max = mb.max(x[start_idx:end_idx])
-    range_values_min = mb.min(x[start_idx:end_idx])
+    w = _window(x, start_frac, end_frac)
+    range_values_max = mb.max(x[w])
+    range_values_min = mb.min(x[w])
     max_minus_min = range_values_max - range_values_min 
 
     if series_output:
@@ -687,10 +662,9 @@ def max_minus_mean_in_range(x, start_frac=0.0, end_frac=1.0, series_output=False
     # calculate the max minus min for the first max and min in a range.
     # for example: tidal volume = max(x) - min(x)
        
-    start_idx = int(start_frac*(len(x)-1))
-    end_idx = int(end_frac*(len(x)-1))
-    range_values_max = mb.max(x[start_idx:end_idx])
-    range_values_mean = mb.mean(x[start_idx:end_idx])
+    w = _window(x, start_frac, end_frac)
+    range_values_max = mb.max(x[w])
+    range_values_mean = mb.mean(x[w])
     max_minus_mean = range_values_max - range_values_mean 
 
     if series_output:
@@ -705,9 +679,8 @@ def mean_in_range_minus_initial(x, start_frac=0.8, end_frac=1.0, series_output=F
     # the subexperiment.
     # for example:
        
-    start_idx = int(start_frac*(len(x)-1))
-    end_idx = int(end_frac*(len(x)-1))
-    range_values_mean = mb.mean(x[start_idx:end_idx])
+    w = _window(x, start_frac, end_frac)
+    range_values_mean = mb.mean(x[w])
     mean_minus_init = range_values_mean - x[0]
 
     if series_output:
@@ -722,9 +695,8 @@ def mean_in_range_fraction_change_from_initial(x, start_frac=0.8, end_frac=1.0, 
     # the subexperiment and get the percentage change.
     # for example:
        
-    start_idx = int(start_frac*(len(x)-1))
-    end_idx = int(end_frac*(len(x)-1))
-    range_values_mean = mb.mean(x[start_idx:end_idx])
+    w = _window(x, start_frac, end_frac)
+    range_values_mean = mb.mean(x[w])
     mean_minus_init = range_values_mean - x[0]
     percentage_change = mean_minus_init / x[0]  # percentage change from initial value
 
@@ -741,10 +713,9 @@ def mean_in_range_fraction_change_from_initial_range(x, start_frac=0.8, end_frac
     # the subexperiment and get the percentage change.
     # for example:
        
-    start_idx = int(start_frac*(len(x)-1))
-    end_idx = int(end_frac*(len(x)-1))
+    w = _window(x, start_frac, end_frac)
     end_init_idx = int(init_range_end_frac*(len(x)-1))
-    range_values_mean = mb.mean(x[start_idx:end_idx])
+    range_values_mean = mb.mean(x[w])
     init_range_mean = mb.mean(x[:end_init_idx])
     mean_minus_init = range_values_mean - init_range_mean
     percentage_change = mean_minus_init / init_range_mean  # percentage change from initial value
@@ -767,9 +738,8 @@ def min_in_range(x, start_frac=0.0, end_frac=1.0, series_output=False):
     if series_output:
         return x
     
-    start_idx = int(start_frac * (len(x) - 1))
-    end_idx = int(end_frac * (len(x) - 1))
-    range_values = x[start_idx:end_idx]
+    w = _window(x, start_frac, end_frac)
+    range_values = x[w]
 
     return mb.min(range_values)
 

@@ -175,3 +175,43 @@ def test_every_backend_exposes_the_same_sampler_surface():
         assert callable(getattr(PyMCSampler, method_name, None)), method_name
         import emcee
         assert callable(getattr(emcee.EnsembleSampler, method_name, None)), method_name
+
+
+# ---------------------------------------------------------------------------
+# sequential Monte Carlo (CUFLynx#360)
+# ---------------------------------------------------------------------------
+def _gaussian_log_posterior(param_vals):
+    """Module-level, like ``paramID.calculate_lnlikelihood``: pickles by reference."""
+    return -0.5 * float(np.sum((np.asarray(param_vals) - 0.3) ** 2)) / 0.1 ** 2
+
+
+@pytest.mark.unit
+@pytest.mark.skipif(not pymc_installed, reason='needs the optional [uq] extra')
+def test_smc_samples_the_posterior():
+    """pm.sample_smc runs each chain in a worker process, even with cores=1, so it pickles the
+    model and the log-posterior Op in it. An Op that cannot be pickled aborted every SMC run."""
+    sampler = PyMCSampler(
+        num_walkers=1, num_params=1, log_posterior_fn=_gaussian_log_posterior,
+        param_id_info={'param_names_for_plotting': ['a'], 'param_mins': [-1.0],
+                       'param_maxs': [2.0]},
+        method='smc')
+
+    chain = sampler.run_mcmc(None, 300)
+
+    assert chain.shape == (300, 1, 1)
+    assert abs(chain.mean() - 0.3) < 0.03
+    assert abs(chain.std() - 0.1) < 0.03
+
+
+@pytest.mark.unit
+@pytest.mark.skipif(not pymc_installed, reason='needs the optional [uq] extra')
+def test_the_log_posterior_op_survives_a_pickle_round_trip():
+    import pickle
+
+    from libcuflynx.param_id.pymc_backend import _log_posterior_op_class
+
+    op = pickle.loads(pickle.dumps(_log_posterior_op_class()(_gaussian_log_posterior)))
+    outputs = [[None]]
+    op.perform(None, [np.array([0.4])], outputs)
+    assert outputs[0][0].shape == ()
+    assert float(outputs[0][0]) == pytest.approx(_gaussian_log_posterior([0.4]))

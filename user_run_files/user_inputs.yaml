@@ -55,7 +55,7 @@ sim_time: 2
 # generated_models_dir: /path/to/my_study/generated_models
 # param_id_output_dir: /path/to/my_study/param_id_output
 # external_modules_dir: /path/to/my_study/module_config
-# module_library_dirs: [/path/to/circulatory-autogen-modules/modules]  # searched recursively
+# module_library_dirs: [/path/to/physiome-modules/modules]  # searched recursively
 # use_builtin_modules: false  # only use external modules / module libraries
 
 # Every calibration, UQ, sensitivity analysis and emulator run from this config records itself in
@@ -87,7 +87,7 @@ couple_to_1d: false
 # Output time step (sampling) 
 dt: 0.01 # This should be smaller than all of the dt in your obs_data.json file.
 
-# solver options are: CVODE_myokit (uses Myokit, default), CVODE_libopencor (uses libOpenCOR, needs the libopencor extra), RK4_cpp (RK4 in cpp), for Python models: solve_ivp, for CasADi Python models: casadi_integrator, or for external_python models: external
+# solver options are: CVODE_myokit (uses Myokit, default), CVODE_libopencor (uses libOpenCOR, needs the libopencor extra), for cpp models: RK4, CVODE, explEul, Heun or midpoint, for Python models: solve_ivp, for CasADi Python models: casadi_integrator, or for external_python models: external
 solver: CVODE_myokit
 # These are inputs to solver_properties of the solver
 solver_info:

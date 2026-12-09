@@ -261,6 +261,21 @@ def test_error_stats_report_a_missing_statistic_as_none(tmp_path):
     assert rows[0]['bias'] is None
 
 
+def test_a_statistic_that_could_not_be_computed_is_saved_as_null(tmp_path):
+    """A feature with no spread has nrmse nan; the metadata file is strict JSON, so it holds
+    null, which error_stats reads as None (issue #774)."""
+    bundle = make_bundle()
+    bundle.meta['feature_nrmse'] = [float('nan'), 0.1]
+    bundle.meta['feature_r2'] = [np.float64('nan'), 0.99]
+    bundle.save(str(tmp_path))
+    text = (tmp_path / 'emulator_metadata.json').read_text()
+    assert 'NaN' not in text
+    json.loads(text, parse_constant=lambda name: pytest.fail(f'{name} in the metadata'))
+    rows = EmulatorBundle.load(str(tmp_path)).error_stats()
+    assert rows[0]['nrmse'] is None and rows[0]['r2'] is None
+    assert rows[1]['nrmse'] == pytest.approx(0.1)
+
+
 def test_held_out_points_round_trip_and_carry_a_signed_residual(tmp_path):
     """The points are the part statistics cannot replace.
 

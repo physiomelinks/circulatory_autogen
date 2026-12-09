@@ -33,6 +33,7 @@ def test_a_name_asked_for_many_times_is_extracted_once(tmp_path):
     names = [['m/c'], ['m/x'], ['m/c', 'm/x']] + [['m/c']] * 50
     results = helper.get_results(names)
     assert sorted(calls) == ['m/c', 'm/x']
-    assert all(np.array_equal(row[0], [4.0]) for row in [results[0]] + results[3:])
+    constant = np.full(len(helper.get_time()), 4.0)
+    assert all(np.array_equal(row[0], constant) for row in [results[0]] + results[3:])
     np.testing.assert_allclose(results[1][0], np.exp(-2 * np.asarray(helper.get_time())), rtol=1e-5)
     np.testing.assert_array_equal(results[2][1], results[1][0])

@@ -105,6 +105,25 @@ def test_several_external_modules_dirs_rank_in_the_order_listed(tmp_path):
 
 
 @pytest.mark.unit
+def test_a_file_reached_through_several_sources_is_read_once(tmp_path):
+    """A directory listed twice, one inside another (a workflow's `modules` and the working dir
+    holding it, CUFLynx #457), or an external directory also listed as a library: each file is
+    one definition, read from the most specific source, with no error and no shadowing."""
+    library = str(tmp_path / 'work')
+    config = _copy(os.path.join(library, 'modules', 'lv'), 'work')
+    for inputs in ({'module_library_dirs': [library, library]},
+                   {'module_library_dirs': [os.path.join(library, 'modules'), library]},
+                   {'module_library_dirs': [library, os.path.join(library, 'modules')]},
+                   {'module_library_dirs': [library],
+                    'external_modules_dir': os.path.join(library, 'modules', 'lv')}):
+        sources, shadows = _sources(use_builtin_modules=False, **inputs)
+        assert not shadows, inputs
+        assert sources.config_files == [config], inputs
+        assert len(sources.cellml_files) == 1, inputs
+        assert sources.component_registry()[KEY]['config_path'] == config, inputs
+
+
+@pytest.mark.unit
 def test_a_type_defined_twice_within_one_source_is_an_error(tmp_path):
     library = str(tmp_path / 'library')
     _copy(os.path.join(library, 'a'), 'a')

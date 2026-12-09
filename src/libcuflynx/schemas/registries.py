@@ -6,7 +6,9 @@ place, the registry, and written into the schema by::
 
     python -m libcuflynx.schemas.registries --write
 
-``tests/test_schema_registries.py`` fails when a shipped schema is out of step.
+``tests/test_schema_registries.py`` fails when a shipped schema is out of step. The
+physiome_schemas schemas (module config, parameters) are only checked, never written: they
+change by a physiome_schemas PR and a new pin (:mod:`libcuflynx.schemas.pin_physiome_schemas`).
 """
 
 import argparse
@@ -16,7 +18,12 @@ import sys
 
 from libcuflynx.schemas import (CALIBRATION_WORKFLOW_SCHEMA, MODULE_CONFIG_SCHEMA,
                                 OBS_DATA_SCHEMA, PARAMETERS_SCHEMA, PARAMS_FOR_ID_SCHEMA,
-                                VARIABLE_MAPPING_SCHEMA, load_schema, schema_file)
+                                PHYSIOME_SCHEMA_NAMES, VARIABLE_MAPPING_SCHEMA, load_schema,
+                                schema_file, source_schemas_dir)
+
+#: What to do when a physiome_schemas schema's enum is out of step with its registry.
+PHYSIOME_CHANGE = ('{schema} is physiome_schemas\': change it there by PR, then pin the new '
+                   'version (python -m libcuflynx.schemas.pin_physiome_schemas)')
 
 
 def _registries():
@@ -111,9 +118,12 @@ def out_of_step():
 
 
 def write():
-    """Rewrite each schema's enums from its registries; the names of the files changed."""
+    """Rewrite each of libcuflynx's own schemas' enums from its registries; the names of the
+    files changed."""
     documents, changed = {}, set()
     for (schema_name, pointer), values in _registries().items():
+        if schema_name in PHYSIOME_SCHEMA_NAMES:
+            continue
         document = documents.setdefault(schema_name, load_schema(schema_name))
         if _apply(document, pointer, values):
             changed.add(schema_name)
@@ -132,17 +142,19 @@ def main(argv=None):
     if args.write:
         # the schemas of whichever libcuflynx is imported: refuse an installed copy, and say
         # which checkout was written, so a venv pointing elsewhere cannot go unnoticed
-        here = os.path.dirname(os.path.abspath(str(schema_file(OBS_DATA_SCHEMA))))
-        root = os.path.dirname(os.path.dirname(os.path.dirname(here)))
-        if not os.path.isfile(os.path.join(root, 'pyproject.toml')):
-            print(f'{here} is not in a source checkout; run from one with its src on '
-                  f'PYTHONPATH.')
+        here = source_schemas_dir()
+        if here is None:
+            print(f'{os.path.dirname(str(schema_file(OBS_DATA_SCHEMA)))} is not in a source '
+                  f'checkout; run from one with its src on PYTHONPATH.')
             return 2
         print(f'rewrote {", ".join(write()) or "nothing"} in {here}')
-        return 0
     stale = out_of_step()
+    if args.write:
+        stale = [s for s in stale if s[0] in PHYSIOME_SCHEMA_NAMES]
     for schema_name, pointer, current, values in stale:
         print(f'{schema_name} {pointer}: {current} but the registry has {values}')
+        if schema_name in PHYSIOME_SCHEMA_NAMES:
+            print('  ' + PHYSIOME_CHANGE.format(schema=schema_name))
     return 1 if stale else 0
 
 
