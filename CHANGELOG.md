@@ -24,6 +24,11 @@ next release; add to that section as you land a change.
 
 ### Changed
 
+- The `*_in_range` operations, and the windowed spike, AP-threshold and `steady_state_min`/`avg`
+  operations, include their window's end sample: `[start_frac, end_frac]` covers samples
+  `int(start_frac*(n-1))` to `int(end_frac*(n-1))`, both included. A feature can move by one
+  sample; `steady_state_min`/`avg` are `min_in_range`/`mean_in_range` over `[0.5, 1]`. The
+  `*_in_range` operations now also run on `casadi_python` models.
 - `CVODE_myokit` returns a constant output (one Myokit cannot log) at every output time, not as
   a single value, so it lines up with the time series.
 - The module config, module array and parameters schemas are now
