@@ -585,7 +585,7 @@ def test_old_libcellml_is_refused():
 
 
 def test_minimum_libcellml_matches_the_package_requirement():
-    with open(os.path.join(REPO_RESOURCES_DIR, '..', 'pyproject.toml')) as f:
+    with open(os.path.join(os.path.dirname(__file__), '..', 'pyproject.toml')) as f:
         assert f'"libcellml>={cellml_helpers.MIN_LIBCELLML_VERSION}"' in f.read()
 
 
