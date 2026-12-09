@@ -16,12 +16,15 @@ Modules come from up to four places, in this order:
    obs_data or other JSON files can live next to a module.
 
 ``use_builtin_modules: false`` switches off (1) and (2) so a module library such as
-physiome-modules can be the only source of modules.
+physiome-modules can be the only source of modules. Left unset, it means the built-in modules
+while libcuflynx pins no physiome-modules release (``library_download.pinned_release``); once
+it pins one, that release (downloaded on first use) takes the place of (1), after any
+``module_library_dirs`` and before ``module_config_user``.
 
 A (module_type, module_subtype) defined in more than one source is taken from the most specific:
 
-    external_modules_dir > module_library_dirs (in the order listed) > module_config_user
-                         > built-in
+    external_modules_dir > module_library_dirs (in the order listed) > the pinned release
+                         > module_config_user > built-in
 
 The others' config entries and CellML components for it are left out
 (``ModuleSources.excluded_entries`` / ``excluded_components``), and one
@@ -178,9 +181,14 @@ class ModuleSources(object):
     '''The module, config and units files a model is generated from.'''
 
     def __init__(self, inp_data_dict):
-        use_builtin = inp_data_dict.get('use_builtin_modules', True)
+        use_builtin = inp_data_dict.get('use_builtin_modules')
+        # Unset: the pinned physiome-modules release when libcuflynx pins one (downloaded on
+        # first use), else the built-in modules.
+        pinned_dir = None
         if use_builtin is None:
-            use_builtin = True
+            from libcuflynx.utilities.library_download import pinned_library_dir
+            pinned_dir = pinned_library_dir()
+            use_builtin = pinned_dir is None
         external_dir = inp_data_dict.get('external_modules_dir')
         library_dirs = as_dir_list(inp_data_dict.get('module_library_dirs'))
 
@@ -195,6 +203,7 @@ class ModuleSources(object):
             sources.append(('the built-in modules', _list_flat(builtin, _is_module_cellml),
                             _list_flat(builtin, _is_any_json),
                             [os.path.join(builtin, 'units.cellml')]))
+        if use_builtin or pinned_dir:
             # module_config_user/ is a checkout directory, absent in a pip install
             # (#431/#432), so a missing one is "no user modules", not an error.
             user_dir = default_module_config_user_dir()
@@ -224,8 +233,15 @@ class ModuleSources(object):
                             _list_recursive(library_dir, _is_library_config_json),
                             _list_recursive(library_dir, _is_units_cellml)))
 
+        pinned = []
+        if pinned_dir:
+            pinned.append(f'the pinned physiome-modules release ({pinned_dir})')
+            sources.append((pinned[0], _list_recursive(pinned_dir, _is_module_cellml),
+                            _list_recursive(pinned_dir, _is_library_config_json),
+                            _list_recursive(pinned_dir, _is_units_cellml)))
+
         # the most specific source first
-        precedence = (externals + libraries
+        precedence = (externals + libraries + pinned
                       + ['module_config_user', 'the built-in modules'])
         # A file reached through several sources (a directory listed twice, or one inside
         # another) is one definition: it is read from the most specific of them only.

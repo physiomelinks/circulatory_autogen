@@ -172,6 +172,27 @@ module_library_dirs:
 use_builtin_modules: false
 ```
 
+#### Downloaded module libraries
+
+A `module_library_dirs` entry can also be a release: the URL of a library archive (`.tar.gz` or `.zip`) and the sha256 of its bytes. The first use downloads it, checks the sha256, unpacks it into the user cache and uses its `modules/` folder; later runs read the cache without a network.
+
+```yaml
+module_library_dirs:
+  - url: https://github.com/physiomelinks/physiome-modules/releases/download/v2026.12.0/physiome-modules-v2026.12.0.tar.gz
+    sha256: <the release's .sha256 file>
+```
+
+libcuflynx pins one physiome-modules release. When `use_builtin_modules` is not set, the pinned release takes the place of the built-in modules: it is downloaded on first use, and comes after any `module_library_dirs` you list and before `module_config_user`. Set `use_builtin_modules: true` to keep the built-in modules instead, or `false` to use only the libraries you list. Until the pin names a release, an unset `use_builtin_modules` means the built-in modules.
+
+The cache is `$CUFLYNX_CACHE_DIR` when set, else the platform's user cache (`~/.cache/libcuflynx` on Linux, `~/Library/Caches/libcuflynx` on macOS, `%LOCALAPPDATA%\libcuflynx` on Windows). On a machine without a network, such as an HPC compute node, download ahead of time on a login node:
+
+```bash
+cuflynx-modules fetch --config user_run_files/user_inputs.yaml
+cuflynx-modules status --config user_run_files/user_inputs.yaml
+```
+
+`fetch` downloads the pinned release and every release the config (a `user_inputs.yaml` or a calibration workflow JSON) lists; `status` says which are downloaded.
+
 As shown in the below figure, there are three different parts for each module: the primary specification (module_type, module_subtype, component_file, component_type), then the ports and their types, and finally, variables and constants.
 
 ![module_config.json](images/module-config.png)
