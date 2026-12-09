@@ -302,6 +302,30 @@ become `v_in` and `v_out`, and a numbered port flow (`J/v_out_1`) becomes the in
 neighbour on that port (`s1/v`). It lists values the new version has no variable for, which it
 drops, and any name it could not map.
 
+**Models made with the flat heart.** The module library split its flat heart versions (`heart`
+`vp`, `vp_LVprop`, `vp_wCont`, `vp_wCont_ASD` and `vp_wCont_nonstiff`, also known by their older
+types `heart_LVprop`, `heart_ASD` and `heart_nonstiff`) into heart supermodules
+(`Argus2026_v01`, `controlled_Argus2026_v01`, `nonstiff_Argus2026_v01`) of a cardiac clock, four
+chambers and four valves. Convert a model once with
+`cuflynx-upgrade heart [resources_dir]/[file_prefix]_module_array.json --module-library-dir [library]/modules`.
+Its heart record becomes a supermodule instance whose neighbours are given per submodule: a vena
+cava goes to `ra`, the pulmonary vein to `la`, the aorta and the pulmonary artery to `aov` and
+`puv`, a volume sum to the four chambers and each control effector to the chamber or clock it
+drives (a CSV array becomes the `.json` beside it, since a CSV cannot hold `per_submodule_*`).
+A neighbour whose version has no port its submodule takes, under the older name of a version that
+has (`efferent_heart_elastance_effector nn_lv`, now `lv`), takes the library's name; any other such
+neighbour is refused. The
+`vp_wCont_ASD` heart's shunt becomes an `asd_shunt` resistor from `la` to `ra`. Its values move
+into the submodules (`global/E_lv_A` becomes `heart/lv/E_A`; `T_ac` becomes `heart/ra/T_c` and
+`heart/la/T_c`), and so do the names in `[file_prefix]_obs_data*.json` (`heart/q_lv` becomes
+`heart/lv/q`) and `[file_prefix]_params_for_id*.json`. `rho`, `T`, `T_min` and `l_eff` stay
+global. The library's `renames.json` (`heart_parameters`) says what each flat name becomes. The
+command refuses, and writes nothing, for a flat heart with no supermodule version (`vp_new_valve`,
+`vp_Ca`), for an output with no single counterpart (`heart/q_heart`, the sum of the chambers:
+sum `heart/ra/q` ... `heart/lv/q` instead), and for a `vp_LVprop` calibration of `E_lv_A`, which
+sets the four chambers' `E_A` at different factors: calibrate that through a `modifies` entry
+with the `scale` modifier.
+
 ### Coupling to other models: the `api` block
 
 A module config entry with `"module_format": "external_api"` and an `api` block is a module
