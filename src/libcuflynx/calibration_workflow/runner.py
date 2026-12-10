@@ -58,7 +58,7 @@ import warnings
 import numpy as np
 
 from libcuflynx.errors import CAInputError
-from libcuflynx.calibration_workflow import figures, naming, sweep as sweep_runs
+from libcuflynx.calibration_workflow import figures, naming, overwrites, sweep as sweep_runs
 from libcuflynx.parsers.PrimitiveParsers import DEFAULT_DO_AD, DEFAULT_MODEL_TYPE
 from libcuflynx.utilities import cuflynx_study
 from libcuflynx.calibration_workflow.distributions import (DISTRIBUTION_DIR,
@@ -2151,9 +2151,17 @@ def plan_workflow(source, module_library_dirs=None):
     files, where its values land in the target, and what it is given by earlier steps.
     ``target_overlap`` is the message a run of every step would refuse the workflow with when
     steps that do not take from each other give the target one parameter (also a UserWarning
-    here), else None.'''
+    here), else None. A step's ``overwritten_by`` lists the parameters it gives that a later
+    step replaces (``overwrites.overwrites``); ``value_differences`` the parameters two steps
+    on one serial path use with different values (``overwrites.value_differences``, also a
+    UserWarning here).'''
     workflow = source if hasattr(source, 'steps') else load_workflow(source, module_library_dirs)
     resolved = resolve_workflow(workflow)
+    replaced = overwrites.overwrites(resolved)
+    differences = overwrites.value_differences(resolved, resolved.library_inputs)
+    problem = overwrites.value_differences_problem(workflow.name, differences)
+    if problem:
+        warnings.warn(problem, UserWarning, stacklevel=2)
     steps = []
     for step in workflow.topological_order():
         rs = resolved.steps[step.id]
@@ -2182,6 +2190,7 @@ def plan_workflow(source, module_library_dirs=None):
             'priors_from': [p.as_dict() for p in step.priors_from],
             'store_distribution': step.store_distribution,
             'settings': workflow.step_settings(step) if step.model is not None else {},
+            'overwritten_by': replaced.get(step.id, []),
         }
         if step.kind == 'combine':
             entry['combine_from'] = list(step.combine_from)
@@ -2216,7 +2225,7 @@ def plan_workflow(source, module_library_dirs=None):
             'target_values': _target_values(resolved.target, steps,
                                             resolved.library_inputs),
             'module_library_dirs': workflow.module_library_dirs, 'steps': steps,
-            'target_overlap': resolved.target_overlap}
+            'target_overlap': resolved.target_overlap, 'value_differences': differences}
 
 
 def _target_values(target, steps, library_inputs=None):

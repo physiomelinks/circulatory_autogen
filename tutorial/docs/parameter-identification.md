@@ -2142,6 +2142,23 @@ with every step's result kept, so a run with `--stale-only` after adding the com
 runs only that step. A choice made by hand (`"method": "manual"`) is known from the file, so
 a step fitting it is checked before anything runs, like any other calibration. The builder's `add_combine(id, combine_from, method=)`.
 
+#### Overwritten values and different values on one path
+
+Two steps are on one serial path when one takes from the other, directly or through other steps;
+steps that do not are parallel. The plan (`--dry-run`, `plan_workflow`) says, before anything
+runs, where a value a step gives is not the one that lasts, and where two steps on one path run
+with different values of a parameter:
+
+- **`overwritten_by`**, on each step, lists the parameters it calibrates, sets or combines that a
+  later step gives too: a step that takes from it, or a later set step when neither takes from the
+  other. The later value is the one later steps and the target get.
+- **`value_differences`**, on the plan, lists the parameters two steps on one path use with
+  different values, where neither the later step nor a step between them gives the parameter
+  (a value replaced on the way is not compared with what comes after): the later model's
+  own value differs from a value the earlier step sets, or from the earlier model's own value,
+  or the earlier step calibrates it and the later one runs with its own value. A warning names
+  them. Pass the value on with `fixed_from`, or give both models the same value.
+
 ### Outputs
 
 ```
