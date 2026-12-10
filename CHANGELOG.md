@@ -7,6 +7,12 @@ next release; add to that section as you land a change.
 
 ### Added
 
+- Generation embeds a model's CellML derivations (`<prefix>_derivations.json` beside its
+  parameters file): each is a component `derivation_<name>` of the generated model, the
+  parameters it sets are connected from it and leave the parameters file (a calibrated one
+  stays), and its obs_data inputs and fixed constants become parameters
+  `derivation_<name>/<symbol>` that can be edited and calibrated. Python derivations are
+  unchanged.
 - `plot_type: separate_vs_subexp` for a constant data_item whose units are not its trace's
   (a period, a ratio): it is drawn on a figure of its own, the data (+-1 std) and the best fit
   at each subexperiment index (`subexp_features_<prefix>_<obs>_<n>`, and the workflow's
