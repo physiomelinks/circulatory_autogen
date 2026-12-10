@@ -291,8 +291,18 @@ and the others, which then owns the node. A node with several ends on **both** s
 owned by one end and is refused: join those vessels through a `vv` vessel they merge into and
 split from, whose inlet and outlet then each own a node. Nodes with a
 1D (`FV1D_vessel`) end are coupled by the 1D coupler and are not checked. See issue #616.
-`resources/generic_junction_test_open_loop_module_array.csv` follows the rule at every split;
+`tests/test_inputs/resources/generic_junction_test_open_loop_module_array.csv` follows the rule at every split;
 `generic_junction_test2_open_loop` is the same network with four of its splits mixed, and is refused.
+
+**Models made with renamed module versions.** The module library renamed many versions, most of
+them from the placeholder `nn` to the model's published name (`BVC_GI nn` is now `BVC_GI
+ArgusUNPUBLISHED_v01`, `baroreceptor nn` is `baroreceptor Ursino1998_v01`); generation then
+stops with "combination of module_type = ... and module_subtype = ... doesn't exist". The
+equations are the same, so convert the module array once with
+`cuflynx-upgrade module-names [resources_dir]/[file_prefix]_module_array.json --module-library-dir [library]/modules`
+(or with `CUFLYNX_MODULE_LIBRARY` set). It retypes each instance as the library's `renames.json`
+says; instance names, and so the parameters, obs_data and params_for_id, do not change. The
+instances of a junction module type are listed for `cuflynx-upgrade junctions`, below.
 
 **Models made with the junction module types.** The module library had junction module types
 (`Min_junction`, `Nout_junction`, `MinNout_junction`, `split_junction`, `merge_junction`,

@@ -7,6 +7,12 @@ next release; add to that section as you land a change.
 
 ### Added
 
+- Generation embeds a model's CellML derivations (`<prefix>_derivations.json` beside its
+  parameters file): each is a component `derivation_<name>` of the generated model, the
+  parameters it sets are connected from it and leave the parameters file (a calibrated one
+  stays), and its obs_data inputs and fixed constants become parameters
+  `derivation_<name>/<symbol>` that can be edited and calibrated. Python derivations are
+  unchanged.
 - `plot_type: separate_vs_subexp` for a constant data_item whose units are not its trace's
   (a period, a ratio): it is drawn on a figure of its own, the data (+-1 std) and the best fit
   at each subexperiment index (`subexp_features_<prefix>_<obs>_<n>`, and the workflow's
@@ -30,6 +36,11 @@ next release; add to that section as you land a change.
   (physiome_schemas module_array). Without them a connection couples every shared port type, as
   before. The two sides must agree, and each type must be on both modules' facing ports.
 
+- `cuflynx-upgrade module-names <module_array> --module-library-dir <library>/modules` retypes a
+  model's modules whose version the module library renamed (`BVC_GI nn` to
+  `BVC_GI ArgusUNPUBLISHED_v01`), from the plain renames of the library's `renames.json`, and
+  lists the instances `cuflynx-upgrade junctions` converts. Generation's "combination ... doesn't
+  exist" error names the command.
 - `cuflynx-upgrade heart <module_array> --module-library-dir <library>/modules` moves a model's
   flat heart (`heart vp`, `vp_LVprop`, `vp_wCont`, `vp_wCont_ASD`, `vp_wCont_nonstiff`, or their
   older types) onto the module library's heart supermodule, as the library's `renames.json`
@@ -37,11 +48,24 @@ next release; add to that section as you land a change.
   instance; a neighbour under an older name whose ports the submodules do not take, such as
   an `nn_lv` elastance effector, takes the library's name; a CSV becomes JSON), the parameters
   file, and the names in obs_data and
-  params_for_id. The converted models give the same pressures, volumes and flows. See
+  params_for_id (a `scale` modifier entry takes each new parameter, at whatever factor; a
+  `targets` entry whose new parameters take different factors is refused, naming that
+  entry form). The converted models give the same pressures, volumes and flows. See
   "Models made with the flat heart" in the design-model docs.
 
 ### Changed
 
+- On an emulator (`use_emulator: true`), the genetic algorithm and CMA-ES predict each
+  generation in one emulator call on rank 0 (`ParamID.get_costs_from_ensemble`), as the MCMC
+  ensemble does since #490, instead of one call per candidate spread over the ranks. Same
+  candidates, same result; solver-backed runs are unchanged (#493).
+- `resources/` holds only the 3compartment example that the tutorial, `user_inputs.yaml` and
+  `cuflynx-init` use. The test models moved to `tests/test_inputs/resources/` (the tests'
+  `resources_dir`; the benchmarks and the `generation_and_calibration` notebook read them there).
+  Models that physiome-modules already holds, backup copies and one-off scripts were removed,
+  with `libcuflynx/utilities/elic_run.py`. The few study files physiome-modules lacks
+  (`aortic_bif_hybrid_V2`, the ADAN arm's extra parameters, the pulmonary lobe obs data) stay in
+  `resources/` until physiome-modules takes them.
 - The `cuflynx-upgrade` conversions (`libcuflynx.upgrade`, `heart_upgrade`, `junction_upgrade`)
   raise `CAInputError` on bad input when called from Python; the command still exits with the
   message.

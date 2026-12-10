@@ -163,6 +163,16 @@ class Optimiser(ABC):
         #: does not track one; see _save_best_params.
         self.num_cost_evals = None
 
+    def _batches_costs(self):
+        """Whether a whole population is evaluated in one call to the cost object.
+
+        True when the cost object predicts with an emulator (``can_batch_costs``): one
+        prediction of the whole population costs about what one point does, and less than
+        spreading the population over the ranks, so rank 0 evaluates it all.
+        """
+        can_batch = getattr(self.param_id_obj, 'can_batch_costs', None)
+        return bool(can_batch and can_batch())
+
     def _seed_rng(self):
         """Seed numpy's global RNG when the run asked for a seed, and say so.
 
@@ -261,6 +271,30 @@ class GeneticAlgorithmOptimiser(Optimiser):
         if self.objective_function == 'likelihood':
             return -self.param_id_obj.get_lnlikelihood_lnprior_from_params(param_vals)
         return self.param_id_obj.get_cost_from_params(param_vals)
+
+    def _objective_batch(self, thetas):
+        """:meth:`_objective` for each row of ``thetas``, predicted in one emulator call."""
+        if self.objective_function == 'likelihood':
+            return -self.param_id_obj.get_lnlikelihood_lnprior_from_ensemble(thetas)
+        return self.param_id_obj.get_costs_from_ensemble(thetas)
+
+    def _evaluate_batch(self, param_vals, cost, evaluated):
+        """Cost the columns of ``param_vals`` not yet ``evaluated``, in one batch.
+
+        As in the one-at-a-time loop, a column costing inf is replaced by a random point,
+        which keeps cost inf and is evaluated in the next generation.
+        """
+        todo = np.flatnonzero(~evaluated)
+        if todo.size == 0:
+            return
+        cost[todo] = self._objective_batch(param_vals[:, todo].T)
+        for II in todo:
+            if cost[II] == np.inf:
+                print('... choosing a new random point')
+                param_vals[:, II:II + 1] = self.param_norm_obj.unnormalise(
+                    np.random.rand(self.num_params, 1))
+            else:
+                evaluated[II] = True
 
     def _loss_has_stalled(self, cost, last_loss):
         """Whether this generation counts towards ``max_patience``.
@@ -395,9 +429,12 @@ class GeneticAlgorithmOptimiser(Optimiser):
         
         self.max_generations = math.floor(self.optimiser_options['num_calls_to_function']/num_pop)
         
+        batch = self._batches_costs()
         if rank == 0:
             print(f'Running genetic algorithm with a population size of {num_pop},\n'
                   f'and a maximum number of generations of {self.max_generations}')
+            if batch:
+                print('Each generation is evaluated in one emulator call on rank 0')
         
         simulated_bools = [False]*num_pop
         gen_count = 0
@@ -434,13 +471,16 @@ class GeneticAlgorithmOptimiser(Optimiser):
                 send_buf_cost = cost
                 send_buf_bools = np.array(simulated_bools)
                 
-                ave, res = divmod(param_vals.shape[1], num_procs)
                 pop_per_proc = np.zeros(num_procs, dtype=int)
-                for II in range(num_procs):
-                    if II < res:
-                        pop_per_proc[II] = ave + 1
-                    else:
-                        pop_per_proc[II] = ave
+                if batch:
+                    pop_per_proc[0] = num_pop
+                else:
+                    ave, res = divmod(param_vals.shape[1], num_procs)
+                    for II in range(num_procs):
+                        if II < res:
+                            pop_per_proc[II] = ave + 1
+                        else:
+                            pop_per_proc[II] = ave
             else:
                 pop_per_proc = np.empty(num_procs, dtype=int)
                 send_buf = None
@@ -466,8 +506,10 @@ class GeneticAlgorithmOptimiser(Optimiser):
                 print('population per processor is')
                 print(pop_per_proc)
             
+            if batch:
+                self._evaluate_batch(param_vals_proc, cost_proc, bools_proc)
             # Each processor runs until all param_val_proc sets have been simulated successfully
-            for II in range(pop_per_proc[rank]):
+            for II in range(0 if batch else pop_per_proc[rank]):
                 success = False
                 while not success:
                     if bools_proc[II]:
@@ -906,6 +948,10 @@ class CMAESOptimiser(Optimiser):
             popsize = getattr(getattr(optimizer, 'optim', None), '_popsize', None) or num_workers
             print(f'  Population size: {popsize} candidates per generation')
 
+        batch = self._batches_costs()
+        if rank == 0 and batch:
+            print('  Each generation is evaluated in one emulator call on rank 0')
+
         # Track best results. `iteration` counts cost evaluations; max_patience counts
         # generations, i.e. max_patience * popsize evaluations without an improvement.
         best_cost = np.inf
@@ -972,14 +1018,18 @@ class CMAESOptimiser(Optimiser):
             # Evaluate candidates in parallel
             # Each processor evaluates its assigned candidates
             costs_local = np.full(num_candidates, np.inf)  # Initialize with inf
-            local_eval_count = len([i for i in range(num_candidates) if i % num_procs == rank])
-            eval_counts = comm.gather(local_eval_count, root=0)
-            if rank == 0:
-                print(f'[CMA-ES] Evaluating {num_candidates} candidates across {num_procs} rank(s); per-rank load={eval_counts}')
-            for i in range(num_candidates):
-                if i % num_procs == rank:
-                    cost = self.param_id_obj.get_cost_from_params(candidate_array[i, :])
-                    costs_local[i] = cost
+            if batch:
+                if rank == 0:
+                    costs_local[:] = self.param_id_obj.get_costs_from_ensemble(candidate_array)
+            else:
+                local_eval_count = len([i for i in range(num_candidates) if i % num_procs == rank])
+                eval_counts = comm.gather(local_eval_count, root=0)
+                if rank == 0:
+                    print(f'[CMA-ES] Evaluating {num_candidates} candidates across {num_procs} rank(s); per-rank load={eval_counts}')
+                for i in range(num_candidates):
+                    if i % num_procs == rank:
+                        cost = self.param_id_obj.get_cost_from_params(candidate_array[i, :])
+                        costs_local[i] = cost
             
             # Gather all costs using Allreduce with MIN to combine results
             # (since unassigned candidates will have inf)

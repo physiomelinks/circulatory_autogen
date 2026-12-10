@@ -347,7 +347,7 @@ The rules are:
   `data_item_name` of an earlier `data_item` is replaced, at run time, by that observable's
   computed value. This is how an observable is built from other observables -- see
   `calculate_two_observable_difference` in `libcuflynx/funcs/operation_funcs_user.py` and
-  `resources/3compartment_extra_ops_obs_data.json`. A string that matches no earlier observable is
+  `tests/test_inputs/resources/3compartment_extra_ops_obs_data.json`. A string that matches no earlier observable is
   passed through unchanged, so plain string options still work. Note that the referenced item must
   appear **earlier** in `data_items` than the item that references it.
 - **Type coercion is minimal.** JSON has a single number type, so a value written as `20.0` where
@@ -406,7 +406,7 @@ case. It takes its inputs as `pred1` and `pred2` and returns `pred2 - pred1`:
 }
 ```
 
-`resources/3compartment_extra_ops_obs_data.json` is this example as a complete, working file.
+`tests/test_inputs/resources/3compartment_extra_ops_obs_data.json` is this example as a complete, working file.
 
 Three things to get right:
 
@@ -1034,7 +1034,7 @@ It also streams three live per-start histories *during* the run, appended one ro
 
 #### Benchmark: FitzHugh-Nagumo
 
-`resources/FitzHugh_Nagumo_*` is a deliberately multi-modal benchmark. The FitzHugh-Nagumo excitable-cell model
+`tests/test_inputs/resources/FitzHugh_Nagumo_*` is a deliberately multi-modal benchmark. The FitzHugh-Nagumo excitable-cell model
 
 $$\dot V = c\left(V - \tfrac{V^3}{3} + R\right), \qquad \dot R = -\tfrac{1}{c}\left(V - a + bR\right)$$
 
@@ -1801,6 +1801,9 @@ is MCMC with the defaults below, or the workflow's `UQ_options` when it has some
 | `num_samples` | 2000 draws of the Gaussian, before those outside the bounds are dropped | laplace |
 | `posterior_predictive` | `true` | every uq step |
 | `posterior_predictive_samples` | 100 | the posterior predictive check |
+
+With `library: pymc` the chains run in parallel only across MPI ranks: each rank samples its
+share of the `num_walkers` chains. On one rank (no `mpiexec`) pyMC samples every chain in turn.
 
 A uq step then runs the posterior predictive check (`libcuflynx.param_id.posterior_predictive`):
 the model at `UQ_options.posterior_predictive_samples` (default 100) posterior draws, from the

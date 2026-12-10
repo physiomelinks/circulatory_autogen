@@ -72,7 +72,7 @@ def _write_inputs(root, params):
     os.makedirs(os.path.join(root, 'model'), exist_ok=True)
     os.makedirs(os.path.join(root, 'data'), exist_ok=True)
     for name in ('3compartment_module_array.csv', '3compartment_parameters.json'):
-        shutil.copy(os.path.join(ROOT, 'resources', name), os.path.join(root, 'model', name))
+        shutil.copy(os.path.join(ROOT, 'tests', 'test_inputs', 'resources', name), os.path.join(root, 'model', name))
     _write_json(os.path.join(root, 'data', 'obs_data.json'), OBS_DATA)
     _write_json(os.path.join(root, 'data', 'params_for_id.json'), _params_file(params))
     model = 'model/3compartment_module_array.csv'

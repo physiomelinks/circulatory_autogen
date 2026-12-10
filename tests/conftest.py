@@ -8,6 +8,9 @@ import re
 import sys
 
 
+
+TEST_RESOURCES_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'test_inputs', 'resources')
+
 def _validate_aadc_license():
     """Record a throwaway AADC tape to force the licence check, and report whether
     it succeeded.
@@ -228,6 +231,7 @@ def _load_base_inputs(user_inputs_dir):
     for key in ['user_inputs_path_override', 'resources_dir', 'generated_models_dir', 'param_id_output_dir', 'param_id_obs_path']:
         if key in inp_data_dict:
             del inp_data_dict[key]
+    inp_data_dict['resources_dir'] = TEST_RESOURCES_DIR
 
     return inp_data_dict
 
@@ -605,9 +609,9 @@ def user_inputs_dir(project_root):
 
 
 @pytest.fixture(scope="session")
-def resources_dir(project_root):
-    """Fixture that returns the resources directory."""
-    return os.path.join(project_root, 'resources')
+def resources_dir():
+    """The test models' resources (tests/test_inputs/resources)."""
+    return TEST_RESOURCES_DIR
 
 
 @pytest.fixture(scope="session")

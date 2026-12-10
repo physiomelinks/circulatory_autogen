@@ -3823,7 +3823,10 @@ class JSONFileParser(object):
             if this_vessel_module_df.empty:
                 raise CAInputError(f'combination of module_type = {module_type} and module_subtype = '
                                    f'{module_subtype} doesn\'t exist, check module_config.json for '
-                                   f'this combination')
+                                   f'this combination. If the module library renamed this '
+                                   f'version, convert the module array with: cuflynx-upgrade '
+                                   f'module-names <module array> --module-library-dir '
+                                   f'<library>/modules')
             for column in add_on_lists:
                 # deepcopy to make sure that the lists for different vessel same module are not linked
                 val = this_vessel_module_df[column]

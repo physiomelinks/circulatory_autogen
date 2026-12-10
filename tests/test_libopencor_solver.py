@@ -18,7 +18,7 @@ pytestmark = [pytest.mark.need_libopencor, pytest.mark.solver]
 _TESTS_DIR = os.path.dirname(__file__)
 _REPO_ROOT = os.path.dirname(_TESTS_DIR)
 _LOTKA = os.path.join(_TESTS_DIR, 'test_inputs', 'Lotka_Volterra_forced.cellml')
-_GOODWIN = os.path.join(_REPO_ROOT, 'resources', 'Goodwin.cellml')
+_GOODWIN = os.path.join(_REPO_ROOT, 'tests', 'test_inputs', 'resources', 'Goodwin.cellml')
 _TIGHT = {'MaximumStep': 0.001, 'rtol': 1e-9, 'atol': 1e-11}
 # Relative to each trace's largest magnitude. Two CVODE runs at rtol 1e-9 differ by ~1e-6; the
 # bound leaves room for different internal step choices without hiding a wrong model.

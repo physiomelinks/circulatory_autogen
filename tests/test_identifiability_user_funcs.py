@@ -113,3 +113,39 @@ def test_run_multiple_param_id_passes_user_func_paths_to_every_engine():
     assert calls
     for call in calls:
         assert set(USER_FUNC_KEYS) <= {k.arg for k in call.keywords}
+
+
+@pytest.mark.unit
+def test_mcmc_builds_its_param_id_with_the_user_func_paths(monkeypatch):
+    """An MCMC chain on an obs_data naming a user operation: its ParamID must load the user's
+    operation and cost funcs, as a calibration's does, or the first likelihood is a KeyError."""
+    from libcuflynx.param_id import paramID
+    seen = {}
+
+    def fake_init(self, *args, **kwargs):
+        seen.update(kwargs)
+        raise _Stop
+
+    monkeypatch.setattr(paramID.ParamID, '__init__', fake_init)
+    with pytest.raises(_Stop):
+        paramID.MCMC('m.cellml', None, None, None, None, None,
+                     operation_funcs_external_path='ops.py', cost_funcs_external_path='costs.py')
+    assert {k: seen.get(k) for k in ('operation_funcs_external_path',
+                                     'cost_funcs_external_path')} == {
+        'operation_funcs_external_path': 'ops.py', 'cost_funcs_external_path': 'costs.py'}
+
+
+@pytest.mark.unit
+def test_the_engine_hands_its_mcmc_the_user_func_paths():
+    """CVS0DParamID builds its MCMC inside its constructor, so the call is read from the
+    source: it must pass the operation and cost funcs on."""
+    import ast
+    from libcuflynx.param_id import paramID
+    with open(paramID.__file__) as f:
+        tree = ast.parse(f.read())
+    calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call)
+             and getattr(n.func, 'id', None) == 'MCMC']
+    assert calls
+    for call in calls:
+        assert {'operation_funcs_external_path', 'cost_funcs_external_path'} <= {
+            k.arg for k in call.keywords}
