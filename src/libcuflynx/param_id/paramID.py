@@ -3141,11 +3141,38 @@ class ParamID():
         if usable.size == 0:
             return out
 
-        self.sim_helper.predict_ensemble(ensemble[usable])
-        for position, walker in enumerate(usable):
+        out[usable] = lnpriors[usable] + self._evaluate_predicted_ensemble(
+            ensemble[usable], self.get_lnlikelihood_from_params)
+        return out
+
+    def can_batch_costs(self):
+        """Whether a population of parameter vectors can be predicted in one call.
+
+        True when the forward model is an emulator: a fitted surrogate costs almost the same
+        at a whole population as at one point, where a solver integrates each one anyway.
+        The population optimisers (genetic algorithm, CMA-ES) and the MCMC ensemble then use
+        :meth:`get_costs_from_ensemble` and :meth:`get_lnlikelihood_lnprior_from_ensemble`.
+        """
+        return (self.emulates_features
+                and callable(getattr(getattr(self, 'sim_helper', None), 'predict_ensemble',
+                                     None)))
+
+    def get_costs_from_ensemble(self, ensemble):
+        """``get_cost_from_params`` for each row of ``ensemble``, with one emulator call."""
+        ensemble = np.atleast_2d(np.asarray(ensemble, dtype=float))
+        return self._evaluate_predicted_ensemble(ensemble, self.get_cost_from_params)
+
+    def _evaluate_predicted_ensemble(self, ensemble, evaluate):
+        """Predict every row of ``ensemble`` at once, then ``evaluate(row)`` each in turn.
+
+        ``evaluate`` runs the usual per-vector path (protocol loop, cost reduction), which
+        finds its features already predicted.
+        """
+        self.sim_helper.predict_ensemble(ensemble)
+        out = np.empty(len(ensemble))
+        for position, theta in enumerate(ensemble):
             self.sim_helper.select_from_ensemble(position)
-            out[walker] = (lnpriors[walker]
-                           + self.get_lnlikelihood_from_params(ensemble[walker]))
+            out[position] = evaluate(theta)
         return out
 
     def get_lnlikelihood_from_params(self, param_vals):
@@ -4754,9 +4781,7 @@ class MCMC(ParamID):
           log-probability. emcee and zeus both do; pyMC has no such hook and parallelises
           in the opposite direction, by giving each rank chains of its own.
         """
-        if not getattr(self, 'emulates_features', False):
-            return False
-        if not getattr(getattr(self, 'sim_helper', None), 'predict_ensemble', None):
+        if not self.can_batch_costs():
             return False
         return (self.UQ_options or {}).get('library', 'emcee') in ('emcee', 'zeus')
 

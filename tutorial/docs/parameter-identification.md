@@ -1803,6 +1803,9 @@ is MCMC with the defaults below, or the workflow's `UQ_options` when it has some
 | `posterior_predictive` | `true` | every uq step |
 | `posterior_predictive_samples` | 100 | the posterior predictive check |
 
+With `library: pymc` the chains run in parallel only across MPI ranks: each rank samples its
+share of the `num_walkers` chains. On one rank (no `mpiexec`) pyMC samples every chain in turn.
+
 A uq step then runs the posterior predictive check (`libcuflynx.param_id.posterior_predictive`):
 the model at `UQ_options.posterior_predictive_samples` (default 100) posterior draws, from the
 MCMC chain after `burn_in` or from the Laplace approximation's stored samples, and how often
