@@ -201,3 +201,21 @@ def test_a_component_name_two_sources_use_for_different_modules_comes_from_the_m
         modules = f.read()
     assert modules.count('<component name="Lotka_Volterra">') == 1
     assert 'from the library' in modules
+
+
+# module_config_user types whose maths differ from the library's version, kept until it is settled
+# which is right: artery vv_micro's u and u_d add a constant 2 J/m3 the library's do not.
+USER_TYPES_DIFFERING_FROM_LIBRARY = {('artery', 'vv_micro')}
+
+
+@pytest.mark.unit
+def test_module_config_user_defines_no_type_the_module_library_has():
+    # a repeated type is shadowed by the library and only adds a warning to every run
+    import _module_library as module_library
+    from libcuflynx.utilities.paths import default_module_config_user_dir
+    # module_config_user is read with the built-ins (or the pinned library in their place)
+    _, shadows = _sources(module_library_dirs=[str(module_library.modules_dir_or_skip())])
+    user_dir = os.path.realpath(default_module_config_user_dir())
+    repeated = {key for shadow in shadows for key, (_, losers) in shadow.shadowed.items()
+                if any(os.path.realpath(loser).startswith(user_dir) for loser in losers)}
+    assert repeated == USER_TYPES_DIFFERING_FROM_LIBRARY

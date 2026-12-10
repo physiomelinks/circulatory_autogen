@@ -41,6 +41,12 @@ next release; add to that section as you land a change.
 
 ### Changed
 
+- `module_config_user` no longer defines the module types the module library has with the same
+  equations: the `artery`, `arteriole`, `capillary`, `venule` and `vein` `pp/pv/vp/vv_micro` types
+  and `simple pp/pv/vp/vv_noI`, so a run no longer warns that the library shadows them. The
+  library's `arteriole`, `venule`, `vein` and `capillary pv/vv_micro` are in uL rather than m3.
+  `artery vv_micro` stays until its `u = u_0 + u_C + u_ext + 2` (the library's has no `+ 2`) is
+  settled.
 - `resources/` holds only the 3compartment example that the tutorial, `user_inputs.yaml` and
   `cuflynx-init` use. The test models moved to `tests/test_inputs/resources/` (the tests'
   `resources_dir`; the benchmarks and the `generation_and_calibration` notebook read them there).
