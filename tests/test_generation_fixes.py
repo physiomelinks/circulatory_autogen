@@ -30,10 +30,11 @@ def _read_resource(filename):
 
 
 def _generate(tmp_path, prefix, module_array, parameters, model_type='cellml',
-              external_modules_dir=None, succeeds=True):
+              external_modules_dir=None, succeeds=True, builtin_modules=False):
     """Write ``{prefix}_module_array.csv`` / ``_parameters.json`` (``parameters`` laid out as
     CSV rows, or the text of a parameters file) and generate the model; ``succeeds`` is what
-    generation must return.
+    generation must return. ``builtin_modules`` generates from the built-in modules in place of
+    the module library.
 
     Returns the directory the model was generated into.
     """
@@ -52,6 +53,8 @@ def _generate(tmp_path, prefix, module_array, parameters, model_type='cellml',
         'external_modules_dir': external_modules_dir,
         'DEBUG': False,
     }
+    if builtin_modules:
+        config['use_builtin_modules'] = True
     if model_type == 'python':
         config['solver_info'] = {'method': 'RK45', 'max_step': 0.01}
     assert generate_with_new_architecture(False, config) is succeeds
@@ -346,10 +349,24 @@ def test_unconnected_sum_takes_its_value_from_the_parameters(tmp_path):
 @pytest.mark.integration
 def test_unconnected_sum_without_a_value_is_a_missing_boundary_condition(tmp_path, capsys):
     """#525: with no value for the unconnected volume_sum's q, generation fails with the report
-    every unset boundary condition gets."""
-    module_array, parameters = _empty_sum_inputs()
+    every unset boundary condition gets. The built-in volume_sum has no default for q; the
+    library's sets it to 0."""
     capsys.readouterr()
-    _generate(tmp_path, 'empty_sum', module_array, parameters, succeeds=False)
+    _generate(
+        tmp_path, 'empty_sum',
+        """\
+        name,module_subtype,module_type,inp_instances,out_instances
+        flow_in,nn_constant,inlet_flow,,va
+        va,vp,arterial_simple,flow_in,p_out
+        p_out,nn_constant,outlet_pressure,va,
+        extra_sum,nn,volume_sum,,
+        """,
+        """\
+        variable_name,units,value,data_reference
+        flow_in/v,m3_per_s,1.0e-4,test
+        p_out/P,J_per_m3,666.0,test
+        """ + VESSEL_PARAMETERS,
+        succeeds=False, builtin_modules=True)
     out = capsys.readouterr().out
     assert 'extra_sum/q: a boundary condition of "extra_sum" that no connected module' in out
 
@@ -444,19 +461,19 @@ JUNCTION_PARAMETERS = """\
 
 @pytest.mark.integration
 def test_min_junction_fed_by_boundary_conditions(tmp_path):
-    """#524: a Min_junction whose inlet node is two constant-inflow BCs (module_subtype
-    constant) generates and runs. It used to stop with "Min_junction junc has NO other
+    """#524: a built-in Min_junction whose inlet node is two constant-inflow BCs (module_subtype
+    nn_constant) generates and runs. It used to stop with "Min_junction junc has NO other
     vessels connected to its inlet node"."""
     generated_dir = _generate(
         tmp_path, 'junction_bc',
         """\
         name,module_subtype,module_type,inp_instances,out_instances
-        inflow_a,constant,inlet_flow,,junc
-        inflow_b,constant,inlet_flow,,junc
+        inflow_a,nn_constant,inlet_flow,,junc
+        inflow_b,nn_constant,inlet_flow,,junc
         junc,vp,Min_junction,inflow_a inflow_b,outp
-        outp,constant,outlet_pressure,junc,
+        outp,nn_constant,outlet_pressure,junc,
         """,
-        JUNCTION_PARAMETERS)
+        JUNCTION_PARAMETERS, builtin_modules=True)
 
     model_text = (generated_dir / 'junction_bc.cellml').read_text()
     # Each BC's port flow goes into the junction's flow sum, and the junction's pressure

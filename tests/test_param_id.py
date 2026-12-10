@@ -1742,7 +1742,7 @@ def test_3compartment_nonstiff_casadi_forward_and_gradient(
             'max_num_steps': 50000,
             'method': 'cvodes',
         },
-        'param_id_obs_path': retimed_obs_data(os.path.join(resources_dir, '3compartment_obs_data.json'), 0.0, 0.3, temp_output_dir),
+        'param_id_obs_path': retimed_obs_data(os.path.join(resources_dir, '3compartment_nonstiff_obs_data.json'), 0.0, 0.3, temp_output_dir),
         'param_id_output_dir': temp_output_dir,
         'generated_models_dir': temp_generated_models_dir,
         'resources_dir': resources_dir,
@@ -1758,7 +1758,7 @@ def test_3compartment_nonstiff_casadi_forward_and_gradient(
 
     runner = CVS0DParamID.init_from_dict(parsed)
 
-    with open(retimed_obs_data(os.path.join(resources_dir, '3compartment_obs_data.json'), 0.0, 0.3, temp_output_dir)) as f:
+    with open(retimed_obs_data(os.path.join(resources_dir, '3compartment_nonstiff_obs_data.json'), 0.0, 0.3, temp_output_dir)) as f:
         obs_data = json.load(f)
     runner.set_ground_truth_data(obs_data)
 
@@ -2507,7 +2507,7 @@ def test_param_id_3compartment_nonstiff_casadi_succeeds(
 
         # --- Step 2: build obs_data from GT simulation ---
         # Replace every item in the template with values from the GT simulation.
-        with open(retimed_obs_data(os.path.join(resources_dir, '3compartment_obs_data.json'), 0.0, 0.3, temp_output_dir)) as f:
+        with open(retimed_obs_data(os.path.join(resources_dir, '3compartment_nonstiff_obs_data.json'), 0.0, 0.3, temp_output_dir)) as f:
             obs_template = json.load(f)
 
         _op_map = {
@@ -2628,7 +2628,7 @@ def test_param_id_3compartment_nonstiff_python_succeeds(
             'atol': 1e-8,
             'max_step': 1e-3,
         },
-        'param_id_obs_path': retimed_obs_data(os.path.join(resources_dir, '3compartment_obs_data.json'), 0.5, 0.3, temp_output_dir),
+        'param_id_obs_path': retimed_obs_data(os.path.join(resources_dir, '3compartment_nonstiff_obs_data.json'), 0.5, 0.3, temp_output_dir),
         'param_id_output_dir': temp_output_dir,
         'generated_models_dir': temp_generated_models_dir,
         'optimiser_options': {'num_calls_to_function': 40, 'max_patience': 10, 'cost_convergence': 1e-3},
@@ -2645,7 +2645,7 @@ def test_param_id_3compartment_nonstiff_python_succeeds(
     if rank == 0:
         output_dir = os.path.join(
             temp_output_dir,
-            f"{config['param_id_method']}_3compartment_nonstiff_3compartment_obs_data"
+            f"{config['param_id_method']}_3compartment_nonstiff_3compartment_nonstiff_obs_data"
         )
         assert os.path.exists(output_dir), f"Output directory should exist: {output_dir}"
 
