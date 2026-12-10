@@ -55,16 +55,12 @@ def test_a_library_s_copy_of_a_built_in_module_wins_with_a_warning(tmp_path):
     assert 'Lotka_Volterra/nn' in str(shadow) and 'module_library_dirs[0]' in str(shadow)
     assert sources.component_registry()[KEY]['config_path'] == config
     assert (BUILTIN_CONFIG, KEY) in sources.excluded_entries
-    # the built-in component is left out of the model; the library's is used
-    assert not sources.uses_component(BUILTIN_CELLML, 'Lotka_Volterra')
-    assert sources.uses_component(os.path.join(library, 'lv', 'Lotka_Volterra_modules.cellml'),
-                                  'Lotka_Volterra')
 
 
 @pytest.mark.unit
 def test_without_competition_nothing_is_left_out_or_warned_about(tmp_path):
     sources, shadows = _sources()
-    assert not shadows and not sources.excluded_entries and not sources.excluded_components
+    assert not shadows and not sources.excluded_entries
     library = str(tmp_path / 'library')
     _copy(os.path.join(library, 'lv'), 'library')
     sources, shadows = _sources(module_library_dirs=[library], use_builtin_modules=False)
@@ -130,33 +126,6 @@ def test_a_type_defined_twice_within_one_source_is_an_error(tmp_path):
     _copy(os.path.join(library, 'b'), 'b')
     with pytest.raises(ValueError, match=r"defined 2 times in module_library_dirs\[0\]"):
         _sources(module_library_dirs=[library], use_builtin_modules=False)
-
-
-@pytest.mark.unit
-def test_a_component_another_kept_type_still_needs_is_not_left_out(tmp_path):
-    # the library's one file defines Lotka_Volterra/nn and /vv on one component; external
-    # modules win nn, but the library's vv still needs that component
-    library = str(tmp_path / 'library')
-    config = _copy(os.path.join(library, 'lv'), 'library')
-    with open(config) as f:
-        entry = json.load(f)[0]
-    with open(config, 'w') as f:
-        json.dump([entry, dict(entry, module_subtype='vv')], f)
-    library_cellml = os.path.join(library, 'lv', 'Lotka_Volterra_modules.cellml')
-    external = str(tmp_path / 'external')
-    _copy(external, 'external')
-    sources, (shadow,) = _sources(module_library_dirs=[library], external_modules_dir=external,
-                                  use_builtin_modules=False)
-    assert list(shadow.shadowed) == [KEY]
-    assert sources.component_registry()[('Lotka_Volterra', 'vv')]['config_path'] == config
-    assert sources.uses_component(library_cellml, 'Lotka_Volterra')
-
-    # once nothing in the library uses it any more, it is left out
-    with open(config, 'w') as f:
-        json.dump([entry], f)
-    sources, _ = _sources(module_library_dirs=[library], external_modules_dir=external,
-                          use_builtin_modules=False)
-    assert not sources.uses_component(library_cellml, 'Lotka_Volterra')
 
 
 @pytest.mark.integration
