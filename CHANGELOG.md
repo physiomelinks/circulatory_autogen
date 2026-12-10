@@ -110,6 +110,10 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- `substitute_parameter_values` (the calibrated-model writer) finds PhLynx's
+  `instance_parameters` and `global_parameters` by their component ids. In a model where a
+  modeller's own component has the name, PhLynx calls its own `instance_parameters_1`; the
+  value went into the modeller's component, or was left unresolved (CUFLynx #307).
 - A model coupled to 1D (`couple_to_1d`) with a supermodule, such as a heart supermodule, now
   generates: the 0D part of the 1D split no longer stops on its expanded names (`heart__lv`).
 - A parameterisation value of `TODO` (the module library's placeholder for a value the model
