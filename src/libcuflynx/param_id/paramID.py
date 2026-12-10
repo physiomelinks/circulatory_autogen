@@ -446,6 +446,8 @@ class CVS0DParamID():
                                            self.protocol_info, self.prediction_info, self.solver_info, dt=self.dt,
                                            UQ_options=self.UQ_options,
                                            DEBUG=self.DEBUG, model_type=self.model_type,
+                                           operation_funcs_external_path=self.operation_funcs_external_path,
+                                           cost_funcs_external_path=self.cost_funcs_external_path,
                                            use_emulator=self.use_emulator,
                                            emulator_dir=self.emulator_dir,
                                            emulator_settings=self.emulator_settings)
@@ -4480,10 +4482,15 @@ class MCMC(ParamID):
     def __init__(self, model_path,
                  obs_info, param_id_info, protocol_info, prediction_info, solver_info,
                  dt=0.01, UQ_options=None, DEBUG=False, model_type=None,
+                 operation_funcs_external_path=None, cost_funcs_external_path=None,
                  use_emulator=False, emulator_dir=None, emulator_settings=None):
+        # the user's operation and cost funcs, as the calibration's ParamID takes them: an
+        # obs_data naming one of theirs is otherwise a KeyError at the chain's first likelihood
         super().__init__(model_path, "MCMC",
                 obs_info, param_id_info, protocol_info, prediction_info, solver_info,
                 dt=dt, DEBUG=DEBUG, model_type=model_type,
+                operation_funcs_external_path=operation_funcs_external_path,
+                cost_funcs_external_path=cost_funcs_external_path,
                 use_emulator=use_emulator, emulator_dir=emulator_dir,
                 emulator_settings=emulator_settings)
         self._init_mcmc(UQ_options, DEBUG=DEBUG)
