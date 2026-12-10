@@ -336,7 +336,8 @@ def convert_parameters(doc, maps, old_records, records, supermodules, renames, s
         key = (record['module_type'], record['module_subtype'])
         to = versions[renames.get(key, key)]
         own = doc.get(name) if isinstance(doc.get(name), dict) else {}
-        values = {name: instance_values_from_version(supermodules[to], supermodules)}
+        values = {name: instance_values_from_version(supermodules[to], supermodules,
+                                                     components=components)}
         count = 0
         for old in set(hmap.params) | set(hmap.derived):
             leaf = own.get(old) if pf.is_leaf(own.get(old)) else pf.get_leaf(doc, [GLOBAL, old])

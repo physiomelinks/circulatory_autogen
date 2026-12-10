@@ -30,6 +30,11 @@ parameters file exists, and otherwise nothing is loaded. The directory is looked
 the config file the (module_type, module_subtype) entry came from:
 ``<config dir>/parameterisations/<name>/<name>_parameters.json``.
 
+A default parameterisation supplies a ``boundary_condition`` variable's value only when the config
+entry lists it in ``"boundary_condition_defaults"`` (``default_boundary_condition_dropped``); an
+unconnected one it may not supply needs a value in the model's parameters file. A parameterisation
+the record names supplies every value it sets.
+
 Parameterisation parameters are *default* parameters: the model's parameters file wins over
 them (``ModelParsers.merge_default_parameters``). The order of precedence is
 
@@ -63,6 +68,9 @@ OLD_PARAMETERISATIONS_DIR = 'instances'
 PARAMETERISATION_KEY, INSTANCE_KEY = 'parameterisation', 'instance'
 DEFAULT_PARAMETERISATION_KEY = 'default_parameterisation'
 GLOBAL_CONSTANT = 'global_constant'
+BOUNDARY_CONDITION = 'boundary_condition'
+#: the config entry key listing the boundary conditions its default parameterisation may supply
+BOUNDARY_CONDITION_DEFAULTS_KEY = 'boundary_condition_defaults'
 
 #: the row key (not a parameters-file key) naming the parameterisation a row came from;
 #: ``ModelParsers.merge_default_parameters`` folds it into the data_reference of a default it uses
@@ -174,6 +182,15 @@ def parameterisation_source(entry, name):
     return f'{entry.get("module_type")}/{entry.get("module_subtype")} parameterisation {name}'
 
 
+def default_boundary_condition_dropped(entry):
+    '''The names of the config ``entry``'s ``boundary_condition`` variables that its default
+    parameterisation does not supply: those its ``"boundary_condition_defaults"`` does not list.'''
+    flagged = set(entry.get(BOUNDARY_CONDITION_DEFAULTS_KEY) or ())
+    return {row[0] for row in entry.get('variables_and_units') or []
+            if isinstance(row, (list, tuple)) and len(row) > 3 and row[3] == BOUNDARY_CONDITION
+            and row[0] not in flagged}
+
+
 def _sourced(entry, name, rows):
     return [dict(row, **{SOURCE_ROW_KEY: parameterisation_source(entry, name)}) for row in rows]
 
@@ -191,7 +208,8 @@ def parameterisation_rows(entry, parameterisation, where):
       the parameterisations it has, or saying that the config has no parameterisations
       directory;
     * with none, ``entry["default_parameterisation"]``
-      is used if its parameters file exists.
+      is used if its parameters file exists, without the boundary conditions it may not supply
+      (``default_boundary_condition_dropped``).
     '''
     config_path = entry.get('config_path')
     if parameterisation is None:
@@ -202,8 +220,11 @@ def parameterisation_rows(entry, parameterisation, where):
         _refuse_csv_parameterisation(path, where)
         if not os.path.isfile(path):
             return None, []
-        return default, _sourced(entry, default, read_parameter_rows(
-            path, where, f'default parameterisation "{default}" file'))
+        dropped = default_boundary_condition_dropped(entry)
+        return default, _sourced(entry, default, [
+            row for row in read_parameter_rows(
+                path, where, f'default parameterisation "{default}" file')
+            if row['variable_name'] not in dropped])
 
     label = _entry_label(entry)
     if not config_path:

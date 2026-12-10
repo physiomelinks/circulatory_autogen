@@ -57,7 +57,8 @@ from libcuflynx.utilities.config_schemas import (load_component_registry,
                                                  normalise_module_config_entry,
                                                  normalise_vessel_record)
 from libcuflynx.utilities.parameterisations import (ConflictingGlobalWarning,
-                                                   available_parameterisations, global_constants,
+                                                   available_parameterisations, default_boundary_condition_dropped,
+                                                   global_constants,
                                                    parameterisation_parameters_path, read_parameter_rows)
 from libcuflynx.utilities.parameter_names import model_name, supermodule_row_name
 from libcuflynx.utilities import parameters_file
@@ -108,7 +109,7 @@ def _parameterisation_values(lib, key, instance):
 def _real_load(tmp_path, lib, records):
     path = str(tmp_path / 'm_module_array.json')
     _write_json(path, records)
-    write_instance_parameters(path, lib.supermodules)
+    write_instance_parameters(path, lib.supermodules, components=lib.components)
     return load_expanded_vessel_records(path, lib.supermodules, lib.components)
 
 
@@ -296,9 +297,13 @@ def test_a_named_parameterisation_and_the_default_one_are_applied_with_the_vesse
 
     _, rows = _real_load(tmp_path, lib, [_rec('s1', *I_M, parameterisation=I_M_NAMED), _rec('s2', *I_M)])
 
+    # the default supplies only the boundary conditions the config lists; the named one all
+    dropped = default_boundary_condition_dropped(_entry(lib, I_M))
     expected = {}
     for vessel, values in (('s1', named), ('s2', default)):
         for name, value in values.items():
+            if vessel == 's2' and name in dropped:
+                continue
             # a global keeps its plain name and comes once, from the first record
             expected.setdefault(name if name in globals_ else f'{name}_{vessel}', value)
     assert _values(rows) == expected
@@ -472,7 +477,7 @@ def test_merge_default_parameters_uses_the_first_of_repeated_extra_rows():
 # supermodules
 # --------------------------------------------------------------------------------------------
 
-def _template_values(supermodule, registry, instance, parameterisation=None):
+def _template_values(supermodule, lib, instance, parameterisation=None):
     """``{model name: value}`` of a new instance ``instance`` of the real ``supermodule``: its
     template, nested supermodules' under it, each <sub>/.../<var> renamed."""
     out = {}
@@ -483,7 +488,8 @@ def _template_values(supermodule, registry, instance, parameterisation=None):
                 out[f'{key}_{"__".join([instance] + path)}'] = float(value['value'])
             else:
                 walk(value, path + [key])
-    walk(instance_values_from_version(supermodule, registry, parameterisation), [])
+    walk(instance_values_from_version(supermodule, lib.supermodules, parameterisation,
+                                      components=lib.components), [])
     return out
 
 
@@ -503,7 +509,7 @@ def test_a_supermodule_instance_s_values_are_its_template_over_its_submodules_de
            if '/' not in name}
     for name, value in own.items():
         assert values[name] == value, name
-    template = _template_values(soma, lib.supermodules, 'soma')
+    template = _template_values(soma, lib, 'soma')
     assert template, 'soma\'s template sets nothing'
     for name, value in template.items():
         assert values[name] == value, name
@@ -515,7 +521,8 @@ def test_a_supermodule_instance_s_values_are_its_template_over_its_submodules_de
         for name, (value, _) in _parameterisation_values(
                 lib, key, _entry(lib, key).get('default_parameterisation')).items():
             name_in_model = f'{name}_soma__{sub["name"]}'
-            if name not in globals_ and name_in_model not in template:
+            if (name not in globals_ and name_in_model not in template
+                    and name not in default_boundary_condition_dropped(_entry(lib, key))):
                 assert values[name_in_model] == float(value), name_in_model
 
 
@@ -547,10 +554,10 @@ def test_a_nested_supermodule_s_template_is_renamed_through_the_nesting(tmp_path
     assert f'neuron__{soma_path}__{subs[0]}' in names
     values = _effective(tmp_path, rows)
     # neuron's template, with soma's under it
-    expected = _template_values(neuron, lib.supermodules, 'neuron')
+    expected = _template_values(neuron, lib, 'neuron')
     for name, value in expected.items():
         assert float(values[name][0]) == value, name
-    from_soma = set(_template_values(soma, lib.supermodules, f'neuron__{soma_path}'))
+    from_soma = set(_template_values(soma, lib, f'neuron__{soma_path}'))
     assert from_soma and from_soma <= set(expected)
     # the model's file holds every value of the nested instance, as paths
     model = parameters_file.read_parameters_file(str(tmp_path / 'm_parameters.json'))
@@ -874,10 +881,14 @@ def test_generation_uses_parameterisations_and_the_host_file_wins(tmp_path, real
     resources = tmp_path / 'resources'
     _write_json(str(resources / f'{prefix}_module_array.json'),
                 [_rec('s1', *I_M, parameterisation=I_M_NAMED), _rec('s2', *I_M)])
-    # host values that differ from every instance's, under the module's own units
+    # host values that differ from every instance's, under the module's own units, and s2's
+    # boundary conditions, which its default parameterisation does not supply
+    dropped = default_boundary_condition_dropped(_entry(lib, I_M))
     _write_parameters(str(resources / f'{prefix}_parameters.json'),
                       [('s1/tau_w_num', units['tau_w_num'], '999'),
-                       ('T', units['global/T'], '300')], 'host_value', kind='model')
+                       ('T', units['global/T'], '300')]
+                      + [(f's2/{name}', units[name], named[name][0])
+                         for name in sorted(dropped & set(named))], 'host_value', kind='model')
     generated = tmp_path / 'generated_models'
     config = {'file_prefix': prefix, 'input_param_file': f'{prefix}_parameters.json',
               'model_type': 'cellml', 'solver': 'CVODE_myokit', 'resources_dir': str(resources),

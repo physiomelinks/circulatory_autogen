@@ -586,7 +586,9 @@ class CVS0DCellMLGenerator(object):
                 lines.append(f'  {module}/{variable}: a boundary condition of "{module}" that no '
                              f'connected module supplies. If a port of "{module}" should be '
                              f'connected, add the module it connects to in the module array; '
-                             f'otherwise give it a value.')
+                             f'otherwise give it a value in the parameters file (a module\'s '
+                             f'default parameterisation supplies only the boundary conditions '
+                             f'its config lists in boundary_condition_defaults).')
             else:
                 lines.append(f'  {name}')
         return '\n'.join(lines) + '\n'

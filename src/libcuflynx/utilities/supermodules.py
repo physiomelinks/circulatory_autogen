@@ -48,8 +48,9 @@ A supermodule instance's values are in the model's parameters file, under its na
 (``heart/lv/E_A``, ``SN/soma/i_M/rho_M`` for a nested one), as the host's own rows; its
 parameter ``<var>`` of submodule ``sub`` is ``{var}_{instance}__{sub}`` in the model. They are
 copied once, when the instance is made, from its version's template -- its default
-parameterisation, or the parameterisation the record names in its place, which must then set
-every instance value the default sets -- with the templates of the supermodules nested in it under them (``write_instance_parameters``; ``cuflynx-upgrade supermodule-instances``). Generation
+parameterisation, without the boundary conditions its component submodules' defaults may not
+supply (``default_dropped_paths``), or the parameterisation the record names in its place, which
+must then set every instance value the default sets -- with the templates of the supermodules nested in it under them (``write_instance_parameters``; ``cuflynx-upgrade supermodule-instances``). Generation
 refuses a supermodule instance the model's parameters file has no entry for
 (``check_model_instances``). Of the supermodule's parameterisation it reads only the globals; a
 parameter neither sets comes from the submodule version's ``default_parameterisation``
@@ -66,7 +67,8 @@ import os
 from libcuflynx.utilities.config_schemas import (PER_SUBMODULE_KEYS, SUPERMODULE_FORMAT,
                                                  model_parameters_path,
                                                  read_module_array_records)
-from libcuflynx.utilities.parameterisations import (first_rows_win, is_global_row,
+from libcuflynx.utilities.parameterisations import (default_boundary_condition_dropped,
+                                                    first_rows_win, is_global_row,
                                                     parameterisation_rows,
                                                     parameterisation_parameters_path,
                                                     warn_conflicting_globals,
@@ -166,6 +168,37 @@ def read_supermodule_parameters(supermodule, record, where, registry=None):
     return _rename_rows([r for r in own_rows if is_global_row(r)], name, paths, source)
 
 
+def default_dropped_paths(supermodule, registry=None, components=None, _depth=0):
+    '''The paths (``la/v_in``; ``SN/soma/V`` in a nested supermodule) of the boundary conditions
+    of ``supermodule``'s component submodules, at any depth, that their default parameterisation
+    may not supply (``parameterisations.default_boundary_condition_dropped``). Its own default
+    parameterisation does not supply them either. ``components`` is the component registry
+    (``ModuleSources.component_registry``); a submodule it has no entry for drops nothing.'''
+    paths = set()
+    for sub in supermodule['submodules']:
+        nested = (registry or {}).get(_key(sub))
+        if nested is not None:
+            if _depth < _MAX_DEPTH:
+                paths |= {sub['name'] + SEPARATOR + p for p in
+                          default_dropped_paths(nested, registry, components, _depth + 1)}
+        elif _key(sub) in (components or {}):
+            paths |= {sub['name'] + SEPARATOR + v
+                      for v in default_boundary_condition_dropped(components[_key(sub)])}
+    return paths
+
+
+def _without(doc, paths, prefix=''):
+    '''The nested parameters ``doc`` without the leaves at ``paths`` (``la/v_in``).'''
+    out = {}
+    for key, value in doc.items():
+        path = prefix + key
+        if isinstance(value, dict) and not parameters_file.is_leaf(value):
+            out[key] = _without(value, paths, path + SEPARATOR)
+        elif path not in paths:
+            out[key] = value
+    return out
+
+
 def _template(supermodule, parameterisation, where, registry=None):
     '''The sub-instance values (``{sub: {...}}``, no globals) of the parameterisation
     ``parameterisation`` of the supermodule version ``supermodule`` (None: its default).'''
@@ -207,24 +240,28 @@ def _merge(under, over):
     return out
 
 
-def parameterisation_missing(supermodule, parameterisation, where=''):
+def parameterisation_missing(supermodule, parameterisation, where='', registry=None,
+                             components=None):
     '''The instance values the default parameterisation of the supermodule version
-    ``supermodule`` sets and its parameterisation ``parameterisation`` does not, named as they are
-    written in a parameterisation (``lv/E_A``), in the default's order. Globals are not instance
-    values: generation reads them from the parameterisation an instance's record names.'''
+    ``supermodule`` supplies (``default_dropped_paths``) and its parameterisation
+    ``parameterisation`` does not set, named as they are written in a parameterisation
+    (``lv/E_A``), in the default's order. Globals are not instance values: generation reads them
+    from the parameterisation an instance's record names.'''
+    dropped = default_dropped_paths(supermodule, registry, components)
     names = []
     for name in (supermodule.get('default_parameterisation'), parameterisation):
         used, rows = parameterisation_rows(supermodule, name, where)
         names.append([r['variable_name'] for r in rows if not is_global_row(r)] if used else [])
     default, named = names
-    return [n for n in default if n not in set(named)]
+    return [n for n in default if n not in set(named) and n not in dropped]
 
 
 def instance_values_from_version(supermodule, registry=None, parameterisation=None, where='',
-                                 _depth=0):
+                                 _depth=0, components=None):
     '''A new instance's values, ``{sub: {var: parameter}, nested sub: {its sub: ...}}``, of the
     supermodule version ``supermodule`` (a registry entry): its template, the values of its
-    ``default_parameterisation`` or, when another is named, of the parameterisation
+    ``default_parameterisation`` (without ``default_dropped_paths``; ``components`` is the
+    component registry) or, when one is named, of the parameterisation
     ``parameterisation`` alone, with each nested supermodule instance's own version's template
     under the values the template gives it. Every instance of the version has an entry, ``{}``
     when nothing sets its values.
@@ -234,7 +271,8 @@ def instance_values_from_version(supermodule, registry=None, parameterisation=No
     where = where or f'supermodule {_key(supermodule)}'
     default = supermodule.get('default_parameterisation')
     if parameterisation is not None and parameterisation != default:
-        missing = parameterisation_missing(supermodule, parameterisation, where)
+        missing = parameterisation_missing(supermodule, parameterisation, where, registry,
+                                           components)
         if missing:
             raise ValueError(
                 f'{where}: parameterisation "{parameterisation}" of supermodule '
@@ -243,16 +281,17 @@ def instance_values_from_version(supermodule, registry=None, parameterisation=No
                 f'replaces the default as a new instance\'s values, so it must set every one of '
                 f'them: add them to '
                 f'{parameterisation_parameters_path(supermodule["config_path"], parameterisation)}.')
-        template = _template(supermodule, parameterisation, where, registry)
-    else:
-        template = _template(supermodule, None, where, registry)
+    template = _template(supermodule, parameterisation, where, registry)
+    if parameterisation is None:
+        template = _without(template, default_dropped_paths(supermodule, registry, components))
     values = {}
     for sub in supermodule['submodules']:
         nested = (registry or {}).get(_key(sub))
         inner = {}
         if nested is not None and _depth < _MAX_DEPTH:
             inner = instance_values_from_version(nested, registry, None,
-                                                 f'{where}, instance "{sub["name"]}"', _depth + 1)
+                                                 f'{where}, instance "{sub["name"]}"', _depth + 1,
+                                                 components)
         own = template.get(sub['name']) or {}
         if nested is not None:
             leaves = [k for k, v in own.items() if parameters_file.is_leaf(v)]
@@ -298,7 +337,7 @@ def check_model_instances(records, registry, array_path, parameters):
 
 
 def write_instance_parameters(array_path, registry, instances=None, replace=False, dry_run=False,
-                              parameters=None):
+                              parameters=None, components=None):
     '''
     Write the values of each supermodule instance of the model whose module array is
     ``array_path`` (those named in ``instances``, default all) into the model's parameters file
@@ -309,7 +348,8 @@ def write_instance_parameters(array_path, registry, instances=None, replace=Fals
 
     An instance the file has an entry for keeps it unless ``replace``. Returns ``[(name, path,
     action)]``, ``action`` "written", "replaced" or "kept". ``registry`` is the supermodule
-    registry (``ModuleSources.supermodule_registry``). Raises ValueError for a name in
+    registry (``ModuleSources.supermodule_registry``), ``components`` the component registry
+    (``ModuleSources.component_registry``). Raises ValueError for a name in
     ``instances`` that is not a supermodule instance of the array.
     '''
     path = parameters or model_parameters_path(array_path)
@@ -331,7 +371,8 @@ def write_instance_parameters(array_path, registry, instances=None, replace=Fals
             continue
         where = f'{array_path}: supermodule instance "{record["name"]}"'
         doc[record['name']] = instance_values_from_version(
-            registry[_key(record)], registry, record_parameterisation(record, where), where)
+            registry[_key(record)], registry, record_parameterisation(record, where), where,
+            components=components)
         done.append((record['name'], path, 'replaced' if exists else 'written'))
     if not dry_run and any(action != 'kept' for _, _, action in done):
         parameters_file.write_parameters_file(path, doc)

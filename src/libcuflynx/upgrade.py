@@ -890,7 +890,7 @@ def upgrade_supermodule_instances(path, dry_run=False, module_library_dirs=(), b
                              'use_builtin_modules': builtin_modules})
     try:
         done = write_instance_parameters(path, sources.supermodule_registry(), instances, replace,
-                                         dry_run, parameters)
+                                         dry_run, parameters, sources.component_registry())
     except ValueError as exc:
         raise CAInputError(str(exc)) from exc
     changes = [f'"{name}" {action} in '

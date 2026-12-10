@@ -91,14 +91,16 @@ def _instance_values(record, library_inputs, instance_values=None):
     None for a component.'''
     from libcuflynx.utilities.module_library import ModuleSources
     from libcuflynx.utilities.supermodules import instance_values_from_version
-    registry = ModuleSources(dict(library_inputs or {})).supermodule_registry()
+    sources = ModuleSources(dict(library_inputs or {}))
+    registry = sources.supermodule_registry()
     key = (record['module_type'], record['module_subtype'])
     if key not in registry:
         return None
     if instance_values is not None:
         return instance_values
     return instance_values_from_version(registry[key], registry, record.get('parameterisation'),
-                                        f'"{record["name"]}" {key}')
+                                        f'"{record["name"]}" {key}',
+                                        components=sources.component_registry())
 
 
 def generate_module_array(model, work_dir, file_prefix, overrides=(), library_inputs=None,
