@@ -501,7 +501,7 @@ SOLVER_INFO_FIELDS = {
                         "either way -- this chooses where the loop runs, not what it solves. "
                         "Ignored by every other method."},
         # No 'gradient_method' here: nothing reads it. AD vs FD is chosen by the `do_ad` flag
-        # (see SciPyMinimizeOptimiser.run, which falls back to approx_fprime when it is off),
+        # (see SciPyMinimizeOptimiser.run, which falls back to finite differences when it is off),
         # and which AD backend runs follows from model_type/solver in
         # ParamID.get_gradient. Advertising a setting the code never reads makes CUFLynx
         # render a control that silently does nothing.
@@ -684,6 +684,11 @@ PARAM_MODIFIERS = {
 DEFAULT_PARAM_MODIFIER = 'scale'
 
 
+def _is_missing_plot_type(plot_type):
+    """An absent plot_type: None or NaN (pandas fills a row that lacks the key)."""
+    return plot_type is None or (isinstance(plot_type, float) and np.isnan(plot_type))
+
+
 def _empty_prediction_info():
     """The shape ``process_obs_info`` fills for prediction_items.
 
@@ -814,6 +819,40 @@ def check_prediction_operation_references(gt_df, prediction_info):
                         f"name an earlier prediction item with an operation that gives one "
                         f"number (data_type 'constant', or no data_type and an operation such "
                         f"as 'max' or 'mean'): only those have a value in every analysis.")
+
+
+def _is_missing(val):
+    """None or a scalar NaN; a list (even an empty one) is not missing."""
+    if val is None:
+        return True
+    if isinstance(val, (list, tuple, np.ndarray)):
+        return False
+    try:
+        return bool(pd.isna(val))
+    except (TypeError, ValueError):
+        return False
+
+
+def has_no_data(item):
+    """Whether a data_item (a dict, or a row of gt_df) has weight 0 and no data.
+
+    Such an item is a constant or series with ``value`` null or left out, no file to load
+    it from, and a scalar ``weight`` of 0. It is never scored, so it needs no ``std``; the
+    plots draw the model alone for it. Its ground truth is NaN (a constant) or an empty
+    series.
+    """
+    if item.get("data_type") not in ("constant", "series"):
+        return False
+    weight = item.get("weight", 1.0)
+    if isinstance(weight, (list, tuple, np.ndarray)):
+        return False
+    try:
+        if _is_missing(weight) or float(weight) != 0.0:
+            return False
+    except (TypeError, ValueError):
+        return False
+    return all(_is_missing(item.get(key))
+               for key in ("value", "t_path", "value_path", "vm_path", "im_path"))
 
 
 def _series_is_scored(gt_df, II):
@@ -2450,7 +2489,8 @@ def unknown_user_inputs_keys(inp_data_dict):
     """``{key: closest key a user sets, or None}`` for the top-level keys libcuflynx does not
     read. An optimiser option at the top level maps to ``'optimiser_options'``."""
     import difflib
-    candidates = sorted(KNOWN_USER_INPUTS_KEYS - DERIVED_USER_INPUTS_KEYS)
+    candidates = sorted(KNOWN_USER_INPUTS_KEYS - DERIVED_USER_INPUTS_KEYS
+                        - set(PROTOCOL_TIME_KEYS))
     unknown = {}
     for key in inp_data_dict:
         if key in KNOWN_USER_INPUTS_KEYS or key in REMOVED_USER_INPUTS_KEYS:
@@ -2463,11 +2503,53 @@ def unknown_user_inputs_keys(inp_data_dict):
     return unknown
 
 
+# Times a run takes from its obs_data's protocol_info. A user_inputs file may not set them; a
+# dict built in code may, and then they win over the protocol (protocol_times).
+PROTOCOL_TIME_KEYS = ('pre_time', 'sim_time')
+
+
+def refuse_protocol_time_keys(inp_data_dict, source):
+    """Raise UserInputsError when a user_inputs file sets pre_time or sim_time."""
+    found = [key for key in PROTOCOL_TIME_KEYS if key in inp_data_dict]
+    if found:
+        raise UserInputsError(
+            f'{source} sets {" and ".join(found)}, which user_inputs no longer holds: a run '
+            f'takes its times from the pre_times and sim_times of its obs_data\'s protocol_info '
+            f'(param_id_obs_path). Run `cuflynx-upgrade user-inputs {source}` to move them '
+            f'there.')
+
+
+def protocol_times(inp_data_dict):
+    """``(pre_time, sim_time)`` for a run: the dict's own values where it sets them, else the
+    first sub-experiment of experiment 0 of its obs_data's protocol_info (``obs_data_dict``,
+    or the file at ``param_id_obs_path``). ``(0.0, None)`` with no obs_data."""
+    pre, sim = inp_data_dict.get('pre_time'), inp_data_dict.get('sim_time')
+    if pre is not None and sim is not None:
+        return pre, sim
+    obs = inp_data_dict.get('obs_data_dict')
+    path = inp_data_dict.get('param_id_obs_path')
+    if obs is None and path and os.path.isfile(path):
+        # An unreadable file leaves the times unset: the obs_data reader names what is wrong.
+        try:
+            with open(path, encoding='utf-8-sig') as handle:
+                obs = json.load(handle)
+        except (OSError, ValueError):
+            obs = None
+    protocol = obs.get('protocol_info') if isinstance(obs, dict) else None
+    if protocol:
+        if pre is None:
+            pre = (protocol.get('pre_times') or [None])[0]
+        if sim is None:
+            sim = ((protocol.get('sim_times') or [[None]])[0] or [None])[0]
+    return (0.0 if pre is None else pre), sim
+
+
 def refuse_unknown_user_inputs_keys(inp_data_dict, source):
     """Raise UserInputsError naming each key of a user_inputs file that libcuflynx does not
     read, with the closest key it does read, so a mistyped key cannot silently leave its
     default in place. For a file a user wrote: a dict built in code may carry keys of its own.
     Every MPI rank raises, as every rank reads the same file."""
+    refuse_protocol_time_keys(inp_data_dict, source)
     lines = []
     for key, close in unknown_user_inputs_keys(inp_data_dict).items():
         if key in OPTIMISER_OPTION_KEYS:
@@ -2586,8 +2668,9 @@ def solver_alias_note(inp_data_dict):
 
 def user_inputs_as_written(inp_data_dict):
     """A copy of ``inp_data_dict`` with the solver the user wrote in place of the one a shorthand
-    was read as (resolve_solver_alias), for writing user_inputs back."""
-    out = dict(inp_data_dict)
+    was read as (resolve_solver_alias), for writing user_inputs back. It leaves out pre_time and
+    sim_time, which come from the obs_data."""
+    out = {key: value for key, value in inp_data_dict.items() if key not in PROTOCOL_TIME_KEYS}
     written = out.pop(SOLVER_AS_WRITTEN_KEY, None)
     if written:
         if 'solver' in out:
@@ -2753,31 +2836,23 @@ class YamlFileParser(object):
             inp_data_dict['param_id_method'] = DEFAULT_PARAM_ID_METHOD
         inp_data_dict.setdefault('do_ad', DEFAULT_DO_AD)
 
-        # cellml models get an AD gradient too, via Myokit CVODES forward sensitivity,
-        # when run through the Myokit solver with do_ad set.
-        _fsa_ad = (inp_data_dict.get('model_type') == 'cellml'
-                   and inp_data_dict.get('solver', 'CVODE_myokit') == 'CVODE_myokit'
-                   and inp_data_dict.get('do_ad'))
-        if inp_data_dict.get('param_id_method') == 'sp_minimize' and \
-                inp_data_dict.get('model_type') not in ('casadi_python', 'aadc_python') \
-                and not _fsa_ad and not inp_data_dict.get('use_emulator'):
-            # An emulator is exempt: its gradient comes from finite differences on its own
-            # evaluations, which is affordable in a way FD on a solver is not (#333).
+        # do_ad asks the gradient-based methods for an exact gradient: AD for casadi_python and
+        # aadc_python, Myokit CVODES forward sensitivities for cellml with CVODE_myokit. Without
+        # one it is refused here, as the optimisers refuse it; do_ad: false runs on finite
+        # differences. An emulator run is exempt: its gradient is finite differences on the
+        # emulator, and paramID turns do_ad off for it (#333).
+        method = inp_data_dict.get('param_id_method')
+        model_type = inp_data_dict.get('model_type')
+        exact_gradient = model_type in ('casadi_python', 'aadc_python') or (
+            model_type == 'cellml' and inp_data_dict.get('solver', 'CVODE_myokit') == 'CVODE_myokit')
+        if method in ('sp_minimize', 'multi_start_sp_minimize') and inp_data_dict.get('do_ad') \
+                and not exact_gradient and not inp_data_dict.get('use_emulator'):
             raise UserInputsError(
-                'Parameter identification with sp_minimize requires model_type to be '
-                '"casadi_python" or "aadc_python", or "cellml" with solver '
-                '"CVODE_myokit" and do_ad: true (Myokit CVODES forward sensitivity) -- or '
-                'use_emulator: true, whose gradient is finite differences on the emulator.')
-
-        # multi_start_sp_minimize runs on any model type: it uses the AD gradient for
-        # casadi_python (symbolic), aadc_python (tape), and cellml + Myokit CVODES FSA
-        # (do_ad), and falls back to finite differences for the others.
-        if inp_data_dict.get('param_id_method') == 'multi_start_sp_minimize' and \
-                inp_data_dict.get('model_type') not in ('casadi_python', 'aadc_python') and not _fsa_ad:
-            print('Note: multi_start_sp_minimize with model_type '
-                  f'"{inp_data_dict.get("model_type")}" will use finite-difference gradients. '
-                  'Set model_type to "casadi_python"/"aadc_python", or use "cellml" with '
-                  'solver "CVODE_myokit" and do_ad: true, to use automatic differentiation.')
+                f'{method} with do_ad: true needs an exact gradient, which model_type '
+                f'"{model_type}" with solver "{inp_data_dict.get("solver")}" does not have. One '
+                f'comes from model_type "casadi_python" or "aadc_python" (AD), or "cellml" with '
+                f'solver "CVODE_myokit" (forward sensitivities). Set do_ad: false to run on '
+                f'finite differences.')
 
         # The user's own funcs files and external_python model (see resolve_user_path for
         # the base each kind of caller gets).
@@ -2909,16 +2984,7 @@ class YamlFileParser(object):
                 raise UserInputsError(f'dt must be a float (e.g. 0.01 or 1.0), but is '
                                       f'{inp_data_dict["dt"]!r} ({type(inp_data_dict["dt"]).__name__}).')
             
-        if 'pre_time' in inp_data_dict.keys():
-            inp_data_dict['pre_time'] = inp_data_dict['pre_time']
-        else:
-            inp_data_dict['pre_time'] = 0.0
-
-        if 'sim_time' in inp_data_dict.keys():
-            inp_data_dict['sim_time'] = inp_data_dict['sim_time']
-        else:
-            print(f'sim_time not found in inp_data_dict, setting to None so it can be set in protocol_info')
-            inp_data_dict['sim_time'] = None
+        inp_data_dict['pre_time'], inp_data_dict['sim_time'] = protocol_times(inp_data_dict)
 
         # Parse and validate the solver parameter
         # Supported solvers: SOLVER_SCHEMA['solvers_by_model_type']
@@ -3028,9 +3094,8 @@ class YamlFileParser(object):
             solver_method = inp_data_dict['solver_info']['method']
         else:
             if inp_data_dict.get('model_type') == 'cpp':
-                # each cpp solver is its own one method; a prefix (RK4_cpp) names it too
-                solver_method = next(
-                    (s for s in valid_cpp_solvers if solver_name.startswith(s)), None)
+                # each cpp solver is its own one method
+                solver_method = solver_name if solver_name in valid_cpp_solvers else None
                 if solver_method is not None:
                     inp_data_dict['solver_info']['method'] = solver_method
                 else:
@@ -3161,19 +3226,20 @@ class YamlFileParser(object):
             else:
                 inp_data_dict['external_modules_dir'] = resolved[0]
 
-        # module_library_dirs: one path or a list, each searched recursively for modules;
-        # relative paths are relative to the user_inputs.yaml directory, like external_modules_dir.
+        # module_library_dirs: one entry or a list, each searched recursively for modules. An
+        # entry is a path, relative to the user_inputs.yaml directory like external_modules_dir,
+        # or a release {"url", "sha256"}, downloaded into the user cache on first use.
+        from libcuflynx.utilities.library_download import resolve_library_entry
         module_library_dirs = []
-        for library_dir in as_dir_list(inp_data_dict.get('module_library_dirs')):
-            if not os.path.isabs(library_dir):
-                library_dir = os.path.join(user_files_dir, library_dir)
+        library_entries = inp_data_dict.get('module_library_dirs')
+        if isinstance(library_entries, dict):
+            library_entries = [library_entries]
+        for entry in as_dir_list(library_entries):
+            library_dir = resolve_library_entry(entry, user_files_dir)
             if not os.path.isdir(library_dir):
                 raise FileNotFoundError(f'module_library_dirs entry {library_dir} does not exist.')
             module_library_dirs.append(library_dir)
         inp_data_dict['module_library_dirs'] = module_library_dirs or None
-
-        if inp_data_dict.get('use_builtin_modules') is None:
-            inp_data_dict['use_builtin_modules'] = True
 
         # for sensitivity analysis and parameter identification
         if not 'sa_options' in inp_data_dict.keys():
@@ -3285,13 +3351,19 @@ class YamlFileParser(object):
         emulator_settings.setdefault('n_iter', 10)
         emulator_settings.setdefault('classifier_n_iter', 4)
         emulator_settings.setdefault('tuning_metric', 'r2')
-        emulator_settings.setdefault('min_r2', 0.9)
-        emulator_settings.setdefault('out_of_bounds', 'error')
+        # chained emulators: read by train_chained
         emulator_settings.setdefault('check_obs_data_coverage', True)
-        emulator_settings.setdefault('check_start_states', True)
         emulator_settings.setdefault('end_state_rtol', 1e-3)
-        emulator_settings.setdefault('fd_rel_step', 1e-3)
         emulator_settings.setdefault('include_prediction_items', False)
+        # The settings read again when an emulator is used (USE_TIME_SETTINGS) are defaulted
+        # only for a run that trains one, and saved with it. A run that only uses an emulator
+        # takes its own value when it names one, else the emulator's (use_time_setting):
+        # filling the default in here made every such run ignore what training set.
+        if inp_data_dict['do_emulation']:
+            # Imported here: the emulators package also loads its trainer.
+            from libcuflynx.emulators.emulator_bundle import USE_TIME_SETTINGS
+            for name, default in USE_TIME_SETTINGS.items():
+                emulator_settings.setdefault(name, default)
 
         if inp_data_dict.get('optimiser_options') is None:
             inp_data_dict['optimiser_options'] = {}
@@ -4057,7 +4129,7 @@ class ObsAndParamDataParser(object):
             for raw in data_items:
                 item = copy.deepcopy(raw)
                 dtype = item.get("data_type")
-                if dtype != "series":
+                if dtype != "series" or has_no_data(item):
                     hydrated.append(item)
                     continue
                 # A single number is not a series: say so before the series helpers try to
@@ -4101,6 +4173,11 @@ class ObsAndParamDataParser(object):
 
         if 'data_items' in json_obj:
             data_items = _hydrate_series_data_items(json_obj['data_items'])
+            # An explicit null plot_type draws no marker; an absent one takes the default
+            # below. Both are missing to the defaults fill, so null is spelled out first.
+            for item in data_items:
+                if 'plot_type' in item and item['plot_type'] is None:
+                    item['plot_type'] = 'None'
             gt_df = pd.DataFrame(data_items)
 
         protocol_info = copy.deepcopy(json_obj['protocol_info'])
@@ -4290,6 +4367,7 @@ class ObsAndParamDataParser(object):
                 "std": np.nan,
                 "experiment_idx": 0,
                 "subexperiment_idx": 0,
+                # Missing: the default is set from data_type in process_obs_info.
                 "plot_type": None,
                 "plot_color": None,
                 "comment": None,
@@ -4374,7 +4452,7 @@ class ObsAndParamDataParser(object):
             missing_ground_truth = []
             for row_idx in range(len(gt_df)):
                 row = gt_df.iloc[row_idx]
-                if not _is_missing_scalar(row["prob_dist_params"]):
+                if not _is_missing_scalar(row["prob_dist_params"]) or has_no_data(row):
                     continue
                 absent = [key for key in ("value", "std") if _is_missing_scalar(row[key])]
                 if absent:
@@ -4386,7 +4464,8 @@ class ObsAndParamDataParser(object):
                     "Every data_item needs a ground truth to be scored against: either "
                     "'value' and 'std', or 'prob_dist_params' for a cost that compares "
                     "against a distribution (kernel_density_estimation, multimodal_gaussian, "
-                    "poisson_MLE). " + "; ".join(missing_ground_truth))
+                    "poisson_MLE). An item drawn on the plots but not scored has weight 0 "
+                    "and value null. " + "; ".join(missing_ground_truth))
 
             # A scalar item carries a number, a series a list -- never the other.
             for row_idx in range(len(gt_df)):
@@ -4438,29 +4517,14 @@ class ObsAndParamDataParser(object):
         obs_info["plot_colors"] = [gt_df.iloc[II].get("plot_color", possible_colors[II % len(possible_colors)]) 
                                         for II in range(N)]
         
-        # --- Plotting Type Defaults (Logic preserved) ---
-        obs_info["plot_type"] = []
-        warning_printed = False
-        for II in range(N):
-            if "plot_type" not in gt_df.iloc[II].keys():
-                if gt_df.iloc[II]["data_type"] == "constant":
-                    if not warning_printed:
-                        print('constant data types plot type defaults to horizontal lines',
-                            'change "plot_type" in obs_data.json to change this')
-                        warning_printed = True
-                    obs_info["plot_type"].append("horizontal")
-                elif gt_df.iloc[II]["data_type"] == "series":
-                    obs_info["plot_type"].append("series")
-                elif gt_df.iloc[II]["data_type"] == "frequency":
-                    obs_info["plot_type"].append("frequency")
-                elif gt_df.iloc[II]["data_type"] == "plot_dist":
-                    obs_info["plot_type"].append("horizontal")
-                else:
-                    print(f'data type {gt_df.iloc[II]["data_type"]} not recognised')
-            else:
-                obs_info["plot_type"].append(gt_df.iloc[II]["plot_type"])
-                if obs_info["plot_type"][II] in ["None", "null", "Null", "none", "NONE"]:
-                    obs_info["plot_type"][II] = None
+        # --- Plot types: a missing one is the schema's default, horizontal for a constant
+        # and the data_type otherwise; "None" (an explicit null on read) draws no marker ---
+        plot_types = gt_df["plot_type"] if "plot_type" in gt_df.columns else [None] * N
+        obs_info["plot_type"] = [
+            ("horizontal" if data_type == "constant" else data_type)
+            if _is_missing_plot_type(plot_type)
+            else None if plot_type in ["None", "null", "Null", "none", "NONE"] else plot_type
+            for plot_type, data_type in zip(plot_types, gt_df["data_type"])]
 
         # --- Operations ---
         obs_info["operations"] = []
@@ -4535,8 +4599,12 @@ class ObsAndParamDataParser(object):
         ground_truth_const = np.array([gt_df.iloc[II]["value"] for II in range(gt_df.shape[0])
                                         if gt_df.iloc[II]["data_type"] == "constant"])
 
-        # _______ Then for time series
-        ground_truth_series = [np.array(gt_df.iloc[II]["value"]) for II in range(gt_df.shape[0])
+        # _______ Then for time series (empty for one with no data, see has_no_data)
+        def series_or_empty(II, key):
+            row = gt_df.iloc[II]
+            return np.array([]) if has_no_data(row) else np.array(row[key])
+
+        ground_truth_series = [series_or_empty(II, "value") for II in range(gt_df.shape[0])
                                         if gt_df.iloc[II]["data_type"] == "series"]
 
         # _______ Then for frequency series
@@ -4593,8 +4661,8 @@ class ObsAndParamDataParser(object):
         # stop every evaluation of a study whose scored observables are all constants.
         culprits = [_obs_item_label(gt_df, II) for II in range(gt_df.shape[0])
                     if gt_df.iloc[II]["data_type"] == "series"
-                    and float(gt_df.iloc[II].get("obs_dt", np.inf)) < dt
-                    and _series_is_scored(gt_df, II)]
+                    and _series_is_scored(gt_df, II)
+                    and float(gt_df.iloc[II].get("obs_dt", np.inf)) < dt]
         if culprits:
             smallest = float(min(float(gt_df.iloc[II]["obs_dt"])
                                  for II in range(gt_df.shape[0])
@@ -4613,7 +4681,7 @@ class ObsAndParamDataParser(object):
         obs_info["std_const_vec"] = np.array([gt_df.iloc[II]["std"] for II in range(gt_df.shape[0])
                                        if gt_df.iloc[II]["data_type"] == "constant"])
 
-        obs_info["std_series_vec"] = [np.array(gt_df.iloc[II]["std"]) for II in range(gt_df.shape[0])
+        obs_info["std_series_vec"] = [series_or_empty(II, "std") for II in range(gt_df.shape[0])
                                         if gt_df.iloc[II]["data_type"] == "series"]
 
         obs_info["std_amp_vec"] = np.array([gt_df.iloc[II]["std"] for II in range(gt_df.shape[0])

@@ -5,7 +5,7 @@ are 0D CellML modules in generated C++. The tissue is a FEniCSx model, and the s
 also be a finite-volume grid of CellML cells, so the two can be compared.
 
 The files are in the module library
-[circulatory-autogen-modules](https://github.com/physiomelinks/circulatory-autogen-modules):
+[physiome-modules](https://github.com/physiomelinks/physiome-modules):
 
 | Path | What it is |
 |---|---|
@@ -103,12 +103,12 @@ Generate the system model as C++ from the module library, then run it:
 # user_inputs.yaml
 file_prefix: microvasc_O2_FEniCS
 input_param_file: microvasc_O2_FEniCS_parameters.json
-resources_dir: circulatory-autogen-modules/system_models/coupled/microvasc_O2_FEniCS
-module_library_dirs: [circulatory-autogen-modules/modules]
+resources_dir: physiome-modules/system_models/coupled/microvasc_O2_FEniCS
+module_library_dirs: [physiome-modules/modules]
 use_builtin_modules: false
 model_type: cpp
-pre_time: 0.0
-sim_time: 10.0
+param_id_obs_path: microvasc_O2_FEniCS_obs_data.json   # its protocol_info gives the times:
+                                       # pre_times: [0.0], sim_times: [[10.0]]
 dt: 0.1
 solver_info: {solver: CVODE, dt_solver: 0.1, rtol: 1.0e-8, atol: 1.0e-12}
 ```

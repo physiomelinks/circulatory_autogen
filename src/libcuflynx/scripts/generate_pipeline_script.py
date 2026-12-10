@@ -210,8 +210,8 @@ def build_inp_data_dict(cfg, output_dir):
         "param_id_output_dir": output_dir,
         "solver_info": solver_info,
         "dt": float(cfg.get("dt", 0.01)),
-        "sim_time": float(cfg.get("sim_time", 2.0)),
-        "pre_time": float(cfg.get("pre_time", 0.0)),
+        "sim_time": cfg.get("sim_time"),
+        "pre_time": float(cfg.get("pre_time") or 0.0),
         "param_id_method": cfg.get("param_id_method", "CMA-ES"),
         "do_ad": bool(cfg.get("do_ad", False)),
         "optimiser_options": dict(cfg.get("optimiser_options", {})),
@@ -221,12 +221,8 @@ def build_inp_data_dict(cfg, output_dir):
     }
     if cfg.get("param_id_obs_path"):
         inp["param_id_obs_path"] = os.path.join(HERE, cfg["param_id_obs_path"])
-        # Run the simulation over the same protocol window as calibration/SA and the
-        # live app: when obs_data carries a protocol_info, its pre/sim times take
-        # precedence over the yaml. The SA/calibration init_from_dict constructors
-        # already do this internally; get_simulation_helper_from_inp_data_dict reads
-        # only inp["pre_time"]/["sim_time"], so without this the simulation would run
-        # an unwarmed, wrong-length window and its outputs wouldn't match the obs_data.
+        # The simulation runs over the obs_data's protocol window (experiment 0, its first
+        # sub-experiment), as calibration and SA do.
         try:
             proto = obs_protocol_info(json.loads(open(inp["param_id_obs_path"], encoding="utf-8").read()))
             pre = (proto.get("pre_times") or [None])[0]
@@ -1941,6 +1937,9 @@ def write_pipeline_bundle(inp_data_dict, output_dir, today=None):
         name = _copy_into(inp_data_dict['param_id_obs_path'], resources, 'obs_data')
         cfg['param_id_obs_path'] = 'resources/' + name
         written.append('resources/' + name)
+        # The times come from the obs_data's protocol_info: a user_inputs file may not set them.
+        cfg.pop('pre_time', None)
+        cfg.pop('sim_time', None)
 
     if inp_data_dict.get('params_for_id_path'):
         name = _copy_into(

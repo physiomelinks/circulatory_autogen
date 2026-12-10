@@ -95,7 +95,9 @@ def _run_on_ranks(program, env_extra=None, timeout=600):
     Ranks are launched directly rather than through pytest, deliberately -- see the
     module docstring, point 2.
     """
-    env = dict(os.environ)
+    from libcuflynx.utilities.mpi_utils import launcher_environment
+
+    env = launcher_environment(os.environ)
     env["PYTHONPATH"] = SRC + os.pathsep + env.get("PYTHONPATH", "")
     # Agg so a rank without a display does not fail for an unrelated reason.
     env["MPLBACKEND"] = "Agg"
@@ -134,8 +136,10 @@ def test_paramid_does_not_import_corner_or_arviz():
     Deterministic and cheap, unlike everything below it, and it is the assertion that
     actually fails if someone restores the module-level ``import corner``.
     """
-    env = dict(os.environ, PYTHONPATH=SRC + os.pathsep + os.environ.get("PYTHONPATH", ""),
-               MPLBACKEND="Agg")
+    from libcuflynx.utilities.mpi_utils import launcher_environment
+
+    env = dict(launcher_environment(os.environ),
+               PYTHONPATH=SRC + os.pathsep + os.environ.get("PYTHONPATH", ""), MPLBACKEND="Agg")
     proc = subprocess.run(
         [sys.executable, "-c", _IMPORT_PROBE], env=env, stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT, universal_newlines=True, timeout=600,

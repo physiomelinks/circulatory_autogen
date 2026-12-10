@@ -6,7 +6,8 @@ Created on 29/10/2021
 
 
 from libcuflynx.parsers.PrimitiveParsers import CSVFileParser, JSONFileParser
-from libcuflynx.utilities.config_schemas import (load_expanded_vessel_records, load_module_array,
+from libcuflynx.utilities.config_schemas import (PORT_TYPES_KEYS, load_expanded_vessel_records,
+                                                 load_module_array,
                                                  vessel_records_to_string_frame)
 from libcuflynx.models.LumpedModels import CVS0DModel
 from libcuflynx.utilities.parameter_names import host_model_names
@@ -15,6 +16,7 @@ from libcuflynx.utilities.parameters_file import (PROVENANCE_KEYS,
                                                   read_parameter_rows, sourced_reference)
 from libcuflynx.checks.LumpedModelChecks import LumpedCompositeCheck, LumpedBCVesselCheck, LumpedIDParamsCheck, LumpedPortVariableCheck
 from libcuflynx.generators.cpp.api import validate_module_config_apis
+from libcuflynx.generators.port_order import check_connection_port_types
 import pandas as pd
 import numpy as np
 import json
@@ -143,6 +145,11 @@ class CSV0DModelParser(object):
                                                                  supermodule_registry,
                                                                  component_registry,
                                                                  self.parameter_filename)
+        named = [r['name'] for r in records if any(k in r for k in PORT_TYPES_KEYS.values())]
+        if named:
+            raise CAInputError(f'{self.vessel_filename}: {named} name port_types for a '
+                               f'connection, which a model with 1D vessels cannot use yet. List '
+                               f'the connections by name.')
         # strings, with the inp/out lists space-separated, as the code below expects
         vessels_df = vessel_records_to_string_frame(records)
         
@@ -545,6 +552,7 @@ class CSV0DModelParser(object):
         ports_columns = ["entrance_ports", "exit_ports", "general_ports"]
         for col in ports_columns:
             vessels_df[col] = vessels_df[col].apply(lambda x: [] if x == "None" else x)
+        check_connection_port_types(vessels_df)
 
         # the model's parameters file, nested JSON, as rows named <vessel>/<variable> (globals
         # by their plain names; utilities/parameters_file.py)

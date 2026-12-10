@@ -212,12 +212,13 @@ def test_a_generated_models_system_is_copied(study, tmp_path):
     folder, name = _dated(raw['system']['module_array'], 'system')
     assert raw['system'] == {
         'module_array': os.path.join(folder, 'demo_module_array.json'),
-        'parameters': os.path.join(folder, 'demo_parameters.json')}
+        'parameters': os.path.join(folder, 'demo_parameters.json'),
+        'use_builtin_modules': True}     # unset, with nothing pinned: the built-ins
     [version] = [v for v in cuflynx_study.read_index(study['param_id_output_dir'])
                  if v['kind'] == 'system']
     assert version['folder'] == folder and version['file'] == 'demo_module_array.json'
     read = cuflynx_study.read_study(study['param_id_output_dir'])
-    assert all(os.path.isfile(p) for p in read['system'].values())
+    assert all(os.path.isfile(read['system'][k]) for k in ('module_array', 'parameters'))
 
 
 def test_a_nested_study_copies_into_the_larger_working_dir(study, tmp_path):
@@ -1076,3 +1077,23 @@ def test_a_run_cut_short_stays_in_the_manifest(study, error, status):
         pid.run()
     assert [(r['dir'], r['status']) for r in _raw(manifest)['runs']] == \
         [('CMA-ES_demo_obs', status)]
+
+
+def test_an_archive_system_block_regenerates_from_its_own_files(tmp_path):
+    """A study archive (CUFLynx to PhLynx) names the sent model's module array, parameters file
+    and the packed workflow's module folders in ``system``, relative to the manifest:
+    ``generation_inputs`` resolves every one inside the unpacked archive. Its ``file_prefix`` is
+    the module array's, which generation reads, not the manifest's own."""
+    manifest = {'schema': 1, 'study_name': 's', 'file_prefix': 'sent_tab',
+                'system': {'module_array': 'target_module_array.json',
+                           'parameters': 'target_parameters.json',
+                           'module_library_dirs': ['workflow/modules'],
+                           'use_builtin_modules': True}}
+    with open(tmp_path / 's_cuflynx_study.json', 'w') as handle:
+        json.dump(manifest, handle)
+
+    inp = cuflynx_study.generation_inputs(cuflynx_study.read_study(str(tmp_path)))
+    assert inp == {'file_prefix': 'target', 'resources_dir': str(tmp_path),
+                   'input_param_file': 'target_parameters.json',
+                   'module_library_dirs': [str(tmp_path / 'workflow' / 'modules')],
+                   'use_builtin_modules': True}

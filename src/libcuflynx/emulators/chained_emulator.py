@@ -817,6 +817,12 @@ class ChainedBundleView:
 
     check_matches = check_quality = predict = _refuse
 
+    def use_time_setting(self, name, default, run_settings=None):
+        """As EmulatorBundle.use_time_setting: the run's value, else training's, else default."""
+        if name in (run_settings or {}):
+            return run_settings[name]
+        return ((self.meta or {}).get('settings') or {}).get(name, default)
+
 
 def check_chained_matches(chained, param_id_info, model_path=None):
     """Refuse a chained emulator trained for another parameter set, parameter box or model,

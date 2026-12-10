@@ -70,7 +70,7 @@ from datetime import date, datetime
 from libcuflynx.parsers.PrimitiveParsers import (CSVFileParser, ObsAndParamDataParser, PARAM_ID_METHODS,
                                       PARAM_PRIOR_TYPES, prior_param_default,
                                       check_dt_solver_and_max_step)
-from libcuflynx.param_id.optimisers import GeneticAlgorithmOptimiser, BayesianOptimiser, CMAESOptimiser, \
+from libcuflynx.param_id.optimisers import save_npy_atomic, GeneticAlgorithmOptimiser, BayesianOptimiser, CMAESOptimiser, \
     SciPyMinimizeOptimiser, MultiStartSciPyMinimizeOptimiser
 from libcuflynx.param_id.differentiable import (
     assert_casadi_differentiable,
@@ -997,13 +997,14 @@ class CVS0DParamID():
         return None
 
     def plot_outputs(self):
-        """Generate and save calibration result plots (under ``output_dir/plots_param_id``)."""
-        if self.rank == 0:
-            param_vals = self._resolve_best_param_vals_for_outputs()
-            if param_vals is not None and not self.mcmc_instead:
-                self.param_id.save_all_outputs_per_experiment(
-                    param_vals, suffix="_plot"
-                )
+        """Generate and save calibration result plots (under ``output_dir/plots_param_id``).
+
+        Rank 0 plots; the other ranks return, as they have no output directories."""
+        if self.rank != 0:
+            return
+        param_vals = self._resolve_best_param_vals_for_outputs()
+        if param_vals is not None and not self.mcmc_instead:
+            self.param_id.save_all_outputs_per_experiment(param_vals, suffix="_plot")
         ParamIDPlotOutputs(self).plot_outputs()
 
     def get_mcmc_samples(self):
@@ -1529,7 +1530,8 @@ class CVS0DParamID():
                 else:
                     mean = self.obs_info['ground_truth_const'][obs_idx]
                     std = self.obs_info['std_const_vec'][obs_idx]
-                    measured.extend(np.random.normal(mean, std, 20))
+                    if np.isfinite(mean):           # NaN: an item with no data
+                        measured.extend(np.random.normal(mean, std, 20))
 
     def save_posterior_predictions(self, values):
         """Write the predictive values to posterior_predictions.csv, long-format.
@@ -2472,28 +2474,14 @@ class ParamID():
                                      solver_info=self.solver_info, pre_time=self.pre_time)
 
     def _use_time_setting(self, name, default, bundle=None):
-        """An ``emulator_settings`` value that is read when the emulator is *used*.
-
-        Most of that block only matters while training, and only training is given
-        it. ``min_r2`` and ``fd_rel_step`` are the exceptions: they are read again
-        by a calibration / SA / UQ run that evaluates the emulator -- and such a run
-        is configured by its own settings, which need say nothing about emulation.
-        Falling straight back to the schema default there meant a user who set
-        ``min_r2: 0.88`` was refused at 0.9 and told 0.9 was "the configured min_r2".
-
-        So the emulator carries its own configuration: the value comes from this
-        run's ``emulator_settings`` when it names one, else from the block saved in
-        the bundle when it was trained, else the default. An explicit setting still
-        wins, which is what lets one run accept a lower-quality emulator without
-        retraining it.
-        """
+        """An ``emulator_settings`` value read when the emulator is *used*: this run's own,
+        else the emulator's, else ``default`` (:meth:`EmulatorBundle.use_time_setting`)."""
         if name in (self.emulator_settings or {}):
             return self.emulator_settings[name]
         bundle = bundle if bundle is not None else getattr(self.sim_helper, 'bundle', None)
-        trained_with = (getattr(bundle, 'meta', None) or {}).get('settings') or {}
-        if name in trained_with:
-            return trained_with[name]
-        return default
+        if bundle is None:
+            return default
+        return bundle.use_time_setting(name, default)
 
     def add_user_operation_func(self, func):
         if self.model_type == "casadi_python" and not is_circulatory_differentiable(func):
@@ -2820,7 +2808,7 @@ class ParamID():
             # the full vector, as every reader of this run's best fit expects
             self.best_param_vals = held.full(optimiser.best_param_vals)
             if rank == 0:
-                np.save(os.path.join(self.output_dir, 'best_param_vals'), self.best_param_vals)
+                save_npy_atomic(os.path.join(self.output_dir, 'best_param_vals'), self.best_param_vals)
                 with open(os.path.join(self.output_dir, HELD_ENTRIES_FILE), 'w',
                           encoding='utf-8') as f:
                     json.dump({'calibrated': list(self.calibrated_entries),
@@ -4813,8 +4801,7 @@ class MCMC(ParamID):
 
         A gaussian ball of relative width ``ball_scale`` around the calibrated fit, in
         normalised space, or a uniform draw over the prior box when there is no fit to start
-        from. Was written out twice, once per branch of ``run``, with the two copies differing
-        only in ``ball_scale`` -- a third branch is not worth a third copy.
+        from. Walkers the ball puts outside the box are reflected back into it.
         """
         num_walkers = self.UQ_options['num_walkers']
         if self.best_param_vals is not None:
@@ -4822,7 +4809,14 @@ class MCMC(ParamID):
             # create initial params in gaussian ball around best_param_vals estimate
             init_param_vals_norm = (np.ones((num_walkers, self.num_params))*best_param_vals_norm).T + \
                                ball_scale*np.random.randn(self.num_params, num_walkers)
-            init_param_vals_norm = np.clip(init_param_vals_norm, 0.001, 0.999)
+            # Reflect, not clip, into the box: clipped, the walkers past a bound the fit sits
+            # on share one value, and when all do emcee refuses the ensemble as dependent.
+            lo, hi = 0.001, 0.999
+            init_param_vals_norm = np.where(init_param_vals_norm > hi,
+                                            2*hi - init_param_vals_norm, init_param_vals_norm)
+            init_param_vals_norm = np.where(init_param_vals_norm < lo,
+                                            2*lo - init_param_vals_norm, init_param_vals_norm)
+            init_param_vals_norm = np.clip(init_param_vals_norm, lo, hi)
         else:
             init_param_vals_norm = np.random.rand(self.num_params, num_walkers)
         return self.param_norm_obj.unnormalise(init_param_vals_norm).T
@@ -5010,8 +5004,8 @@ class MCMC(ParamID):
             self.best_cost = median_cost
             document['source'] = 'posterior_median'
             document['calibration_best_cost'] = None
-            np.save(os.path.join(self.output_dir, 'best_cost'), self.best_cost)
-            np.save(os.path.join(self.output_dir, 'best_param_vals'), self.best_param_vals)
+            save_npy_atomic(os.path.join(self.output_dir, 'best_cost'), self.best_cost)
+            save_npy_atomic(os.path.join(self.output_dir, 'best_param_vals'), self.best_param_vals)
             print('No calibration best fit existed, so best_param_vals and best_cost were '
                   'written from the posterior median.')
         else:

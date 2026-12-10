@@ -47,6 +47,30 @@ def resolve_gradient_strategy(method, solver_info):
     return SEMI_IMPLICIT_SIGNED_METHOD, strategy
 
 
+def refuse_grouped_entries(param_id_info):
+    """Raise for a params_for_id entry the AADC gradient cannot differentiate.
+
+    The tape marks one input per entry, so a grouped row (one value shared by several
+    parameters) or a modifier (``modifies``) would get the gradient of its first member only,
+    and a modifier's members would be set to theta itself rather than through its function
+    (#391; support is #372).
+    """
+    grouped = [names for names in param_id_info["param_names"]
+               if isinstance(names, (list, tuple)) and len(names) > 1]
+    modifiers = [mod["name"] for mod in param_id_info.get("modifiers") or []]
+    if not grouped and not modifiers:
+        return
+    what = []
+    if modifiers:
+        what.append(f"modifier entries {modifiers}")
+    if grouped:
+        what.append(f"grouped rows {[list(g) for g in grouped]}")
+    raise NotImplementedError(
+        f"the AADC gradient (model_type aadc_python with do_ad) does not support "
+        f"{' or '.join(what)} in params_for_id yet. Use model_type casadi_python or cellml with "
+        f"CVODE_myokit, whose gradients support them, or set do_ad: false.")
+
+
 def cost_and_grad(pid, param_vals):
     """Compute J(p) and ∇J(p) via AADC.
 
@@ -57,6 +81,7 @@ def cost_and_grad(pid, param_vals):
     sensitivity. No full tape — just a small kernel for compute_rates, replayed per step.
     This is the AADC analogue of CasADi's symbolic BDF with rootfinder + IFT.
     """
+    refuse_grouped_entries(pid.param_id_info)
     # Common setup: resolve param names and set values
     param_names_raw = pid.param_id_info["param_names"]
     param_names = []
@@ -280,6 +305,9 @@ def cost_and_grad(pid, param_vals):
                         const_idx += 1
                         continue
 
+                if float(weights_const[const_idx]) == 0.0:
+                    const_idx += 1              # not scored; its value may be NaN
+                    continue
                 gt_val = _aadc.idouble(float(gt_const[const_idx]))
                 std_val = _aadc.idouble(float(std_const[const_idx]))
                 w = _aadc.idouble(float(weights_const[const_idx]))
@@ -546,7 +574,7 @@ def _cost_and_grad_bdf_newton(pid, param_vals):
         operation = operations[jj]
         kind, si = sim_helper._resolve_name(op_name)
 
-        if const_idx >= len(gt_const) or kind is None:
+        if const_idx >= len(gt_const) or kind is None or float(weights[const_idx]) == 0.0:
             const_idx += 1
             continue
 
@@ -643,31 +671,11 @@ def _cost_and_grad_bdf_newton(pid, param_vals):
 
 
 # ---- Tape-based semi-implicit BDF ----
-# In-memory cache for recorded tape (shared across calls for the same pid)
+# Recorded tapes by the content of what they record (the run, the constants and the cost), so
+# a tape is replayed only for the study it was recorded for. In memory only: the AADC
+# functions object cannot be pickled. The oldest is dropped past _TAPE_CACHE_SIZE.
 _tape_cache = {}
-
-
-def _tape_cache_path(sim_helper):
-    """Path for pickle-cached tape file, based on model path + solver config."""
-    import hashlib
-    model_path = getattr(sim_helper, 'model_path', '') or ''
-    dt = sim_helper.dt
-    max_step = float(sim_helper.solver_info.get('max_step', 0.001))
-    pre_steps = sim_helper.pre_steps
-    n_steps = sim_helper.n_steps
-    key = f"{model_path}|{dt}|{max_step}|{pre_steps}|{n_steps}"
-    h = hashlib.md5(key.encode()).hexdigest()[:12]
-    import os
-    import tempfile
-    # tempfile.gettempdir() rather than a literal '/tmp': it honours TMPDIR/TEMP/TMP,
-    # which is the only lever a user has on an HPC node where /tmp is unwritable, tiny
-    # or purged mid-job -- and setting it needs no privileges. The rest of the engine
-    # already reaches the temp directory this way.
-    cache_dir = os.path.join(
-        os.path.dirname(model_path) if model_path else tempfile.gettempdir(),
-        '.aadc_tape_cache')
-    os.makedirs(cache_dir, exist_ok=True)
-    return os.path.join(cache_dir, f"bdf_tape_{h}.pkl")
+_TAPE_CACHE_SIZE = 8
 
 
 def _cost_and_grad_bdf_tape(pid, param_vals):
@@ -730,7 +738,7 @@ def _cost_and_grad_bdf_tape(pid, param_vals):
     for jj in range(len(operand_names)):
         if data_types[jj] != 'constant':
             continue
-        if const_idx >= len(gt_const):
+        if const_idx >= len(gt_const) or float(weights[const_idx]) == 0.0:
             const_idx += 1
             continue
         op_name = operand_names[jj][0] if isinstance(operand_names[jj], (list, tuple)) else operand_names[jj]
@@ -746,31 +754,17 @@ def _cost_and_grad_bdf_tape(pid, param_vals):
         const_idx += 1
     needs_compute_variables = any(k == 'var' for k, *_ in obs_list)
 
-    # Cache: in-memory first, then disk (pickle)
-    import pickle, os
-    cache_key = id(pid)
+    from libcuflynx.param_id.casadi_backend import content_hash
+    cache_key = content_hash([
+        getattr(sim_helper, 'model_path', '') or '', float(dt), max_step, pre_steps, n_sim,
+        list(ad_indices), np.asarray(variables_all, dtype=float), obs_list,
+        weighted_obs_denom, needs_compute_variables])
     cached = _tape_cache.get(cache_key)
-    disk_path = _tape_cache_path(sim_helper)
-
-    if cached is not None and cached['total_subs'] == total_subs:
+    if cached is not None:
         funcs = cached['funcs']
         p_args = cached['p_args']
         x_args = cached['x_args']
         cost_res = cached['cost_res']
-    elif os.path.exists(disk_path):
-        # Load from disk cache
-        with open(disk_path, 'rb') as f:
-            cached = pickle.load(f)
-        if cached.get('total_subs') == total_subs:
-            funcs = cached['funcs']
-            p_args = cached['p_args']
-            x_args = cached['x_args']
-            cost_res = cached['cost_res']
-            _tape_cache[cache_key] = cached
-        else:
-            cached = None
-    else:
-        cached = None
 
     if cached is None:
         # Record tape
@@ -893,15 +887,11 @@ def _cost_and_grad_bdf_tape(pid, param_vals):
 
         tape_data = {
             'funcs': funcs, 'p_args': p_args, 'x_args': x_args,
-            'cost_res': cost_res, 'total_subs': total_subs,
+            'cost_res': cost_res,
         }
+        while len(_tape_cache) >= _TAPE_CACHE_SIZE:
+            _tape_cache.pop(next(iter(_tape_cache)))
         _tape_cache[cache_key] = tape_data
-        # Save to disk for future process launches
-        try:
-            with open(disk_path, 'wb') as f:
-                pickle.dump(tape_data, f)
-        except Exception:
-            pass  # disk cache is best-effort
 
     # Evaluate
     workers = aadc.ThreadPool(1)
@@ -1011,7 +1001,7 @@ def _cost_and_grad_bdf_kernel(pid, param_vals):
         if data_types[jj] != 'constant':
             unsupported.append(f"{op_name} (data_type={data_types[jj]})")
             continue
-        if const_idx >= len(gt_const):
+        if const_idx >= len(gt_const) or float(weights[const_idx]) == 0.0:
             const_idx += 1
             continue
         kind, si = sim_helper._resolve_name(op_name)

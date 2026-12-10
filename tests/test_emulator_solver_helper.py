@@ -657,3 +657,21 @@ def test_a_changed_theta_still_invalidates_the_prediction(base_user_inputs, reso
     # and setting the same theta again does not re-predict
     helper.set_theta(np.full(n, 0.25)); helper.run()
     assert counting.calls == 2
+
+
+@pytest.mark.parametrize('method', ['multi_start_sp_minimize', 'sp_minimize'])
+def test_a_finite_difference_descent_to_a_bound_stays_inside_the_emulators_box(
+        base_user_inputs, resources_dir, tmp_path, method):
+    """With do_ad off the optimiser differences the cost itself; at a parameter's maximum a
+    forward step would ask the emulator for a value outside its training box, which it refuses
+    (CUFLynx#356). Here every feature stays below its target, so the descent runs to the upper
+    bounds and the gradient there is taken backward."""
+    config = _config(base_user_inputs, resources_dir, tmp_path, param_id_method=method,
+                     do_ad=False, optimiser_options={'num_starts': 2, 'max_iter': 5})
+    _write_bundle(config, weights=np.full((2, 2), 1e-3))
+
+    pid = CVS0DParamID.init_from_dict(config)
+    pid.run()
+    best = pid.param_id.best_param_vals
+    assert np.all(np.isfinite(best))
+    np.testing.assert_allclose(best, pid.param_id.param_id_info['param_maxs'], rtol=1e-6)

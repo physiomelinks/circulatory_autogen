@@ -1777,6 +1777,20 @@ def test_the_cpp_solvers_validated_are_the_ones_the_generator_emits():
 
 
 @pytest.mark.unit
+def test_the_solver_names_user_inputs_yaml_offers_are_ones_the_parser_accepts():
+    """user_inputs.yaml's solver comment named `RK4_cpp`, which the parser refuses (issue #774)."""
+    yaml_path = pathlib.Path(__file__).resolve().parents[1] / 'user_run_files' / 'user_inputs.yaml'
+    line = next(l for l in yaml_path.read_text().splitlines()
+                if l.startswith('# solver options are:'))
+    known = {s for solvers in SOLVER_SCHEMA['solvers_by_model_type'].values() for s in solvers}
+    model_types = set(SOLVER_SCHEMA['solvers_by_model_type'])
+    named = set(re.findall(r'\b[A-Za-z0-9]+_[A-Za-z0-9_]+\b', line)) - model_types
+    assert named and named <= known, f'not a solver: {sorted(named - known)}'
+    for solver in SOLVER_SCHEMA['solvers_by_model_type']['cpp']:
+        assert re.search(rf'\b{solver}\b', line), f'{solver} missing from the comment'
+
+
+@pytest.mark.unit
 def test_dt_solver_seeds_the_solvers_own_step_key_only_when_unset():
     assert step_from_dt_solver('solve_ivp', {'dt_solver': 0.01}) == {
         'dt_solver': 0.01, 'max_step': 0.01}

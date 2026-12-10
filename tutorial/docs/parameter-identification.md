@@ -77,7 +77,8 @@ over several parameters at once, from an earlier step's posterior (see
 Every input file has a JSON Schema shipped in `libcuflynx/schemas/` (`params_for_id.schema.json`,
 `obs_data.schema.json`, `parameters.schema.json`, `module_config.schema.json`,
 `module_array.schema.json`; load one with `libcuflynx.schemas.load_schema`), describing each key
-and its default. libcuflynx checks every file against its schema when it reads it, so editors and
+and its default. The parameters, module config and module array schemas are a pinned version of
+[physiome_schemas](https://github.com/physiomelinks/physiome_schemas) (`libcuflynx.schemas.PHYSIOME_SCHEMAS`). libcuflynx checks every file against its schema when it reads it, so editors and
 other tools validating against the schema agree with libcuflynx. An error lists every problem,
 each with where it is (an item by its name, e.g. `data_items[2] ('systolic').value`) and what the
 field is for.
@@ -195,6 +196,8 @@ The entries in the data_item list in the `obs_data.json` file are:
 - **item_name_for_plotting**: The label for the *item* — the scalar feature itself — used in
   sensitivity tables and error reports. Defaults to `"<trace_name_for_plotting> (<operation>)"`.
 - **weight**: The weighting to put on this observables entry in the cost function. Default should be 1.0
+  An item with `weight: 0` is not scored. A constant or series with weight 0 may have `"value": null`
+  and no **std**: it has no data, and its plot shows the model's trace or feature alone.
 - **std**: The standard deviation which is used in the cost function. The cost function is the relative absolute error (AE) or mean squared error (MRE), each normalised by the std.
 - **value**: The value of the ground truth, either a scalar for constant data_type, or a list of values for series or frequency data_types.
 - **obs_dt**: required for *series* data types and not needed for constant or frequency. It defines the timestep for the observable series values.
@@ -284,6 +287,7 @@ If `obs_dt` is omitted, it is estimated from the mean step in `t_path`. For `std
     The `dt` or `sample_rate` fields are deprecated for series data. Use `obs_dt` instead.
 Not to be confused with the dt for the model simulation outputs.
 - **operation**: This defines the operation that will be done on the operands/variable. The possible operations to be done on model outputs are the built-ins in `libcuflynx.param_id.operation_funcs` and `libcuflynx.funcs.operation_funcs_user`, plus any user defined operations in the file named by `operation_funcs_external_path` in `user_inputs.yaml` (copy `funcs_user/operation_funcs_example.py` to start). Since the built-in funcs moved into the package, editing them in place is no longer supported — an upgrade replaces them.
+  For a series data item, `series_minus_initial`, `series_over_initial` and `series_over_max` compare the model's series after removing its baseline (minus its first value) or its scale (divided by its first value, or by its maximum); give the data's `value` in the same form.
 - **operation_kwargs**: An optional dictionary of keyword arguments (kwargs) and their values, passed to the chosen python operation function on top of the operands. Defaults to `{}`. See [operation_kwargs](#operation_kwargs) below for the full contract.
 - **operands**: The model variables the "operation" is applied to — always required, and always
   the place the model variable is named. ("operation" may take several.) An item built purely
@@ -913,8 +917,7 @@ To run the parameter identification we need to set a few entries in the `[CA_dir
     - **bayesian**: Bayesian optimization using scikit-optimize (deprecated, untested)
     - **sp_minimize**: Gradient-based optimizer (L-BFGS-B, local only)
     - **multi_start_sp_minimize**: Multi-start L-BFGS-B — a gradient-based descent from many scattered starting points, so it exploits the gradient but still escapes local minima
-- **pre_time**: the unlogged time a plain simulation (no obs_data) runs to reach steady state. A calibration is timed by the `pre_times` and `sim_times` in the obs_data's `protocol_info`, which every obs_data must have (see the next section).
-- **sim_time**: the logged duration of a plain simulation (no obs_data). A calibration takes its durations from the obs_data's `sim_times`. 
+- **Times**: user_inputs has no `pre_time` or `sim_time`. Every run, a plain simulation too, takes its times from the `pre_times` and `sim_times` in the `protocol_info` of the obs_data named by `param_id_obs_path` (see the next section); a plain simulation runs the first sub-experiment of experiment 0, and an obs_data for one may have no data items. A user_inputs file that sets them is refused; `cuflynx-upgrade user-inputs [user_inputs.yaml]` moves them into its obs_data.
 - **dt**: The output (sample) time step for model outputs
 - **solver_info.MaximumStep**: The CVODE maximum step size (`CVODE_myokit`, `CVODE_libopencor`)
 - **solver_info.dt_solver**: The step of the fixed-step and C++ solvers. A CellML solver does not
@@ -998,8 +1001,9 @@ optimiser_options:
 
 For an AD gradient use `model_type: casadi_python` (CasADi symbolic differentiation) or a
 `cellml` model run through `solver: CVODE_myokit` with `do_ad: true` (Myokit CVODES forward
-sensitivity — see the Solver section). Any other configuration falls back to a finite-difference
-gradient.
+sensitivity — see the Solver section). With `do_ad: false` the gradient comes from finite
+differences, on any model. `do_ad: true` on a model with no exact gradient is an error, not a
+quiet switch to finite differences.
 
 ### Multi-start Gradient-based Optimizer (multi_start_sp_minimize)
 
@@ -1012,7 +1016,7 @@ L-BFGS-B only ever finds the minimum of the basin it starts in, so on a multi-mo
 !!! note "Parallel multi-start pays off only for many starts"
     The starts are distributed statically round-robin over the MPI ranks (`run_param_id.sh` with `num_processors > 1`). Because individual L-BFGS-B descents vary a lot in length — some converge in a handful of iterations, some take many — the per-rank workloads only even out when **each rank runs many starts**, i.e. when `num_starts` is much larger than the number of ranks. With `num_starts ≤ num_processors` each rank runs a single descent and the wall-clock is bounded by the slowest one, so extra ranks buy little. As a rule of thumb, run with several times as many starts as ranks. Measured on a 20-core host with 100 starts: ~3.8× on 4 ranks, ~4× on 8. Once any start reaches `cost_convergence`, every rank stops launching new starts, so a converged run doesn't keep the other ranks busy needlessly. `run()` reports the achieved speedup in its final log line.
 
-This works for **any** `model_type`. The gradient comes from `get_gradient()`, which has an AD backend for `casadi_python` (symbolic jacobian), `cellml` run through `CVODE_myokit` with `do_ad: true` (Myokit CVODES forward sensitivity), and `aadc_python` (tape reverse pass — non-stiff, single-experiment problems with the observables listed in the AADC caveat in the Solver section). For every other configuration there is no AD gradient, so the cost is evaluated with the usual simulation cost and the gradient falls back to finite differences.
+This works for **any** `model_type`. The gradient comes from `get_gradient()`, which has an AD backend for `casadi_python` (symbolic jacobian), `cellml` run through `CVODE_myokit` with `do_ad: true` (Myokit CVODES forward sensitivity), and `aadc_python` (tape reverse pass — non-stiff, single-experiment problems with the observables listed in the AADC caveat in the Solver section). With `do_ad: false` the gradient comes from finite differences of the usual simulation cost, on any model; `do_ad: true` on a configuration with no exact gradient is an error.
 
 Example configuration:
 ```yaml
@@ -1053,14 +1057,30 @@ Gradient-free global searches (genetic algorithm, CMA-ES) vs multi-start L-BFGS-
 
 | method | best cost | time (s) | max param err |
 |---|---|---|---|
-| `genetic_algorithm` | 1.9049e-03 | 257.9 | 0.0125 |
-| `CMA-ES` | 1.4413e+02 | 286.2 | 4.0000 |
-| `multi_start (FD)` | 2.4545e-03 | 40.0 | 0.0359 |
-| `multi_start (CasADi AD)` | 9.6440e-06 | 66.0 | 0.0019 |
-| `multi_start (Myokit FSA)` | 2.0599e-06 | 86.8 | 0.0021 |
+| `genetic_algorithm` | 1.9049e-03 | 251.9 | 0.0125 |
+| `CMA-ES` | 1.4413e+02 | 279.4 | 4.0000 |
+| `multi_start (FD)` | 3.8305e-04 | 31.9 | 0.0076 |
+| `multi_start (CasADi AD)` | 9.6440e-06 | 62.8 | 0.0019 |
+| `multi_start (Myokit FSA)` | 2.0599e-06 | 85.4 | 0.0021 |
 | `multi_start (AADC AD)` | _skipped — no Matlogica licence in this environment_ |  |  |
 
 True parameters: a=0.2, b=0.2, c=3.
+
+### 3compartment cardiovascular (stiff, 20 s warmup)
+
+Gradient-free global searches vs multi-start L-BFGS-B with the two stiff-capable gradient backends. AADC is not run on this stiff model. Observations are synthetic, generated by forward simulating at a known parameter vector, so parameter recovery is measurable; the reported error is the max relative deviation, as for every benchmark.
+
+*1 MPI rank(s); pre_time=20 s; 16 starts for multi-start.*
+
+| method | best cost | time (s) | max param err |
+|---|---|---|---|
+| `genetic_algorithm` | 1.6995e-03 | 3032.9 | 0.0102 |
+| `CMA-ES` | 9.8498e-05 | 35.1 | 0.0201 |
+| `multi_start (Myokit FSA)` | 1.6226e-05 | 2069.5 | 0.0008 |
+| `multi_start (CasADi bdf)` | 6.0983e-06 | 482.3 | 0.0018 |
+| `multi_start (AADC AD)` | _skipped — AADC's tape cost covers only state-operand observables with a reimplemented op (max/min/mean); 3compartment's algebraic-variable observables (aortic_root/u) and its max_minus_min are dropped, so AADC would optimise a reduced cost, not the full one -- excluded until it can replicate the same cost (upstream issue #258)_ |  |  |
+
+True parameters: q_lv_init=0.0008, C_ao=1.2028e-08, E_lv_A=3.66575e+08, E_lv_B=1.0664e+07.
 
 ### Goodwin oscillator (external PMR CellML, non-stiff, multimodal)
 
@@ -1070,11 +1090,11 @@ Gradient-free global searches (genetic algorithm, CMA-ES) vs multi-start L-BFGS-
 
 | method | best cost | time (s) | max param err |
 |---|---|---|---|
-| `genetic_algorithm` | 2.0251e-04 | 83.6 | 0.0046 |
-| `CMA-ES` | 2.7517e-06 | 112.0 | 0.0017 |
-| `multi_start (FD)` | 9.1452e-15 | 26.7 | 0.0000 |
-| `multi_start (Myokit FSA)` | 1.3269e-13 | 117.6 | 0.0000 |
-| `multi_start (CasADi AD)` | 1.3147e-12 | 69.7 | 0.0000 |
+| `genetic_algorithm` | 2.0251e-04 | 85.6 | 0.0046 |
+| `CMA-ES` | 1.7974e-03 | 113.9 | 0.0453 |
+| `multi_start (FD)` | 9.1452e-15 | 24.1 | 0.0000 |
+| `multi_start (Myokit FSA)` | 1.3269e-13 | 116.7 | 0.0000 |
+| `multi_start (CasADi AD)` | 1.3147e-12 | 72.4 | 0.0000 |
 
 True parameters: a_i=72, b_i=2, A_i=36.
 
@@ -1086,12 +1106,12 @@ The realistic, many-parameter case: recover four enzyme v_max values from metabo
 
 | method | best cost | time (s) | max param err |
 |---|---|---|---|
-| `genetic_algorithm` | 8.9298e-04 | 29.0 | 0.0799 |
-| `CMA-ES` | 7.1010e-09 | 3.6 | 0.0003 |
-| `multi_start (FD)` | 3.2838e-15 | 35.2 | 0.0000 |
-| `multi_start (Myokit FSA)` | 3.8772e-15 | 2500.2 | 0.0000 |
-| `multi_start (FD, CVODES_batched_c)` | 3.9399e-15 | 23.5 | 0.0000 |
-| `multi_start (FD, BE_batched_c)` | 8.5629e-07 | 24.2 | 0.0001 |
+| `genetic_algorithm` | 8.9298e-04 | 29.2 | 0.0799 |
+| `CMA-ES` | 3.9996e-15 | 1.1 | 0.0000 |
+| `multi_start (FD)` | 3.5569e-15 | 31.8 | 0.0000 |
+| `multi_start (Myokit FSA)` | 3.8772e-15 | 2517.5 | 0.0000 |
+| `multi_start (FD, CVODES_batched_c)` | 3.5625e-15 | 25.4 | 0.0000 |
+| `multi_start (FD, BE_batched_c)` | 8.5629e-07 | 24.5 | 0.0001 |
 
 True parameters: Vmax_GLK=226.452, Vmax_PGI=339.677, Vmax_PYK=1088.71, Vmax_GAPDH_f=1184.52.
 <!-- BENCHMARK_RESULTS_END -->

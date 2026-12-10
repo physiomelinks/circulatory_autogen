@@ -349,7 +349,7 @@ def library_inputs(workflow, settings=None):
     use_builtin_modules / external_modules_dir in its settings.'''
     settings = workflow.settings if settings is None else settings
     inputs = {'module_library_dirs': list(workflow.module_library_dirs),
-              'use_builtin_modules': settings.get('use_builtin_modules', True)}
+              'use_builtin_modules': settings.get('use_builtin_modules')}
     if settings.get('external_modules_dir'):
         inputs['external_modules_dir'] = settings['external_modules_dir']
     return inputs

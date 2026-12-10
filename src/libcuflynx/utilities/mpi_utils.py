@@ -65,6 +65,30 @@ LAUNCHER_ENV_VARS = (
 )
 
 
+#: the environment variables an MPI launcher sets for one job (by prefix), which
+#: launcher_environment leaves out. A user's settings (OMPI_MCA_*, OMPI_ALLOW_*, PRTE_MCA_*,
+#: HYDRA_*, I_MPI_*) are not among them; HYDRA_CONTROL_FD is the job's.
+_JOB_ENV_PREFIXES = (
+    'PMIX_', 'PMI_', 'HYDI_', 'OMPI_COMM_WORLD_', 'OMPI_APP_CTX_', 'OMPI_MCA_orte_',
+    'OMPI_MCA_ess', 'OMPI_MCA_pmix', 'OMPI_MCA_shmem_RUNTIME_QUERY_hint',
+    'OMPI_MCA_initial_wdir', 'OMPI_UNIVERSE_SIZE',
+    'OMPI_NUM_APP_CTX', 'OMPI_FIRST_RANKS', 'OMPI_ARGV', 'OMPI_COMMAND', 'OMPI_FILE_LOCATION',
+    'OPAL_OUTPUT_STDERR_FD', 'PRTE_LAUNCHED', 'MPI_LOCALNRANKS', 'MPI_LOCALRANKID',
+    'HYDRA_CONTROL_FD')
+#: of those, what a user sets and a launcher only passes on
+_USER_ENV = ('OMPI_MCA_orte_tmpdir_base', 'OMPI_MCA_orte_default_hostfile',
+             'OMPI_MCA_orte_rsh_agent')
+
+
+def launcher_environment(environ):
+    '''``environ`` without the variables an MPI launcher set for the job this process is in
+    (it may be under mpiexec, or have initialised MPI as a singleton). Give it to a child
+    process, or to a new mpiexec: one that inherits them joins this job and fails in MPI_Init,
+    and this process then hangs in MPI_Finalize. The user's MPI settings stay.'''
+    return {k: v for k, v in environ.items()
+            if k in _USER_ENV or not k.startswith(_JOB_ENV_PREFIXES)}
+
+
 def launched_by_mpiexec(env=None):
     """Whether an MPI launcher spawned this process."""
     source = os.environ if env is None else env

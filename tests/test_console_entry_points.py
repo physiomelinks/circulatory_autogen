@@ -47,6 +47,7 @@ EXPECTED_ENTRY_POINTS = {
     "cuflynx-couple",
     "cuflynx-derive",
     "cuflynx-init",
+    "cuflynx-modules",
 }
 
 
@@ -95,11 +96,9 @@ def _subprocess_env():
     imports the real mpi4py and initialises MPI outside any job. Stripping them makes
     these tests behave the same whichever way the suite was started.
     """
-    from libcuflynx.utilities.mpi_utils import LAUNCHER_ENV_VARS
+    from libcuflynx.utilities.mpi_utils import launcher_environment
 
-    env = dict(os.environ)
-    for var in LAUNCHER_ENV_VARS:
-        env.pop(var, None)
+    env = launcher_environment(os.environ)
     existing = env.get("PYTHONPATH")
     env["PYTHONPATH"] = str(_SRC_DIR) + (os.pathsep + existing if existing else "")
     return env
@@ -413,6 +412,8 @@ NON_STAGE_COMMANDS = {
     "cuflynx-derive",
     # writes the starter user_inputs.yaml itself
     "cuflynx-init",
+    # fetches module libraries; --config names a user_inputs yaml or a workflow to read them from
+    "cuflynx-modules",
 }
 
 

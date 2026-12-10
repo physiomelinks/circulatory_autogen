@@ -435,7 +435,7 @@ def test_two_processes_writing_one_file_do_not_share_a_temporary_file(tmp_path, 
 def test_the_launched_mpiexec_keeps_the_users_mpi_settings():
     """B7: run(ranks=N) starts mpiexec from a process that may itself be under a launcher.
     The variables of that job are left out; what the user set is passed on."""
-    from libcuflynx.calibration_workflow.builder import launcher_environment
+    from libcuflynx.utilities.mpi_utils import launcher_environment
     users = {'OMPI_ALLOW_RUN_AS_ROOT': '1', 'OMPI_ALLOW_RUN_AS_ROOT_CONFIRM': '1',
              'OMPI_MCA_rmaps_base_oversubscribe': 'true', 'OMPI_MCA_btl': 'self,vader',
              'OMPI_MCA_orte_tmpdir_base': '/scratch',

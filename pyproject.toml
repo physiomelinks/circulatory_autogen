@@ -113,6 +113,8 @@ cuflynx-sensitivity = "libcuflynx.scripts.sensitivity_analysis_run_script:main"
 cuflynx-identifiability = "libcuflynx.scripts.identifiability_run_script:main"
 # Not a pipeline stage: converts, once, files in a form libcuflynx no longer reads.
 cuflynx-upgrade = "libcuflynx.upgrade:main"
+# Not a pipeline stage: downloads module libraries ahead of use (an offline or HPC machine).
+cuflynx-modules = "libcuflynx.scripts.modules_script:main"
 cuflynx-train-emulator = "libcuflynx.scripts.train_emulator_run_script:main"
 cuflynx-plot = "libcuflynx.scripts.plot_param_id_script:main"
 # Writes a folder that reproduces a configuration: the model, the observations, the
@@ -149,7 +151,11 @@ where = ["src"]
 "libcuflynx.scripts" = ["example_data/*.csv", "starter/*.yaml", "starter/*.csv",
                        "starter/*.json"]
 # JSON Schemas of the input files: every reader validates its file against its schema.
-"libcuflynx.schemas" = ["*.schema.json"]
+# physiome_schemas/ holds the pinned physiome_schemas version's schemas and its pin.json.
+# The physiome-modules release libcuflynx downloads its modules from.
+"libcuflynx.utilities" = ["module_library_pin.json"]
+"libcuflynx.schemas" = ["*.schema.json", "physiome_schemas/*.schema.json",
+                        "physiome_schemas/pin.json"]
 
 [project.optional-dependencies]
 # Parallel runs -- issue #435. mpi4py is only 5 MB, but it compiles against a system MPI

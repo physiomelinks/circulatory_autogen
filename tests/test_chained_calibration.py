@@ -362,3 +362,15 @@ def test_a_calibration_reads_its_features_from_the_chained_emulator(
     expected = [f_step[0], f_step[1], f_step[2] + 1.0, f_base[0], f_base[1], f_base[2] + 3.5]
     np.testing.assert_allclose(got, expected, rtol=1e-9)
     assert np.isfinite(pid.get_cost_from_params(theta))
+
+
+@pytest.mark.unit
+def test_a_run_that_names_no_setting_takes_what_the_chained_emulator_was_trained_with():
+    from libcuflynx.emulators.chained_emulator import ChainedBundleView
+    chained = _chain()
+    chained.meta['settings'] = {'min_r2': 0.5, 'check_start_states': False}
+    view = ChainedBundleView(chained)
+    assert view.use_time_setting('min_r2', 0.9) == 0.5
+    assert view.use_time_setting('check_start_states', True) is False
+    assert view.use_time_setting('min_r2', 0.9, {'min_r2': 0.7}) == 0.7
+    assert view.use_time_setting('out_of_bounds', 'error') == 'error'

@@ -27,6 +27,18 @@ from libcuflynx.utilities.subexperiment_types import (validate_emulator_ranges,
 # distribution is a ``constant`` whose cost_type takes ``prob_dist_params``.
 VALID_DATA_TYPES = ("constant", "series", "frequency")
 
+# A constant drawn on a figure of its own, one point per subexperiment against the
+# subexperiment index, rather than over its operand's trace: for a feature whose units are
+# not the trace's (a period, a ratio).
+SEPARATE_VS_SUBEXP = "separate_vs_subexp"
+
+# The same figure against the value a params_to_change entry sets in each subexperiment
+# (``subexp_input``) instead of the subexperiment index.
+SEPARATE_VS_PARAMS_TO_CHANGE = "separate_vs_params_to_change"
+
+# The plot_types that draw a constant on a figure of its own.
+SEPARATE_PLOT_TYPES = (SEPARATE_VS_SUBEXP, SEPARATE_VS_PARAMS_TO_CHANGE)
+
 # Recognised ``plot_type`` values. ``None`` / ``""`` means "draw no marker".
 VALID_PLOT_TYPES = (
     "horizontal",
@@ -34,7 +46,43 @@ VALID_PLOT_TYPES = (
     "horizontal_from_min",
     "series",
     "frequency",
+    SEPARATE_VS_SUBEXP,
+    SEPARATE_VS_PARAMS_TO_CHANGE,
 )
+
+
+def subexp_input(params_to_change, exp_idx):
+    """The params_to_change entry a separate_vs_params_to_change constant of experiment
+    ``exp_idx`` is drawn against: ``(name, values)``, one number per subexperiment, for the
+    first entry that is a number in every subexperiment of that experiment and not the same
+    in all of them; None when no entry is (the figure is then against the subexperiment
+    index)."""
+    for name, rows in (params_to_change or {}).items():
+        row = rows[exp_idx] if isinstance(rows, (list, tuple)) and exp_idx < len(rows) else None
+        if not isinstance(row, (list, tuple)) or not row:
+            continue
+        if (all(isinstance(v, (int, float)) and not isinstance(v, bool) and np.isfinite(v)
+                for v in row) and len(set(row)) > 1):
+            return name, [float(v) for v in row]
+    return None
+
+
+def separate_feature_axis(plot_type, params_to_change, exp_idx, subexp_idxs):
+    """The x axis of a figure of constants of experiment ``exp_idx`` drawn on their own
+    (``SEPARATE_PLOT_TYPES``), measured on subexperiments ``subexp_idxs``: ``(xs, label,
+    step)``, the x of each, the axis label, and the spacing of the distinct xs. Against the
+    ``subexp_input`` value for separate_vs_params_to_change when there is one, else against
+    the subexperiment index."""
+    subs = [int(k) for k in subexp_idxs]
+    found = (subexp_input(params_to_change, exp_idx)
+             if plot_type == SEPARATE_VS_PARAMS_TO_CHANGE else None)
+    if found is None or max(subs, default=0) >= len(found[1]):
+        return [float(k) for k in subs], "subexperiment", 1.0
+    name, values = found
+    xs = [values[k] for k in subs]
+    distinct = np.unique(xs)
+    step = float(np.min(np.diff(distinct))) if len(distinct) > 1 else 1.0
+    return xs, name, step
 
 
 # The cost function a data_item gets when it does not name one. Single source of truth:
