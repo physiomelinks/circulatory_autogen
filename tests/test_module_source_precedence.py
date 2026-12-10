@@ -38,6 +38,9 @@ def _copy(directory, marker, config_name='Lotka_Volterra_modules_config.json'):
 
 
 def _sources(**inputs):
+    # these tests compete copies of the built-in module, so the built-ins are named explicitly
+    # (unset means the pinned module library)
+    inputs.setdefault('use_builtin_modules', True)
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter('always')
         sources = ModuleSources(inputs)
@@ -137,6 +140,9 @@ def test_generation_uses_the_winning_source_s_module_once(tmp_path):
     os.makedirs(resources)
     for suffix in ('_module_array.csv', '_parameters.json'):
         shutil.copy(os.path.join(RESOURCES_DIR, prefix + suffix), resources)
+    # the copies compete with the built-in version, which the module library calls Lotka1925_v01
+    array = resources / f'{prefix}_module_array.csv'
+    array.write_text(array.read_text().replace('Lotka1925_v01', KEY[1]))
     library = str(tmp_path / 'library')
     _copy(os.path.join(library, 'lv'), 'from the library')
 
@@ -145,7 +151,7 @@ def test_generation_uses_the_winning_source_s_module_once(tmp_path):
         config = dict({'file_prefix': prefix, 'input_param_file': f'{prefix}_parameters.json',
                        'model_type': 'cellml', 'solver': 'CVODE_myokit',
                        'resources_dir': str(resources), 'generated_models_dir': str(out),
-                       'DEBUG': False}, **extra)
+                       'DEBUG': False, 'use_builtin_modules': True}, **extra)
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter('always')
             assert generate_with_new_architecture(False, config), name
