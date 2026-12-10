@@ -2435,15 +2435,9 @@ def test_param_id_3compartment_nonstiff_casadi_succeeds(
 
     # Ground-truth values for identified parameters (from 3compartment_nonstiff_parameters.json)
     GT = {
-        'global/q_lv_init': 0.002,
-        'global/E_lv_A':    366575000.0,
-        'global/E_lv_B':    10664000.0,
-    }
-    # Map identified param_id names to CSV variable_name entries (perturbed before optimisation)
-    GT_CSV_NAMES = {
-        'global/q_lv_init': 'q_lv_init',
-        'global/E_lv_A':    'E_lv_A',
-        'global/E_lv_B':    'E_lv_B',
+        'heart/lv/q_init': 0.002,
+        'heart/lv/E_A':    366575000.0,
+        'heart/lv/E_B':    10664000.0,
     }
     PERTURB_FACTOR = 1.03  # +3 % starting point for the optimiser (small step to avoid local minima)
     param_names_flat = list(GT.keys())
@@ -2516,13 +2510,15 @@ def test_param_id_3compartment_nonstiff_casadi_succeeds(
             'min':           lambda a: float(a.min()),
             'max_minus_min': lambda a: float(a.max() - a.min()),
         }
+        from libcuflynx.utilities.parameter_names import output_model_name
         for item in obs_template['data_items']:
             op = item.get('operation')
-            operand_name = item.get('operands', [None])[0]
-            if op in _op_map and operand_name in results:
-                val = _op_map[op](_flat(operand_name))
-                item['value'] = val
-                item['std'] = max(abs(val) * 0.05, 1e-8)
+            # results are keyed by the model's names: heart/lv/q is heart__lv/q
+            operand_name = output_model_name(item['operands'][0])
+            assert op in _op_map and operand_name in results, (op, operand_name)
+            val = _op_map[op](_flat(operand_name))
+            item['value'] = val
+            item['std'] = max(abs(val) * 0.05, 1e-8)
 
         obs_data_path = os.path.join(temp_output_dir, '3compartment_nonstiff_gt_obs.json')
         with open(obs_data_path, 'w') as f:
@@ -2535,9 +2531,8 @@ def test_param_id_3compartment_nonstiff_casadi_succeeds(
         src_csv = os.path.join(resources_dir, '3compartment_nonstiff_parameters.json')
         pert_csv = os.path.join(temp_output_dir, '3compartment_nonstiff_parameters_perturbed.json')
         doc = parameters_file.read_parameters_file(src_csv)
-        for pk, csv_name in GT_CSV_NAMES.items():
-            parameters_file.get_leaf(doc, parameters_file.name_path(csv_name))['value'] = \
-                str(perturbed_gt[pk])
+        for name, value in perturbed_gt.items():
+            parameters_file.get_leaf(doc, parameters_file.name_path(name))['value'] = str(value)
         parameters_file.write_parameters_file(pert_csv, doc)
 
         config['input_param_file'] = pert_csv
