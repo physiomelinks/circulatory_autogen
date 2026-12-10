@@ -28,7 +28,7 @@ import pytest
 from _mpi_probes import _pymc_available
 
 from libcuflynx.param_id.paramID import MCMC
-from libcuflynx.utilities.mpi_utils import LAUNCHER_ENV_VARS
+from libcuflynx.utilities.mpi_utils import launcher_environment
 
 # Probed on rank 0 only (see _mpi_probes): `import pymc` on every rank races in arviz.
 pymc_installed = _pymc_available()
@@ -335,7 +335,7 @@ def test_two_ranks_finish_instead_of_hanging(tmp_path, library, num_walkers):
     src = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'src')
     code = textwrap.dedent(_TWO_RANK_RUN).format(src=src, output_dir=str(tmp_path),
                                                  library=library, num_walkers=num_walkers)
-    env = {key: value for key, value in os.environ.items() if key not in LAUNCHER_ENV_VARS}
+    env = launcher_environment(os.environ)
 
     try:
         proc = subprocess.run(['mpiexec', '-n', '2', sys.executable, '-c', code],

@@ -432,8 +432,8 @@ def test_launcher_environment_drops_every_variable_that_marks_a_launch():
 
 @pytest.mark.unit
 def test_no_test_hands_a_child_process_this_jobs_environment():
-    """A copy of ``os.environ`` for a subprocess goes through ``launcher_environment``, and a
-    Python child (``sys.executable``) is always given one: inheriting the suite's environment, it
+    """A copy of ``os.environ`` for a subprocess (``dict``, ``.copy()`` or a comprehension) goes
+    through ``launcher_environment``, and a Python child (``sys.executable``) is always given one: inheriting the suite's environment, it
     joins the suite's MPI job if it initialises MPI, fails in MPI_Init, and the suite then hangs
     in MPI_Finalize.
 
@@ -449,6 +449,10 @@ def test_no_test_hands_a_child_process_this_jobs_environment():
         if path.parent.name == 'executable':
             continue
         for node in ast.walk(ast.parse(path.read_text(), str(path))):
+            # filtering os.environ by hand keeps the job's other variables (OMPI_*, PMIX_*)
+            if isinstance(node, ast.DictComp) and any(
+                    ast.unparse(g.iter) == 'os.environ.items()' for g in node.generators):
+                found.append(f'{path.relative_to(tests_dir)}:{node.lineno}')
             if not isinstance(node, ast.Call):
                 continue
             func, args = node.func, node.args
