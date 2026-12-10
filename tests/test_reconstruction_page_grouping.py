@@ -321,3 +321,16 @@ def test_separate_vs_subexp_items_get_a_page_against_the_subexperiment(tmp_path,
     np.testing.assert_allclose(model.get_ydata(), [1.5, 2.5])
     assert (ax.get_xlabel(), ax.get_ylabel()) == ("subexperiment", "period [second]")
     assert list(ax.get_xticks()) == [0, 1]
+
+
+
+def test_a_page_of_only_separate_vs_subexp_items_is_not_saved(tmp_path, monkeypatch):
+    """A period whose first operand is time groups on a page of its own; with every item on
+    it drawn against the subexperiment, that page would only repeat another trace. Its
+    items are still scored."""
+    items, info, _, _ = _separate_vs_subexp_case(tmp_path)
+    items = [items[0], ("T_0", "time", 0), ("T_1", "time", 1)]
+    info["trace_names_for_plotting"] = ["p", "time", "time"]
+    pages, _, std = _run(tmp_path, items, 2, monkeypatch, obs_info=info)
+    assert len(pages) == 1 and "time" not in pages[0]["ylabel"]
+    np.testing.assert_allclose(std, [0.0, 0.0, (1.0 - 2.0) / 0.2])
