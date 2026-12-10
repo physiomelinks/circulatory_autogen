@@ -87,7 +87,7 @@ def _generate(tmp_path, prefix, mixing, ge_subtypes=None, extra_params=(), exter
               'solver': 'CVODE_myokit',
               'resources_dir': str(resources_dir),
               'generated_models_dir': str(generated_dir),
-              'DEBUG': False}
+              'use_builtin_modules': True, 'DEBUG': False}
     if external_modules_dir:
         config['external_modules_dir'] = external_modules_dir
     assert generate_with_new_architecture(False, config), f'generation of {prefix} failed'

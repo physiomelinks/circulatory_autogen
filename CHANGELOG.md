@@ -56,6 +56,20 @@ next release; add to that section as you land a change.
 
 ### Changed
 
+- libcuflynx pins physiome-modules v2026.12.1, so a model whose user inputs leave
+  `use_builtin_modules` unset generates from that release; `use_builtin_modules: true` still
+  gives the built-in modules. Every model shipped with libcuflynx (`resources/`, the test
+  models, the `cuflynx-init` starter, the tutorial and the benchmarks) is converted to the
+  library's module names with `cuflynx-upgrade module-names`, `junctions` and `heart`; the flat
+  hearts move onto the library's heart supermodule, except `vp_Ca` and `vp_wCont_mitral`, which
+  the library keeps as versions. The test-only module types move from the built-ins to
+  `tests/test_inputs/test_modules`.
+- `module_config_user` no longer defines the module types the module library has with the same
+  equations: the `artery`, `arteriole`, `capillary`, `venule` and `vein` `pp/pv/vp/vv_micro` types
+  and `simple pp/pv/vp/vv_noI`, so a run no longer warns that the library shadows them. The
+  library's `arteriole`, `venule`, `vein` and `capillary pv/vv_micro` are in uL rather than m3.
+  `artery vv_micro` stays until its `u = u_0 + u_C + u_ext + 2` (the library's has no `+ 2`) is
+  settled.
 - `resources/` holds only the 3compartment example that the tutorial, `user_inputs.yaml` and
   `cuflynx-init` use. The test models moved to `tests/test_inputs/resources/` (the tests'
   `resources_dir`; the benchmarks and the `generation_and_calibration` notebook read them there).
@@ -86,6 +100,16 @@ next release; add to that section as you land a change.
   `circulatory-autogen-modules` folder.
 
 ### Fixed
+
+- A model coupled to 1D (`couple_to_1d`) with a supermodule, such as a heart supermodule, now
+  generates: the 0D part of the 1D split no longer stops on its expanded names (`heart__lv`).
+- A parameterisation value of `TODO` (the module library's placeholder for a value the model
+  must supply, such as a boundary condition's input) is left out, so the parameter is reported
+  missing. It had been written into the model's CellML as the value `TODO`.
+- A model's modules file writes each component only from the CellML file of the module config
+  entry the model uses. Two sources defining a component of one name for different modules
+  (`module_config_user`'s `material_prop_visco_const` and the library's `Olufsen2000_v01` both
+  define `material_prop_visco_const_type`) had both been written, and the first one read won.
 
 - The AADC gradient (`model_type: aadc_python` with `do_ad`) refuses a params_for_id grouped row
   or modifier entry, naming the backends that support them. It had returned the gradient for the

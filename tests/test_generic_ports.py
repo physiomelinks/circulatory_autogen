@@ -29,7 +29,7 @@ def _mapped(connections, comp_a, var_a, comp_b, var_b):
             (var_b, var_a) in connections.get((comp_b, comp_a), []))
 
 
-def _generate(tmp_path, prefix, array_text, parameter_rows):
+def _generate(tmp_path, prefix, array_text, parameter_rows, builtin_modules=False):
     work = tmp_path / 'resources'
     work.mkdir(exist_ok=True)
     (work / f'{prefix}_module_array.csv').write_text(array_text)
@@ -37,7 +37,9 @@ def _generate(tmp_path, prefix, array_text, parameter_rows):
     config = {'file_prefix': prefix, 'input_param_file': f'{prefix}_parameters.json',
               'model_type': 'cellml', 'solver': 'CVODE_myokit', 'resources_dir': str(work),
               'generated_models_dir': str(tmp_path / 'generated'), 'DEBUG': False}
-    ok = generate_with_new_architecture(False, config)
+    if builtin_modules:
+        config['use_builtin_modules'] = True
+    ok =generate_with_new_architecture(False, config)
     text = (tmp_path / 'generated' / prefix / f'{prefix}.cellml').read_text()
     return ok, text
 
@@ -66,7 +68,7 @@ def test_neighbour_port_index_follows_the_neighbour_list():
 
 @pytest.mark.integration
 def test_inputs_take_same_type_entrance_ports_in_inp_instances_order(tmp_path):
-    """The rows of a merge junction's inputs do not decide which entrance port each takes:
+    """The rows of a built-in merge junction's inputs do not decide which entrance port each takes:
     b's row comes first, but a is listed first, so a feeds v_in_1."""
     array = ('name,module_subtype,module_type,inp_instances,out_instances\n'
              'src_b,nn_constant,inlet_flow,,b\n'
@@ -75,7 +77,7 @@ def test_inputs_take_same_type_entrance_ports_in_inp_instances_order(tmp_path):
              'a,vp,arterial,src_a,m\n'
              'm,vp,merge_junction,a b,sink\n'
              'sink,nn_constant,outlet_pressure,m,\n')
-    _, text = _generate(tmp_path, 'merge_order', array, [])
+    _, text = _generate(tmp_path, 'merge_order', array, [], builtin_modules=True)
     conns = _connections(text)
     assert _mapped(conns, 'a_module', 'v', 'm_module', 'v_in_1')
     assert _mapped(conns, 'b_module', 'v', 'm_module', 'v_in_2')
@@ -180,11 +182,11 @@ def test_1d_coupling_rows_come_from_the_ports_not_the_names(tmp_path):
 @pytest.mark.integration
 @pytest.mark.slow
 def test_a_1d_vessel_couples_to_the_heart_port_it_is_connected_to(tmp_path):
-    """The heart's 1D outflow vessel is coupled through the heart's first vessel_port exit
-    (u_root) whatever it is called; it used to need "aorta" in its name."""
+    """The heart's 1D outflow vessel is coupled through the exit port it is connected to (the
+    heart supermodule's aortic valve, aov) whatever the vessel is called."""
     work = tmp_path / 'resources'
     work.mkdir()
-    for suffix in ('_module_array.csv', '_parameters.json'):
+    for suffix in ('_module_array.json', '_parameters.json'):
         text = _read('cvs_model_with_arm_hybrid' + suffix)
         (work / ('cvs_model_with_arm_hybrid' + suffix)).write_text(
             re.sub(r'\bA_aorta_ascending_1\b', 'outflow_1d', text))
@@ -197,7 +199,7 @@ def test_a_1d_vessel_couples_to_the_heart_port_it_is_connected_to(tmp_path):
               'DEBUG': False}
     assert generate_with_new_architecture(False, config)
     model0d = (tmp_path / 'cpp' / 'model0d_core.c').read_text()
-    assert re.search(r'\{"u_root_heart", "J_per_m3", "parameters", EXTERNAL\}', model0d)
+    assert re.search(r'\{"u_out_heart__aov", "J_per_m3", "parameters", EXTERNAL\}', model0d)
 
 
 @pytest.mark.unit

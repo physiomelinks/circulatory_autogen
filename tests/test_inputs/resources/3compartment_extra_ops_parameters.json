@@ -71,7 +71,10 @@
   "u_ext": {"value": 0, "units": "J_per_m3", "data_reference": "user_defined"},
   "I": {"value": 10000, "units": "Js2_per_m6", "data_reference": "to_be_identified"},
   "u_0": {"value": 13300, "units": "J_per_m3", "data_reference": "Mynard&Smolich_2015_assumedRefOf100mmHg"},
-  "q_0": {"value": 0.00000694, "units": "m3", "data_reference": "Mynard&Smolich_2015"}
+  "q_0": {"value": 0.00000694, "units": "m3", "data_reference": "Mynard&Smolich_2015"},
+  "v_init": {"value": 0, "units": "m3_per_s", "data_reference": "definitional"},
+  "q_C_init": {"value": 0, "units": "m3", "data_reference": "definitional"},
+  "q_C_d_init": {"value": 0, "units": "m3", "data_reference": "definitional"}
  },
  "systemic_T": {
   "R_T": {"value": 110000000, "units": "Js_per_m6", "data_reference": "calculated_from_mean_P_and_v"},

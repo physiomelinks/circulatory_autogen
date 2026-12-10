@@ -1742,7 +1742,7 @@ def test_3compartment_nonstiff_casadi_forward_and_gradient(
             'max_num_steps': 50000,
             'method': 'cvodes',
         },
-        'param_id_obs_path': retimed_obs_data(os.path.join(resources_dir, '3compartment_obs_data.json'), 0.0, 0.3, temp_output_dir),
+        'param_id_obs_path': retimed_obs_data(os.path.join(resources_dir, '3compartment_nonstiff_obs_data.json'), 0.0, 0.3, temp_output_dir),
         'param_id_output_dir': temp_output_dir,
         'generated_models_dir': temp_generated_models_dir,
         'resources_dir': resources_dir,
@@ -1758,16 +1758,12 @@ def test_3compartment_nonstiff_casadi_forward_and_gradient(
 
     runner = CVS0DParamID.init_from_dict(parsed)
 
-    with open(retimed_obs_data(os.path.join(resources_dir, '3compartment_obs_data.json'), 0.0, 0.3, temp_output_dir)) as f:
+    with open(retimed_obs_data(os.path.join(resources_dir, '3compartment_nonstiff_obs_data.json'), 0.0, 0.3, temp_output_dir)) as f:
         obs_data = json.load(f)
     runner.set_ground_truth_data(obs_data)
 
-    params_for_id = [
-        {'vessel_name': 'global',       'param_name': 'q_lv_init', 'param_type': 'const', 'min': 200e-6,  'max': 3000e-6},
-        {'vessel_name': 'global',       'param_name': 'E_lv_A',    'param_type': 'const', 'min': 1e8,     'max': 5e8},
-        {'vessel_name': 'global',       'param_name': 'E_lv_B',    'param_type': 'const', 'min': 1e6,     'max': 5e7},
-    ]
-    runner.set_params_for_id(params_for_id)
+    with open(os.path.join(resources_dir, '3compartment_nonstiff_params_for_id.json')) as f:
+        runner.set_params_for_id(json.load(f))   # the heart's lv q_init, E_A and E_B
 
     # Baseline parameter values from the CSV (in param_names order)
     baseline_vals = runner.param_id.sim_helper.get_init_param_vals(
@@ -1806,9 +1802,9 @@ def test_3compartment_nonstiff_casadi_forward_and_gradient(
     assert gradient.shape[0] == 3, f"Gradient should have 3 elements, got {gradient.shape}"
     assert np.all(np.isfinite(gradient)), f"Gradient should be finite, got {gradient}"
     assert not np.all(gradient == 0), "Gradient should not be identically zero"
-    # q_lv_init sets the LV volume IC; AD must see it (not a disconnected state symbol).
+    # the lv q_init sets the LV volume IC; AD must see it (not a disconnected state symbol).
     assert abs(gradient[0]) > 1e-6, (
-        f"q_lv_init AD gradient should be nonzero, got {gradient[0]}"
+        f"lv q_init AD gradient should be nonzero, got {gradient[0]}"
     )
 
     eps_rel = 1e-4
@@ -1977,9 +1973,9 @@ def test_3compartment_stiff_casadi_semi_implicit_forward_and_gradient(
     assert gradient.shape[0] == 4, f"Gradient should have 4 elements, got {gradient.shape}"
     assert np.all(np.isfinite(gradient)), f"Gradient should be finite, got {gradient}"
     assert not np.all(gradient == 0), "Gradient should not be identically zero"
-    # q_lv_init sets the LV volume IC; AD must see it (not a disconnected state symbol).
+    # the lv q_init sets the LV volume IC; AD must see it (not a disconnected state symbol).
     assert abs(gradient[0]) > 1e-6, (
-        f"q_lv_init AD gradient should be nonzero, got {gradient[0]}"
+        f"lv q_init AD gradient should be nonzero, got {gradient[0]}"
     )
 
     # AD gradient must match central finite differences of the same (damped) forward cost.
@@ -2439,15 +2435,9 @@ def test_param_id_3compartment_nonstiff_casadi_succeeds(
 
     # Ground-truth values for identified parameters (from 3compartment_nonstiff_parameters.json)
     GT = {
-        'global/q_lv_init': 0.002,
-        'global/E_lv_A':    366575000.0,
-        'global/E_lv_B':    10664000.0,
-    }
-    # Map identified param_id names to CSV variable_name entries (perturbed before optimisation)
-    GT_CSV_NAMES = {
-        'global/q_lv_init': 'q_lv_init',
-        'global/E_lv_A':    'E_lv_A',
-        'global/E_lv_B':    'E_lv_B',
+        'heart/lv/q_init': 0.002,
+        'heart/lv/E_A':    366575000.0,
+        'heart/lv/E_B':    10664000.0,
     }
     PERTURB_FACTOR = 1.03  # +3 % starting point for the optimiser (small step to avoid local minima)
     param_names_flat = list(GT.keys())
@@ -2511,7 +2501,7 @@ def test_param_id_3compartment_nonstiff_casadi_succeeds(
 
         # --- Step 2: build obs_data from GT simulation ---
         # Replace every item in the template with values from the GT simulation.
-        with open(retimed_obs_data(os.path.join(resources_dir, '3compartment_obs_data.json'), 0.0, 0.3, temp_output_dir)) as f:
+        with open(retimed_obs_data(os.path.join(resources_dir, '3compartment_nonstiff_obs_data.json'), 0.0, 0.3, temp_output_dir)) as f:
             obs_template = json.load(f)
 
         _op_map = {
@@ -2520,13 +2510,15 @@ def test_param_id_3compartment_nonstiff_casadi_succeeds(
             'min':           lambda a: float(a.min()),
             'max_minus_min': lambda a: float(a.max() - a.min()),
         }
+        from libcuflynx.utilities.parameter_names import output_model_name
         for item in obs_template['data_items']:
             op = item.get('operation')
-            operand_name = item.get('operands', [None])[0]
-            if op in _op_map and operand_name in results:
-                val = _op_map[op](_flat(operand_name))
-                item['value'] = val
-                item['std'] = max(abs(val) * 0.05, 1e-8)
+            # results are keyed by the model's names: heart/lv/q is heart__lv/q
+            operand_name = output_model_name(item['operands'][0])
+            assert op in _op_map and operand_name in results, (op, operand_name)
+            val = _op_map[op](_flat(operand_name))
+            item['value'] = val
+            item['std'] = max(abs(val) * 0.05, 1e-8)
 
         obs_data_path = os.path.join(temp_output_dir, '3compartment_nonstiff_gt_obs.json')
         with open(obs_data_path, 'w') as f:
@@ -2539,9 +2531,8 @@ def test_param_id_3compartment_nonstiff_casadi_succeeds(
         src_csv = os.path.join(resources_dir, '3compartment_nonstiff_parameters.json')
         pert_csv = os.path.join(temp_output_dir, '3compartment_nonstiff_parameters_perturbed.json')
         doc = parameters_file.read_parameters_file(src_csv)
-        for pk, csv_name in GT_CSV_NAMES.items():
-            parameters_file.get_leaf(doc, parameters_file.name_path(csv_name))['value'] = \
-                str(perturbed_gt[pk])
+        for name, value in perturbed_gt.items():
+            parameters_file.get_leaf(doc, parameters_file.name_path(name))['value'] = str(value)
         parameters_file.write_parameters_file(pert_csv, doc)
 
         config['input_param_file'] = pert_csv
@@ -2632,7 +2623,7 @@ def test_param_id_3compartment_nonstiff_python_succeeds(
             'atol': 1e-8,
             'max_step': 1e-3,
         },
-        'param_id_obs_path': retimed_obs_data(os.path.join(resources_dir, '3compartment_obs_data.json'), 0.5, 0.3, temp_output_dir),
+        'param_id_obs_path': retimed_obs_data(os.path.join(resources_dir, '3compartment_nonstiff_obs_data.json'), 0.5, 0.3, temp_output_dir),
         'param_id_output_dir': temp_output_dir,
         'generated_models_dir': temp_generated_models_dir,
         'optimiser_options': {'num_calls_to_function': 40, 'max_patience': 10, 'cost_convergence': 1e-3},
@@ -2649,7 +2640,7 @@ def test_param_id_3compartment_nonstiff_python_succeeds(
     if rank == 0:
         output_dir = os.path.join(
             temp_output_dir,
-            f"{config['param_id_method']}_3compartment_nonstiff_3compartment_obs_data"
+            f"{config['param_id_method']}_3compartment_nonstiff_3compartment_nonstiff_obs_data"
         )
         assert os.path.exists(output_dir), f"Output directory should exist: {output_dir}"
 

@@ -497,7 +497,7 @@ You can include a `prediction_items` list in `obs_data.json` to request addition
 
 - **data_item_name**: This item's identity, unique across every `data_item` and
   `prediction_item` in the file.
-- **operands**: The model variable to record, as a list — e.g. `["heart/u_lv"]`. This is what
+- **operands**: The model variable to record, as a list — e.g. `["heart/lv/u"]`. This is what
   the old **variable** entry named; it no longer doubles as the item's name.
 - **unit**: The unit of the recorded variable.
 - **experiment_idx** (optional; defaults to 0)
@@ -2035,7 +2035,7 @@ entry's names joined by `+`, or a modifier's name.
 ```json
 {"id": "keep", "kind": "reduction", "params_for_id": "candidates_params_for_id.json",
  "settings": {"param_reduction_options": {
-     "method": "manual", "parameters": ["heart/E_lv_A", "aortic_root/C"],
+     "method": "manual", "parameters": ["heart/lv/E_A", "aortic_root/C"],
      "reason": "the two the pressure data resolve; the rest are from the literature"}}},
 {"id": "fit", "model": {...}, "obs_data": "...", "params_for_id_from": "keep"}
 ```

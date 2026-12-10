@@ -1038,7 +1038,7 @@ def test_the_schema_rejects_a_name_with_whitespace():
 def test_extra_keys_in_a_json_array_do_not_change_the_model(tmp_path):
     """Extra keys become extra columns of the generator's frame, and the model generated from
     a JSON array with an extra key is the one generated from the CSV."""
-    prefix = 'simple_physiological'
+    prefix = '3compartment'
     ok, reference = _generate_resource(tmp_path / 'csv', prefix, 'csv')
     assert ok
     resources = tmp_path / 'json' / 'resources'
