@@ -40,6 +40,9 @@ next release; add to that section as you land a change.
 
 ### Changed
 
+- The `cuflynx-upgrade` conversions (`libcuflynx.upgrade`, `heart_upgrade`, `junction_upgrade`)
+  raise `CAInputError` on bad input when called from Python; the command still exits with the
+  message.
 - The `*_in_range` operations, and the windowed spike, AP-threshold and `steady_state_min`/`avg`
   operations, include their window's end sample: `[start_frac, end_frac]` covers samples
   `int(start_frac*(n-1))` to `int(end_frac*(n-1))`, both included. A feature can move by one

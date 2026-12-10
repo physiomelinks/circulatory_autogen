@@ -15,6 +15,7 @@ import numpy as np
 import pytest
 
 from libcuflynx import upgrade
+from libcuflynx.errors import CAInputError
 from libcuflynx.junction_upgrade import BY, upgrade_junctions
 
 FIXTURES = os.path.join(os.path.dirname(__file__), 'test_inputs', 'legacy_junctions')
@@ -153,13 +154,13 @@ def test_a_junction_with_no_replacement_is_refused(library, tmp_path):
     path = tmp_path / 'sum_module_array.json'
     path.write_text(json.dumps([{'name': 'total', 'module_type': 'flow_sum_2',
                                  'module_subtype': 'Safaei2016_v01', 'inp_instances': [], 'out_instances': []}]))
-    with pytest.raises(SystemExit, match='"total" is a flow_sum_2 Safaei2016_v01.*use a sum port'):
+    with pytest.raises(CAInputError, match='"total" is a flow_sum_2 Safaei2016_v01.*use a sum port'):
         upgrade_junctions(str(path), [library])
 
 
 @pytest.mark.unit
 def test_a_library_without_junction_entries_is_refused(tmp_path, model):
-    with pytest.raises(SystemExit, match='No junction entries'):
+    with pytest.raises(CAInputError, match='No junction entries'):
         upgrade_junctions(str(model / 'junction_net_module_array.json'), [str(tmp_path)])
 
 
