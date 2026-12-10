@@ -35,7 +35,9 @@ from libcuflynx.derivations.core import (DERIVATIONS_SUFFIX, Derivation, derivat
                                          resolve_inputs)
 from libcuflynx.errors import CAInputError
 from libcuflynx.utilities import parameters_file as pf
-from libcuflynx.utilities.parameter_names import check_instance_name, model_name
+from libcuflynx.utilities.parameter_names import (LEVEL_SEPARATOR, check_instance_name,
+                                                  flat_name, model_name)
+from libcuflynx.utilities.parameterisations import GLOBAL_PREFIX
 
 COMPONENT_PREFIX = 'derivation_'
 #: where a generated model keeps the flattened CellML of its embedded derivations
@@ -49,7 +51,7 @@ _IDENTIFIER = re.compile(r'[A-Za-z_][A-Za-z0-9_]*$')
 class EmbeddedDerivation:
     '''One derivation as a component of the generated model.'''
     derivation: Derivation
-    entry: dict             # its entry in the derivations file, as written
+    entry: dict             # its entry in the host's derivations file; None: a library's
     component: str          # derivation_<name>
     model: object           # the flattened libCellML model
     units: dict             # symbol -> units name, every variable of the component
@@ -94,13 +96,15 @@ class EmbeddingPlan:
         return found
 
     def write_generated(self, output_dir, prefix):
-        '''Write ``<prefix>_derivations.json`` into ``output_dir`` with the embedded derivations,
+        '''Write ``<prefix>_derivations.json`` into ``output_dir`` with the embedded derivations
+        of the host's file (none: no file),
         each reading a copy of its CellML files (with the files they import, at the same relative
         paths) from ``derivations/<name>/`` there, so the generated parameters file regenerates
         the same model.'''
         copies = os.path.join(output_dir, GENERATED_DIR)
         entries = []
-        for e in self.embedded:
+        # a library's derivations are read from the library again
+        for e in (e for e in self.embedded if e.entry is not None):
             files = e.derivation.files()
             root = os.path.commonpath([os.path.dirname(f) for f in files])
             for file in files:
@@ -110,6 +114,9 @@ class EmbeddingPlan:
                     shutil.copyfile(file, target)
             relative = os.path.relpath(files[0], root).replace(os.sep, '/')
             entries.append(dict(e.entry, cellml=f'{GENERATED_DIR}/{e.derivation.name}/{relative}'))
+        if not entries:
+            remove_generated(output_dir, prefix)
+            return
         path = os.path.join(output_dir, f'{prefix}{DERIVATIONS_SUFFIX}')
         with open(path, 'w', encoding='utf-8') as f:
             json.dump({'derivations': entries}, f, indent=2)
@@ -135,24 +142,106 @@ def remove_generated(output_dir, prefix):
         os.remove(path)
 
 
-def plan_embedding(parameters_path, obs_data_path=None):
-    '''The :class:`EmbeddingPlan` of the derivations file beside ``parameters_path``, or None
-    when there is none (a plan may embed nothing and only name parameters the file holds for
-    its python derivations). ``obs_data_path`` gives the values of obs_data inputs whose parameter
-    the parameters file does not hold yet. CAInputError for a derivation that cannot be
-    embedded.'''
-    derivations_path = derivations_file_for(parameters_path)
-    if not os.path.isfile(derivations_path):
+@dataclass
+class DerivationsSource:
+    '''A derivations file a generated model embeds: the host's, beside the model's parameters
+    file, or that of the parameterisation a module-array instance uses.'''
+    path: str                       # the derivations file
+    instance: tuple = ()            # the instance's path in the model; () for the host's
+    parameterisation: dict = None   # the parameterisation's parameters document
+    supermodule: bool = False
+    module_globals: frozenset = frozenset()  # a component module's global constants
+
+    def host_ref(self, ref, what):
+        '''The parameter written ``ref`` in this file, as the model's parameters file names it:
+        a supermodule's ``lv/E_A`` is ``<instance>/lv/E_A``, a component module's own ``C`` is
+        ``<instance>/C``; a global (``global/X``, a plain name in a supermodule's file, a
+        component's global constant) keeps its name.'''
+        if not self.instance or ref.startswith(GLOBAL_PREFIX):
+            return ref
+        parts = tuple(ref.split('/'))
+        if self.supermodule:
+            return GLOBAL_PREFIX + ref if len(parts) == 1 else '/'.join(self.instance + parts)
+        if len(parts) > 1:
+            raise CAInputError(f"{what}: parameter '{ref}': a module's parameterisation names "
+                               f"its own variables ('C') and globals ('global/X').")
+        return GLOBAL_PREFIX + ref if ref in self.module_globals else \
+            '/'.join(self.instance + parts)
+
+    def host_form(self, d):
+        '''The derivation ``d`` of this file with every parameter named as the model's
+        parameters file names it, and its name qualified by the instance (``heart/la_E_A``).'''
+        if not self.instance:
+            return d
+        what = f"{self.path}: derivation '{d.name}'"
+        inputs = {s: (k, self.host_ref(r, what) if k == 'parameter' else r)
+                  for s, (k, r) in d.inputs.items()}
+        outputs = {s: self.host_ref(r, what) for s, r in d.outputs.items()}
+        return Derivation('/'.join(self.instance + (d.name,)), inputs, outputs, d.method, d.spec,
+                          d.base_dir, d.comment, d.fixed_constants, d.fixed_info)
+
+
+def library_sources(records, vessels, supermodule_registry, component_registry, where):
+    '''The :class:`DerivationsSource` of every parameterisation with a derivations file that the
+    model uses: those of the supermodule instances among ``records`` (the module array as
+    written) and of the component modules among ``vessels`` (its expanded records, dicts).'''
+    from libcuflynx.utilities.parameterisations import (global_constants,
+                                                       used_parameterisation_path)
+    found = []
+    pairs = [(r, supermodule_registry or {}, True) for r in records] + \
+        [(v, component_registry or {}, False) for v in vessels]
+    for record, registry, supermodule in pairs:
+        entry = registry.get((record['module_type'], record['module_subtype']))
+        if entry is None or not entry.get('config_path'):
+            continue
+        named = record.get('parameterisation')
+        used = {'parameterisation': named} if isinstance(named, str) and named else {}
+        path = used_parameterisation_path(entry, used, f'{where}: "{record["name"]}"')
+        if path is None or not os.path.isfile(derivations_file_for(path)):
+            continue
+        found.append(DerivationsSource(
+            derivations_file_for(path), tuple(str(record['name']).split(LEVEL_SEPARATOR)),
+            read_parameters(path), supermodule,
+            frozenset() if supermodule else frozenset(global_constants(entry))))
+    return found
+
+
+def plan_embedding(parameters_path, obs_data_path=None, library=()):
+    '''The :class:`EmbeddingPlan` of the derivations file beside ``parameters_path`` and of the
+    ``library`` derivations (:func:`library_sources`), or None when there are none (a plan may
+    embed nothing and only name parameters the file holds for its python derivations).
+    ``obs_data_path`` gives the values of obs_data inputs whose parameter the parameters file
+    does not hold yet. CAInputError for a derivation that cannot be embedded.
+
+    A library derivation ``n`` of the instance ``heart`` is the component
+    ``heart__derivation_n``, with its own parameters ``heart/derivation_n/<symbol>``: the model's
+    file's value, else its parameterisation's (``derivation_n/<symbol>`` there). Its output is
+    not derived when the model's file gives it a calibrated or a set_by_hand value.'''
+    host = derivations_file_for(parameters_path)
+    sources = ([DerivationsSource(host)] if os.path.isfile(host) else []) + list(library)
+    if not sources:
         return None
-    where = derivations_path
+    doc = read_parameters(parameters_path)
+    derivations, info = [], {}
+    for source in sources:
+        try:
+            loaded = load_derivations(source.path)
+            with open(source.path, encoding='utf-8-sig') as f:
+                entries = {e['name']: e for e in json.load(f)['derivations']}
+        except ValueError as e:
+            raise CAInputError(f'{source.path}: {e}') from None
+        for d in loaded:
+            qualified = source.host_form(d)
+            derivations.append(qualified)
+            info[qualified.name] = (source, d.name, None if source.instance else entries[d.name])
     try:
-        derivations = load_derivations(derivations_path)
-        with open(derivations_path, encoding='utf-8-sig') as f:
-            entries = {e['name']: e for e in json.load(f)['derivations']}
-        doc = read_parameters(parameters_path)
         ordered = order_derivations(derivations, doc)
     except ValueError as e:
-        raise CAInputError(f'{where}: {e}') from None
+        raise CAInputError(f'{", ".join(s.path for s in sources)}: {e}') from None
+
+    def component_of(d):
+        source, local, _ = info[d.name]
+        return flat_name(source.instance + (COMPONENT_PREFIX + local,))
 
     plan = EmbeddingPlan([])
     obs_items = None
@@ -160,24 +249,29 @@ def plan_embedding(parameters_path, obs_data_path=None):
         # every parameter a derivation reads or sets is a name the parameters file may hold
         for kind, ref in d.inputs.values():
             if kind == 'parameter':
-                _accept(plan.accepted, ref, COMPONENT_PREFIX + d.name)
+                _accept(plan.accepted, ref, component_of(d))
         for ref in d.outputs.values():
-            _accept(plan.accepted, ref, COMPONENT_PREFIX + d.name)
+            _accept(plan.accepted, ref, component_of(d))
 
     for d in ordered:
         if d.method != 'cellml':
             continue
-        what = f"{where}: derivation '{d.name}'"
-        component = COMPONENT_PREFIX + d.name
+        source, local, entry = info[d.name]
+        level = COMPONENT_PREFIX + local
+        component = component_of(d)
+        what = f"{source.path}: derivation '{local}'" + (
+            f" of {'/'.join(source.instance)}" if source.instance else '')
         if not _IDENTIFIER.match(component):
             raise CAInputError(f'{what}: an embedded derivation is a component of the model, '
                                f'{component}, so its name is letters, digits and "_".')
         try:
-            check_instance_name(component, what)
+            check_instance_name(level, what)
         except ValueError as e:
             raise CAInputError(str(e)) from None
+        kept = (pf.CALIBRATED, pf.SET_BY_HAND) if source.instance else (pf.CALIBRATED,)
         outputs = {s: model_name(name) for s, name in d.outputs.items()
-                   if not is_calibrated(pf.get_leaf(doc, list(parameter_path(doc, name))))}
+                   if (pf.get_leaf(doc, list(parameter_path(doc, name))) or {}).get('origin')
+                   not in kept}
         if not outputs:
             continue
         try:
@@ -225,26 +319,35 @@ def plan_embedding(parameters_path, obs_data_path=None):
                                    else 'parameters_global', name)
                 continue
             # an obs_data input or a fixed constant: a parameter of the derivation's own
-            file_name = f'{component}/{symbol}'
+            own_path = list(source.instance) + [level, symbol]
+            file_name = '/'.join(own_path)
             name = model_name(file_name)
             plan.required[name] = 'constant'
             plan.file_names[name] = file_name
             plan.accepted.setdefault(component, {})[symbol] = 'constant'
             sources[symbol] = ('parameters', name)
-            if pf.get_leaf(doc, [component, symbol]) is not None:
+            if pf.get_leaf(doc, own_path) is not None:
                 continue  # the parameters file's value
             row = {'variable_name': name, 'units': units[symbol]}
-            if kind == 'fixed':
-                info = d.fixed_info.get(symbol, {})
+            given = pf.get_leaf(source.parameterisation, [level, symbol]) \
+                if source.parameterisation else None
+            if given is not None:
+                # the parameterisation's value
+                row.update(value=str(given['value']), units=given.get('units') or units[symbol],
+                           origin=given.get('origin', ''), reason=given.get('reason', ''),
+                           data_reference=given.get('data_reference')
+                           or f'{source.path}: {level}/{symbol}')
+            elif kind == 'fixed':
+                info_ = d.fixed_info.get(symbol, {})
                 try:
                     value = float(cellml.variable(symbol).initialValue())
                 except ValueError:
                     raise CAInputError(f"{what}: fixed constant '{symbol}' has no number as its "
                                        f"initial value.") from None
-                row.update(value=repr(value), origin=info.get('origin', ''),
-                           reason=info.get('reason', ''),
-                           data_reference=info.get('data_reference')
-                           or f'{d.name} derivation model: fixed constant')
+                row.update(value=repr(value), origin=info_.get('origin', ''),
+                           reason=info_.get('reason', ''),
+                           data_reference=info_.get('data_reference')
+                           or f'{local} derivation model: fixed constant')
             else:
                 if obs_data_path is None:
                     raise CAInputError(
@@ -263,8 +366,7 @@ def plan_embedding(parameters_path, obs_data_path=None):
                 row.update(value=repr(item['value'] * factor), origin=pf.MEASURED,
                            data_reference=item['data_reference'] or f'obs_data {kind} {ref}')
             plan.rows.append(row)
-        embedded = EmbeddedDerivation(d, entries[d.name], component, model, units, sources,
-                                      outputs)
+        embedded = EmbeddedDerivation(d, entry, component, model, units, sources, outputs)
         plan.embedded.append(embedded)
         for symbol, name in outputs.items():
             plan.derived[name] = (component, symbol)
