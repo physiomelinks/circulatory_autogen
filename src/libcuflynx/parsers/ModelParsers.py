@@ -7,8 +7,8 @@ Created on 29/10/2021
 
 from libcuflynx.parsers.PrimitiveParsers import CSVFileParser, JSONFileParser
 from libcuflynx.utilities.config_schemas import (PORT_TYPES_KEYS, load_expanded_vessel_records,
-                                                 load_module_array, string_frame_records,
-                                                 vessel_records_to_frame,
+                                                 load_module_array, read_module_array_records,
+                                                 string_frame_records, vessel_records_to_frame,
                                                  vessel_records_to_string_frame)
 from libcuflynx.models.LumpedModels import CVS0DModel
 from libcuflynx.utilities.parameter_names import host_model_names
@@ -29,7 +29,7 @@ from libcuflynx.utilities.module_library import ModuleSources
 from libcuflynx.utilities.parameterisations import SOURCE_ROW_KEY, reissue_warnings
 from libcuflynx.errors import CAInputError
 from libcuflynx.utilities.vessel_bc import is_vessel_bc
-from libcuflynx.derivations.embed import plan_embedding
+from libcuflynx.derivations.embed import library_sources, plan_embedding
 
 # The keys every parameter row has. They are looked up by name, so a parameter may carry other
 # keys (FTU_wCVS_parameters.json has a 'comp_env', for instance) without shifting the ones that
@@ -570,8 +570,12 @@ class CSV0DModelParser(object):
         parameters_array_orig = rows_to_parameters_array(read_parameter_rows(self.parameter_filename))
         # The CellML derivations beside the parameters file become components of the model
         # (derivations/embed.py): their outputs are no longer parameters, and their obs_data
-        # inputs and fixed constants are parameters of their own.
-        embedding = plan_embedding(self.parameter_filename, self.obs_data_path)
+        # inputs and fixed constants are parameters of their own. So do those of the
+        # parameterisations the module array's instances use.
+        library = library_sources(read_module_array_records(self.vessel_filename),
+                                  vessels_df.to_dict('records'), supermodule_registry,
+                                  component_registry, self.vessel_filename)
+        embedding = plan_embedding(self.parameter_filename, self.obs_data_path, library)
         # A parameter may be written <vessel>/<variable> (utilities/parameter_names.py); from
         # here on every name is the model's {variable}_{vessel}.
         parameters_array_orig = _with_model_names(parameters_array_orig, vessels_df,
