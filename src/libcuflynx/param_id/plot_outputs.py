@@ -18,7 +18,8 @@ import numpy as np
 from libcuflynx.utilities.obs_data_helpers import (obs_item_names, obs_item_labels,
                                                     obs_trace_labels, obs_item_references,
                                                     data_reference_line, SEPARATE_PLOT_TYPES,
-                                                    separate_feature_axis)
+                                                    draws_only_off_trace, plot_type_list,
+                                                    separate_feature_axis, separate_plot_type)
 from libcuflynx.utilities.paperPlotSetup import paper_style
 
 #: The best fit's error per observable, in a calibration's output directory: percent and
@@ -349,7 +350,7 @@ class ParamIDPlotOutputs:
         # are still computed below, but no page is saved for them.
         off_trace_pages = {
             tup for tup in obs_tuples_unique
-            if all(obs_info["plot_type"][idx] in SEPARATE_PLOT_TYPES
+            if all(draws_only_off_trace(obs_info["plot_type"][idx])
                    for idx in range(obs_info["num_obs"])
                    if (group_keys[idx], obs_info["experiment_idxs"][idx]) == tup)}
 
@@ -518,117 +519,106 @@ class ParamIDPlotOutputs:
                 dt = self.client.dt
 
                 if obs_info["data_types"][II] == "constant":
-                    pt = obs_info["plot_type"][II]
                     # NaN for an item with no data (weight 0, value null): model line only
                     has_gt = np.isfinite(obs_info["ground_truth_const"][const_idx])
-                    if pt == "horizontal":
-                        t_const = constant_line_times(
-                            tSim_per_sub_count[subexp_count], obs_info, II
-                        )
-                        ones = np.ones_like(t_const)
-                        const_plot_bf = best_fit_obs_const[const_idx] * ones
-                        gt_lines = distribution_reference_lines(
-                            obs_info["ground_truth_prob_dist_params"][II])
-                        if not gt_lines and has_gt:
-                            gt_lines = [(obs_info["ground_truth_const"][const_idx], "gt")]
-                        for gt_val, gt_label in gt_lines:
+                    for pt in plot_type_list(obs_info["plot_type"][II]):
+                        if pt == "horizontal":
+                            t_const = constant_line_times(
+                                tSim_per_sub_count[subexp_count], obs_info, II
+                            )
+                            ones = np.ones_like(t_const)
+                            const_plot_bf = best_fit_obs_const[const_idx] * ones
+                            gt_lines = distribution_reference_lines(
+                                obs_info["ground_truth_prob_dist_params"][II])
+                            if not gt_lines and has_gt:
+                                gt_lines = [(obs_info["ground_truth_const"][const_idx], "gt")]
+                            for gt_val, gt_label in gt_lines:
+                                axs.plot(
+                                    t_const,
+                                    conversion * gt_val * ones,
+                                    color=obs_info["plot_colors"][II],
+                                    linestyle="--",
+                                    label=f'{obs_info["operations"][II]} {gt_label}',
+                                )
                             axs.plot(
                                 t_const,
-                                conversion * gt_val * ones,
+                                conversion * const_plot_bf,
                                 color=obs_info["plot_colors"][II],
-                                linestyle="--",
-                                label=f'{obs_info["operations"][II]} {gt_label}',
+                                linestyle="-",
+                                label=f'{obs_info["operations"][II]} output',
                             )
-                        axs.plot(
-                            t_const,
-                            conversion * const_plot_bf,
-                            color=obs_info["plot_colors"][II],
-                            linestyle="-",
-                            label=f'{obs_info["operations"][II]} output',
-                        )
-                    elif pt == "horizontal_from_min":
-                        min_val = np.min(series_per_sub[II])
-                        t_const = constant_line_times(
-                            tSim_per_sub_count[subexp_count], obs_info, II
-                        )
-                        ones = np.ones_like(t_const)
-                        const_plot_gt = (
-                            min_val + obs_info["ground_truth_const"][const_idx]
-                        ) * ones
-                        const_plot_bf = (
-                            min_val + best_fit_obs_const[const_idx]
-                        ) * ones
-                        if has_gt:
+                        elif pt == "horizontal_from_min":
+                            min_val = np.min(series_per_sub[II])
+                            t_const = constant_line_times(
+                                tSim_per_sub_count[subexp_count], obs_info, II
+                            )
+                            ones = np.ones_like(t_const)
+                            const_plot_gt = (
+                                min_val + obs_info["ground_truth_const"][const_idx]
+                            ) * ones
+                            const_plot_bf = (
+                                min_val + best_fit_obs_const[const_idx]
+                            ) * ones
+                            if has_gt:
+                                axs.plot(
+                                    t_const,
+                                    conversion * const_plot_gt,
+                                    color=obs_info["plot_colors"][II],
+                                    linestyle="--",
+                                    label=f'{obs_info["operations"][II]} gt',
+                                )
                             axs.plot(
                                 t_const,
-                                conversion * const_plot_gt,
+                                conversion * const_plot_bf,
                                 color=obs_info["plot_colors"][II],
-                                linestyle="--",
-                                label=f'{obs_info["operations"][II]} gt',
+                                linestyle="-",
+                                label=f'{obs_info["operations"][II]} output',
                             )
-                        axs.plot(
-                            t_const,
-                            conversion * const_plot_bf,
-                            color=obs_info["plot_colors"][II],
-                            linestyle="-",
-                            label=f'{obs_info["operations"][II]} output',
-                        )
-                    elif pt == "vertical":
-                        if has_gt:
+                        elif pt == "vertical":
+                            if has_gt:
+                                axs.axvline(
+                                    x=obs_info["ground_truth_const"][const_idx]
+                                    - protocol_info["pre_times"][exp_idx],
+                                    color=obs_info["plot_colors"][II],
+                                    linestyle="--",
+                                    label=f'{obs_info["operations"][II]} desired',
+                                )
                             axs.axvline(
-                                x=obs_info["ground_truth_const"][const_idx]
+                                x=best_fit_obs_const[const_idx]
                                 - protocol_info["pre_times"][exp_idx],
                                 color=obs_info["plot_colors"][II],
-                                linestyle="--",
-                                label=f'{obs_info["operations"][II]} desired',
+                                label=f'{obs_info["operations"][II]} output',
                             )
-                        axs.axvline(
-                            x=best_fit_obs_const[const_idx]
-                            - protocol_info["pre_times"][exp_idx],
-                            color=obs_info["plot_colors"][II],
-                            label=f'{obs_info["operations"][II]} output',
-                        )
-                    elif pt == "vertical_from_subexp_start":
-                        t_gt = (
-                            obs_info["ground_truth_const"][const_idx]
-                            + tSim_per_sub_count[subexp_count][0]
-                        )
-                        t_bf = (
-                            best_fit_obs_const[const_idx]
-                            + tSim_per_sub_count[subexp_count][0]
-                        )
-                        if has_gt:
+                        elif pt == "vertical_from_subexp_start":
+                            t_gt = (
+                                obs_info["ground_truth_const"][const_idx]
+                                + tSim_per_sub_count[subexp_count][0]
+                            )
+                            t_bf = (
+                                best_fit_obs_const[const_idx]
+                                + tSim_per_sub_count[subexp_count][0]
+                            )
+                            if has_gt:
+                                axs.axvline(
+                                    x=t_gt,
+                                    color=obs_info["plot_colors"][II],
+                                    linestyle="--",
+                                    label=f'{obs_info["operations"][II]} desired',
+                                )
                             axs.axvline(
-                                x=t_gt,
+                                x=t_bf,
                                 color=obs_info["plot_colors"][II],
-                                linestyle="--",
-                                label=f'{obs_info["operations"][II]} desired',
+                                label=f'{obs_info["operations"][II]} output',
                             )
-                        axs.axvline(
-                            x=t_bf,
-                            color=obs_info["plot_colors"][II],
-                            label=f'{obs_info["operations"][II]} output',
-                        )
-                    elif pt in (
-                        None,
-                        "None",
-                        "none",
-                        "NULL",
-                        "null",
-                        "Null",
-                        np.nan,
-                        "nan",
-                        # drawn on figures of their own by plot_subexp_feature_pages
-                        *SEPARATE_PLOT_TYPES,
-                    ):
-                        pass
-                    elif save_figures:
-                        raise CAInputError(
-                            f'plot_type for {obs_item_names(obs_info)[II]} '
-                            f"of {obs_info['plot_type'][II]} is not recognised: "
-                            "for constants it must be in [None, horizontal, vertical, "
-                            "horizontal_from_min, vertical_from_subexp_start, "
-                            f"{', '.join(SEPARATE_PLOT_TYPES)}]")
+                        elif pt in SEPARATE_PLOT_TYPES:
+                            pass  # drawn on figures of their own by plot_subexp_feature_pages
+                        elif save_figures:
+                            raise CAInputError(
+                                f'plot_type for {obs_item_names(obs_info)[II]} '
+                                f"of {pt} is not recognised: "
+                                "for constants it must be in [None, horizontal, vertical, "
+                                "horizontal_from_min, vertical_from_subexp_start, "
+                                f"{', '.join(SEPARATE_PLOT_TYPES)}]")
                 elif (obs_info["data_types"][II] == "series"
                       and len(obs_info["ground_truth_series"][series_idx]) > 0):
                     start_time = np.sum(
@@ -840,7 +830,7 @@ class ParamIDPlotOutputs:
             if obs_info["data_types"][II] != "constant":
                 continue
             const_idx += 1
-            if obs_info["plot_type"][II] not in SEPARATE_PLOT_TYPES:
+            if separate_plot_type(obs_info["plot_type"][II]) is None:
                 continue
             exp_idx = obs_info["experiment_idxs"][II]
             sub_idx = obs_info["subexperiment_idxs"][II]
@@ -856,7 +846,7 @@ class ParamIDPlotOutputs:
             value, std, model = (np.array([row[k] for row in rows], dtype=float)
                                  for k in range(2, 5))
             xs, xlabel, step = separate_feature_axis(
-                obs_info["plot_type"][first], params_to_change, exp_idx,
+                separate_plot_type(obs_info["plot_type"][first]), params_to_change, exp_idx,
                 [row[1] for row in rows])
             xs = np.array(xs, dtype=float)
             fig, ax = plt.subplots()

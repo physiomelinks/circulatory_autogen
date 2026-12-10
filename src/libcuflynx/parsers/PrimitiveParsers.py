@@ -29,7 +29,9 @@ from libcuflynx.schemas import OBS_DATA_SCHEMA, PARAMS_FOR_ID_SCHEMA
 from libcuflynx.schemas.validation import validate as validate_schema
 from libcuflynx.utilities.obs_data_helpers import (check_obs_data_name, DATA_REFERENCE_KEY,
                                         DEFAULT_COST_TYPE, PREVIOUS_DEFAULT_COST_TYPE,
-                                        VALID_DATA_TYPES, parse_input_items)
+                                        VALID_DATA_TYPES, default_plot_types,
+                                        parse_input_items, plot_type_list,
+                                        resolved_plot_types)
 from libcuflynx.param_id.prediction_plots import check_prediction_plots
 from libcuflynx.param_id.modifier_funcs import (BUILTIN_MODIFIER_FUNCS, get_modifier_funcs,
                                      probe_affine)
@@ -4308,7 +4310,7 @@ class ObsAndParamDataParser(object):
                 "std": np.nan,
                 "experiment_idx": 0,
                 "subexperiment_idx": 0,
-                # Missing: the default is set from data_type in process_obs_info.
+                # Missing: the default is set below from the protocol (resolved_plot_types).
                 "plot_type": None,
                 "plot_color": None,
                 "comment": None,
@@ -4415,6 +4417,11 @@ class ObsAndParamDataParser(object):
                     f"data_items[{row_idx}] ('{row['data_item_name']}')", row["data_type"],
                     row["value"], row["std"], row["obs_dt"])
 
+            if len(gt_df):
+                gt_df["plot_type"] = pd.Series(
+                    resolved_plot_types(gt_df.to_dict("records"), protocol_info),
+                    index=gt_df.index, dtype=object)
+
         # Numbers parameter derivations read (libcuflynx.derivations): returned for them, and
         # read by nothing that scores, plots or validates.
         input_items = parse_input_items(json_obj)
@@ -4458,13 +4465,13 @@ class ObsAndParamDataParser(object):
         obs_info["plot_colors"] = [gt_df.iloc[II].get("plot_color", possible_colors[II % len(possible_colors)]) 
                                         for II in range(N)]
         
-        # --- Plot types: a missing one is the schema's default, horizontal for a constant
-        # and the data_type otherwise; "None" (an explicit null on read) draws no marker ---
+        # --- Plot types: each item's list of them (parse_obs_data_json fills a missing one
+        # from the protocol; a gt_df built without one gets the one-subexperiment default);
+        # [] draws no marker ---
         plot_types = gt_df["plot_type"] if "plot_type" in gt_df.columns else [None] * N
         obs_info["plot_type"] = [
-            ("horizontal" if data_type == "constant" else data_type)
-            if _is_missing_plot_type(plot_type)
-            else None if plot_type in ["None", "null", "Null", "none", "NONE"] else plot_type
+            default_plot_types(data_type, 1, None, 0, True)
+            if _is_missing_plot_type(plot_type) else plot_type_list(plot_type)
             for plot_type, data_type in zip(plot_types, gt_df["data_type"])]
 
         # --- Operations ---

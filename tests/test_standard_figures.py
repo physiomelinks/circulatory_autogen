@@ -674,7 +674,7 @@ def test_the_best_fit_is_the_calibrated_model_against_its_data(finished):
     (item,) = loaded['f']['items']
     (p_a,), (q_c,) = loaded['a'].values(), loaded['c'].values()
     assert (item['data_item_name'], item['model'], item['window']) == ('z_c', None, (0.0, 1.0))
-    assert item['plot_type'] == 'horizontal'
+    assert item['plot_type'] == ['horizontal']
     np.testing.assert_allclose(item['fit'], 2 * p_a ** 2 + q_c ** 2, rtol=1e-6)
     assert item['fit'] != item['value']
 
@@ -745,6 +745,25 @@ def test_a_best_fit_separate_vs_subexp_item_is_drawn_against_the_subexperiment(t
     assert sorted(os.path.basename(path) for path in paths) == [
         'best_fit_T_period_exp_0.png', 'best_fit_z_exp_0.png']
     assert all(os.path.isfile(path) for path in paths)
+
+    # a list draws each type: the separate page, and a line on the trace's page
+    import matplotlib.figure
+    from unittest import mock
+    fit['items'] = [item('T_0', 0, ['separate_vs_subexp', 'horizontal'], 1.0, 1.2),
+                    item('T_1', 1, ['separate_vs_subexp', 'horizontal'], 2.0, None)]
+    axes = []
+    save = matplotlib.figure.Figure.savefig
+
+    def _capture(fig, *args, **kwargs):
+        axes.append(fig.axes[0])
+        return save(fig, *args, **kwargs)
+
+    with mock.patch.object(matplotlib.figure.Figure, 'savefig', _capture):
+        paths = standard_figures.best_fit(fit, str(tmp_path))
+    assert sorted(os.path.basename(path) for path in paths) == [
+        'best_fit_T_period_exp_0.png', 'best_fit_z_exp_0.png']
+    (trace_ax,) = [ax for ax in axes if ax.get_xlabel() == 'time [s]']
+    assert [line.get_label() for line in trace_ax.get_lines()].count('period data') == 2
 
 
 @pytest.mark.unit

@@ -813,16 +813,17 @@ def best_fit(fit, out_dir):
     subexperiment (or the part of it the operation reads), drawn whether or not the solver
     logged a trace; one measured
     from the trace's minimum (horizontal_from_min) is drawn from that minimum; vertical is a
-    time. A series is its values with +-1 std bars. Constants whose ``plot_type`` is
-    separate_vs_subexp or separate_vs_params_to_change are drawn by ``_subexp_features``
-    instead.'''
-    from libcuflynx.utilities.obs_data_helpers import SEPARATE_PLOT_TYPES
+    time; an item draws each type its ``plot_type`` lists. A series is its values with +-1 std
+    bars. Constants whose ``plot_type`` holds separate_vs_subexp or
+    separate_vs_params_to_change are drawn by ``_subexp_features`` too.'''
+    from libcuflynx.utilities.obs_data_helpers import (draws_only_off_trace, plot_type_list,
+                                                       separate_plot_type)
     items = [item for item in fit['items'] if item['data_type'] in ('constant', 'series')]
     pages, separate = {}, {}
     for item in items:
-        if item['plot_type'] in SEPARATE_PLOT_TYPES:
+        if separate_plot_type(item['plot_type']):
             separate.setdefault((item['item_name'], item['experiment_idx']), []).append(item)
-        else:
+        if not draws_only_off_trace(item['plot_type']):
             pages.setdefault((item['trace_name'], item['experiment_idx']), []).append(item)
     labels = fit.get('experiment_labels') or []
     plt = _pyplot()
@@ -849,31 +850,32 @@ def best_fit(fit, out_dir):
                             label=f'{item["data_item_name"]} data')
                 drawn = True
                 continue
-            plot_type = item['plot_type']
-            if plot_type == 'vertical':
-                ax.axvline(value, color=colour, linestyle='--',
-                           label=f'{item["operation"]} data')
+            for plot_type in plot_type_list(item['plot_type']):
+                if plot_type == 'vertical':
+                    ax.axvline(value, color=colour, linestyle='--',
+                               label=f'{item["operation"]} data')
+                    if item['fit'] is not None:
+                        ax.axvline(item['fit'], color=colour,
+                                   label=f'{item["operation"]} model')
+                    drawn = True
+                    continue
+                if plot_type == 'horizontal':
+                    base = 0.0
+                elif plot_type == 'horizontal_from_min' and model is not None:
+                    base = float(np.min(model))
+                else:
+                    continue
+                span = _constant_span(item['window'], item['operation_kwargs'])
+                if std is not None and np.isfinite(std):
+                    ax.fill_between(span, factor * (base + value - std),
+                                    factor * (base + value + std), color=colour, alpha=0.15,
+                                    linewidth=0)
+                ax.plot(span, factor * np.full(2, base + value), color=colour, linestyle='--',
+                        label=f'{item["operation"]} data')
                 if item['fit'] is not None:
-                    ax.axvline(item['fit'], color=colour, label=f'{item["operation"]} model')
+                    ax.plot(span, factor * np.full(2, base + item['fit']), color=colour,
+                            label=f'{item["operation"]} model')
                 drawn = True
-                continue
-            if plot_type == 'horizontal':
-                base = 0.0
-            elif plot_type == 'horizontal_from_min' and model is not None:
-                base = float(np.min(model))
-            else:
-                continue
-            span = _constant_span(item['window'], item['operation_kwargs'])
-            if std is not None and np.isfinite(std):
-                ax.fill_between(span, factor * (base + value - std),
-                                factor * (base + value + std), color=colour, alpha=0.15,
-                                linewidth=0)
-            ax.plot(span, factor * np.full(2, base + value), color=colour, linestyle='--',
-                    label=f'{item["operation"]} data')
-            if item['fit'] is not None:
-                ax.plot(span, factor * np.full(2, base + item['fit']), color=colour,
-                        label=f'{item["operation"]} model')
-            drawn = True
         if not drawn:
             plt.close(figure)
             continue
@@ -897,12 +899,12 @@ def _subexp_features(groups, labels, params_to_change, out_dir):
     drawn on a figure of their own: per subexperiment, the data with a +-1 std bar and the
     calibrated model's value beside it, against the subexperiment index or, for
     separate_vs_params_to_change, the value its params_to_change entry sets.'''
-    from libcuflynx.utilities.obs_data_helpers import separate_feature_axis
+    from libcuflynx.utilities.obs_data_helpers import separate_feature_axis, separate_plot_type
     plt = _pyplot()
     paths = []
     for (name, e), group in groups.items():
         xs, xlabel, step = separate_feature_axis(
-            group[0]['plot_type'], params_to_change, e,
+            separate_plot_type(group[0]['plot_type']), params_to_change, e,
             [item['subexperiment_idx'] for item in group])
         figure, ax = plt.subplots(figsize=(6.4, 3.8))
         drawn = False

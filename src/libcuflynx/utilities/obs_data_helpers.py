@@ -48,6 +48,97 @@ VALID_PLOT_TYPES = (
 )
 
 
+# A plot_type that draws no marker.
+NO_MARKER_PLOT_TYPES = ("None", "none", "NONE", "null", "Null", "NULL", "nan", "")
+
+# Operations whose result is in the units of their operand, so a constant they make sits on
+# its trace's axis: what decides the default plot_type when the trace's unit is unknown
+# (CA reads no model units when it reads obs_data).
+SAME_SCALE_OPERATIONS = frozenset((
+    'max', 'min', 'mean', 'max_in_range', 'min_in_range', 'mean_in_range', 'max_first_half',
+    'steady_state_avg', 'steady_state_min', 'max_minus_min', 'max_minus_min_in_range',
+    'max_minus_mean_in_range', 'mean_in_range_minus_initial', 'abs_diff_start_to_last_quarter',
+    'addition', 'subtraction', 'V_plateau', 'mean_AP_threshold', 'calc_min_peak',
+    'min_between_first_two_spikes', 'AHP_minus_steady_state_min'))
+
+
+def plot_type_list(plot_type):
+    """A data_item's plot_type as the list of types it draws: [] for null, NaN or "None", the
+    one type as a list, a list as given less its no-marker entries."""
+    if plot_type is None or (isinstance(plot_type, float) and np.isnan(plot_type)):
+        return []
+    types = plot_type if isinstance(plot_type, (list, tuple)) else [plot_type]
+    return [str(t) for t in types if str(t) not in NO_MARKER_PLOT_TYPES]
+
+
+def separate_plot_type(plot_type):
+    """The separate_vs_* type a plot_type (string or list) holds, or None."""
+    return next((t for t in plot_type_list(plot_type) if t in SEPARATE_PLOT_TYPES), None)
+
+
+def draws_only_off_trace(plot_type):
+    """Whether a plot_type draws its item only on a figure of its own (separate_vs_* types and
+    nothing over the trace)."""
+    types = plot_type_list(plot_type)
+    return bool(types) and all(t in SEPARATE_PLOT_TYPES for t in types)
+
+
+def default_plot_types(data_type, num_subexps, params_to_change, exp_idx, same_unit):
+    """The plot types of a data_item with no plot_type: its data_type for a series or
+    frequency item; for a constant, ``horizontal`` when its experiment has one subexperiment,
+    else separate_vs_params_to_change when a params_to_change entry varies across them
+    (``subexp_input``) or separate_vs_subexp, followed by ``horizontal`` when ``same_unit``
+    (its unit is its trace's)."""
+    if data_type != "constant":
+        return [data_type]
+    if num_subexps <= 1:
+        return ["horizontal"]
+    separate = (SEPARATE_VS_PARAMS_TO_CHANGE if subexp_input(params_to_change, exp_idx)
+                else SEPARATE_VS_SUBEXP)
+    return [separate, "horizontal"] if same_unit else [separate]
+
+
+def resolved_plot_types(data_items, protocol_info):
+    """Each data_item's plot types (``plot_type_list``), a missing plot_type (absent, None or
+    NaN; an explicit null is spelled "None" first) taking ``default_plot_types``: the
+    experiment's subexperiment count and params_to_change from ``protocol_info``; its unit is
+    its trace's when it equals the unit of a series item on the same operand, or, with none,
+    when its operation keeps its operand's units (``SAME_SCALE_OPERATIONS``) or it has none.
+    Raises ``CAInputError`` for a list with two separate_vs_* types."""
+    from libcuflynx.errors import CAInputError
+    sim_times = protocol_info.get("sim_times") or []
+
+    def operand(item):
+        operands = item.get("operands")
+        return str(operands[0]) if operands is not None and len(operands) else ""
+
+    trace_units = {}
+    for item in data_items:
+        if item.get("data_type") == "series":
+            trace_units.setdefault(operand(item), item.get("unit"))
+    resolved = []
+    for item in data_items:
+        plot_type = item.get("plot_type")
+        if not (plot_type is None or (isinstance(plot_type, float) and np.isnan(plot_type))):
+            types = plot_type_list(plot_type)
+            if sum(t in SEPARATE_PLOT_TYPES for t in types) > 1:
+                raise CAInputError(
+                    f"data_item '{item.get('data_item_name')}' has plot_type {types}: a list "
+                    f"holds at most one of {', '.join(SEPARATE_PLOT_TYPES)}.")
+            resolved.append(types)
+            continue
+        exp_idx = int(item.get("experiment_idx", 0))
+        operation = item.get("operation")
+        same_unit = (trace_units[operand(item)] == item.get("unit")
+                     if operand(item) in trace_units else
+                     plot_type_list(operation) == [] or operation in SAME_SCALE_OPERATIONS)
+        resolved.append(default_plot_types(
+            item.get("data_type", "constant"),
+            len(sim_times[exp_idx]) if exp_idx < len(sim_times) else 1,
+            protocol_info.get("params_to_change"), exp_idx, same_unit))
+    return resolved
+
+
 def subexp_input(params_to_change, exp_idx):
     """The params_to_change entry a separate_vs_params_to_change constant of experiment
     ``exp_idx`` is drawn against: ``(name, values)``, one number per subexperiment, for the
