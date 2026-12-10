@@ -27,11 +27,14 @@ NO_EXIT_MODULES = [
     'checks',
     'funcs',
     'generators',
+    'heart_upgrade.py',
     'identifiabilty_analysis',
+    'junction_upgrade.py',
     'parsers',
     'reporting',
     'param_id',
     'sensitivity_analysis',
+    'upgrade.py',
     'utilities',
 ]
 
@@ -54,9 +57,21 @@ def _is_main_block(node):
 
 
 def _exit_calls(tree):
+    """Lines that exit: exit()/quit()/sys.exit()/os.exit(), or raise SystemExit with a message.
+
+    An ``if __name__ == '__main__':`` block may exit, and so may a console main() re-raising a
+    CAInputError's message; SystemExit with an exit code (mpi_utils' MPI abort) is not bad input.
+    """
     main_blocks = {id(n) for top in ast.walk(tree) if _is_main_block(top) for n in ast.walk(top)}
     for node in ast.walk(tree):
-        if not isinstance(node, ast.Call) or id(node) in main_blocks:
+        if id(node) in main_blocks:
+            continue
+        if (isinstance(node, ast.Raise) and isinstance(node.exc, ast.Call)
+                and isinstance(node.exc.func, ast.Name) and node.exc.func.id == 'SystemExit'
+                and node.exc.args and isinstance(node.exc.args[0], (ast.Constant, ast.JoinedStr))
+                and not isinstance(getattr(node.exc.args[0], 'value', ''), int)):
+            yield node.lineno
+        if not isinstance(node, ast.Call):
             continue
         func = node.func
         if isinstance(func, ast.Name) and func.id in ('exit', 'quit'):

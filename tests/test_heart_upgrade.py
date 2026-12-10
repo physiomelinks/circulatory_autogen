@@ -14,6 +14,7 @@ import numpy as np
 import pytest
 
 from libcuflynx import upgrade
+from libcuflynx.errors import CAInputError
 from libcuflynx.heart_upgrade import KEY, upgrade_heart
 
 FIXTURES = os.path.join(os.path.dirname(__file__), 'test_inputs', 'flat_heart')
@@ -197,7 +198,7 @@ def test_a_neighbour_that_does_not_couple_to_its_submodule_is_refused(library, t
     with open(path, 'w') as f:
         json.dump(doc, f)
     d = _model(tmp_path)
-    with pytest.raises(SystemExit, match=r'"ctl" \(ctl s\) has no port that "b"'):
+    with pytest.raises(CAInputError, match=r'"ctl" \(ctl s\) has no port that "b"'):
         upgrade_heart(str(d / 'm_module_array.json'), [library])
 
 
@@ -220,7 +221,7 @@ def test_values_move_into_the_submodules(library, tmp_path):
 def test_derived_values_are_set_for_their_flat_version(library, tmp_path):
     d = _model(tmp_path, heart=('heart', 'flat_lvprop'))
     # its E_a also sets b/E, at a different factor: a calibration of it is refused
-    with pytest.raises(SystemExit, match='different factors.*"scale" modifier'):
+    with pytest.raises(CAInputError, match='different factors.*"scale" modifier'):
         upgrade_heart(str(d / 'm_module_array.json'), [library])
     assert _load(d / 'm_module_array.json')[3]['module_subtype'] == 'flat_lvprop'   # untouched
     pfi = _load(d / 'm_params_for_id.json')
@@ -251,7 +252,7 @@ def test_an_output_with_no_counterpart_is_refused(library, tmp_path):
     obs = _load(d / 'm_obs_data.json')
     obs['data_items'][0]['operands'] = ['heart/q_all']
     (d / 'm_obs_data.json').write_text(json.dumps(obs))
-    with pytest.raises(SystemExit, match='heart/q_all has no counterpart.*sum of the chambers'):
+    with pytest.raises(CAInputError, match='heart/q_all has no counterpart.*sum of the chambers'):
         upgrade_heart(str(d / 'm_module_array.json'), [library])
     assert _heart(d)['module_subtype'] == 'flat_a'        # nothing written
 
@@ -267,7 +268,7 @@ def test_an_older_type_name_and_a_csv_array(library, tmp_path):
 @pytest.mark.unit
 def test_a_flat_heart_with_no_split_is_refused(library, tmp_path):
     d = _model(tmp_path, heart=('heart', 'flat_b'))
-    with pytest.raises(SystemExit, match='flat_b, a flat heart with no supermodule version'):
+    with pytest.raises(CAInputError, match='flat_b, a flat heart with no supermodule version'):
         upgrade_heart(str(d / 'm_module_array.json'), [library])
 
 
@@ -295,7 +296,7 @@ def test_an_unknown_version_of_heart_parameters_is_refused(library, tmp_path):
     doc[KEY]['version'] = 2
     with open(path, 'w') as f:
         json.dump(doc, f)
-    with pytest.raises(SystemExit, match='version 2; this libcuflynx reads version 1'):
+    with pytest.raises(CAInputError, match='version 2; this libcuflynx reads version 1'):
         upgrade_heart(str(_model(tmp_path) / 'm_module_array.json'), [library])
 
 
