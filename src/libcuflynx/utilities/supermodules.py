@@ -66,7 +66,8 @@ import os
 from libcuflynx.utilities.config_schemas import (PER_SUBMODULE_KEYS, SUPERMODULE_FORMAT,
                                                  model_parameters_path,
                                                  read_module_array_records)
-from libcuflynx.utilities.parameterisations import (first_rows_win, is_global_row,
+from libcuflynx.utilities.parameterisations import (derivation_keys, first_rows_win,
+                                                    is_global_row,
                                                     parameterisation_rows,
                                                     parameterisation_parameters_path,
                                                     warn_conflicting_globals,
@@ -167,18 +168,19 @@ def read_supermodule_parameters(supermodule, record, where, registry=None):
 
 
 def _template(supermodule, parameterisation, where, registry=None):
-    '''The sub-instance values (``{sub: {...}}``, no globals) of the parameterisation
-    ``parameterisation`` of the supermodule version ``supermodule`` (None: its default).'''
+    '''The sub-instance values (``{sub: {...}}``, no globals and no derivations' own
+    parameters) of the parameterisation ``parameterisation`` of the supermodule version
+    ``supermodule`` (None: its default).'''
     used, _ = parameterisation_rows(supermodule, parameterisation, where)
     if used is None:
         return {}
-    doc = parameters_file.read_parameters_file(
-        parameterisation_parameters_path(supermodule['config_path'], used), f'{where}: ',
-        parameters_file.MODULE)
+    path = parameterisation_parameters_path(supermodule['config_path'], used)
+    doc = parameters_file.read_parameters_file(path, f'{where}: ', parameters_file.MODULE)
     names = {s['name'] for s in supermodule['submodules']}
+    skipped = {parameters_file.GLOBAL, parameters_file.SCHEMA_VERSION_KEY} | derivation_keys(path)
     out = {}
     for key, value in doc.items():
-        if key in (parameters_file.GLOBAL, parameters_file.SCHEMA_VERSION_KEY):
+        if key in skipped:
             continue
         if key not in names or parameters_file.is_leaf(value):
             if parameters_file.is_leaf(value):
