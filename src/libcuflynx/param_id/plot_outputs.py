@@ -344,6 +344,13 @@ class ParamIDPlotOutputs:
             tup = (group_name, obs_info["experiment_idxs"][idx])
             if tup not in obs_tuples_unique:
                 obs_tuples_unique.append(tup)
+        # Pages whose every item is drawn by plot_subexp_feature_pages instead: their errors
+        # are still computed below, but no page is saved for them.
+        off_trace_pages = {
+            tup for tup in obs_tuples_unique
+            if all(obs_info["plot_type"][idx] == SEPARATE_VS_SUBEXP
+                   for idx in range(obs_info["num_obs"])
+                   if (group_keys[idx], obs_info["experiment_idxs"][idx]) == tup)}
 
         percent_error_vec = np.zeros((obs_info["num_obs"],))
         phase_error_vec = np.zeros((obs_info["num_obs"],))
@@ -769,7 +776,9 @@ class ParamIDPlotOutputs:
             axs.legend(fontsize=10)
             if phase:
                 axs_phase.legend(loc="upper right", fontsize=10)
-            if save_figures:
+            page_saved = (save_figures
+                          and obs_tuples_unique[unique_obs_count] not in off_trace_pages)
+            if page_saved:
                 fig.tight_layout()
                 if phase:
                     fig_phase.tight_layout()
@@ -789,7 +798,8 @@ class ParamIDPlotOutputs:
                 plt.close(fig_phase)
 
             plot_saved = True
-            plot_idx += 1
+            if page_saved:
+                plot_idx += 1
             if unique_obs_count != len(obs_tuples_unique) - 1:
                 fig, axs = plt.subplots(squeeze=False)
                 axs = axs[0, 0]
