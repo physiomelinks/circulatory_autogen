@@ -1,3 +1,2 @@
 name,module_subtype,module_type,inp_instances,out_instances
-pid_control,nn,pid_control,,
-
+pid_control,ArgusUNPUBLISHED_v01,pid_control,,

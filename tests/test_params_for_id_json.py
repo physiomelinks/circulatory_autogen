@@ -71,7 +71,8 @@ def test_every_fixture_is_json_with_known_keys_and_reads(json_path):
     assert isinstance(doc['params'], list) and doc['params']
     for entry in doc['params']:
         assert set(entry) <= PARAMS_FOR_ID_ENTRY_KEYS, set(entry) - PARAMS_FOR_ID_ENTRY_KEYS
-        assert entry['targets'] and all('/' in t for t in entry['targets'])
+        names = entry.get('targets') or entry['modifies']
+        assert names and all('/' in t for t in names)
     info = _parser().get_param_id_info(str(json_path))
     assert len(info['param_names']) == len(doc['params'])
 
@@ -301,7 +302,8 @@ def test_idxs_to_ignore_filters_entries():
 
 @pytest.mark.unit
 def test_the_programmatic_dict_api_still_works():
-    """The in-code params_for_id form is documented in CLAUDE.md and must keep working."""
+    """The in-code params_for_id form is documented in docs/agents/commands.md and must keep
+    working."""
     parser = _parser()
     from_entries = parser.get_param_id_info_from_entries([
         {'vessel_name': 'aortic_root', 'param_name': 'C', 'min': 1e-9, 'max': 5e-8},

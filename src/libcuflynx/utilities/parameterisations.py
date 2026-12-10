@@ -77,6 +77,9 @@ SOURCE_ROW_KEY = 'source'
 PARAMETER_COLUMNS = ('variable_name', 'units', 'value', 'data_reference')
 #: a parameterisation's global constants are rows named global/<variable>
 GLOBAL_PREFIX = GLOBAL + SEPARATOR
+#: the value physiome-modules gives a parameter its parameterisation has no value for (a
+#: boundary condition a connected module supplies); such a row is left out, as if absent
+PLACEHOLDER_VALUE = 'TODO'
 
 
 #: how to name a module library, appended to the errors of a module that has none
@@ -183,11 +186,13 @@ def read_parameter_rows(path, where, what='parameters file'):
     The rows of the parameterisation's parameters file at ``path`` as ``{variable_name, units,
     value, data_reference}`` dicts of strings, with ``origin`` and ``reason`` where a row has
     them, in file order: its own variables named as they are (``C``, ``lv/E_A``), its globals
-    ``global/<variable>``. Other keys (``sourced``...) are dropped.
+    ``global/<variable>``. Other keys (``sourced``...) are dropped, and so are the rows whose
+    value is ``PLACEHOLDER_VALUE``.
     '''
     _refuse_csv_parameterisation(path, f'{where}: {what}')
     return [{c: row[c] for c in PARAMETER_COLUMNS + PROVENANCE_KEYS if c in row}
-            for row in _read_rows(path, f'{where}: {what} ', MODULE)]
+            for row in _read_rows(path, f'{where}: {what} ', MODULE)
+            if row['value'] != PLACEHOLDER_VALUE]
 
 
 def is_global_row(row):

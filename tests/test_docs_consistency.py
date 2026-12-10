@@ -10,9 +10,9 @@ Two things in the docs rot silently, because nothing imports them and nothing ru
    nothing to add to the import path at all. A doc that still teaches the old way sends every
    new reader down it.
 
-2. **Lists of commands.** The entry-point table in ``CLAUDE.md`` and the one in ``README.md``
-   restate ``[project.scripts]`` in prose. Adding, renaming or removing a console command
-   changes ``pyproject.toml`` and leaves the tables behind.
+2. **Lists of commands.** The entry-point tables in ``docs/agents/commands.md`` and
+   ``README.md`` restate ``[project.scripts]`` in prose. Adding, renaming or removing a console
+   command changes ``pyproject.toml`` and leaves the tables behind.
 
 These are cheap to check mechanically, so they are checked mechanically. No imports, no
 subprocesses -- this reads files.
@@ -29,6 +29,7 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
 TUTORIAL = REPO_ROOT / "tutorial"
 README = REPO_ROOT / "README.md"
 CLAUDE_MD = REPO_ROOT / "CLAUDE.md"
+AGENT_COMMANDS = REPO_ROOT / "docs" / "agents" / "commands.md"
 
 #: Text files under tutorial/ worth reading. Images and PDFs are skipped; notebooks are
 #: included, since their code cells are documentation too.
@@ -149,7 +150,7 @@ def _project_scripts():
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("doc", ["CLAUDE.md", "README.md"])
+@pytest.mark.parametrize("doc", ["docs/agents/commands.md", "README.md"])
 def test_documented_console_commands_match_project_scripts(doc):
     """Every ``cuflynx-*`` name a doc mentions exists, and every declared one is documented.
 
@@ -195,7 +196,7 @@ def test_docs_do_not_promise_the_flat_imports_still_work():
     removal has happened; what matters now is that nothing tells a reader the old
     spelling resolves, because it raises ``ModuleNotFoundError``.
     """
-    guidance = (README, CLAUDE_MD, TUTORIAL / "docs" / "api" / "index.md")
+    guidance = (README, CLAUDE_MD, AGENT_COMMANDS, TUTORIAL / "docs" / "api" / "index.md")
     for path in guidance + (REPO_ROOT / "CHANGELOG.md",):
         text = path.read_text(encoding="utf-8")
         assert "0.6.0" in text, (
