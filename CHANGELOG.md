@@ -86,6 +86,8 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- A model coupled to 1D (`couple_to_1d`) with a supermodule, such as a heart supermodule, now
+  generates: the 0D part of the 1D split no longer stops on its expanded names (`heart__lv`).
 - A parameterisation value of `TODO` (the module library's placeholder for a value the model
   must supply, such as a boundary condition's input) is left out, so the parameter is reported
   missing. It had been written into the model's CellML as the value `TODO`.

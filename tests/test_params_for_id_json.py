@@ -71,7 +71,8 @@ def test_every_fixture_is_json_with_known_keys_and_reads(json_path):
     assert isinstance(doc['params'], list) and doc['params']
     for entry in doc['params']:
         assert set(entry) <= PARAMS_FOR_ID_ENTRY_KEYS, set(entry) - PARAMS_FOR_ID_ENTRY_KEYS
-        assert entry['targets'] and all('/' in t for t in entry['targets'])
+        names = entry.get('targets') or entry['modifies']
+        assert names and all('/' in t for t in names)
     info = _parser().get_param_id_info(str(json_path))
     assert len(info['param_names']) == len(doc['params'])
 

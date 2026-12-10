@@ -201,7 +201,8 @@ def test_a_cellml_model_brings_the_files_it_imports(study, tmp_path):
     assert os.path.isfile(os.path.join(out, folder, 'shared', 'units.cellml'))
 
 
-def test_a_generated_models_system_is_copied(study, tmp_path):
+def test_a_generated_models_system_is_copied(study, tmp_path, monkeypatch):
+    monkeypatch.setattr('libcuflynx.utilities.library_download.pinned_library_dir', lambda: None)
     resources = tmp_path / 'resources'
     resources.mkdir()
     (resources / 'demo_module_array.json').write_text('{}')
@@ -219,6 +220,25 @@ def test_a_generated_models_system_is_copied(study, tmp_path):
     assert version['folder'] == folder and version['file'] == 'demo_module_array.json'
     read = cuflynx_study.read_study(study['param_id_output_dir'])
     assert all(os.path.isfile(read['system'][k]) for k in ('module_array', 'parameters'))
+
+
+def test_an_unset_use_builtin_modules_records_the_pinned_library(study, tmp_path, monkeypatch):
+    """Unset, with a release pinned and downloaded, the modules came from that release: the
+    system records it as a library, and the built-ins as off."""
+    pinned = tmp_path / 'pinned'
+    pinned.mkdir()
+    monkeypatch.setattr('libcuflynx.utilities.library_download.pinned_library_dir',
+                        lambda: str(pinned))
+    resources = tmp_path / 'resources'
+    resources.mkdir()
+    (resources / 'demo_module_array.json').write_text('{}')
+    (resources / 'demo_parameters.json').write_text('{}')
+    study['vessels_csv_abs_path'] = str(resources / 'demo_module_array.json')
+    study['parameters_csv_abs_path'] = str(resources / 'demo_parameters.json')
+    raw = _raw(cuflynx_study.update_study(study))
+    folder, _ = _dated(raw['system']['module_array'], 'system')
+    assert raw['system']['use_builtin_modules'] is False
+    assert raw['system']['module_library_dirs'] == [os.path.join(folder, 'modules')]
 
 
 def test_a_nested_study_copies_into_the_larger_working_dir(study, tmp_path):
