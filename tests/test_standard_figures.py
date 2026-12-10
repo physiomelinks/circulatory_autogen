@@ -432,6 +432,8 @@ def test_the_best_fit_input_reads_each_item_over_its_subexperiment(analysis_run)
     np.testing.assert_allclose(z_max['t'], [1.0, 1.25, 1.5, 1.75, 2.0])
     np.testing.assert_allclose(z_max['model'], z_max['t'] ** 2)
     assert (z_max['trace_name'], z_max['fit']) == ('z', pytest.approx(3.9 + 0.5 * 0.2))
+    # item_name_for_plotting, by the parser's default when the item names none
+    assert (z_max['item_name'], items['k']['item_name']) == ('z (max)', 'A/k (mean)')
     assert items['z_swing']['fit'] == pytest.approx(1.0 - 2.0 * 0.1)
     # a model constant is one value: flat over its subexperiment
     np.testing.assert_allclose(items['k']['t'], [0.0, 1.0])
@@ -720,3 +722,60 @@ def test_every_standard_figure_passes_the_script_check(tmp_path):
         figures.check_script(SimpleNamespace(
             id=function.__name__, figure={'script': script, 'function': function.__name__,
                                           'inputs': {n: {} for n in names}, 'files': []}))
+
+
+@pytest.mark.unit
+def test_a_best_fit_separate_vs_subexp_item_is_drawn_against_the_subexperiment(tmp_path):
+    """Constants drawn separate_vs_subexp are not on their trace's page: one page per
+    item_name and experiment, a point per subexperiment."""
+    from libcuflynx.calibration_workflow import standard_figures
+
+    def item(name, k, plot_type, value, fit):
+        return {'data_item_name': name, 'trace_name': 'z', 'item_name': f'{name[0]} (period)',
+                'data_type': 'constant', 'operation': 'period', 'operation_kwargs': {},
+                'plot_type': plot_type, 'unit': 'second', 'experiment_idx': 0,
+                'subexperiment_idx': k, 'window': (k, k + 1.0), 'value': value, 'std': 0.1,
+                'data_reference': None, 't': None, 'model': None, 'obs_t': None, 'fit': fit}
+
+    fit = {'items': [item('T_0', 0, 'separate_vs_subexp', 1.0, 1.2),
+                     item('T_1', 1, 'separate_vs_subexp', 2.0, None),
+                     item('z_peak', 0, 'horizontal', 3.0, 3.1)],
+           'experiment_labels': ['rest']}
+    paths = standard_figures.best_fit(fit, str(tmp_path))
+    assert sorted(os.path.basename(path) for path in paths) == [
+        'best_fit_T_period_exp_0.png', 'best_fit_z_exp_0.png']
+    assert all(os.path.isfile(path) for path in paths)
+
+
+@pytest.mark.unit
+def test_a_best_fit_separate_vs_params_to_change_item_is_drawn_against_the_input(tmp_path):
+    """Against the value params_to_change sets in each subexperiment, labelled by its name."""
+    import matplotlib.figure
+    from unittest import mock
+    from libcuflynx.calibration_workflow import standard_figures
+
+    def item(name, k, value, fit):
+        return {'data_item_name': name, 'trace_name': 'z', 'item_name': 'z (period)',
+                'data_type': 'constant', 'operation': 'period', 'operation_kwargs': {},
+                'plot_type': 'separate_vs_params_to_change', 'unit': 'second',
+                'experiment_idx': 0, 'subexperiment_idx': k, 'window': (k, k + 1.0),
+                'value': value, 'std': 0.1, 'data_reference': None, 't': None, 'model': None,
+                'obs_t': None, 'fit': fit}
+
+    fit = {'items': [item('T_0', 0, 1.0, 1.2), item('T_1', 1, 2.0, None)],
+           'experiment_labels': ['rest'], 'params_to_change': {'c/g': [[5.0, 15.0]]}}
+    axes = []
+    save = matplotlib.figure.Figure.savefig
+
+    def _capture(fig, *args, **kwargs):
+        axes.append(fig.axes[0])
+        return save(fig, *args, **kwargs)
+
+    with mock.patch.object(matplotlib.figure.Figure, 'savefig', _capture):
+        paths = standard_figures.best_fit(fit, str(tmp_path))
+    assert [os.path.basename(path) for path in paths] == ['best_fit_z_period_exp_0.png']
+    ax = axes[-1]
+    assert ax.get_xlabel() == 'c/g'
+    assert list(ax.get_xticks()) == [5.0, 15.0]
+    (model,) = [line for line in ax.get_lines() if line.get_label() == 'model']
+    np.testing.assert_allclose(model.get_xdata(), [6.0])
