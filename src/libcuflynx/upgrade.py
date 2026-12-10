@@ -95,6 +95,8 @@ import re
 import shutil
 import sys
 
+from libcuflynx.errors import CAInputError
+
 COMMAND = 'cuflynx-upgrade'
 
 #: older module config key -> key; an older component entry's ``module_type`` is its component
@@ -152,7 +154,7 @@ def upgrade_module_config(path, dry_run=False, module_library_dirs=(), builtin_m
         current = [o for o in _objects(doc)
                    if ('module_subtype' in o or 'component_type' in o) and o not in old]
         if current:
-            raise SystemExit(f'{path} mixes entries in the older keys with entries in the current '
+            raise CAInputError(f'{path} mixes entries in the older keys with entries in the current '
                              f'ones; convert the older entries by hand.')
         text = _rename_keys(text, MODULE_CONFIG_RENAMES)
         changes.append('older keys renamed')
@@ -279,7 +281,7 @@ def _submodules_to_versions(config_path, entry, dry_run, module_library_dirs, bu
     named = {r['name']: r.pop('parameterisation') for r in records if 'parameterisation' in r}
     array = supermodule_array_path(config_path, entry)
     if os.path.exists(array):
-        raise SystemExit(f'{config_path}: {array} exists already; remove it or convert by hand.')
+        raise CAInputError(f'{config_path}: {array} exists already; remove it or convert by hand.')
     own = entry.setdefault('default_parameterisation', 'default')
     changes = [f'submodules moved to {os.path.basename(array)}, with submodule_versions',
                f'their parameter values written to its default parameterisation "{own}"']
@@ -290,7 +292,7 @@ def _submodules_to_versions(config_path, entry, dry_run, module_library_dirs, bu
     for record in records:
         sub, key = record['name'], (record['module_type'], record['module_subtype'])
         if key not in sources:
-            raise SystemExit(f'{config_path}: submodule "{sub}" is of {key}, which no module '
+            raise CAInputError(f'{config_path}: submodule "{sub}" is of {key}, which no module '
                              f'source given has; pass --module-library-dir for its library.')
         version, config = sources[key]
         default = version.get('default_parameterisation', version.get('default_instance'))
@@ -304,7 +306,7 @@ def _submodules_to_versions(config_path, entry, dry_run, module_library_dirs, bu
             if not os.path.isfile(path) and used == default:
                 path = None             # a default with no file gives nothing, as when generating
             elif not os.path.isfile(path):
-                raise SystemExit(f'{config_path}: submodule "{sub}" uses parameterisation '
+                raise CAInputError(f'{config_path}: submodule "{sub}" uses parameterisation '
                                  f'"{used}" of {key}, but {path} does not exist.')
             globals_ = {v[0] for v in version.get('variables_and_units') or []
                         if len(v) > 3 and v[3] == 'global_constant'}
@@ -426,7 +428,7 @@ def _default_parameters_to_parameterisation(config_path, entry, dry_run):
     '''Move a supermodule's default_parameters CSV to ``parameterisations/default/``.'''
     from libcuflynx.utilities.parameterisations import PARAMETERISATIONS_DIR
     if entry.get('default_parameterisation'):
-        raise SystemExit(f'{config_path}: supermodule ({entry.get("module_type")}) has both '
+        raise CAInputError(f'{config_path}: supermodule ({entry.get("module_type")}) has both '
                          f'default_parameters and a default_parameterisation; move the '
                          f'default_parameters rows into that parameterisation by hand.')
     config_dir = os.path.dirname(os.path.abspath(config_path))
@@ -434,7 +436,7 @@ def _default_parameters_to_parameterisation(config_path, entry, dry_run):
     target_dir = os.path.join(config_dir, PARAMETERISATIONS_DIR, 'default')
     target = os.path.join(target_dir, 'default_parameters.csv')
     if os.path.exists(target):
-        raise SystemExit(f'{config_path}: {target} exists already; move {source} by hand.')
+        raise CAInputError(f'{config_path}: {target} exists already; move {source} by hand.')
     entry['default_parameterisation'] = 'default'
     if not dry_run:
         os.makedirs(target_dir, exist_ok=True)
@@ -469,7 +471,7 @@ def upgrade_module_array(path, dry_run=False):
     if stem.endswith(OLD_ARRAY_SUFFIX):
         target = stem[:-len(OLD_ARRAY_SUFFIX)] + ARRAY_SUFFIX + ext
         if os.path.exists(target):
-            raise SystemExit(f'{path}: {target} exists already; remove one of them.')
+            raise CAInputError(f'{path}: {target} exists already; remove one of them.')
         changes.append(f'renamed {os.path.basename(target)}')
     if changes:
         _write(target, text, dry_run, changes)
@@ -510,7 +512,7 @@ def _times(args):
         pre = inputs.get('pre_time') if pre is None else pre
         sim = inputs.get('sim_time') if sim is None else sim
     if pre is None or sim is None:
-        raise SystemExit('obs-data needs pre_time and sim_time: give --user-inputs '
+        raise CAInputError('obs-data needs pre_time and sim_time: give --user-inputs '
                          '<user_inputs.yaml> (its pre_time and sim_time), or --pre-time and '
                          '--sim-time.')
     return pre, sim
@@ -545,7 +547,7 @@ def _parameterisation_config(path):
     version_dir = os.path.dirname(os.path.dirname(directory))
     configs = sorted(n for n in os.listdir(version_dir) if n.endswith('_modules_config.json'))
     if not configs:
-        raise SystemExit(f'{path}: a parameterisation, but {version_dir} has no '
+        raise CAInputError(f'{path}: a parameterisation, but {version_dir} has no '
                          f'*_modules_config.json, which says which of its rows are globals.')
     config = os.path.join(version_dir, configs[0])
     entries = json.load(open(config, encoding='utf-8-sig'))
@@ -587,7 +589,7 @@ def _instance_entries(doc_path, where):
     with open(doc_path, encoding='utf-8-sig') as f:
         doc = json.loads(f.read(), parse_float=str, parse_int=str)
     if not isinstance(doc, dict) or not isinstance(doc.get('instances'), dict):
-        raise SystemExit(f'{where}{doc_path}: not a supermodule parameters file '
+        raise CAInputError(f'{where}{doc_path}: not a supermodule parameters file '
                          f'({{"schema_version", "instances"}}).')
     return {name: dict((entry or {}).get('parameters') or {})
             for name, entry in doc['instances'].items()}
@@ -630,7 +632,7 @@ def _convert_parameters_csv(path, dry_run):
     from libcuflynx.utilities.parameters_file import write_parameters_file
     target = os.path.splitext(path)[0] + '.json'
     if os.path.exists(target):
-        raise SystemExit(f'{path}: {target} exists already; remove one of them.')
+        raise CAInputError(f'{path}: {target} exists already; remove one of them.')
     doc, duplicates = _csv_document(path)
     changes = [f'written as {os.path.basename(target)}']
     if duplicates:
@@ -738,7 +740,7 @@ def upgrade_parameters(path, dry_run=False):
     if path.lower().endswith('.json'):
         return _fold_model_json(path, dry_run)
     if not _is_parameters_csv(path):
-        raise SystemExit(f'{path}: not a parameters CSV (a *_parameters*.csv with variable_name '
+        raise CAInputError(f'{path}: not a parameters CSV (a *_parameters*.csv with variable_name '
                          f'and value columns), module config or directory.')
     return _convert_parameters_csv(path, dry_run)
 
@@ -758,14 +760,14 @@ def upgrade_params_for_id(path, dry_run=False):
     elif pfi.is_params_for_id_csv(path):
         paths = [path]
     else:
-        raise SystemExit(f'{path}: not a params_for_id CSV (a .csv with vessel_name and '
+        raise CAInputError(f'{path}: not a params_for_id CSV (a .csv with vessel_name and '
                          f'param_name columns) or a directory.')
     changes = []
     for csv_path in paths:
         try:
             out = pfi.convert_csv(csv_path, dry_run)
         except ValueError as exc:
-            raise SystemExit(str(exc)) from exc
+            raise CAInputError(str(exc)) from exc
         print(f'{csv_path}: written as {os.path.basename(out)}')
         changes.append(out)
     return changes
@@ -792,7 +794,7 @@ def _renamed(obj, renames, where):
     names = dict(renames)
     clash = [f'"{o}" and "{n}"' for o, n in renames if o in obj and n in obj]
     if clash:
-        raise SystemExit(f'{where} has both {", ".join(clash)}; keep one and run again.')
+        raise CAInputError(f'{where} has both {", ".join(clash)}; keep one and run again.')
     return {names.get(k, k): v for k, v in obj.items()}
 
 
@@ -857,7 +859,7 @@ def upgrade_workflow(path, dry_run=False):
     Returns the changes made.'''
     if not os.path.isdir(path):
         if not os.path.isfile(path):
-            raise SystemExit(f'{path}: no such file or directory.')
+            raise CAInputError(f'{path}: no such file or directory.')
         return _upgrade_workflow_json(path, dry_run)
     changes = []
     for root, dirs, files in os.walk(path):
@@ -887,7 +889,7 @@ def upgrade_supermodule_instances(path, dry_run=False, module_library_dirs=(), b
         done = write_instance_parameters(path, sources.supermodule_registry(), instances, replace,
                                          dry_run, parameters)
     except ValueError as exc:
-        raise SystemExit(str(exc)) from exc
+        raise CAInputError(str(exc)) from exc
     changes = [f'"{name}" {action} in '
                f'{os.path.relpath(written, os.path.dirname(os.path.abspath(path)))} from its version'
                for name, written, action in done if action != 'kept']
@@ -968,34 +970,39 @@ def main(argv=None):
     commands.add_parser('parameter-names', help='convert parameter names (see '
                                                 f'{COMMAND} parameter-names --help)')
     args = parser.parse_args(argv)
-    changed = 0
-    for path in args.paths:
-        if args.command == 'module-config':
-            changed += bool(upgrade_module_config(path, args.dry_run, args.module_library_dirs,
-                                                  not args.no_builtin_modules))
-        elif args.command == 'module-array':
-            changed += bool(upgrade_module_array(path, args.dry_run))
-        elif args.command == 'supermodule-instances':
-            changed += bool(upgrade_supermodule_instances(
-                path, args.dry_run, args.module_library_dirs, not args.no_builtin_modules,
-                args.external_modules_dir, args.instances, args.replace, args.parameters))
-        elif args.command == 'parameters':
-            changed += bool(upgrade_parameters(path, args.dry_run))
-        elif args.command == 'params-for-id':
-            changed += bool(upgrade_params_for_id(path, args.dry_run))
-        elif args.command in ('junctions', 'heart'):
-            from libcuflynx.heart_upgrade import upgrade_heart
-            from libcuflynx.junction_upgrade import upgrade_junctions
-            dirs = args.module_library_dirs or [d for d in os.environ.get(
-                'CUFLYNX_MODULE_LIBRARY', '').split(os.pathsep) if d]
-            upgrade = upgrade_junctions if args.command == 'junctions' else upgrade_heart
-            changed += bool(upgrade(path, dirs, args.external_modules_dir, args.dry_run))
-        elif args.command == 'workflow':
-            changed += bool(upgrade_workflow(path, args.dry_run))
-        else:
-            changed += bool(upgrade_obs_data(path, *_times(args), dry_run=args.dry_run))
+    try:
+        changed = sum(_upgrade_one(args, path) for path in args.paths)
+    except CAInputError as exc:
+        raise SystemExit(str(exc)) from exc
     print(f'{changed} of {len(args.paths)} file(s) {"would be " if args.dry_run else ""}changed.')
     return 0
+
+
+def _upgrade_one(args, path):
+    '''Upgrade one path with the parsed command; True when it changed (or would).'''
+    if args.command == 'module-config':
+        return bool(upgrade_module_config(path, args.dry_run, args.module_library_dirs,
+                                          not args.no_builtin_modules))
+    if args.command == 'module-array':
+        return bool(upgrade_module_array(path, args.dry_run))
+    if args.command == 'supermodule-instances':
+        return bool(upgrade_supermodule_instances(
+            path, args.dry_run, args.module_library_dirs, not args.no_builtin_modules,
+            args.external_modules_dir, args.instances, args.replace, args.parameters))
+    if args.command == 'parameters':
+        return bool(upgrade_parameters(path, args.dry_run))
+    if args.command == 'params-for-id':
+        return bool(upgrade_params_for_id(path, args.dry_run))
+    if args.command in ('junctions', 'heart'):
+        from libcuflynx.heart_upgrade import upgrade_heart
+        from libcuflynx.junction_upgrade import upgrade_junctions
+        dirs = args.module_library_dirs or [d for d in os.environ.get(
+            'CUFLYNX_MODULE_LIBRARY', '').split(os.pathsep) if d]
+        upgrade = upgrade_junctions if args.command == 'junctions' else upgrade_heart
+        return bool(upgrade(path, dirs, args.external_modules_dir, args.dry_run))
+    if args.command == 'workflow':
+        return bool(upgrade_workflow(path, args.dry_run))
+    return bool(upgrade_obs_data(path, *_times(args), dry_run=args.dry_run))
 
 
 if __name__ == '__main__':
