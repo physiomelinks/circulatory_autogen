@@ -85,6 +85,15 @@ def test_a_set_value_and_a_later_models_own_value_are_a_difference(library):
 
 
 @pytest.mark.unit
+def test_a_value_replaced_between_two_steps_is_not_compared_across_them(library):
+    plan, _ = _plan(library, lambda fit_a, rest: [
+        _set('hand', 1.5), dict(fit_a, start_from='hand'), dict(rest, start_from='fit_a')])
+    assert plan['value_differences'] == [{
+        'name': 'p_mod__A', 'label': 'A/p',
+        'steps': [{'step': 'fit_a', 'value': None}, {'step': 'rest', 'value': 1.0}]}]
+
+
+@pytest.mark.unit
 def test_parallel_steps_may_differ(library):
     plan, messages = _plan(library, lambda fit_a, rest: [fit_a, rest])
     assert plan['value_differences'] == []

@@ -13,9 +13,9 @@ the target's model names them (``p_mod__A``), with ``label`` as its parameters f
 - A step **uses** every value of its model it is not given (``fixed_from``, ``result_from``)
   and does not vary itself, as its model's files set it; a set step uses the values it sets; a
   calibration uses the values it fits, known once it has run. :func:`value_differences` lists
-  the parameters two steps on one serial path use with different values, where the later step
-  does not give the parameter itself: two known values that differ, or a value an earlier step
-  calibrates that a later one runs with its model's own value of.
+  the parameters two steps on one serial path use with different values, where neither the
+  later step nor one between them gives the parameter: two known values that differ, or a
+  value an earlier step calibrates that a later one runs with its model's own value of.
 '''
 import warnings
 
@@ -168,7 +168,8 @@ def value_differences(resolved, library_inputs):
             if not plan.on_one_path(first, later):
                 continue
             for name in sorted(set(uses[first]) & set(uses[later])):
-                if name in plan.gives.get(later, ()):
+                if any(name in plan.gives.get(s, ()) for s in plan.order[i + 1:]
+                       if s == later or plan.on_one_path(first, s) and plan.on_one_path(s, later)):
                     continue        # replaced on purpose: an overwrite (:func:`overwrites`)
                 a, b = uses[first][name], uses[later][name]
                 if a == FITTED or not np.isclose(a, b, rtol=1e-12, atol=0.0):

@@ -2153,7 +2153,8 @@ with different values of a parameter:
   later step gives too: a step that takes from it, or a later set step when neither takes from the
   other. The later value is the one later steps and the target get.
 - **`value_differences`**, on the plan, lists the parameters two steps on one path use with
-  different values, where the later step does not give the parameter itself: the later model's
+  different values, where neither the later step nor a step between them gives the parameter
+  (a value replaced on the way is not compared with what comes after): the later model's
   own value differs from a value the earlier step sets, or from the earlier model's own value,
   or the earlier step calibrates it and the later one runs with its own value. A warning names
   them. Pass the value on with `fixed_from`, or give both models the same value.
