@@ -29,6 +29,7 @@ from libcuflynx.external_testing.workflow_library import (EMULATOR_SETTINGS, IA_
 from libcuflynx.param_id.operation_funcs import series_to_constant
 from libcuflynx.schemas import CALIBRATION_WORKFLOW_SCHEMA, load_schema
 from libcuflynx.utilities.user_funcs_file import HEADERS, read_funcs_file
+from libcuflynx.utilities.mpi_utils import launcher_environment
 
 LIBRARY_WORKFLOWS = ('twin_split', 'chain_rest', 'chain_analysed', 'chain_pipeline',
                      'chain_array')
@@ -1054,7 +1055,7 @@ def test_a_submodule_used_through_its_package_is_imported(tmp_path):
     done = subprocess.run(
         [sys.executable, '-c', 'import runpy, sys; import numpy as np; '
          'print(runpy.run_path(sys.argv[1])["through_its_package"](np.ones(3)))', path],
-        capture_output=True, text=True)
+        capture_output=True, text=True, env=launcher_environment(os.environ))
     assert done.returncode == 0, done.stderr
     assert done.stdout.strip() == '1.0'
 
