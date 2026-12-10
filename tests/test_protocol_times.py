@@ -141,6 +141,6 @@ def test_upgrade_without_an_obs_data_stops(study):
     inputs.pop('param_id_obs_path')
     inputs['sim_time'] = 2
     path.write_text(yaml.safe_dump(inputs))
-    with pytest.raises(SystemExit, match='names no obs_data'):
+    with pytest.raises(CAInputError, match='names no obs_data'):
         upgrade_user_inputs(str(path))
     assert yaml.safe_load(path.read_text())['sim_time'] == 2, 'the file is left as it was'

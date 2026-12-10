@@ -539,7 +539,7 @@ def _user_inputs_obs_path(yaml_path, given):
         candidate = os.path.join(base, given)
         if os.path.isfile(candidate):
             return candidate
-    raise SystemExit(f'{yaml_path}: its param_id_obs_path {given} was not found, so its '
+    raise CAInputError(f'{yaml_path}: its param_id_obs_path {given} was not found, so its '
                      f'pre_time and sim_time have nowhere to go. Correct the path first.')
 
 
@@ -555,7 +555,7 @@ def upgrade_user_inputs(path, dry_run=False):
     pre, sim = inputs.get('pre_time') or 0.0, inputs.get('sim_time')
     changes = []
     if not inputs.get('param_id_obs_path'):
-        raise SystemExit(f'{path} names no obs_data (param_id_obs_path), so its pre_time and '
+        raise CAInputError(f'{path} names no obs_data (param_id_obs_path), so its pre_time and '
                          f'sim_time have nowhere to go: a run takes its times from its '
                          f'obs_data\'s protocol_info. Name one, then run this again.')
     obs_path = _user_inputs_obs_path(path, inputs['param_id_obs_path'])
@@ -563,7 +563,7 @@ def upgrade_user_inputs(path, dry_run=False):
     protocol = doc.get('protocol_info') if isinstance(doc, dict) else None
     if protocol is None:
         if sim is None:
-            raise SystemExit(f'{path} sets pre_time but not sim_time, and {obs_path} has no '
+            raise CAInputError(f'{path} sets pre_time but not sim_time, and {obs_path} has no '
                              f'protocol_info: give it one with {COMMAND} obs-data --sim-time.')
         changes += [f'{obs_path}: {c}' for c in upgrade_obs_data(obs_path, pre, sim, dry_run)]
     else:
