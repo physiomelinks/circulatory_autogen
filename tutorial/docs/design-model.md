@@ -332,9 +332,12 @@ into the submodules (`global/E_lv_A` becomes `heart/lv/E_A`; `T_ac` becomes `hea
 global. The library's `renames.json` (`heart_parameters`) says what each flat name becomes. The
 command refuses, and writes nothing, for a flat heart with no supermodule version (`vp_new_valve`,
 `vp_Ca`), for an output with no single counterpart (`heart/q_heart`, the sum of the chambers:
-sum `heart/ra/q` ... `heart/lv/q` instead), and for a `vp_LVprop` calibration of `E_lv_A`, which
-sets the four chambers' `E_A` at different factors: calibrate that through a `modifies` entry
-with the `scale` modifier.
+sum `heart/ra/q` ... `heart/lv/q` instead), and for a calibration of a flat parameter that now
+sets several parameters at different factors: calibrate that through a `modifies` entry with the
+`scale` modifier. Where `renames.json` names a parameterisation for a flat version, the heart
+takes it: a `vp_LVprop` heart takes `Argus2026_v01`'s `LVprop`, whose derivations set `ra`, `rv`
+and `la`'s elastances from `lv`'s in the model, so a calibration of `E_lv_A` becomes one of
+`heart/lv/E_A` and the other chambers follow it (see [In a module library](parameter-derivations.md#in-a-module-library)).
 
 ### Coupling to other models: the `api` block
 
