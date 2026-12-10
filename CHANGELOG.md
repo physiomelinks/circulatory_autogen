@@ -32,6 +32,11 @@ next release; add to that section as you land a change.
   output is its value at the current parameters, at every output time. The python, casadi and
   `BE_batched_c` generators refuse one, naming `CVODE_myokit`.
 
+- `cuflynx-upgrade module-names <module_array> --module-library-dir <library>/modules` retypes a
+  model's modules whose version the module library renamed (`BVC_GI nn` to
+  `BVC_GI ArgusUNPUBLISHED_v01`), from the plain renames of the library's `renames.json`, and
+  lists the instances `cuflynx-upgrade junctions` converts. Generation's "combination ... doesn't
+  exist" error names the command.
 - `cuflynx-upgrade heart <module_array> --module-library-dir <library>/modules` moves a model's
   flat heart (`heart vp`, `vp_LVprop`, `vp_wCont`, `vp_wCont_ASD`, `vp_wCont_nonstiff`, or their
   older types) onto the module library's heart supermodule, as the library's `renames.json`
