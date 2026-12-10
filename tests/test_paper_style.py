@@ -8,6 +8,7 @@ import sys
 import matplotlib
 import pytest
 
+from libcuflynx.utilities.mpi_utils import launcher_environment
 from libcuflynx.utilities.paperPlotSetup import paper_style, paper_style_params
 
 pytestmark = pytest.mark.unit
@@ -45,7 +46,8 @@ print(json.dumps({'changed': changed, 'imported': imported, 'skipped': skipped,
 
 def test_importing_libcuflynx_leaves_rcparams_unchanged():
     import libcuflynx
-    env = {k: v for k, v in os.environ.items() if k != 'MPLBACKEND'}
+    env = launcher_environment(os.environ)
+    env.pop('MPLBACKEND', None)
     # the subprocess imports the libcuflynx this test runs on, not another install of it
     source = os.path.dirname(os.path.dirname(os.path.abspath(libcuflynx.__file__)))
     env['PYTHONPATH'] = os.pathsep.join(filter(None, [source, env.get('PYTHONPATH')]))
