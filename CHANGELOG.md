@@ -40,7 +40,9 @@ next release; add to that section as you land a change.
   instance; a neighbour under an older name whose ports the submodules do not take, such as
   an `nn_lv` elastance effector, takes the library's name; a CSV becomes JSON), the parameters
   file, and the names in obs_data and
-  params_for_id. The converted models give the same pressures, volumes and flows. See
+  params_for_id (a `scale` modifier entry takes each new parameter, at whatever factor; a
+  `targets` entry whose new parameters take different factors is refused, naming that
+  entry form). The converted models give the same pressures, volumes and flows. See
   "Models made with the flat heart" in the design-model docs.
 - Series operations `series_minus_initial`, `series_over_initial` and `series_over_max`: a series
   data item is compared after removing its baseline or scale. Differentiable, so gradient-based
