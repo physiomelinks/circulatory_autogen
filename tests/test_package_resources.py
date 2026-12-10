@@ -78,7 +78,7 @@ def test_generator_uses_the_packaged_library():
     """The generator's own lookup must land in the package, not in a sibling checkout."""
     from libcuflynx.utilities.module_library import ModuleSources
 
-    sources = ModuleSources({})
+    sources = ModuleSources({'use_builtin_modules': True})
     assert os.path.isfile(sources.base_script)
     assert os.path.isfile(sources.units_files[0])
     assert os.path.samefile(os.path.dirname(sources.units_files[0]), builtin_modules_dir())
