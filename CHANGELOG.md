@@ -116,6 +116,11 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- `CVODE_myokit`: setting a constant moves a state whose initial value depends on it through
+  computed variables (`x(0) = x_init`, `x_init = a * b`), not only one whose initial value
+  names it. Before, such a state kept its old initial value, so calibrating the constant
+  changed nothing. With FSA on and every parameter left to finite differences, a run no longer
+  fails.
 - `substitute_parameter_values` (the calibrated-model writer) finds PhLynx's
   `instance_parameters` and `global_parameters` by their component ids. In a model where a
   modeller's own component has the name, PhLynx calls its own `instance_parameters_1`; the
