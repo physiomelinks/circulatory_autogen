@@ -681,6 +681,11 @@ PARAM_MODIFIERS = {
 DEFAULT_PARAM_MODIFIER = 'scale'
 
 
+def _is_missing_plot_type(plot_type):
+    """An absent plot_type: None or NaN (pandas fills a row that lacks the key)."""
+    return plot_type is None or (isinstance(plot_type, float) and np.isnan(plot_type))
+
+
 def _empty_prediction_info():
     """The shape ``process_obs_info`` fills for prediction_items.
 
@@ -3783,7 +3788,10 @@ class JSONFileParser(object):
             if this_vessel_module_df.empty:
                 raise CAInputError(f'combination of module_type = {module_type} and module_subtype = '
                                    f'{module_subtype} doesn\'t exist, check module_config.json for '
-                                   f'this combination')
+                                   f'this combination. If the module library renamed this '
+                                   f'version, convert the module array with: cuflynx-upgrade '
+                                   f'module-names <module array> --module-library-dir '
+                                   f'<library>/modules')
             for column in add_on_lists:
                 # deepcopy to make sure that the lists for different vessel same module are not linked
                 val = this_vessel_module_df[column]
@@ -4111,6 +4119,11 @@ class ObsAndParamDataParser(object):
 
         if 'data_items' in json_obj:
             data_items = _hydrate_series_data_items(json_obj['data_items'])
+            # An explicit null plot_type draws no marker; an absent one takes the default
+            # below. Both are missing to the defaults fill, so null is spelled out first.
+            for item in data_items:
+                if 'plot_type' in item and item['plot_type'] is None:
+                    item['plot_type'] = 'None'
             gt_df = pd.DataFrame(data_items)
 
         protocol_info = copy.deepcopy(json_obj['protocol_info'])
@@ -4291,6 +4304,7 @@ class ObsAndParamDataParser(object):
                 "std": np.nan,
                 "experiment_idx": 0,
                 "subexperiment_idx": 0,
+                # Missing: the default is set from data_type in process_obs_info.
                 "plot_type": None,
                 "plot_color": None,
                 "comment": None,
@@ -4440,29 +4454,14 @@ class ObsAndParamDataParser(object):
         obs_info["plot_colors"] = [gt_df.iloc[II].get("plot_color", possible_colors[II % len(possible_colors)]) 
                                         for II in range(N)]
         
-        # --- Plotting Type Defaults (Logic preserved) ---
-        obs_info["plot_type"] = []
-        warning_printed = False
-        for II in range(N):
-            if "plot_type" not in gt_df.iloc[II].keys():
-                if gt_df.iloc[II]["data_type"] == "constant":
-                    if not warning_printed:
-                        print('constant data types plot type defaults to horizontal lines',
-                            'change "plot_type" in obs_data.json to change this')
-                        warning_printed = True
-                    obs_info["plot_type"].append("horizontal")
-                elif gt_df.iloc[II]["data_type"] == "series":
-                    obs_info["plot_type"].append("series")
-                elif gt_df.iloc[II]["data_type"] == "frequency":
-                    obs_info["plot_type"].append("frequency")
-                elif gt_df.iloc[II]["data_type"] == "plot_dist":
-                    obs_info["plot_type"].append("horizontal")
-                else:
-                    print(f'data type {gt_df.iloc[II]["data_type"]} not recognised')
-            else:
-                obs_info["plot_type"].append(gt_df.iloc[II]["plot_type"])
-                if obs_info["plot_type"][II] in ["None", "null", "Null", "none", "NONE"]:
-                    obs_info["plot_type"][II] = None
+        # --- Plot types: a missing one is the schema's default, horizontal for a constant
+        # and the data_type otherwise; "None" (an explicit null on read) draws no marker ---
+        plot_types = gt_df["plot_type"] if "plot_type" in gt_df.columns else [None] * N
+        obs_info["plot_type"] = [
+            ("horizontal" if data_type == "constant" else data_type)
+            if _is_missing_plot_type(plot_type)
+            else None if plot_type in ["None", "null", "Null", "none", "NONE"] else plot_type
+            for plot_type, data_type in zip(plot_types, gt_df["data_type"])]
 
         # --- Operations ---
         obs_info["operations"] = []
