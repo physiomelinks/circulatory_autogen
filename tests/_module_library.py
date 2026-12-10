@@ -107,10 +107,17 @@ def modules_dir_or_skip():
 # built-in modules. tests/test_module_library_locator.py keeps this list and the arrays in step.
 LIBRARY_MODELS = ('control_phys', 'control_parasymp')
 
+# Test models made of the test-only modules in tests/test_inputs/test_modules.
+TEST_MODULES_DIR = REPO_ROOT / 'tests' / 'test_inputs' / 'test_modules'
+TEST_MODULE_MODELS = ('ports_test', 'test_init_states')
+
 
 def library_inputs(file_prefix):
     """The user inputs a test model needs to generate: ``module_library_dirs`` for a model in
-    LIBRARY_MODELS (skipping, or failing when required, without the library), else none."""
+    LIBRARY_MODELS (skipping, or failing when required, without the library),
+    ``external_modules_dir`` for one in TEST_MODULE_MODELS, else none."""
+    if file_prefix in TEST_MODULE_MODELS:
+        return {'external_modules_dir': str(TEST_MODULES_DIR)}
     if file_prefix not in LIBRARY_MODELS:
         return {}
     return {'module_library_dirs': [str(modules_dir_or_skip())]}

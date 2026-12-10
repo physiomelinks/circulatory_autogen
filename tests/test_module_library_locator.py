@@ -53,3 +53,4 @@ def test_library_inputs(monkeypatch, tmp_path):
     monkeypatch.setattr(ml, 'find_modules_dir', lambda: tmp_path)
     assert ml.library_inputs('control_phys') == {'module_library_dirs': [str(tmp_path)]}
     assert ml.library_inputs('3compartment') == {}
+    assert ml.library_inputs('ports_test') == {'external_modules_dir': str(ml.TEST_MODULES_DIR)}
