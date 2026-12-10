@@ -1,2 +1,2 @@
 name,module_subtype,module_type,inp_instances,out_instances
-fhn,nn,FitzHugh_Nagumo,,
+fhn,FitzHugh1961_v01,FitzHugh_Nagumo,,
