@@ -10,7 +10,7 @@
   {"targets": ["venous_ivc/C", "venous_svc/C"], "min": 1.00e-08, "max": 1.00e-06, "name_for_plotting": "C_(VE}"},
   {"targets": ["aortic_root/E"], "min": 1.00e+05, "max": 6.00e+05, "name_for_plotting": "E_{ar}"},
   {"targets": ["ascending_aorta/E", "brachiocephalic/E", "subclavian_R/E", "common_carotid_R/E", "common_carotid_L/E", "aortic_arch_I/E", "aortic_arch_II/E", "subclavian_L/E", "descending_aorta/E", "abdominal_aorta/E"], "min": 1.00e+05, "max": 6.00e+05, "name_for_plotting": "E_{rest}"},
-  {"targets": ["heart/E_lv_A"], "min": 1.00e+08, "max": 1.00e+10, "name_for_plotting": "E_{lv_A}"},
+  {"name": "E_A_scale", "modifies": ["heart/E_lv_A"], "modifier": "scale", "min": 0.9709, "max": 97.09, "name_for_plotting": "s_{E_A}"},
   {"targets": ["heart/E_lv_B"], "min": 1.00e+07, "max": 1.00e+08, "name_for_plotting": "E_{lv_B}"}
  ]
 }
