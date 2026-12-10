@@ -56,8 +56,8 @@ its exit ports in `out_instances` order (an instance with no port of that type i
 monolithic heart's three `vessel_port` entrances are `v_ivc`, `v_svc` and `v_pvn`, so its
 vessel inputs are listed inferior vena cava, superior vena cava, pulmonary vein; its two exits
 are the aorta and the pulmonary artery. The rows' order in the array does not matter. A port
-left unconnected is a boundary condition, which takes its value from the parameters file or else
-its module's default parameterisation (see [boundary conditions](#boundary-condition-values)); to leave
+left unconnected is a boundary condition, which takes its value from the parameters file or else,
+when its module's config allows it, its module's default parameterisation (see [boundary conditions](#boundary-condition-values)); to leave
 an earlier port out while connecting a later one, list a module that sets it in its place, e.g.
 a `zero_flow` instance (`module_type` `zero_flow`, `module_subtype` `nn`) first among a heart's
 vessel inputs for a heart with one vena cava.
@@ -241,13 +241,15 @@ The keys are PhLynx's. An entry with the older keys `vessel_type`, `BC_type` or 
     - [1] **variable unit**: corresponsing to the unit specification in `units.cellml`
     - [2] **access or no_access**: whether the variable can be accessed within the cellml simulation. This should always be "access" for accessibility, unless you want to decrease memory usage.
     - [3] **parameter type**: can be constant, global_constant, variable, or boundary_condition.
-      - <a id="boundary-condition-values"></a>If parameter_type is boundary_condition, a connected port sets it from the module on the other side, and it needs no value. An unconnected one is a constant, whose value comes from `[resources_dir]/[file_prefix]_parameters.json` (`[vessel_name]/[variable_name]`) or, when that file does not set it, from the module's default parameterisation. A default is recommended but optional: with neither, generation stops and writes `[file_prefix]_parameters_unfinished.json`, where the value to fill in is `EMPTY_MUST_BE_FILLED`.
+      - <a id="boundary-condition-values"></a>If parameter_type is boundary_condition, a connected port sets it from the module on the other side, and it needs no value. An unconnected one is a constant, whose value comes from `[resources_dir]/[file_prefix]_parameters.json` (`[vessel_name]/[variable_name]`) or, when that file does not set it, from the module's default parameterisation, but only if the module's config entry lists the variable in `boundary_condition_defaults` (e.g. `"boundary_condition_defaults": ["u_ext"]`, for an environment value or a control offset whose default means no control acting). A parameterisation the record names supplies every value it sets. With no value, generation stops, names every such boundary condition, and writes `[file_prefix]_parameters_unfinished.json`, where the value to fill in is `EMPTY_MUST_BE_FILLED`. A new supermodule instance's values (`cuflynx-upgrade supermodule-instances`) leave out the boundary conditions its submodules' configs do not list.
 
     !!! Note
         All constants are required to be entered in the `[resources_dir]/[file_prefix]_parameters.json` file, under their vessel: **[vessel_name]/[variable_name]** (see [Naming parameters](#naming-parameters)).
 
         All global_constants are required to be entered in the `[resources_dir]/[file_prefix]_parameters.json` file under `global`.
 
+
+- **boundary_condition_defaults** (optional): the boundary_condition variables whose value the entry's default parameterisation may supply when they are unconnected (see [boundary conditions](#boundary-condition-values)).
 
 ### Connecting vessels at a node
 
