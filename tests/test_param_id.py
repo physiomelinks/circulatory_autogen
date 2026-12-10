@@ -1762,12 +1762,8 @@ def test_3compartment_nonstiff_casadi_forward_and_gradient(
         obs_data = json.load(f)
     runner.set_ground_truth_data(obs_data)
 
-    params_for_id = [
-        {'vessel_name': 'global',       'param_name': 'q_lv_init', 'param_type': 'const', 'min': 200e-6,  'max': 3000e-6},
-        {'vessel_name': 'global',       'param_name': 'E_lv_A',    'param_type': 'const', 'min': 1e8,     'max': 5e8},
-        {'vessel_name': 'global',       'param_name': 'E_lv_B',    'param_type': 'const', 'min': 1e6,     'max': 5e7},
-    ]
-    runner.set_params_for_id(params_for_id)
+    with open(os.path.join(resources_dir, '3compartment_nonstiff_params_for_id.json')) as f:
+        runner.set_params_for_id(json.load(f))   # the heart's lv q_init, E_A and E_B
 
     # Baseline parameter values from the CSV (in param_names order)
     baseline_vals = runner.param_id.sim_helper.get_init_param_vals(
@@ -1806,9 +1802,9 @@ def test_3compartment_nonstiff_casadi_forward_and_gradient(
     assert gradient.shape[0] == 3, f"Gradient should have 3 elements, got {gradient.shape}"
     assert np.all(np.isfinite(gradient)), f"Gradient should be finite, got {gradient}"
     assert not np.all(gradient == 0), "Gradient should not be identically zero"
-    # q_lv_init sets the LV volume IC; AD must see it (not a disconnected state symbol).
+    # the lv q_init sets the LV volume IC; AD must see it (not a disconnected state symbol).
     assert abs(gradient[0]) > 1e-6, (
-        f"q_lv_init AD gradient should be nonzero, got {gradient[0]}"
+        f"lv q_init AD gradient should be nonzero, got {gradient[0]}"
     )
 
     eps_rel = 1e-4
@@ -1977,9 +1973,9 @@ def test_3compartment_stiff_casadi_semi_implicit_forward_and_gradient(
     assert gradient.shape[0] == 4, f"Gradient should have 4 elements, got {gradient.shape}"
     assert np.all(np.isfinite(gradient)), f"Gradient should be finite, got {gradient}"
     assert not np.all(gradient == 0), "Gradient should not be identically zero"
-    # q_lv_init sets the LV volume IC; AD must see it (not a disconnected state symbol).
+    # the lv q_init sets the LV volume IC; AD must see it (not a disconnected state symbol).
     assert abs(gradient[0]) > 1e-6, (
-        f"q_lv_init AD gradient should be nonzero, got {gradient[0]}"
+        f"lv q_init AD gradient should be nonzero, got {gradient[0]}"
     )
 
     # AD gradient must match central finite differences of the same (damped) forward cost.

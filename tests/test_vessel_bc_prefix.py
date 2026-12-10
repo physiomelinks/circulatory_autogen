@@ -398,19 +398,22 @@ def test_non_vessel_neighbour_of_nout_junction_keeps_its_connections(tmp_path):
 @pytest.mark.slow
 @pytest.mark.usefixtures('skip_generated_model_checks')
 def test_renaming_junction_non_vessel_neighbours_changes_nothing(tmp_path):
-    """generic_junction_test_open_loop has a K_tube (material_prop_visco_const, module_subtype nn)
-    next to every Nout_junction. Giving those K_tubes the version name ``lv_test`` instead
-    of ``nn`` generates the same model: they are still not taken into the junction nodes
-    nor checked as vessel BCs."""
+    """generic_junction_test_open_loop has a K_tube (material_prop_visco_const, module_subtype
+    Olufsen2000_v01) next to every Nout_junction. Giving those K_tubes the version name
+    ``lv_test`` instead generates the same model: they are still not taken into the junction
+    nodes nor checked as vessel BCs."""
+    import glob
     import json
     import os
     import re
-    from libcuflynx.utilities.package_resources import builtin_modules_dir
+    from libcuflynx.utilities.library_download import pinned_library_dir
 
-    builtin = builtin_modules_dir()
-    entry = next(m for m in json.load(open(os.path.join(builtin, 'vessel_properties_modules_config.json')))
-                 if m['module_type'] == 'material_prop_visco_const' and m['module_subtype'] == 'nn')
-    cellml = open(os.path.join(builtin, entry['component_file'])).read()
+    config_file, = glob.glob(os.path.join(
+        pinned_library_dir(), '**', 'material_prop_visco_const_Olufsen2000_v01_modules_config.json'),
+        recursive=True)
+    entry, = json.load(open(config_file))
+    entry.pop('default_parameterisation', None)
+    cellml = open(os.path.join(os.path.dirname(config_file), entry['component_file'])).read()
     component = re.search(r'<component name="material_prop_visco_const_type".*?</component>',
                           cellml, re.S).group(0)
     component = component.replace('"material_prop_visco_const_type"', '"K_tube_lv_test_type"', 1)
@@ -428,14 +431,15 @@ def test_renaming_junction_non_vessel_neighbours_changes_nothing(tmp_path):
     resources = os.path.join(os.path.dirname(__file__), '..', 'tests', 'test_inputs', 'resources')
     module_array = open(os.path.join(resources, 'generic_junction_test_open_loop_module_array.csv')).read()
     parameters = open(os.path.join(resources, 'generic_junction_test_open_loop_parameters.json')).read()
-    renamed = re.sub(r'^(K_tube_\w+),nn,material_prop_visco_const,', r'\1,lv_test,material_prop_visco_const,',
-                     module_array, flags=re.M)
+    renamed = re.sub(r'^(K_tube_\w+),Olufsen2000_v01,material_prop_visco_const,',
+                     r'\1,lv_test,material_prop_visco_const,', module_array, flags=re.M)
     assert renamed.count(',lv_test,') > 50
 
+    # use_builtin_modules unset: the pinned library, beside library_dir
     original_dir = _generate(tmp_path / 'original', 'gj', module_array, parameters,
-                             library_dir, use_builtin_modules=True)
+                             library_dir, use_builtin_modules=None)
     renamed_dir = _generate(tmp_path / 'renamed', 'gj', renamed, parameters,
-                            library_dir, use_builtin_modules=True)
+                            library_dir, use_builtin_modules=None)
     original = (original_dir / 'gj.cellml').read_text()
     renamed_model = (renamed_dir / 'gj.cellml').read_text()
     assert original == renamed_model.replace('K_tube_lv_test_type', 'material_prop_visco_const_type')

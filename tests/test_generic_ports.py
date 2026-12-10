@@ -69,12 +69,12 @@ def test_inputs_take_same_type_entrance_ports_in_inp_instances_order(tmp_path):
     """The rows of a merge junction's inputs do not decide which entrance port each takes:
     b's row comes first, but a is listed first, so a feeds v_in_1."""
     array = ('name,module_subtype,module_type,inp_instances,out_instances\n'
-             'src_b,nn_constant,inlet_flow,,b\n'
+             'src_b,constant,inlet_flow,,b\n'
              'b,vp,arterial,src_b,m\n'
-             'src_a,nn_constant,inlet_flow,,a\n'
+             'src_a,constant,inlet_flow,,a\n'
              'a,vp,arterial,src_a,m\n'
              'm,vp,merge_junction,a b,sink\n'
-             'sink,nn_constant,outlet_pressure,m,\n')
+             'sink,constant,outlet_pressure,m,\n')
     _, text = _generate(tmp_path, 'merge_order', array, [])
     conns = _connections(text)
     assert _mapped(conns, 'a_module', 'v', 'm_module', 'v_in_1')
@@ -184,7 +184,7 @@ def test_a_1d_vessel_couples_to_the_heart_port_it_is_connected_to(tmp_path):
     (u_root) whatever it is called; it used to need "aorta" in its name."""
     work = tmp_path / 'resources'
     work.mkdir()
-    for suffix in ('_module_array.csv', '_parameters.json'):
+    for suffix in ('_module_array.json', '_parameters.json'):
         text = _read('cvs_model_with_arm_hybrid' + suffix)
         (work / ('cvs_model_with_arm_hybrid' + suffix)).write_text(
             re.sub(r'\bA_aorta_ascending_1\b', 'outflow_1d', text))

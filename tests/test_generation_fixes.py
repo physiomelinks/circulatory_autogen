@@ -317,7 +317,7 @@ def _empty_sum_inputs(q=None):
     """3compartment with a second volume_sum, ``extra_sum``, that nothing connects to; its q is
     given the value ``q`` in the parameters file, unless None."""
     module_array = _read_resource('3compartment_module_array.csv').rstrip('\n') + \
-        '\nextra_sum, nn, volume_sum, , \n'
+        '\nextra_sum, ArgusUNPUBLISHED_v01, volume_sum, , \n'
     parameters = json.loads(_read_resource('3compartment_parameters.json'))
     if q is not None:
         parameters['extra_sum'] = {
@@ -370,15 +370,15 @@ VESSEL_PARAMETERS = """\
 
 @pytest.mark.integration
 def test_constant_flow_into_vessel_draining_to_constant_pressure(tmp_path):
-    """#529: inlet_flow / outlet_pressure nn_constant connect to a vessel. Generation used
+    """#529: inlet_flow / outlet_pressure constant connect to a vessel. Generation used
     to stop with "the port variable v is not a variable for vessel type: outlet_pressure"."""
     generated_dir = _generate(
         tmp_path, 'const_flow_bc',
         """\
         name,module_subtype,module_type,inp_instances,out_instances
-        flow_in,nn_constant,inlet_flow,,va
+        flow_in,constant,inlet_flow,,va
         va,vp,arterial_simple,flow_in,p_out
-        p_out,nn_constant,outlet_pressure,va,
+        p_out,constant,outlet_pressure,va,
         """,
         """\
         variable_name,units,value,data_reference
@@ -393,14 +393,14 @@ def test_constant_flow_into_vessel_draining_to_constant_pressure(tmp_path):
 
 @pytest.mark.integration
 def test_constant_pressure_into_vessel_drained_by_constant_flow(tmp_path):
-    """#529: inlet_pressure / outlet_flow nn_constant connect to a vessel."""
+    """#529: inlet_pressure / outlet_flow constant connect to a vessel."""
     generated_dir = _generate(
         tmp_path, 'const_pressure_bc',
         """\
         name,module_subtype,module_type,inp_instances,out_instances
-        p_in,nn_constant,inlet_pressure,,va
+        p_in,constant,inlet_pressure,,va
         va,pv,arterial_simple,p_in,flow_out
-        flow_out,nn_constant,outlet_flow,va,
+        flow_out,constant,outlet_flow,va,
         """,
         """\
         variable_name,units,value,data_reference
@@ -445,16 +445,16 @@ JUNCTION_PARAMETERS = """\
 @pytest.mark.integration
 def test_min_junction_fed_by_boundary_conditions(tmp_path):
     """#524: a Min_junction whose inlet node is two constant-inflow BCs (module_subtype
-    nn_constant) generates and runs. It used to stop with "Min_junction junc has NO other
+    constant) generates and runs. It used to stop with "Min_junction junc has NO other
     vessels connected to its inlet node"."""
     generated_dir = _generate(
         tmp_path, 'junction_bc',
         """\
         name,module_subtype,module_type,inp_instances,out_instances
-        inflow_a,nn_constant,inlet_flow,,junc
-        inflow_b,nn_constant,inlet_flow,,junc
+        inflow_a,constant,inlet_flow,,junc
+        inflow_b,constant,inlet_flow,,junc
         junc,vp,Min_junction,inflow_a inflow_b,outp
-        outp,nn_constant,outlet_pressure,junc,
+        outp,constant,outlet_pressure,junc,
         """,
         JUNCTION_PARAMETERS)
 

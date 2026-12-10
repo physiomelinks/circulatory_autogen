@@ -195,9 +195,12 @@ def build_workflow_library(root, settings=None):
     library dir), ``twin_split``, ``chain_rest``, ``chain_analysed``, ``chain_pipeline`` and
     ``chain_array`` (the workflow files), and the parameterisation directories by ``<type>/<parameterisation>``.
 
-    ``settings`` replaces the workflows' settings (default ``OPTIMISER_SETTINGS``).
+    ``settings`` replaces the workflows' settings (default ``OPTIMISER_SETTINGS``). The
+    workflows read only this library's modules (``use_builtin_modules`` false, unless
+    ``settings`` sets it).
     """
-    settings = OPTIMISER_SETTINGS if settings is None else settings
+    settings = {'use_builtin_modules': False,
+                **(OPTIMISER_SETTINGS if settings is None else settings)}
     modules = os.path.join(os.path.abspath(root), 'modules')
     for module_type, (component, entrance, exit_, variables) in _MODULES.items():
         version_dir = os.path.join(modules, module_type, 'versions', 'v1')
