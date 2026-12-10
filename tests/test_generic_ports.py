@@ -11,7 +11,7 @@ import pytest
 from libcuflynx.scripts.script_generate_with_new_architecture import generate_with_new_architecture
 from _parameters import read_parameters, write_parameters
 
-RESOURCES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'resources')
+RESOURCES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'tests', 'test_inputs', 'resources')
 
 
 def _connections(cellml_text):

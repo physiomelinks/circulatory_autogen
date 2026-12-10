@@ -244,7 +244,7 @@ def test_three_compartment_ground_truth_is_inside_the_identification_bounds():
 
 def _goodwin_bounds():
     from benchmarks.benchmark_specs import GOODWIN_CELLML_NAMES
-    with open(os.path.join(ROOT, 'resources', 'Goodwin_params_for_id.json')) as f:
+    with open(os.path.join(ROOT, 'tests', 'test_inputs', 'resources', 'Goodwin_params_for_id.json')) as f:
         entries = json.load(f)['params']
     bounds = {entry['targets'][0]: (entry['min'], entry['max']) for entry in entries}
     return [bounds[f'Xi/{name}'] for name in GOODWIN_CELLML_NAMES]
@@ -269,7 +269,7 @@ def test_the_goodwin_cmaes_copy_starts_where_it_says(tmp_path):
     from benchmarks.benchmark_specs import (GOODWIN_CELLML_NAMES, GOODWIN_CMAES_START,
                                             GOODWIN_TRUE_PARAMS,
                                             _place_external_cellml_with_values)
-    resources = os.path.join(ROOT, 'resources')
+    resources = os.path.join(ROOT, 'tests', 'test_inputs', 'resources')
     _place_external_cellml_with_values(resources, str(tmp_path), 'Goodwin',
                                        dict(zip(GOODWIN_CELLML_NAMES, GOODWIN_CMAES_START)))
     importer = myokit.formats.importer('cellml')
@@ -326,7 +326,7 @@ def test_goodwin_runs_cmaes_from_its_own_start(tmp_path, monkeypatch):
     monkeypatch.setattr(specs, 'OptimiserComparison', Comparison)
     monkeypatch.setattr(specs, '_generate_casadi_from_external_cellml',
                         lambda resources, models, prefix: None)
-    specs.run_goodwin({}, os.path.join(ROOT, 'resources'), str(tmp_path / 'out'),
+    specs.run_goodwin({}, os.path.join(ROOT, 'tests', 'test_inputs', 'resources'), str(tmp_path / 'out'),
                       str(tmp_path / 'models'), OneRank())
     cmaes = seen['CMA-ES']
     assert cmaes['optimiser_options'] == {'max_patience': 30000}
@@ -387,7 +387,7 @@ def test_the_3compartment_synthetic_obs_data_keeps_the_template_form(tmp_path, m
             pass
 
     monkeypatch.setattr(solver_wrappers, 'get_simulation_helper', lambda **kwargs: _Sim())
-    template = os.path.join(ROOT, 'resources', '3compartment_obs_data.json')
+    template = os.path.join(ROOT, 'tests', 'test_inputs', 'resources', '3compartment_obs_data.json')
     out = str(tmp_path / 'synthetic_obs_data.json')
     config = {'model_type': 'cellml', 'solver': 'CVODE_myokit', 'dt': 0.01, 'sim_time': 1.0,
               'pre_time': 0.0}

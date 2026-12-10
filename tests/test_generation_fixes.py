@@ -21,7 +21,7 @@ from libcuflynx.scripts.script_generate_with_new_architecture import generate_wi
 from libcuflynx.solver_wrappers import get_simulation_helper
 from libcuflynx.utilities import libcellml_helper_funcs as cellml_helpers
 
-REPO_RESOURCES_DIR = os.path.join(os.path.dirname(__file__), '..', 'resources')
+REPO_RESOURCES_DIR = os.path.join(os.path.dirname(__file__), '..', 'tests', 'test_inputs', 'resources')
 
 
 def _read_resource(filename):
@@ -585,7 +585,7 @@ def test_old_libcellml_is_refused():
 
 
 def test_minimum_libcellml_matches_the_package_requirement():
-    with open(os.path.join(REPO_RESOURCES_DIR, '..', 'pyproject.toml')) as f:
+    with open(os.path.join(os.path.dirname(__file__), '..', 'pyproject.toml')) as f:
         assert f'"libcellml>={cellml_helpers.MIN_LIBCELLML_VERSION}"' in f.read()
 
 

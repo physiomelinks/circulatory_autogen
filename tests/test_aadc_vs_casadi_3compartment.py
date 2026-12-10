@@ -59,7 +59,7 @@ _SIM_TIME = 1.0
 def models_3compartment(tmp_path_factory):
     """Generate the casadi_python and aadc_python 3compartment models once for the module."""
     base = str(tmp_path_factory.mktemp("aadc_vs_casadi_3c"))
-    resources = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "resources"))
+    resources = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "tests", "test_inputs", "resources"))
 
     def _gen(model_type, solver, solver_info, subdir):
         d = os.path.join(base, subdir)

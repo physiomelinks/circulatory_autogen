@@ -25,7 +25,7 @@ from libcuflynx.reporting.model_latex import format_number, format_units
 from libcuflynx.reporting.variable_mapping import VariableMappingError
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-RESOURCES = os.path.join(REPO_ROOT, 'resources')
+RESOURCES = os.path.join(REPO_ROOT, 'tests', 'test_inputs', 'resources')
 GOODWIN = os.path.join(RESOURCES, 'Goodwin.cellml')
 # Goodwin.cellml is not a generated model: a parameters file with no parameters stands in for
 # the one generation writes
