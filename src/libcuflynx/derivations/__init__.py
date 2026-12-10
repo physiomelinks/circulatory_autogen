@@ -32,9 +32,10 @@ output parameters by one method::
   units.
   ``python`` (:mod:`.python_method`): ``file.py:function``, called ``f(inputs, units)``.
 
-Derivations are for data only: nothing here runs in a simulation. ``cuflynx-derive`` evaluates a
-file, compares each output with its cached value (``CACHE_RTOL``) and with ``--write`` updates
-them.
+``cuflynx-derive`` evaluates a file, compares each output with its cached value (``CACHE_RTOL``)
+and with ``--write`` updates them. Generation embeds the ``cellml`` derivations of a model's
+derivations file in the generated model (:mod:`.embed`), where they run in the simulation;
+``python`` derivations only set cached values.
 '''
 
 from libcuflynx.derivations.cellml_method import (DerivationModelError, evaluate_cellml,

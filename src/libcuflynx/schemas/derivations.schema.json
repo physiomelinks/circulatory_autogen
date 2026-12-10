@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/physiomelinks/circulatory_autogen/schemas/derivations.schema.json",
   "title": "libcuflynx parameter derivations (<name>_derivations.json)",
-  "description": "How parameters are calculated from experimental data: each derivation reads inputs (model parameters, obs_data input_items or data_items) and sets output parameters, by a CellML derivation model or a Python function. It sits beside the parameters file it feeds (<name>_parameters.json), with its CellML and Python files; paths are relative to it. Derivations are for data only and never run in a simulation. Read by libcuflynx.derivations (load_derivations); evaluated by cuflynx-derive.",
+  "description": "How parameters are calculated from experimental data: each derivation reads inputs (model parameters, obs_data input_items or data_items) and sets output parameters, by a CellML derivation model or a Python function. It sits beside the parameters file it feeds (<name>_parameters.json), with its CellML and Python files; paths are relative to it. Generation embeds a model's cellml derivations in the generated model, where they run in the simulation; python derivations only set cached values. Read by libcuflynx.derivations (load_derivations); evaluated by cuflynx-derive.",
   "type": "object",
   "required": [
     "derivations"
