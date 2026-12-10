@@ -224,7 +224,8 @@ def _resolve_output(name, outputs):
             'times), value, std, data_reference, t and model (its first operand over its '
             'subexperiment; None when the solver did not log it), obs_t (a series: '
             'the times of its values) and fit (a constant: the calibrated model\'s value, '
-            'from the best fit\'s std_error; None without one); "experiment_labels"')
+            'from the best fit\'s std_error; None without one); "experiment_labels"; '
+            '"params_to_change" (protocol_info\'s, which separate_vs_params_to_change reads)')
 def _load_best_fit(run_dir, step_id, result):
     from libcuflynx.param_id.plot_outputs import ERROR_VEC_FILES
     from libcuflynx.parsers.PrimitiveParsers import default_item_name_for_plotting
@@ -292,7 +293,8 @@ def _load_best_fit(run_dir, step_id, result):
             'obs_t': obs_t, 'fit': fit})
     if not items:
         raise WorkflowError(f'step "{step_id}" fitted no data_item: its obs_data has none.')
-    return {'items': items, 'experiment_labels': list(protocol.get('experiment_labels') or [])}
+    return {'items': items, 'experiment_labels': list(protocol.get('experiment_labels') or []),
+            'params_to_change': dict(protocol.get('params_to_change') or {})}
 
 
 @input_kind('mcmc_chain', ('calibration',),

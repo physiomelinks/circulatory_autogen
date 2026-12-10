@@ -334,3 +334,40 @@ def test_a_page_of_only_separate_vs_subexp_items_is_not_saved(tmp_path, monkeypa
     pages, _, std = _run(tmp_path, items, 2, monkeypatch, obs_info=info)
     assert len(pages) == 1 and "time" not in pages[0]["ylabel"]
     np.testing.assert_allclose(std, [0.0, 0.0, (1.0 - 2.0) / 0.2])
+
+
+def test_separate_vs_params_to_change_items_are_drawn_against_the_input(tmp_path, monkeypatch):
+    """The x of each point is the value the protocol's params_to_change entry sets in its
+    subexperiment (a number in each, not the same in all), offset a tenth of the spacing."""
+    import matplotlib.figure
+    _, info, plotter, obs_dicts = _separate_vs_subexp_case(tmp_path)
+    info["plot_type"] = ["horizontal"] + ["separate_vs_params_to_change"] * 2
+    plotter.client.protocol_info["params_to_change"] = {
+        "cell/I_fixed": [["trace_a", "trace_b"]],  # a trace: not a constant entry
+        "cell/g_Na": [[10.0, 30.0]]}
+    axes = []
+    save = matplotlib.figure.Figure.savefig
+
+    def _capture(fig, *args, **kwargs):
+        axes.append(fig.axes[0])
+        return save(fig, *args, **kwargs)
+
+    monkeypatch.setattr(matplotlib.figure.Figure, "savefig", _capture)
+    plotter.plot_subexp_feature_pages(obs_dicts)
+    ax = axes[-1]
+    (data,) = ax.containers
+    np.testing.assert_allclose(data.lines[0].get_xdata(), [8.0, 28.0])
+    (model,) = [line for line in ax.get_lines() if line.get_label() == "model output"]
+    np.testing.assert_allclose(model.get_xdata(), [12.0, 32.0])
+    np.testing.assert_allclose(model.get_ydata(), [1.5, 2.5])
+    assert ax.get_xlabel() == "cell/g_Na"
+    assert list(ax.get_xticks()) == [10.0, 30.0]
+
+
+def test_separate_vs_params_to_change_items_are_off_the_trace_page(tmp_path, monkeypatch):
+    items, info, _, _ = _separate_vs_subexp_case(tmp_path)
+    info["plot_type"] = ["horizontal"] + ["separate_vs_params_to_change"] * 2
+    pages, _, std = _run(tmp_path, items, 2, monkeypatch, obs_info=info)
+    (page,) = pages
+    assert page["labels"].count("max gt") == 1
+    np.testing.assert_allclose(std, [0.0, 0.0, (1.0 - 2.0) / 0.2])
