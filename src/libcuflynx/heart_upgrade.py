@@ -55,6 +55,7 @@ import json
 import os
 import warnings
 
+from libcuflynx.errors import CAInputError
 from libcuflynx.generators.multi_port import is_multi_port
 from libcuflynx.generators.port_order import neighbour_port_index
 from libcuflynx.junction_upgrade import RENAMES_FILE, _model_files
@@ -84,11 +85,11 @@ def library_spec(module_library_dirs):
         if spec is None and KEY in doc:
             spec = doc[KEY]
             if spec.get('version') != VERSION:
-                raise SystemExit(f'{path}: "{KEY}" has version {spec.get("version")!r}; this '
+                raise CAInputError(f'{path}: "{KEY}" has version {spec.get("version")!r}; this '
                                  f'libcuflynx reads version {VERSION}. Use the libcuflynx that '
                                  f'matches the module library.')
     if spec is None:
-        raise SystemExit(f'No "{KEY}" in {RENAMES_FILE} of '
+        raise CAInputError(f'No "{KEY}" in {RENAMES_FILE} of '
                          f'{", ".join(module_library_dirs) or "any module library"}. Give the '
                          'module library with --module-library-dir (its modules/ directory).')
     return spec, renames
@@ -153,7 +154,7 @@ def _port_submodules(port, side, supermodule, components, hmap, where):
     narrowed = [s for s in candidates if s in by_variable]
     if narrowed or candidates:
         return narrowed or candidates
-    raise SystemExit(f'{where}: no submodule of {supermodule["module_type"]} '
+    raise CAInputError(f'{where}: no submodule of {supermodule["module_type"]} '
                      f'{supermodule["module_subtype"]} has a {side} port of type "{port_type}" '
                      f'(the flat heart\'s port {port.get("variables")}); connect it by hand.')
 
@@ -176,13 +177,13 @@ def route_hosts(record, flat_config, supermodule, components, host_key, renames,
 
         for host in neighbours:
             if host_key.get(host) not in components:
-                raise SystemExit(f'{where}: "{host}" ({" ".join(host_key.get(host) or ("?",))}) '
+                raise CAInputError(f'{where}: "{host}" ({" ".join(host_key.get(host) or ("?",))}) '
                                  f'is not a module of the module sources given, so the port it '
                                  f'takes on the heart is not known.')
             shared = [t for t in dict.fromkeys(p.get('port_type') for p in ports)
                       if t in facing_types(host)]
             if not shared:
-                raise SystemExit(f'{where}: "{host}" has no port that couples to a {side} port '
+                raise CAInputError(f'{where}: "{host}" has no port that couples to a {side} port '
                                  f'of the flat heart.')
             for port_type in shared:
                 of_type = [i for i, p in enumerate(ports) if p.get('port_type') == port_type]
@@ -191,7 +192,7 @@ def route_hosts(record, flat_config, supermodule, components, host_key, renames,
                     singles = [i for i in of_type if not is_multi_port(ports[i])]
                     index = of_type[0] if len(of_type) == 1 or not singles else None
                 if index is None:
-                    raise SystemExit(f'{where}: "{host}" is one {port_type} neighbour more than the '
+                    raise CAInputError(f'{where}: "{host}" is one {port_type} neighbour more than the '
                                      f'flat heart has {side} ports of that type.')
                 for sub in _port_submodules(ports[index], side, supermodule, components, hmap,
                                             where):
@@ -223,7 +224,7 @@ def _couple(host, sub, side, facing, supermodule, components, host_key, renames,
     if new in components and couples(new):
         host_key[host] = renamed[host] = new
         return
-    raise SystemExit(f'{where}: "{host}" ({" ".join(key)}) has no port that "{sub}" '
+    raise CAInputError(f'{where}: "{host}" ({" ".join(key)}) has no port that "{sub}" '
                      f'({record["module_type"]} {record["module_subtype"]}) takes (its {side} '
                      f'ports: {", ".join(sorted(t for t in takes if t))}); use a version of it '
                      f'that has one.')
@@ -240,7 +241,7 @@ def _write_array(path, records, dry_run):
     Returns the path written.'''
     target = os.path.splitext(path)[0] + '.json'
     if target != path and os.path.exists(target):
-        raise SystemExit(f'{path}: {target} exists already; remove one of them.')
+        raise CAInputError(f'{path}: {target} exists already; remove one of them.')
     if not dry_run:
         with open(target, 'w', encoding='utf-8') as f:
             f.write('[\n' + ',\n'.join(' ' + json.dumps(r) for r in records) + '\n]\n')
@@ -263,7 +264,7 @@ def convert_records(records, spec, renames, components, supermodules, where):
             out.append(dict(record))
             continue
         if flat not in versions:
-            raise SystemExit(f'{where}: "{record["name"]}" is a {key[0]} {key[1]}, a flat heart '
+            raise CAInputError(f'{where}: "{record["name"]}" is a {key[0]} {key[1]}, a flat heart '
                              f'with no supermodule version in the module library '
                              f'({RENAMES_FILE} "{KEY}" covers '
                              f'{", ".join(v[1] for v in versions)}). Keep it, or move the model '
@@ -271,7 +272,7 @@ def convert_records(records, spec, renames, components, supermodules, where):
         entry = versions[flat]
         to = tuple(entry['to'])
         if to not in supermodules:
-            raise SystemExit(f'{where}: supermodule {to[0]} {to[1]} is not in the module sources '
+            raise CAInputError(f'{where}: supermodule {to[0]} {to[1]} is not in the module sources '
                              f'given; give the module library with --module-library-dir.')
         flat_config = components.get(flat) or components.get(key)
         hmap = HeartMap(spec, record['name'], flat)
@@ -284,7 +285,7 @@ def convert_records(records, spec, renames, components, supermodules, where):
         added = []
         for inst in entry.get('add_instances', []):
             if inst['name'] in names:
-                raise SystemExit(f'{where}: the heart upgrade adds "{inst["name"]}" ({inst["module_type"]} '
+                raise CAInputError(f'{where}: the heart upgrade adds "{inst["name"]}" ({inst["module_type"]} '
                                  f'{inst["module_subtype"]}), and the array has one already.')
             added.append({'name': inst['name'], 'module_type': inst['module_type'],
                           'module_subtype': inst['module_subtype'],
@@ -411,7 +412,7 @@ def convert_params_for_id(doc, maps, where):
             for name in value if isinstance(value, list) else [value]:
                 targets = _new_names(name, maps)
                 if targets and (len(targets) > 1 or targets[0][1] != 1.0):
-                    raise SystemExit(f'{label}: input "{key}" names {name}, which is now '
+                    raise CAInputError(f'{label}: input "{key}" names {name}, which is now '
                                      f'{len(targets)} parameters; name the one you mean.')
             if isinstance(value, list):
                 entry['inputs'][key] = [(_new_names(n, maps) or [(n, 1)])[0][0]
@@ -419,14 +420,14 @@ def convert_params_for_id(doc, maps, where):
             else:
                 entry['inputs'][key] = (_new_names(value, maps) or [(value, 1)])[0][0]
         if len(factors) > 1:
-            raise SystemExit(f'{label}: its parameters now take different factors of one value '
+            raise CAInputError(f'{label}: its parameters now take different factors of one value '
                              f'({", ".join(entry.get("targets") or entry.get("modifies"))}). '
                              f'Calibrate them through a "modifies" entry with the "scale" '
                              f'modifier, whose value multiplies each one\'s baseline.')
         factor = factors.pop() if factors else 1.0
         if factor != 1.0:
             if entry.get('prior_params'):
-                raise SystemExit(f'{label}: its parameters are now {factor} times the flat one; '
+                raise CAInputError(f'{label}: its parameters are now {factor} times the flat one; '
                                  f'scale its prior_params by hand.')
             for bound in ('min', 'max'):
                 if isinstance(entry.get(bound), (int, float)):
@@ -450,7 +451,7 @@ def convert_obs_data(doc, maps, where):
         if isinstance(node, str) and node in outputs:
             new, reason = outputs[node]
             if new is None:
-                raise SystemExit(f'{where}: {node} has no counterpart in the heart supermodule '
+                raise CAInputError(f'{where}: {node} has no counterpart in the heart supermodule '
                                  f'({reason}); replace it by hand.')
             notes.append(f'{node} -> {new}')
             return new
@@ -477,7 +478,7 @@ def _scale_changes(values, factor, where):
         return [_scale_changes(v, factor, where) for v in values]
     if isinstance(values, (int, float)) and not isinstance(values, bool):
         return values * factor
-    raise SystemExit(f'{where}: a trace ({values!r}) cannot be scaled by {factor}; scale the '
+    raise CAInputError(f'{where}: a trace ({values!r}) cannot be scaled by {factor}; scale the '
                      f'trace by hand.')
 
 
