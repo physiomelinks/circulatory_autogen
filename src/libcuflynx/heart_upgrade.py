@@ -9,13 +9,16 @@ says how:
 * ``heart_versions``: ``{"from": [type, version], "to": [type, version]}``, the supermodule
   version that replaces each flat version, with ``add_instances`` (an ASD shunt: ``{name,
   module_type, module_subtype, from_submodule, to_submodule}``) where the flat version held a
-  module of its own;
+  module of its own, and ``parameterisation`` where the flat version's values are one of the
+  supermodule version's parameterisations (``vp_LVprop``: ``LVprop``, whose derivations set
+  ra, rv and la's elastances from lv's in the model);
 * ``parameters``: ``{"old": <flat name>, "new": [{"submodule" | "instance", "param",
   "factor"}]}``: each flat parameter becomes one or more parameters, times ``factor``, of a
   submodule (under the heart's instance, ``heart/lv/E_A``) or of an added instance
   (``asd_shunt/R``);
 * ``derived``: parameters the listed flat versions computed from another (``vp_LVprop``'s
-  ``E_la_A = 0.02 E_lv_A``), now set from it in the parameters file;
+  ``E_la_A = 0.02 E_lv_A``), set from it in the parameters file when the flat version's
+  entry names no parameterisation;
 * ``outputs``: ``{"old", "new": {"submodule" | "instance", "variable"}}``, or ``"new": null``
   with a ``reason`` for a flat output with no single counterpart (``q_heart``).
 
@@ -25,7 +28,8 @@ older name the library's ``renames`` entries map to it (``heart_ASD vp_wCont``).
 
 For each module array given, it rewrites in place:
 
-* the array: the heart record becomes an instance of its supermodule version, its neighbours
+* the array: the heart record becomes an instance of its supermodule version (with the
+  entry's ``parameterisation``, if any), its neighbours
   given per submodule (``per_submodule_inputs`` / ``per_submodule_outputs``): each neighbour
   goes to the submodules behind the flat port it took (the flat port's variables name the
   submodule, ``u_ra`` -> ``ra``; a port type ending in a submodule's name goes to that
@@ -36,7 +40,8 @@ For each module array given, it rewrites in place:
   any other is refused. Added instances follow the heart. A CSV
   array becomes the ``.json`` beside it, which replaces it: a CSV cannot hold
   ``per_submodule_*``;
-* ``<prefix>_parameters.json``: the heart's entry becomes its version's template, with the
+* ``<prefix>_parameters.json``: the heart's entry becomes its version's template (that
+  parameterisation's values, if the entry names one), with the
   flat values (from ``global`` or the heart's entry) over it; the flat names leave ``global``
   unless another module of the model reads them;
 * ``<prefix>_obs_data*.json``: ``heart/<output>`` operands, and flat parameter names in
@@ -47,7 +52,7 @@ For each module array given, it rewrites in place:
 
 A heart of a flat version with no supermodule version (``vp_new_valve``), a flat output with no
 counterpart in obs_data, and a params_for_id entry whose parameters would take different
-factors (``vp_LVprop``'s ``E_lv_A``) are refused, naming what to do instead. The model's
+factors (``E_lv_A`` of ``vp_LVprop`` under an entry with no parameterisation) are refused, naming what to do instead. The model's
 equations do not change.
 '''
 import copy
@@ -98,13 +103,16 @@ def _name(instance, target, key):
 class HeartMap:
     '''What one heart instance's flat names become.'''
 
-    def __init__(self, spec, instance, flat_version):
+    def __init__(self, spec, instance, flat_version, parameterisation=None):
         self.instance = instance
+        #: the supermodule parameterisation the heart takes, or None for its default
+        self.parameterisation = parameterisation
         #: flat parameter -> [(new name, factor)]
         self.params = {p['old']: [(_name(instance, n, 'param'), float(n.get('factor', 1.0)))
                                   for n in p['new']] for p in spec['parameters']}
         self.derived = {}
-        for d in spec.get('derived', []):
+        # a parameterisation's derivations set these in the model
+        for d in [] if parameterisation else spec.get('derived', []):
             if flat_version in [tuple(v) for v in d.get('heart_versions', [])]:
                 self.derived.setdefault(d['old'], []).extend(
                     (_name(instance, n, 'param'), float(n.get('factor', 1.0))) for n in d['new'])
@@ -268,13 +276,15 @@ def convert_records(records, spec, renames, components, supermodules, where):
             raise CAInputError(f'{where}: supermodule {to[0]} {to[1]} is not in the module sources '
                              f'given; give the module library with --module-library-dir.')
         flat_config = components.get(flat) or components.get(key)
-        hmap = HeartMap(spec, record['name'], flat)
+        hmap = HeartMap(spec, record['name'], flat, entry.get('parameterisation'))
         per = route_hosts(record, flat_config, supermodules[to], components, host_key, renames,
                           renamed, hmap, f'{where}: "{record["name"]}"')
         new = {'name': record['name'], 'module_type': to[0], 'module_subtype': to[1]}
         new.update((k, v) for k, v in record.items()
                    if k not in new and k not in SIDES and k != 'parameterisation')
         new.update(per)
+        if hmap.parameterisation:
+            new['parameterisation'] = hmap.parameterisation
         added = []
         for inst in entry.get('add_instances', []):
             if inst['name'] in names:
@@ -336,7 +346,8 @@ def convert_parameters(doc, maps, old_records, records, supermodules, renames, s
         key = (record['module_type'], record['module_subtype'])
         to = versions[renames.get(key, key)]
         own = doc.get(name) if isinstance(doc.get(name), dict) else {}
-        values = {name: instance_values_from_version(supermodules[to], supermodules)}
+        values = {name: instance_values_from_version(
+            supermodules[to], supermodules, parameterisation=hmap.parameterisation)}
         count = 0
         for old in set(hmap.params) | set(hmap.derived):
             leaf = own.get(old) if pf.is_leaf(own.get(old)) else pf.get_leaf(doc, [GLOBAL, old])

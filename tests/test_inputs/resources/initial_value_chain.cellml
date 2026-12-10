@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A state whose initial value depends on constants through two computed variables:
+     x(0) = x_init, x_init = a * b_init, b_init = 10^log10_b. Then dx/dt = -k x. -->
+<model xmlns="http://www.cellml.org/cellml/2.0#" name="initial_value_chain">
+  <units name="per_s"><unit units="second" exponent="-1"/></units>
+  <component name="main">
+    <variable name="t" units="second"/>
+    <variable name="a" units="dimensionless" initial_value="1"/>
+    <variable name="log10_b" units="dimensionless" initial_value="0"/>
+    <variable name="k" units="per_s" initial_value="0.5"/>
+    <variable name="b_init" units="dimensionless"/>
+    <variable name="x_init" units="dimensionless"/>
+    <variable name="x" units="dimensionless" initial_value="x_init"/>
+    <math xmlns="http://www.w3.org/1998/Math/MathML"
+          xmlns:cellml="http://www.cellml.org/cellml/2.0#">
+      <apply><eq/><ci>b_init</ci>
+        <apply><power/><cn cellml:units="dimensionless">10</cn><ci>log10_b</ci></apply></apply>
+      <apply><eq/><ci>x_init</ci><apply><times/><ci>a</ci><ci>b_init</ci></apply></apply>
+      <apply><eq/><apply><diff/><bvar><ci>t</ci></bvar><ci>x</ci></apply>
+        <apply><minus/><apply><times/><ci>k</ci><ci>x</ci></apply></apply></apply>
+    </math>
+  </component>
+</model>

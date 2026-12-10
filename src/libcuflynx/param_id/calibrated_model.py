@@ -28,10 +28,20 @@ CALIBRATED_MODEL_SUFFIX = '_calibrated.cellml'
 #: the components of a generated model that hold its parameters
 PARAMETER_COMPONENTS = ('parameters', 'parameters_global')
 
+#: PhLynx's parameter components, ``{name PhLynx gives it: its id}`` (as
+#: ``PHLYNX_GENERATED_COMPONENTS`` in PhLynx's ``src/utils/constants.js`` has them). When a
+#: modeller's own component has the name, PhLynx names its own ``instance_parameters_1`` and keeps
+#: the id, so a model with the id is read by it.
+PHLYNX_PARAMETER_IDS = {
+    'instance_parameters': 'phlynx_autogen_instance_parameters_0001',
+    'global_parameters': 'phlynx_autogen_global_parameters_0001',
+}
+
 _COMPONENT_OPEN = re.compile(r'<component\b[^>]*>')
 _COMPONENT_CLOSE = re.compile(r'</component\s*>')
 _VARIABLE_TAG = re.compile(r'<variable\b[^>]*?/?>')
 _NAME = re.compile(r'\bname\s*=\s*"([^"]*)"')
+_ID = re.compile(r'(?<![\w:-])id\s*=\s*"([^"]*)"')
 _INITIAL_VALUE = re.compile(r'(\binitial_value\s*=\s*")([^"]*)(")')
 _IMPORT = re.compile(r'<import\b')
 
@@ -98,32 +108,54 @@ def _constants(text):
     return found
 
 
-def _resolve(name, constants, by_variable):
+def phlynx_parameter_components(text):
+    """``{PhLynx's name for its parameter component: the name it has in text}`` for the
+    components of ``text`` that carry a ``PHLYNX_PARAMETER_IDS`` id
+    (``{'instance_parameters': 'instance_parameters_1'}`` when a modeller's own component took
+    the name). Empty for a model without PhLynx ids."""
+    names = {}
+    for match in _COMPONENT_OPEN.finditer(text):
+        name, cid = _NAME.search(match.group(0)), _ID.search(match.group(0))
+        if name and cid:
+            names[cid.group(1)] = name.group(1)
+    return {phlynx: names[cid] for phlynx, cid in PHLYNX_PARAMETER_IDS.items() if cid in names}
+
+
+def _resolve(name, constants, by_variable, phlynx=None):
     """The constant of ``constants`` that ``name`` is: the first of ``model_qname_candidates``
-    the text has. A bare candidate (the generated name) counts only when one constant has that
-    variable name, or one in ``PARAMETER_COMPONENTS`` does."""
-    for candidate in model_qname_candidates(name):
+    the text has. After the name itself, a candidate in a PhLynx parameter component means the
+    component with its id (``phlynx``, from :func:`phlynx_parameter_components`), so never a
+    modeller's own component of that name. A bare candidate (the generated name) counts only
+    when one constant has that variable name, or one in a parameter component does (with PhLynx
+    ids, PhLynx's own)."""
+    phlynx = phlynx or {}
+    for idx, candidate in enumerate(model_qname_candidates(name)):
         if '/' in candidate:
+            component, variable = candidate.split('/', 1)
+            if idx and component in phlynx:
+                candidate = f'{phlynx[component]}/{variable}'
             if candidate in constants:
                 return candidate
             continue
         hits = by_variable.get(candidate, [])
         if len(hits) > 1:
-            hits = [h for h in hits if h.split('/', 1)[0] in PARAMETER_COMPONENTS]
+            own = PARAMETER_COMPONENTS + tuple(phlynx.values())
+            hits = [h for h in hits if h.split('/', 1)[0] in own]
         if len(hits) == 1:
             return hits[0]
     return None
 
 
-def constant_named(name, constants):
+def constant_named(name, constants, phlynx=None):
     """The name in ``constants`` (``component/variable`` names) of the constant ``name`` is, by
     the rule ``substitute_parameter_values`` writes values with: itself, or the first of
     ``model_qname_candidates`` the model has (``global/q_init`` is ``parameters_global/q_init``
-    in a model that has that component). None when it is none of them."""
+    in a model that has that component). ``phlynx`` is the model's
+    :func:`phlynx_parameter_components`. None when it is none of them."""
     by_variable = {}
     for qname in sorted(constants):
         by_variable.setdefault(qname.split('/', 1)[1], []).append(qname)
-    return _resolve(str(name), constants, by_variable)
+    return _resolve(str(name), constants, by_variable, phlynx)
 
 
 def substitute_parameter_values(cellml_text, values):
@@ -138,15 +170,18 @@ def substitute_parameter_values(cellml_text, values):
     ``report`` is ``{'updated': [names written], 'unresolved': [names not found],
     'resolved': {name: 'component/variable' written}}``, names in the order given. ``resolved``
     tells a tool which component each value went into: PhLynx reads back the values in
-    ``parameters`` and ``parameters_global`` only.
+    ``parameters`` and ``parameters_global`` only. In a model PhLynx wrote with component ids,
+    ``instance_parameters`` and ``global_parameters`` are the components with PhLynx's ids,
+    whatever they are named (:func:`phlynx_parameter_components`).
     """
     constants = _constants(cellml_text)
+    phlynx = phlynx_parameter_components(cellml_text)
     by_variable = {}
     for qname in sorted(constants):
         by_variable.setdefault(qname.split('/', 1)[1], []).append(qname)
     wanted, report = {}, {'updated': [], 'unresolved': [], 'resolved': {}}
     for name, value in values.items():
-        qname = _resolve(str(name), constants, by_variable)
+        qname = _resolve(str(name), constants, by_variable, phlynx)
         if qname is None:
             report['unresolved'].append(name)
             continue
