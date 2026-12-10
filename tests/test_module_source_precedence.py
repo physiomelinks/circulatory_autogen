@@ -192,3 +192,37 @@ def test_generation_uses_the_winning_source_s_module_once(tmp_path):
     assert 'from the library' in with_library
     assert with_library.count('<component name="Lotka_Volterra">') == 1
     assert with_library.replace('\n        <!-- from the library -->', '') == builtin_only
+
+
+@pytest.mark.integration
+def test_a_component_name_two_sources_use_for_different_modules_comes_from_the_module_s_file(
+        tmp_path):
+    # the library defines another Lotka_Volterra version on a component of the built-in's
+    # name; a model of that version gets the library's component alone
+    from libcuflynx.scripts.script_generate_with_new_architecture import \
+        generate_with_new_architecture
+    prefix = 'Lotka_Volterra'
+    resources = tmp_path / 'resources'
+    os.makedirs(resources)
+    shutil.copy(os.path.join(RESOURCES_DIR, f'{prefix}_parameters.json'), resources)
+    with open(os.path.join(RESOURCES_DIR, f'{prefix}_module_array.csv')) as f:
+        array = f.read()
+    (subtype,) = {line.split(',')[1] for line in array.splitlines()[1:]}
+    with open(resources / f'{prefix}_module_array.csv', 'w') as f:
+        f.write(array.replace(f',{subtype},', ',library_v01,'))
+    library = str(tmp_path / 'library')
+    config = _copy(os.path.join(library, 'lv'), 'from the library')
+    with open(config) as f:
+        entries = json.load(f)
+    with open(config, 'w') as f:
+        json.dump([dict(entry, module_subtype='library_v01') for entry in entries], f)
+    out = tmp_path / 'generated'
+    assert generate_with_new_architecture(False, {
+        'file_prefix': prefix, 'input_param_file': f'{prefix}_parameters.json',
+        'model_type': 'cellml', 'solver': 'CVODE_myokit', 'resources_dir': str(resources),
+        'generated_models_dir': str(out), 'DEBUG': False, 'use_builtin_modules': True,
+        'module_library_dirs': [library]})
+    with open(out / prefix / f'{prefix}_modules.cellml') as f:
+        modules = f.read()
+    assert modules.count('<component name="Lotka_Volterra">') == 1
+    assert 'from the library' in modules

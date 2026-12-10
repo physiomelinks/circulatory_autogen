@@ -3722,6 +3722,10 @@ class JSONFileParser(object):
         for entry in entries:
             if isinstance(entry, dict) and isinstance(entry.get('api'), dict):
                 entry['api'].setdefault('_config_dir', config_dir)
+            # the CellML file this definition's component is written from: another source may
+            # define a component of the same name for a different module
+            entry['component_path'] = (os.path.realpath(os.path.join(config_dir, entry['component_file']))
+                                       if entry.get('component_file') else None)
         return pd.DataFrame(entries)
 
     def json_files_to_dataframe(self, json_files, exclude=()):
