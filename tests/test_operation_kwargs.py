@@ -427,7 +427,7 @@ def test_stale_operation_kwargs_in_obs_data_json_fails_with_a_clear_error(tmp_pa
 def test_shipped_extra_ops_obs_data_json_still_validates(tmp_path):
     """resources/3compartment_extra_ops_obs_data.json uses operation_kwargs with a **kwargs op;
     the new validation must not reject it."""
-    resources_dir = os.path.join(os.path.dirname(__file__), '..', 'resources')
+    resources_dir = os.path.join(os.path.dirname(__file__), '..', 'tests', 'test_inputs', 'resources')
     obs_path = os.path.join(resources_dir, '3compartment_extra_ops_obs_data.json')
     with open(obs_path, encoding='utf-8-sig') as fh:
         data_items = json.load(fh)

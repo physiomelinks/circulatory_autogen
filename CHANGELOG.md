@@ -34,6 +34,13 @@ next release; add to that section as you land a change.
 
 ### Changed
 
+- `resources/` holds only the 3compartment example that the tutorial, `user_inputs.yaml` and
+  `cuflynx-init` use. The test models moved to `tests/test_inputs/resources/` (the tests'
+  `resources_dir`; the benchmarks and the `generation_and_calibration` notebook read them there).
+  Models that physiome-modules already holds, backup copies and one-off scripts were removed,
+  with `libcuflynx/utilities/elic_run.py`. The few study files physiome-modules lacks
+  (`aortic_bif_hybrid_V2`, the ADAN arm's extra parameters, the pulmonary lobe obs data) stay in
+  `resources/` until physiome-modules takes them.
 - The `cuflynx-upgrade` conversions (`libcuflynx.upgrade`, `heart_upgrade`, `junction_upgrade`)
   raise `CAInputError` on bad input when called from Python; the command still exits with the
   message.

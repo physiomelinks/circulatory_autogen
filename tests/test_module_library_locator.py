@@ -43,7 +43,7 @@ def _hearts(path):
 
 def test_library_models_are_the_models_on_the_library_heart():
     """LIBRARY_MODELS names exactly the test models whose heart is the library's."""
-    arrays = (ml.REPO_ROOT / 'resources').glob('*_module_array.csv')
+    arrays = (ml.REPO_ROOT / 'tests' / 'test_inputs' / 'resources').glob('*_module_array.csv')
     on_library = {p.name[:-len('_module_array.csv')] for p in arrays
                   if 'vp_wCont_mitral' in _hearts(p)}
     assert on_library == set(ml.LIBRARY_MODELS)

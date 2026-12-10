@@ -168,7 +168,7 @@ def test_the_shipped_extra_ops_example_differences_two_distinct_items():
     to the same number and the difference was a constant 0.0 against a ground truth of 4e-4 --
     with every test still passing, because nothing asserted a value.
     """
-    path = os.path.join(_ROOT, 'resources', '3compartment_extra_ops_obs_data.json')
+    path = os.path.join(_ROOT, 'tests', 'test_inputs', 'resources', '3compartment_extra_ops_obs_data.json')
     with open(path, encoding='utf-8-sig') as fh:
         items = json.load(fh)['data_items']
 
@@ -191,7 +191,7 @@ def test_the_shipped_extra_ops_example_differences_two_distinct_items():
 
 # --- the shipped examples ------------------------------------------------------------------
 
-_RESOURCES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'resources')
+_RESOURCES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'tests', 'test_inputs', 'resources')
 
 
 def _shipped_obs_data_files():
