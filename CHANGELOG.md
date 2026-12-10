@@ -57,6 +57,10 @@ next release; add to that section as you land a change.
 
 ### Changed
 
+- On an emulator (`use_emulator: true`), the genetic algorithm and CMA-ES predict each
+  generation in one emulator call on rank 0 (`ParamID.get_costs_from_ensemble`), as the MCMC
+  ensemble does since #490, instead of one call per candidate spread over the ranks. Same
+  candidates, same result; solver-backed runs are unchanged (#493).
 - `resources/` holds only the 3compartment example that the tutorial, `user_inputs.yaml` and
   `cuflynx-init` use. The test models moved to `tests/test_inputs/resources/` (the tests'
   `resources_dir`; the benchmarks and the `generation_and_calibration` notebook read them there).
