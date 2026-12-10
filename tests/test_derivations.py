@@ -542,17 +542,19 @@ def test_a_parameter_naming_a_derivation_must_have_origin_derived(toy, origin):
 
 
 @pytest.mark.unit
-def test_derive_never_checks_or_overwrites_a_calibrated_value(toy, capsys):
+@pytest.mark.parametrize('origin', ['calibrated', 'set_by_hand'])
+def test_derive_never_checks_or_overwrites_a_calibrated_or_set_by_hand_value(toy, capsys, origin):
     params = _read(toy['parameters'])
-    params['Systemic_T']['R_T0'] = {'value': 2e8, 'units': 'J_s_per_m6', 'origin': 'calibrated',
-                                    'data_reference': 'calibrated by workflow wf, step s'}
+    params['Systemic_T']['R_T0'] = {'value': 2e8, 'units': 'J_s_per_m6', 'origin': origin,
+                                    'data_reference': 'calibrated by workflow wf, step s',
+                                    'reason': 'for the test'}
     _write(toy['parameters'], params)
     args = [toy['derivations'], '--obs', toy['obs']]
     assert derive_main(args) == 0
     out = capsys.readouterr().out
-    assert 'Systemic_T/R_T0: calibrated 200000000.0, derived' in out
-    assert '(calibrated: neither checked nor written)' in out
-    assert 'matches its derivation (1 calibrated value not checked).' in out
+    assert f'Systemic_T/R_T0: {origin} 200000000.0, derived' in out
+    assert f'({origin}: neither checked nor written)' in out
+    assert 'matches its derivation (1 value calibrated or set by hand not checked).' in out
     assert derive_main(args + ['--write']) == 0
     assert _read(toy['parameters'])['Systemic_T']['R_T0'] == params['Systemic_T']['R_T0']
 

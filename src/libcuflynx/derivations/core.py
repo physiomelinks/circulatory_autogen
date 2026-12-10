@@ -313,32 +313,36 @@ def evaluate_derivations(derivations, doc, obs_data=None):
     return results
 
 
-def is_calibrated(leaf):
-    '''Whether a parameter leaf holds a calibrated value (origin ``calibrated``), which a
-    derivation's result never overwrites: the derived value was only its start value.'''
-    return (leaf or {}).get('origin') == pf.CALIBRATED
+#: origins of a parameter that a derivation leaves as it is: its derived value was only a start
+KEPT_ORIGINS = (pf.CALIBRATED, pf.SET_BY_HAND)
 
 
-def calibrated_outputs(results, doc):
-    '''The outputs of ``results`` whose parameter in ``doc`` is calibrated, as
+def is_kept(leaf):
+    '''Whether a parameter leaf holds a value a derivation's result never overwrites, one whose
+    origin is in ``KEPT_ORIGINS`` (calibrated or set by hand).'''
+    return (leaf or {}).get('origin') in KEPT_ORIGINS
+
+
+def kept_outputs(results, doc):
+    '''The outputs of ``results`` whose parameter in ``doc`` is kept (``is_kept``), as
     ``[(derivation name, output)]``: ``cuflynx-derive`` neither checks nor writes them.'''
     return [(result.derivation.name, out) for result in results
             for out in result.outputs.values()
-            if is_calibrated(pf.get_leaf(doc, list(out['path'])))]
+            if is_kept(pf.get_leaf(doc, list(out['path'])))]
 
 
 def check_derivations(results, doc, rtol=CACHE_RTOL):
     '''The problems with the cached values in ``doc`` of the parameters ``results`` set, as
     messages (none when the file is up to date): a cached value that is not the derived one
     within ``rtol``, a parameter naming another derivation, and a parameter naming a derivation
-    no result has. A calibrated parameter (``is_calibrated``) is not a cache and is skipped.'''
+    no result has. A kept parameter (``is_kept``) is not a cache and is skipped.'''
     problems, by_path = [], {}
     for result in results:
         name = result.derivation.name
         for symbol, out in result.outputs.items():
             by_path[out['path']] = name
             leaf = pf.get_leaf(doc, list(out['path']))
-            if is_calibrated(leaf):
+            if is_kept(leaf):
                 continue
             try:
                 cached = float(out['cached'])
@@ -369,14 +373,14 @@ def fixed_constants_text(result):
 def write_derived_values(parameters_path, results):
     '''Write each derived value into the parameters file ``parameters_path`` as its cached value,
     with ``derivation`` naming the derivation and origin ``derived``; every other key and
-    parameter is kept. A calibrated parameter (``is_calibrated``) is left as it is. Returns the
+    parameter is kept. A kept parameter (``is_kept``) is left as it is. Returns the
     number of values that changed.'''
     doc = read_parameters(parameters_path)
     changed = 0
     for result in results:
         for out in result.outputs.values():
             leaf = dict(pf.get_leaf(doc, list(out['path'])))
-            if is_calibrated(leaf):
+            if is_kept(leaf):
                 continue
             try:
                 same = float(leaf.get('value')) == out['value']
