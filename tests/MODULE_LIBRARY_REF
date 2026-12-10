@@ -1,5 +1,5 @@
 # The commit of physiomelinks/physiome-modules the tests run against (see
 # tests/_module_library.py): the commit of
-# the release src/libcuflynx/utilities/module_library_pin.json names (v2026.12.0).
+# the release src/libcuflynx/utilities/module_library_pin.json names (v2026.12.1).
 # CI checks this commit out; move it deliberately.
-8e23a827670e87bf3768e5a02e677956c6e6cda6
+a80061e3b1705ab4fb9854fd16dc3e5dac51ec85

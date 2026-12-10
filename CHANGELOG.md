@@ -51,7 +51,7 @@ next release; add to that section as you land a change.
 
 ### Changed
 
-- libcuflynx pins physiome-modules v2026.12.0, so a model whose user inputs leave
+- libcuflynx pins physiome-modules v2026.12.1, so a model whose user inputs leave
   `use_builtin_modules` unset generates from that release; `use_builtin_modules: true` still
   gives the built-in modules. Every model shipped with libcuflynx (`resources/`, the test
   models, the `cuflynx-init` starter, the tutorial and the benchmarks) is converted to the
