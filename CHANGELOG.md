@@ -7,6 +7,10 @@ next release; add to that section as you land a change.
 
 ### Added
 
+- A calibration workflow's plan says where a value is replaced or used differently along one
+  serial path: each step's `overwritten_by` (the parameters it gives that a later step gives
+  again) and the plan's `value_differences` (a parameter two steps on one path run with
+  different values of), with a warning (`calibration_workflow.overwrites`).
 - Generation embeds a model's CellML derivations (`<prefix>_derivations.json` beside its
   parameters file): each is a component `derivation_<name>` of the generated model, the
   parameters it sets are connected from it and leave the parameters file (a calibrated one
