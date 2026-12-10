@@ -17,6 +17,13 @@ Every constant of the derivation model gets a source:
   (converted to the variable's units) or the fixed constant's initial value.
 
 ``python`` derivations are not embedded: their outputs keep their cached values.
+
+The parameterisations a module array's instances use may have derivations too
+(:func:`library_sources`). Each instance gets its own copy, the component
+``<instance>__derivation_<name>``, with its parameters named as the instance's
+(:meth:`DerivationsSource.host_ref`) and its own parameters ``<instance>/derivation_<name>/<symbol>``,
+whose value is the model file's, else the parameterisation's ``derivation_<name>/<symbol>``. An
+output the model file gives a ``calibrated`` or ``set_by_hand`` value stays a parameter.
 '''
 
 import json

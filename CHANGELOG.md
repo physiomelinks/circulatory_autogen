@@ -13,6 +13,12 @@ next release; add to that section as you land a change.
   stays), and its obs_data inputs and fixed constants become parameters
   `derivation_<name>/<symbol>` that can be edited and calibrated. Python derivations are
   unchanged.
+- A module library's parameterisation may have derivations (`<name>_derivations.json` beside
+  its parameters file, naming parameters as the parameterisation does). Each instance that uses
+  it gets its own copy, the component `<instance>__derivation_<name>`, with its own parameters
+  `<instance>/derivation_<name>/<symbol>` (default: the parameterisation's
+  `derivation_<name>/<symbol>`). An output the model file gives a `calibrated` or `set_by_hand`
+  value stays a parameter.
 - `plot_type: separate_vs_subexp` for a constant data_item whose units are not its trace's
   (a period, a ratio): it is drawn on a figure of its own, the data (+-1 std) and the best fit
   at each subexperiment index (`subexp_features_<prefix>_<obs>_<n>`, and the workflow's
