@@ -15,10 +15,11 @@ _STARTER_DIR = _REPO_ROOT / 'src' / 'libcuflynx' / 'scripts' / 'starter'
 @pytest.mark.unit
 @pytest.mark.parametrize('name', [n for n, _ in init_script.STARTER_FILES
                                   if n != 'user_inputs.yaml'])
-def test_the_starter_resources_are_the_repository_s_3compartment_files(name):
-    """The starter is the main test model: a change to resources/ must be copied here."""
-    assert (_STARTER_DIR / name).read_bytes() == (_REPO_ROOT / 'resources' / name).read_bytes(), (
-        f'src/libcuflynx/scripts/starter/{name} differs from resources/{name}: copy it across')
+@pytest.mark.parametrize('copy', ['src/libcuflynx/scripts/starter', 'tests/test_inputs/resources'])
+def test_the_3compartment_copies_are_the_repository_s_resources(name, copy):
+    """The starter and the tests' 3compartment are resources/'s: a change there must be copied to both."""
+    assert (_REPO_ROOT / copy / name).read_bytes() == (_REPO_ROOT / 'resources' / name).read_bytes(), (
+        f'{copy}/{name} differs from resources/{name}: copy it across')
 
 
 @pytest.mark.unit
