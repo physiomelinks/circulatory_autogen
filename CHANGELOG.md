@@ -7,6 +7,12 @@ next release; add to that section as you land a change.
 
 ### Added
 
+- `cuflynx-upgrade heart` gives a flat heart the parameterisation its `renames.json`
+  `heart_versions` entry names (`"parameterisation": "LVprop"` for `vp_LVprop`, once the module
+  library says so). The heart then starts from that parameterisation's values, and its
+  derivations set the parameters the flat version computed (`la`, `ra`, `rv` elastances from
+  `lv`'s) in the model, so a calibration of `E_lv_A` becomes one of `heart/lv/E_A` instead of
+  being refused.
 - A calibration workflow's plan says where a value is replaced or used differently along one
   serial path: each step's `overwritten_by` (the parameters it gives that a later step gives
   again) and the plan's `value_differences` (a parameter two steps on one path run with
