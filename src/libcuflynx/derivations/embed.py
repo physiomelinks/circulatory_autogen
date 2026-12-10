@@ -37,7 +37,7 @@ import libcellml as lc
 from libcuflynx.derivations.cellml_method import (DerivationModelError, load_derivation_model,
                                                   units_factor)
 from libcuflynx.derivations.core import (DERIVATIONS_SUFFIX, Derivation, derivations_file_for,
-                                         is_calibrated, load_derivations, load_obs_items,
+                                         load_derivations, load_obs_items,
                                          order_derivations, parameter_path, read_parameters,
                                          resolve_inputs)
 from libcuflynx.errors import CAInputError
