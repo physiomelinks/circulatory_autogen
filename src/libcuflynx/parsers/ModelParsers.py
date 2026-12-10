@@ -7,6 +7,7 @@ Created on 29/10/2021
 
 from libcuflynx.parsers.PrimitiveParsers import CSVFileParser, JSONFileParser
 from libcuflynx.utilities.config_schemas import (load_expanded_vessel_records, load_module_array,
+                                                 string_frame_records, vessel_records_to_frame,
                                                  vessel_records_to_string_frame)
 from libcuflynx.models.LumpedModels import CVS0DModel
 from libcuflynx.utilities.parameter_names import host_model_names
@@ -145,8 +146,10 @@ class CSV0DModelParser(object):
         '''
         Writes the 0D and 1D parts of the module array (JSON or CSV, either layout, with its
         supermodule instances expanded) to vessel_filename_0d and vessel_filename_1d, as CSV.
-        Returns the default parameter rows of the supermodules and parameterisations (see
-        config_schemas.load_module_array).
+        Returns the 0D part as the generator's frame (config_schemas.vessel_records_to_frame)
+        and the default parameter rows of the supermodules and parameterisations (see
+        config_schemas.load_module_array). The frame is returned rather than read back from the
+        CSV, whose expanded names (heart__lv) a module array may not contain.
         '''
         records, extra_param_rows = load_expanded_vessel_records(self.vessel_filename,
                                                                  supermodule_registry,
@@ -496,7 +499,7 @@ class CSV0DModelParser(object):
         
         vessels_df_0d.to_csv(self.vessel_filename_0d, index=None, header=True) # or index=False
         vessels_df_1d.to_csv(self.vessel_filename_1d, index=None, header=True)
-        return extra_param_rows
+        return vessel_records_to_frame(string_frame_records(vessels_df_0d)), extra_param_rows
 
 
 
@@ -524,9 +527,8 @@ class CSV0DModelParser(object):
                                                                  component_registry,
                                                                  self.parameter_filename)
             else:
-                extra_param_rows = self.split_0d_1d_module_array(supermodule_registry,
-                                                                 component_registry)
-                vessels_df, _ = load_module_array(self.vessel_filename_0d)
+                vessels_df, extra_param_rows = self.split_0d_1d_module_array(supermodule_registry,
+                                                                             component_registry)
 
 
         # a type several module sources define comes from the most specific one

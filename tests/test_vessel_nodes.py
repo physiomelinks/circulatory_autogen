@@ -163,7 +163,7 @@ def test_rule_following_version_simulates_with_conserved_node_flow(tmp_path, res
     split's compliance is at the parent's outlet, so the parent's outflow is the sum of its
     daughters' inflows."""
     model = _generate(tmp_path, 'generic_junction_test_open_loop', resources_dir)
-    node_sum = 'generic_junction_connection/v_aortic_arch_II_sum_Nout'
+    node_sum = 'multiport_sum_aortic_arch_II_v_out/v_out'   # the parent's outflow sum
     daughters = ['common_carotid_L/v', 'aortic_arch_III/v']
     helper = get_simulation_helper(model_path=str(model), solver='CVODE_myokit',
                                    model_type='cellml', dt=0.01, sim_time=0.2, pre_time=0.0)

@@ -170,7 +170,7 @@ A `module_library_dirs` entry can also be a release: the URL of a library archiv
 
 ```yaml
 module_library_dirs:
-  - url: https://github.com/physiomelinks/physiome-modules/releases/download/v2026.12.0/physiome-modules-v2026.12.0.tar.gz
+  - url: https://github.com/physiomelinks/physiome-modules/releases/download/v2026.12.1/physiome-modules-v2026.12.1.tar.gz
     sha256: <the release's .sha256 file>
 ```
 

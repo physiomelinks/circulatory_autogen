@@ -114,6 +114,7 @@ if MPI is None:
     MPI = _mpi_without_mpi4py()
 
 from libcuflynx.scripts.script_generate_with_new_architecture import generate_with_new_architecture
+from _module_library import library_inputs
 
 # Store pytest config for hooks that need plugin access (xdist reports lack config)
 _PYTEST_CONFIG = None
@@ -729,6 +730,7 @@ def generated_cellml_model_factory(base_user_inputs, resources_dir, temp_generat
             "resources_dir": resources_dir,
             "generated_models_dir": temp_generated_models_dir,
             "solver_info": {"MaximumStep": 0.001},
+            **library_inputs(file_prefix),
         })
         ok = generate_with_new_architecture(False, config)
         assert ok, f"Autogeneration failed for {file_prefix}"
@@ -749,32 +751,6 @@ def set_random_seed():
     np.random.seed(seed)
     yield
     # Reset seeds after test (though not strictly necessary)
-
-
-@pytest.fixture(scope="function")
-def test_model_configs():
-    """
-    Fixture that returns test model configurations for parametrized tests.
-    Returns a list of tuples: (file_prefix, input_param_file, model_type, solver)
-    """
-    return [
-        # CellML models
-        ('ports_test', 'ports_test_parameters.json', 'cellml', 'CVODE_myokit'),
-        ('3compartment', '3compartment_parameters.json', 'cellml', 'CVODE_myokit'),
-        ('simple_physiological', 'simple_physiological_parameters.json', 'cellml', 'CVODE_myokit'),
-        ('parasympathetic_model', 'parasympathetic_model_parameters.json', 'cellml', 'CVODE_myokit'),
-        ('test_fft', 'test_fft_parameters.json', 'cellml', 'CVODE_myokit'),
-        ('neonatal', 'neonatal_parameters.json', 'cellml', 'CVODE_myokit'),
-        ('generic_junction_test_closed_loop', 'generic_junction_test_closed_loop_parameters.json', 'cellml', 'CVODE_myokit'),
-        ('generic_junction_test2_closed_loop', 'generic_junction_test_closed_loop_parameters.json', 'cellml', 'CVODE_myokit'),
-        ('generic_junction_test_open_loop', 'generic_junction_test_open_loop_parameters.json', 'cellml', 'CVODE_myokit'),
-        ('generic_junction_test2_open_loop', 'generic_junction_test_open_loop_parameters.json', 'cellml', 'CVODE_myokit'),
-        ('SN_simple', 'SN_simple_parameters.json', 'cellml', 'CVODE_myokit'),
-        ('physiological', 'physiological_parameters.json', 'cellml', 'CVODE_myokit'),
-        ('control_phys', 'control_phys_parameters.json', 'cellml', 'CVODE_myokit'),
-        # CPP models
-        ('aortic_bif_1d', 'aortic_bif_1d_parameters.json', 'cpp', 'RK4'),
-    ]
 
 
 def skip_without_libopencor(items):

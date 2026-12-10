@@ -1,4 +1,4 @@
 name,module_subtype,module_type,inp_instances,out_instances
-soma_SN, nn, SN_soma, , axon_SN
-axon_SN, nn, SN_axon, soma_SN, var_SN
-var_SN, nn, SN_varicosity, axon_SN, 
+soma_SN,sympathetic_monolithic_OLD,soma,,axon_SN
+axon_SN,sympathetic_monolithic_OLD,axon,soma_SN,var_SN
+var_SN,sympathetic_monolithic_OLD,varicosity,axon_SN,
