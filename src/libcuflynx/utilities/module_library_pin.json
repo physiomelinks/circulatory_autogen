@@ -1,7 +1,7 @@
 {
  "description": "The physiome-modules release libcuflynx pins (libcuflynx.utilities.library_download.pinned_release). tag null: no release is pinned yet.",
  "repository": "physiomelinks/physiome-modules",
- "tag": null,
- "url": null,
- "sha256": null
+ "tag": "v2026.12.0",
+ "url": "https://github.com/physiomelinks/physiome-modules/releases/download/v2026.12.0/physiome-modules-v2026.12.0.tar.gz",
+ "sha256": "8eb8159995fe3c7c5a03517c4ad3fcfd51468980e45f208897f96393a2bfbfbb"
 }
