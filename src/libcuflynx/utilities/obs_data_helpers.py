@@ -24,6 +24,11 @@ from typing import Any
 # distribution is a ``constant`` whose cost_type takes ``prob_dist_params``.
 VALID_DATA_TYPES = ("constant", "series", "frequency")
 
+# A constant drawn on a figure of its own, one point per subexperiment against the
+# subexperiment index, rather than over its operand's trace: for a feature whose units are
+# not the trace's (a period, a ratio).
+SEPARATE_VS_SUBEXP = "separate_vs_subexp"
+
 # Recognised ``plot_type`` values. ``None`` / ``""`` means "draw no marker".
 VALID_PLOT_TYPES = (
     "horizontal",
@@ -31,6 +36,7 @@ VALID_PLOT_TYPES = (
     "horizontal_from_min",
     "series",
     "frequency",
+    SEPARATE_VS_SUBEXP,
 )
 
 

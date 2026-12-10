@@ -218,7 +218,7 @@ def _resolve_output(name, outputs):
             'the best fit against its data, from the outputs a calibration saves per '
             'experiment it fits (all_outputs_with_best_param_vals_exp_<e>.npz) and its '
             'obs_data: "items", per data_item its data_item_name, trace_name (what its page is '
-            'about), data_type, operation, operation_kwargs, plot_type (a constant without '
+            'about), item_name (its item_name_for_plotting), data_type, operation, operation_kwargs, plot_type (a constant without '
             'one: horizontal, as the calibration\'s plots read it; "None" is None), unit, '
             'experiment_idx, subexperiment_idx, window (its subexperiment\'s start and end '
             'times), value, std, data_reference, t and model (its first operand over its '
@@ -227,6 +227,7 @@ def _resolve_output(name, outputs):
             'from the best fit\'s std_error; None without one); "experiment_labels"')
 def _load_best_fit(run_dir, step_id, result):
     from libcuflynx.param_id.plot_outputs import ERROR_VEC_FILES
+    from libcuflynx.parsers.PrimitiveParsers import default_item_name_for_plotting
     obs = _load_obs_data(run_dir, step_id, result)
     protocol = obs.get('protocol_info') or {}
     sim_times = protocol.get('sim_times') or []
@@ -275,10 +276,13 @@ def _load_best_fit(run_dir, step_id, result):
         elif (data_type == 'constant' and error is not None and value is not None
               and std is not None and np.isfinite(std) and std != 0):
             fit = float(value) + float(error) * float(std)
+        trace_name = str(entry.get('trace_name_for_plotting') or
+                         (operands[0] if operands else name))
         items.append({
             'data_item_name': name,
-            'trace_name': str(entry.get('trace_name_for_plotting') or
-                              (operands[0] if operands else name)),
+            'trace_name': trace_name,
+            'item_name': str(entry.get('item_name_for_plotting') or
+                             default_item_name_for_plotting(trace_name, entry.get('operation'))),
             'data_type': data_type, 'operation': entry.get('operation'),
             'operation_kwargs': entry.get('operation_kwargs') or {},
             'plot_type': plot_type, 'unit': entry.get('unit', ''),
