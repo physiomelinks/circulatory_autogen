@@ -382,10 +382,14 @@ def _new_names(name, maps):
 
 
 def convert_params_for_id(doc, maps, where):
-    '''A params_for_id document with flat heart parameter names moved; returns notes.'''
+    '''A params_for_id document with flat heart parameter names moved; returns notes.
+
+    A ``scale`` modifier entry takes new parameters of any factors: its value multiplies each
+    one's baseline, which already holds its factor.'''
     notes = []
     for i, entry in enumerate(doc.get('params', [])):
         label = f'{where}: entry {i} ({entry.get("name") or entry.get("targets")})'
+        scales = entry.get('modifier') == 'scale'
         factors = set()
         for list_key in ('targets', 'modifies'):
             names = entry.get(list_key)
@@ -397,7 +401,8 @@ def convert_params_for_id(doc, maps, where):
                 if targets is None:
                     new.append(name)
                     continue
-                factors.update(f for _, f in targets)
+                if not scales:
+                    factors.update(f for _, f in targets)
                 new += [n for n, _ in targets if n not in new]
                 notes.append(f'{name} -> {", ".join(n for n, _ in targets)}')
             entry[list_key] = new
