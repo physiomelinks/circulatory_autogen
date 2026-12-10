@@ -224,12 +224,16 @@ def test_derived_values_are_set_for_their_flat_version(library, tmp_path):
     with pytest.raises(CAInputError, match='different factors.*"scale" modifier'):
         upgrade_heart(str(d / 'm_module_array.json'), [library])
     assert _load(d / 'm_module_array.json')[3]['module_subtype'] == 'flat_lvprop'   # untouched
+    # what the refusal advises: a scale modifier, which takes both at their own factors
     pfi = _load(d / 'm_params_for_id.json')
-    pfi['params'].pop(0)
+    pfi['params'][0] = {'name': 'E_scale', 'modifies': ['global/E_a'], 'modifier': 'scale',
+                        'min': 0.5, 'max': 2}
     (d / 'm_params_for_id.json').write_text(json.dumps(pfi))
     upgrade_heart(str(d / 'm_module_array.json'), [library])
     heart = _load(d / 'm_parameters.json')['heart']
     assert heart['a']['E']['value'] == 10 and heart['b']['E']['value'] == 5.0
+    scale = _load(d / 'm_params_for_id.json')['params'][0]
+    assert scale['modifies'] == ['heart/a/E', 'heart/b/E'] and (scale['min'], scale['max']) == (0.5, 2)
 
 
 @pytest.mark.unit
