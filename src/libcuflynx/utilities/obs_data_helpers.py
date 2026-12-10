@@ -85,13 +85,14 @@ def draws_only_off_trace(plot_type):
 
 def default_plot_types(data_type, num_subexps, params_to_change, exp_idx, same_unit):
     """The plot types of a data_item with no plot_type: its data_type for a series or
-    frequency item; for a constant, ``horizontal`` when its experiment has one subexperiment,
-    else separate_vs_params_to_change when a params_to_change entry varies across them
-    (``subexp_input``) or separate_vs_subexp, followed by ``horizontal`` when ``same_unit``
-    (its unit is its trace's)."""
+    frequency item. A constant whose unit is not its trace's (``same_unit`` false) cannot sit on
+    the trace: separate_vs_params_to_change when a params_to_change entry varies across the
+    experiment's subexperiments (``subexp_input``), else separate_vs_subexp. One whose unit is
+    its trace's: ``horizontal`` with one subexperiment, else that separate type followed by
+    ``horizontal``."""
     if data_type != "constant":
         return [data_type]
-    if num_subexps <= 1:
+    if same_unit and num_subexps <= 1:
         return ["horizontal"]
     separate = (SEPARATE_VS_PARAMS_TO_CHANGE if subexp_input(params_to_change, exp_idx)
                 else SEPARATE_VS_SUBEXP)

@@ -36,6 +36,12 @@ def test_a_constant_without_a_plot_type_in_one_subexperiment_is_drawn_horizontal
     assert _plot_types([_constant("a")], tmp_path) == [["horizontal"]]
 
 
+def test_a_constant_in_another_unit_in_one_subexperiment_gets_only_its_own_figure(tmp_path):
+    """Q-0370: a different unit cannot sit on the trace, whatever the subexperiment count."""
+    items = [_constant("period", unit="second"), _series("trace")]
+    assert _plot_types(items, tmp_path) == [["separate_vs_subexp"], ["series"]]
+
+
 def test_absent_null_none_explicit_and_list_plot_types_in_one_obs_data(tmp_path):
     items = [_constant("absent"), _constant("null", plot_type=None),
              _constant("none", plot_type="None"), _constant("vertical", plot_type="vertical"),
