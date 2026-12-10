@@ -58,7 +58,8 @@ import warnings
 from libcuflynx.errors import CAInputError
 from libcuflynx.generators.multi_port import is_multi_port
 from libcuflynx.generators.port_order import neighbour_port_index
-from libcuflynx.junction_upgrade import RENAMES_FILE, _model_files
+from libcuflynx.junction_upgrade import RENAMES_FILE, _model_files, renames_files
+from libcuflynx.module_name_upgrade import plain_renames
 from libcuflynx.utilities.parameter_names import GLOBAL, SEPARATOR
 
 KEY = 'heart_parameters'
@@ -72,16 +73,8 @@ SIDES = {'inp_instances': ('entrance', ('exit', 'general'), 'per_submodule_input
 def library_spec(module_library_dirs):
     '''(heart_parameters, {(type, version): (type, version)}) from the libraries' renames.json:
     the first library with a heart_parameters object, and every plain rename.'''
-    spec, renames = None, {}
-    for directory in module_library_dirs:
-        path = os.path.join(directory, RENAMES_FILE)
-        if not os.path.exists(path):
-            continue
-        with open(path, encoding='utf-8') as f:
-            doc = json.load(f)
-        for entry in doc.get('renames', []):
-            if not entry.get('by') and isinstance(entry.get('to'), list):
-                renames.setdefault(tuple(entry['from']), tuple(entry['to']))
+    renames, spec = plain_renames(module_library_dirs), None
+    for path, doc in renames_files(module_library_dirs):
         if spec is None and KEY in doc:
             spec = doc[KEY]
             if spec.get('version') != VERSION:
