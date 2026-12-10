@@ -10,6 +10,7 @@ import math as math
 import time
 import matplotlib
 from libcuflynx.errors import CAInputError
+from libcuflynx.utilities.obs_units import to_model_units
 from libcuflynx.utilities.mpl_backend import use_agg_unless_interactive
 use_agg_unless_interactive()
 import matplotlib.pyplot as plt
@@ -414,7 +415,7 @@ class CVS0DParamID():
                 model_type=model_type,
                 method=(solver_info or {}).get('method'),
             )
-            self.gt_df = parsed_data["gt_df"]
+            self.gt_df = to_model_units(parsed_data["gt_df"], self.model_path)
             self.protocol_info = parsed_data["protocol_info"]
             self.prediction_info = parsed_data["prediction_info"]
             self.prediction_plots = parsed_data["prediction_plots"]
@@ -915,7 +916,7 @@ class CVS0DParamID():
             obs_data_dict=obs_data_dict,
             model_type=self.model_type,
         )
-        self.gt_df = parsed_data["gt_df"]
+        self.gt_df = to_model_units(parsed_data["gt_df"], self.model_path)
         self.protocol_info = parsed_data["protocol_info"]
         self.prediction_info = parsed_data["prediction_info"]
         self.prediction_plots = parsed_data["prediction_plots"]
@@ -1504,18 +1505,25 @@ class CVS0DParamID():
         return values
 
     def _predictive_value(self, obs_proc, obs_idx):
-        """One observable's scalar out of a simulated obs dict, by its data_type."""
+        """One observable's scalar out of a simulated obs dict, by its data_type, in the item's
+        own unit (``unit_factors``)."""
         data_type = self.obs_info['data_types'][obs_idx]
+        f = self._unit_factor(obs_idx)
         try:
             if data_type == 'constant':
-                return obs_proc['const'][obs_idx]
+                return obs_proc['const'][obs_idx] / f
             if data_type == 'series':
-                return np.max(obs_proc['series'][obs_idx])
+                return np.max(obs_proc['series'][obs_idx]) / f
             if data_type == 'frequency':
-                return obs_proc['amp'][obs_idx]
+                return obs_proc['amp'][obs_idx] / f
         except (IndexError, KeyError, TypeError):
             return None
         return None
+
+    def _unit_factor(self, obs_idx):
+        """Value in the model's units / value in the item's unit (utilities.obs_units)."""
+        factors = self.obs_info.get('unit_factors')
+        return factors[obs_idx] if factors else 1.0
 
     def _add_measured_values(self, values):
         """Add the measured data each feature is answerable to, under 'exp_data'."""
@@ -1530,8 +1538,9 @@ class CVS0DParamID():
                 if isinstance(params, dict) and 'data_points' in params:
                     measured.extend(np.asarray(params['data_points'], dtype=float))
                 else:
-                    mean = self.obs_info['ground_truth_const'][obs_idx]
-                    std = self.obs_info['std_const_vec'][obs_idx]
+                    f = self._unit_factor(obs_idx)
+                    mean = self.obs_info['ground_truth_const'][obs_idx] / f
+                    std = self.obs_info['std_const_vec'][obs_idx] / f
                     if np.isfinite(mean):           # NaN: an item with no data
                         measured.extend(np.random.normal(mean, std, 20))
 
