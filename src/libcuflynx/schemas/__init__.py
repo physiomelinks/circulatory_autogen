@@ -1,5 +1,12 @@
 """Machine-readable JSON Schemas of libcuflynx's input files, shipped as package data.
 
+The module config, module array and parameters schemas are physiome_schemas'
+(https://github.com/physiomelinks/physiome_schemas), shared with CUFLynx, PhLynx and
+physiome-modules: ``physiome_schemas/`` holds copies of one tagged version, and its
+``pin.json`` the tag and commit (:data:`PHYSIOME_SCHEMAS`). They change by a physiome_schemas
+PR and then a new pin, written by ``python -m libcuflynx.schemas.pin_physiome_schemas
+<checkout>``. The other schemas are libcuflynx's own.
+
 * ``module_array.schema.json`` -- ``<prefix>_module_array.json``: a list of instance records,
   in the current (PhLynx) or the older libcuflynx keys, with the optional ``per_submodule_inputs`` /
   ``per_submodule_outputs`` of a supermodule instance and the optional ``parameterisation``
@@ -46,11 +53,13 @@ given twice; its writer first checks for an empty or repeated ``variable_name``,
 schema. Module configs, module arrays and calibration workflows are checked by their readers
 first, for those readers' more specific messages, and then by the schema. Enums that
 libcuflynx keeps as registries (prior types, step kinds, data types, variable kinds ...) are
-generated into the schemas by :mod:`libcuflynx.schemas.registries`. Use :func:`schema_file` or
+generated into libcuflynx's own schemas by :mod:`libcuflynx.schemas.registries`, which only
+checks those in the physiome_schemas ones. Use :func:`schema_file` or
 :func:`load_schema` to get at them.
 """
 
 import json
+import os
 
 from libcuflynx.utilities.package_resources import package_data_file
 
@@ -66,11 +75,40 @@ PROVENANCE_GRAPH_SCHEMA = 'provenance_graph.schema.json'
 PROGRESS_SCHEMA = 'progress.schema.json'
 
 
+#: The directory of the pinned physiome_schemas copies, and the pin file in it.
+PHYSIOME_SCHEMAS_DIR = 'physiome_schemas'
+PHYSIOME_SCHEMAS_PIN = 'pin.json'
+#: The schemas that are physiome_schemas', not libcuflynx's.
+PHYSIOME_SCHEMA_NAMES = (MODULE_ARRAY_SCHEMA, MODULE_CONFIG_SCHEMA, PARAMETERS_SCHEMA)
+
+
 def schema_file(name):
     """The shipped schema ``name`` as an :class:`importlib.abc.Traversable`."""
+    if name in PHYSIOME_SCHEMA_NAMES:
+        return package_data_file('libcuflynx.schemas', PHYSIOME_SCHEMAS_DIR, name)
     return package_data_file('libcuflynx.schemas', name)
 
 
 def load_schema(name):
     """The shipped schema ``name`` (e.g. ``MODULE_ARRAY_SCHEMA``) as a dict."""
     return json.loads(schema_file(name).read_text(encoding='utf-8'))
+
+
+def source_schemas_dir():
+    """This package's schemas directory when it is in a source checkout (with a
+    ``pyproject.toml`` above ``src/``), else None: the place a command that rewrites schemas
+    may write."""
+    here = os.path.dirname(os.path.abspath(str(schema_file(OBS_DATA_SCHEMA))))
+    root = os.path.dirname(os.path.dirname(os.path.dirname(here)))
+    return here if os.path.isfile(os.path.join(root, 'pyproject.toml')) else None
+
+
+def _physiome_schemas_pin():
+    pin = json.loads(package_data_file('libcuflynx.schemas', PHYSIOME_SCHEMAS_DIR,
+                                       PHYSIOME_SCHEMAS_PIN).read_text(encoding='utf-8'))
+    return {'tag': pin['tag'], 'commit': pin['commit']}
+
+
+#: The physiome_schemas version of the module config, module array and parameters schemas:
+#: ``{"tag": "v0.1.0", "commit": "<sha>"}``, read from ``physiome_schemas/pin.json``.
+PHYSIOME_SCHEMAS = _physiome_schemas_pin()

@@ -446,6 +446,8 @@ class CVS0DParamID():
                                            self.protocol_info, self.prediction_info, self.solver_info, dt=self.dt,
                                            UQ_options=self.UQ_options,
                                            DEBUG=self.DEBUG, model_type=self.model_type,
+                                           operation_funcs_external_path=self.operation_funcs_external_path,
+                                           cost_funcs_external_path=self.cost_funcs_external_path,
                                            use_emulator=self.use_emulator,
                                            emulator_dir=self.emulator_dir,
                                            emulator_settings=self.emulator_settings)
@@ -997,13 +999,14 @@ class CVS0DParamID():
         return None
 
     def plot_outputs(self):
-        """Generate and save calibration result plots (under ``output_dir/plots_param_id``)."""
-        if self.rank == 0:
-            param_vals = self._resolve_best_param_vals_for_outputs()
-            if param_vals is not None and not self.mcmc_instead:
-                self.param_id.save_all_outputs_per_experiment(
-                    param_vals, suffix="_plot"
-                )
+        """Generate and save calibration result plots (under ``output_dir/plots_param_id``).
+
+        Rank 0 plots; the other ranks return, as they have no output directories."""
+        if self.rank != 0:
+            return
+        param_vals = self._resolve_best_param_vals_for_outputs()
+        if param_vals is not None and not self.mcmc_instead:
+            self.param_id.save_all_outputs_per_experiment(param_vals, suffix="_plot")
         ParamIDPlotOutputs(self).plot_outputs()
 
     def get_mcmc_samples(self):
@@ -3138,11 +3141,38 @@ class ParamID():
         if usable.size == 0:
             return out
 
-        self.sim_helper.predict_ensemble(ensemble[usable])
-        for position, walker in enumerate(usable):
+        out[usable] = lnpriors[usable] + self._evaluate_predicted_ensemble(
+            ensemble[usable], self.get_lnlikelihood_from_params)
+        return out
+
+    def can_batch_costs(self):
+        """Whether a population of parameter vectors can be predicted in one call.
+
+        True when the forward model is an emulator: a fitted surrogate costs almost the same
+        at a whole population as at one point, where a solver integrates each one anyway.
+        The population optimisers (genetic algorithm, CMA-ES) and the MCMC ensemble then use
+        :meth:`get_costs_from_ensemble` and :meth:`get_lnlikelihood_lnprior_from_ensemble`.
+        """
+        return (self.emulates_features
+                and callable(getattr(getattr(self, 'sim_helper', None), 'predict_ensemble',
+                                     None)))
+
+    def get_costs_from_ensemble(self, ensemble):
+        """``get_cost_from_params`` for each row of ``ensemble``, with one emulator call."""
+        ensemble = np.atleast_2d(np.asarray(ensemble, dtype=float))
+        return self._evaluate_predicted_ensemble(ensemble, self.get_cost_from_params)
+
+    def _evaluate_predicted_ensemble(self, ensemble, evaluate):
+        """Predict every row of ``ensemble`` at once, then ``evaluate(row)`` each in turn.
+
+        ``evaluate`` runs the usual per-vector path (protocol loop, cost reduction), which
+        finds its features already predicted.
+        """
+        self.sim_helper.predict_ensemble(ensemble)
+        out = np.empty(len(ensemble))
+        for position, theta in enumerate(ensemble):
             self.sim_helper.select_from_ensemble(position)
-            out[walker] = (lnpriors[walker]
-                           + self.get_lnlikelihood_from_params(ensemble[walker]))
+            out[position] = evaluate(theta)
         return out
 
     def get_lnlikelihood_from_params(self, param_vals):
@@ -4479,10 +4509,15 @@ class MCMC(ParamID):
     def __init__(self, model_path,
                  obs_info, param_id_info, protocol_info, prediction_info, solver_info,
                  dt=0.01, UQ_options=None, DEBUG=False, model_type=None,
+                 operation_funcs_external_path=None, cost_funcs_external_path=None,
                  use_emulator=False, emulator_dir=None, emulator_settings=None):
+        # the user's operation and cost funcs, as the calibration's ParamID takes them: an
+        # obs_data naming one of theirs is otherwise a KeyError at the chain's first likelihood
         super().__init__(model_path, "MCMC",
                 obs_info, param_id_info, protocol_info, prediction_info, solver_info,
                 dt=dt, DEBUG=DEBUG, model_type=model_type,
+                operation_funcs_external_path=operation_funcs_external_path,
+                cost_funcs_external_path=cost_funcs_external_path,
                 use_emulator=use_emulator, emulator_dir=emulator_dir,
                 emulator_settings=emulator_settings)
         self._init_mcmc(UQ_options, DEBUG=DEBUG)
@@ -4746,9 +4781,7 @@ class MCMC(ParamID):
           log-probability. emcee and zeus both do; pyMC has no such hook and parallelises
           in the opposite direction, by giving each rank chains of its own.
         """
-        if not getattr(self, 'emulates_features', False):
-            return False
-        if not getattr(getattr(self, 'sim_helper', None), 'predict_ensemble', None):
+        if not self.can_batch_costs():
             return False
         return (self.UQ_options or {}).get('library', 'emcee') in ('emcee', 'zeus')
 
@@ -4781,8 +4814,7 @@ class MCMC(ParamID):
 
         A gaussian ball of relative width ``ball_scale`` around the calibrated fit, in
         normalised space, or a uniform draw over the prior box when there is no fit to start
-        from. Was written out twice, once per branch of ``run``, with the two copies differing
-        only in ``ball_scale`` -- a third branch is not worth a third copy.
+        from. Walkers the ball puts outside the box are reflected back into it.
         """
         num_walkers = self.UQ_options['num_walkers']
         if self.best_param_vals is not None:
@@ -4790,7 +4822,14 @@ class MCMC(ParamID):
             # create initial params in gaussian ball around best_param_vals estimate
             init_param_vals_norm = (np.ones((num_walkers, self.num_params))*best_param_vals_norm).T + \
                                ball_scale*np.random.randn(self.num_params, num_walkers)
-            init_param_vals_norm = np.clip(init_param_vals_norm, 0.001, 0.999)
+            # Reflect, not clip, into the box: clipped, the walkers past a bound the fit sits
+            # on share one value, and when all do emcee refuses the ensemble as dependent.
+            lo, hi = 0.001, 0.999
+            init_param_vals_norm = np.where(init_param_vals_norm > hi,
+                                            2*hi - init_param_vals_norm, init_param_vals_norm)
+            init_param_vals_norm = np.where(init_param_vals_norm < lo,
+                                            2*lo - init_param_vals_norm, init_param_vals_norm)
+            init_param_vals_norm = np.clip(init_param_vals_norm, lo, hi)
         else:
             init_param_vals_norm = np.random.rand(self.num_params, num_walkers)
         return self.param_norm_obj.unnormalise(init_param_vals_norm).T

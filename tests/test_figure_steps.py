@@ -23,6 +23,7 @@ from libcuflynx.calibration_workflow.spec import load_workflow, parse_workflow
 from libcuflynx.external_testing.workflow_library import Y_A, build_workflow_library
 from libcuflynx.reporting.methods import workflow_methods_latex
 from libcuflynx.reporting.provenance import provenance_graph, provenance_svg
+from libcuflynx.utilities.mpi_utils import launcher_environment
 
 SCRIPT = '''"""z of the chain against q, with A's fitted p in the title."""
 import os
@@ -219,7 +220,8 @@ def test_every_input_kind_is_in_the_schema():
 
 def _run_alone(script, run_dir, out_dir, *more):
     done = subprocess.run([sys.executable, script, run_dir, '--out-dir', out_dir, *more],
-                          capture_output=True, text=True, timeout=120, env=dict(os.environ))
+                          capture_output=True, text=True, timeout=120,
+                          env=launcher_environment(os.environ))
     assert done.returncode == 0, done.stdout + done.stderr
     return out_dir
 
@@ -277,7 +279,8 @@ def test_the_script_run_on_its_own_writes_the_same_files(finished, tmp_path):
     script = os.path.join(os.path.dirname(path), 'figures', 'z_against_q.py')
     alone = str(tmp_path / 'alone')
     done = subprocess.run([sys.executable, script, out, '--out-dir', alone],
-                          capture_output=True, text=True, timeout=120, env=dict(os.environ))
+                          capture_output=True, text=True, timeout=120,
+                          env=launcher_environment(os.environ))
     assert done.returncode == 0, done.stdout + done.stderr
     assert done.stdout.split() == [os.path.join(alone, 'z_against_q.png'),
                                    os.path.join(alone, 'z_against_q.csv')]
@@ -288,7 +291,8 @@ def test_the_script_run_on_its_own_writes_the_same_files(finished, tmp_path):
         [sys.executable, script, out, '--out-dir', by_hand]
         + [arg for name, source in INPUTS.items() for kind, step in source.items()
            for arg in ('--input', f'{name}={kind}:{step}')],
-        capture_output=True, text=True, timeout=120, env=dict(os.environ))
+        capture_output=True, text=True, timeout=120,
+        env=launcher_environment(os.environ))
     assert done.returncode == 0, done.stdout + done.stderr
     assert figures.output_differences(alone, by_hand) == []
 

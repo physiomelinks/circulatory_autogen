@@ -1,0 +1,32 @@
+{
+ "version": 1,
+ "params": [
+  {
+   "targets": [
+    "heart/lv/q_init"
+   ],
+   "min": 0.0002,
+   "max": 0.003,
+   "param_type": "const",
+   "name_for_plotting": "q_{sbv}"
+  },
+  {
+   "targets": [
+    "heart/lv/E_A"
+   ],
+   "min": 100000000.0,
+   "max": 500000000.0,
+   "param_type": "const",
+   "name_for_plotting": "E_{lvA}"
+  },
+  {
+   "targets": [
+    "heart/lv/E_B"
+   ],
+   "min": 1000000.0,
+   "max": 50000000.0,
+   "param_type": "const",
+   "name_for_plotting": "E_{lvB}"
+  }
+ ]
+}

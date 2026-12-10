@@ -5,6 +5,60 @@ next release; add to that section as you land a change.
 
 ## Unreleased
 
+### Added
+
+- A calibration workflow's plan says where a value is replaced or used differently along one
+  serial path: each step's `overwritten_by` (the parameters it gives that a later step gives
+  again) and the plan's `value_differences` (a parameter two steps on one path run with
+  different values of), with a warning (`calibration_workflow.overwrites`).
+- Generation embeds a model's CellML derivations (`<prefix>_derivations.json` beside its
+  parameters file): each is a component `derivation_<name>` of the generated model, the
+  parameters it sets are connected from it and leave the parameters file (a calibrated one
+  stays), and its obs_data inputs and fixed constants become parameters
+  `derivation_<name>/<symbol>` that can be edited and calibrated. Python derivations are
+  unchanged.
+- A module library's parameterisation may have derivations (`<name>_derivations.json` beside
+  its parameters file, naming parameters as the parameterisation does). Each instance that uses
+  it gets its own copy, the component `<instance>__derivation_<name>`, with its own parameters
+  `<instance>/derivation_<name>/<symbol>` (default: the parameterisation's
+  `derivation_<name>/<symbol>`). An output the model file gives a `calibrated` or `set_by_hand`
+  value stays a parameter.
+- `plot_type: separate_vs_subexp` for a constant data_item whose units are not its trace's
+  (a period, a ratio): it is drawn on a figure of its own, the data (+-1 std) and the best fit
+  at each subexperiment index (`subexp_features_<prefix>_<obs>_<n>`, and the workflow's
+  `best_fit` standard figure), and no longer on its trace's page.
+- `plot_type: separate_vs_params_to_change`: the same figure, against the value a
+  `params_to_change` entry sets in each subexperiment (the first that is a number in every
+  subexperiment of the experiment and not the same in all; `subexp_input`), labelled by its
+  name. With no such entry it is drawn against the subexperiment index.
+- Module libraries as downloaded releases: a `module_library_dirs` entry can be
+  `{url, sha256}`, a library archive downloaded on first use, sha256-checked and kept in the
+  user cache (`$CUFLYNX_CACHE_DIR`, else the platform's). libcuflynx pins one physiome-modules
+  release (`module_library_pin.json`), and an unset `use_builtin_modules` means that release in
+  place of the built-in modules once the pin names one. `cuflynx-modules fetch|status` downloads
+  them ahead of time for offline machines.
+- A CellML model with no variable of integration (algebraic: no `<diff/>`, no `time`) runs under
+  `CVODE_myokit`: the solver's copy gets an `environment.time`, the file is unchanged, and each
+  output is its value at the current parameters, at every output time. The python, casadi and
+  `BE_batched_c` generators refuse one, naming `CVODE_myokit`.
+
+- `cuflynx-upgrade module-names <module_array> --module-library-dir <library>/modules` retypes a
+  model's modules whose version the module library renamed (`BVC_GI nn` to
+  `BVC_GI ArgusUNPUBLISHED_v01`), from the plain renames of the library's `renames.json`, and
+  lists the instances `cuflynx-upgrade junctions` converts. Generation's "combination ... doesn't
+  exist" error names the command.
+- `cuflynx-upgrade heart <module_array> --module-library-dir <library>/modules` moves a model's
+  flat heart (`heart vp`, `vp_LVprop`, `vp_wCont`, `vp_wCont_ASD`, `vp_wCont_nonstiff`, or their
+  older types) onto the module library's heart supermodule, as the library's `renames.json`
+  `heart_parameters` says: the module array (neighbours per submodule, the ASD shunt as an
+  instance; a neighbour under an older name whose ports the submodules do not take, such as
+  an `nn_lv` elastance effector, takes the library's name; a CSV becomes JSON), the parameters
+  file, and the names in obs_data and
+  params_for_id (a `scale` modifier entry takes each new parameter, at whatever factor; a
+  `targets` entry whose new parameters take different factors is refused, naming that
+  entry form). The converted models give the same pressures, volumes and flows. See
+  "Models made with the flat heart" in the design-model docs.
+
 ### Changed
 
 - **Breaking:** `user_inputs.yaml` no longer holds `pre_time` or `sim_time`. Every run, a plain
@@ -14,6 +68,98 @@ next release; add to that section as you land a change.
   `cuflynx-upgrade user-inputs <user_inputs.yaml>` moves them into that obs_data's
   `protocol_info` when it has none, warns when it has different times, and removes them from
   the file. A configuration dict built in code may still set them. (#597)
+- libcuflynx pins physiome-modules v2026.12.1, so a model whose user inputs leave
+  `use_builtin_modules` unset generates from that release; `use_builtin_modules: true` still
+  gives the built-in modules. Every model shipped with libcuflynx (`resources/`, the test
+  models, the `cuflynx-init` starter, the tutorial and the benchmarks) is converted to the
+  library's module names with `cuflynx-upgrade module-names`, `junctions` and `heart`; the flat
+  hearts move onto the library's heart supermodule, except `vp_Ca` and `vp_wCont_mitral`, which
+  the library keeps as versions. The test-only module types move from the built-ins to
+  `tests/test_inputs/test_modules`.
+- `module_config_user` no longer defines the module types the module library has with the same
+  equations: the `artery`, `arteriole`, `capillary`, `venule` and `vein` `pp/pv/vp/vv_micro` types
+  and `simple pp/pv/vp/vv_noI`, so a run no longer warns that the library shadows them. The
+  library's `arteriole`, `venule`, `vein` and `capillary pv/vv_micro` are in uL rather than m3.
+  `artery vv_micro` stays until its `u = u_0 + u_C + u_ext + 2` (the library's has no `+ 2`) is
+  settled.
+- On an emulator (`use_emulator: true`), the genetic algorithm and CMA-ES predict each
+  generation in one emulator call on rank 0 (`ParamID.get_costs_from_ensemble`), as the MCMC
+  ensemble does since #490, instead of one call per candidate spread over the ranks. Same
+  candidates, same result; solver-backed runs are unchanged (#493).
+- `resources/` holds only the 3compartment example that the tutorial, `user_inputs.yaml` and
+  `cuflynx-init` use. The test models moved to `tests/test_inputs/resources/` (the tests'
+  `resources_dir`; the benchmarks and the `generation_and_calibration` notebook read them there).
+  Models that physiome-modules already holds, backup copies and one-off scripts were removed,
+  with `libcuflynx/utilities/elic_run.py`. The few study files physiome-modules lacks
+  (`aortic_bif_hybrid_V2`, the ADAN arm's extra parameters, the pulmonary lobe obs data) stay in
+  `resources/` until physiome-modules takes them.
+- The `cuflynx-upgrade` conversions (`libcuflynx.upgrade`, `heart_upgrade`, `junction_upgrade`)
+  raise `CAInputError` on bad input when called from Python; the command still exits with the
+  message.
+- The `*_in_range` operations, and the windowed spike, AP-threshold and `steady_state_min`/`avg`
+  operations, include their window's end sample: `[start_frac, end_frac]` covers samples
+  `int(start_frac*(n-1))` to `int(end_frac*(n-1))`, both included. A feature can move by one
+  sample; `steady_state_min`/`avg` are `min_in_range`/`mean_in_range` over `[0.5, 1]`. The
+  `*_in_range` operations now also run on `casadi_python` models.
+- `CVODE_myokit` returns a constant output (one Myokit cannot log) at every output time, not as
+  a single value, so it lines up with the time series.
+- The module config, module array and parameters schemas are now
+  [physiome_schemas](https://github.com/physiomelinks/physiome_schemas) v0.1.0, shared with
+  PhLynx, CUFLynx and physiome-modules. Their rules are unchanged; their `$id` names
+  physiome_schemas. They ship in `libcuflynx/schemas/physiome_schemas/`, and
+  `libcuflynx.schemas.PHYSIOME_SCHEMAS` gives the pinned tag and commit. Format changes to these
+  files are physiome_schemas PRs; `python -m libcuflynx.schemas.pin_physiome_schemas` re-pins.
+- The module library is now [physiome-modules](https://github.com/physiomelinks/physiome-modules)
+  (renamed from circulatory-autogen-modules; its reports are at
+  https://physiomelinks.github.io/physiome-modules/). The docs and CI use the new name; the tests
+  find a `physiome-modules` checkout beside this repository, or one still in a
+  `circulatory-autogen-modules` folder.
+
+### Fixed
+
+- A model coupled to 1D (`couple_to_1d`) with a supermodule, such as a heart supermodule, now
+  generates: the 0D part of the 1D split no longer stops on its expanded names (`heart__lv`).
+- A parameterisation value of `TODO` (the module library's placeholder for a value the model
+  must supply, such as a boundary condition's input) is left out, so the parameter is reported
+  missing. It had been written into the model's CellML as the value `TODO`.
+- A model's modules file writes each component only from the CellML file of the module config
+  entry the model uses. Two sources defining a component of one name for different modules
+  (`module_config_user`'s `material_prop_visco_const` and the library's `Olufsen2000_v01` both
+  define `material_prop_visco_const_type`) had both been written, and the first one read won.
+
+- The AADC gradient (`model_type: aadc_python` with `do_ad`) refuses a params_for_id grouped row
+  or modifier entry, naming the backends that support them. It had returned the gradient for the
+  entry's first member only, and set a modifier's members to theta itself (#391).
+- UQ with `library: pymc` and `pymc_method: smc` runs. `pm.sample_smc` pickles the model for its
+  worker process, even with `cores=1`, and the log posterior's pytensor Op could not be pickled,
+  so every SMC run aborted with `Can't pickle as_op()` (CUFLynx#360).
+- An MCMC started from a calibration whose best fit sits on a bound of a parameter's range no
+  longer fails, now and then, with emcee's `ValueError: Initial state has a large condition
+  number`. The walkers the starting ball puts past the bound are reflected back inside, rather
+  than clipped to one shared value.
+- A calibration workflow's `run(ranks=N)` also leaves MPICH's `HYDRA_CONTROL_FD` out of the
+  environment of the `mpiexec` it starts. `launcher_environment` (the environment of a child
+  process started from inside an MPI job) moves to `libcuflynx.utilities.mpi_utils`.
+- Tests that start a child process now give it the environment without the suite's MPI job.
+  Under `mpiexec` the child had tried to join the job, failed in `MPI_Init`, and left the run
+  hanging in `MPI_Finalize` after its tests had finished (#772).
+
+### Fixed
+
+- After a `CVODE_myokit` model compiled, every warning sent through Python's logging (such as
+  matplotlib's PostScript one when `plot_outputs` saves `.eps` figures) printed
+  `--- Logging error --- ValueError: I/O operation on closed file` instead of the warning.
+  setuptools set up the root logger during Myokit's compile, while Myokit had pointed stdout
+  and stderr at temporary files it then closed. Those handlers are now removed after each
+  compile; logging the user configured is left alone.
+- A module whose CellML gives its elements ids (`id`, or the CellML 1.1 `cmeta:id` that PhLynx
+  annotations name variables by) generates. The ids were copied into the generated modules file,
+  so two instances of the module repeated them in the flattened model, which libCellML and Myokit
+  refuse, and a `cmeta:id` made the file invalid XML. The generated model leaves them out.
+- `CVS0DParamID.plot_outputs()` under MPI plots on rank 0 and returns on the other ranks. Every
+  other rank stopped with `AttributeError: ... no attribute 'plot_dir'`, as only rank 0 has the
+  output directories, so a calibration script calling it on every rank (as
+  `cuflynx-generate-pipeline`'s `run_pipeline.py` and `run_multiple_param_id` do) failed.
 
 ## 0.8.1 — 2026-12-04
 

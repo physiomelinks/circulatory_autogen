@@ -16,6 +16,7 @@ import zipfile
 
 import pytest
 
+from libcuflynx.utilities.mpi_utils import launcher_environment
 from libcuflynx.utilities.package_resources import (
     builtin_module_file,
     builtin_modules_dir,
@@ -78,7 +79,7 @@ def test_generator_uses_the_packaged_library():
     """The generator's own lookup must land in the package, not in a sibling checkout."""
     from libcuflynx.utilities.module_library import ModuleSources
 
-    sources = ModuleSources({})
+    sources = ModuleSources({'use_builtin_modules': True})
     assert os.path.isfile(sources.base_script)
     assert os.path.isfile(sources.units_files[0])
     assert os.path.samefile(os.path.dirname(sources.units_files[0]), builtin_modules_dir())
@@ -123,7 +124,7 @@ def _hook(destination, hook, cwd):
     result = subprocess.run(
         [sys.executable, "-c", program, hook, str(destination)],
         cwd=str(cwd), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        universal_newlines=True, timeout=900,
+        universal_newlines=True, timeout=900, env=launcher_environment(os.environ),
     )
     assert result.returncode == 0, f'{hook} failed:\n{result.stderr}'
     artefact = pathlib.Path(destination) / result.stdout.strip().splitlines()[-1]
@@ -168,7 +169,9 @@ def test_the_built_wheel_carries_the_data_files_and_not_the_dead_code(tmp_path):
                for n in names), sorted(n for n in names if 'example_data' in n)
 
     # The JSON Schemas of the module array, module config, obs_data and params_for_id files.
-    assert 'libcuflynx/schemas/module_array.schema.json' in names
-    assert 'libcuflynx/schemas/module_config.schema.json' in names
+    assert 'libcuflynx/schemas/physiome_schemas/module_array.schema.json' in names
+    assert 'libcuflynx/schemas/physiome_schemas/module_config.schema.json' in names
+    assert 'libcuflynx/schemas/physiome_schemas/parameters.schema.json' in names
+    assert 'libcuflynx/schemas/physiome_schemas/pin.json' in names
     assert 'libcuflynx/schemas/obs_data.schema.json' in names
     assert 'libcuflynx/schemas/params_for_id.schema.json' in names

@@ -171,7 +171,13 @@ def test_a_moved_run_directory_reads_its_own_outputs(library, tmp_path):
     run_calibration_workflow(_write(library, raw), output_dir=str(tmp_path / 'out'))
     moved = str(tmp_path / 'elsewhere' / 'out')
     shutil.move(str(tmp_path / 'out'), moved)
-    steps = load_workflow_run(moved)['steps']
+    run = load_workflow_run(moved)
+    steps = run['steps']
+    # workflow_result.json's paths too (#774)
+    written_in = str(tmp_path / 'out')
+    assert written_in + os.sep in open(os.path.join(moved, 'workflow_result.json')).read()
+    assert run['result']['output_dir'] == moved
+    assert written_in + os.sep not in json.dumps(run['result'])
     assert steps['run']['step_dir'] == os.path.join(moved, 'run')
     assert steps['run']['sweep_results'].startswith(os.path.join(moved, 'run') + os.sep)
     assert os.path.isfile(steps['run']['sweep_results'])
@@ -203,3 +209,21 @@ def test_rebase_step_paths(recorded, tmp_path):
     assert moved['nested']['emulator_dir'] == os.path.join(here, 'emulator')
     assert moved['obs'] == '/data/fit_obs.json'
     assert rebase_step_paths(result, old) is result
+
+
+@pytest.mark.unit
+def test_read_workflow_result_moves_the_paths_under_its_run_directory(tmp_path):
+    """Paths under the output_dir it recorded move onto where the file is now; others stay."""
+    from libcuflynx.calibration_workflow.runner import read_workflow_result
+    old = '/runs/out'
+    here = tmp_path / 'out'
+    here.mkdir()
+    (here / 'workflow_result.json').write_text(json.dumps({
+        'output_dir': old, 'workflow_file': '/data/workflow.json',
+        'calibrated_parameters_file': old + '/calibrated_parameters.json',
+        'target_model': {'parameters_path': old + '/_target/model/p.json'}}))
+    result = read_workflow_result(str(here / 'workflow_result.json'))
+    assert result['output_dir'] == str(here)
+    assert result['calibrated_parameters_file'] == str(here / 'calibrated_parameters.json')
+    assert result['target_model']['parameters_path'] == str(here / '_target' / 'model' / 'p.json')
+    assert result['workflow_file'] == '/data/workflow.json'

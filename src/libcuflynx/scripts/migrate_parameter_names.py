@@ -42,7 +42,7 @@ EPILOG = (
     "supermodule config, and the module libraries their modules come from.\n"
     "\n"
     "  cuflynx-upgrade parameter-names --module-array resources/m_module_array.json \\\n"
-    "      --module-library-dir ../circulatory-autogen-modules/modules\n"
+    "      --module-library-dir ../physiome-modules/modules\n"
     "  cuflynx-upgrade parameter-names --supermodule-config \\\n"
     "      modules/heart/versions/v1/heart_v1_modules_config.json --module-library-dir modules\n"
     "\n"
@@ -127,7 +127,7 @@ def _rewrite_rows(path, places, variables_of, kind=None):
 def _sources(args):
     return ModuleSources({'module_library_dirs': args.module_library_dirs or None,
                           'external_modules_dir': args.external_modules_dir,
-                          'use_builtin_modules': not args.no_builtin_modules}).config_files
+                          'use_builtin_modules': False if args.no_builtin_modules else None}).config_files
 
 
 def host_places(module_array, config_files):

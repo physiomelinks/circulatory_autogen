@@ -4,8 +4,11 @@ Tests for model autogeneration functionality.
 These tests verify that models can be generated correctly from parameter files.
 """
 import os
+import re
 import pytest
 import yaml
+
+from _module_library import library_inputs
 
 import libcuflynx.parsers.PrimitiveParsers as primitive_parsers
 from libcuflynx.scripts.script_generate_with_new_architecture import generate_with_new_architecture
@@ -60,8 +63,9 @@ def test_generate_cellml_model_succeeds(file_prefix, input_param_file, model_typ
         'model_type': model_type,
         'solver': solver,
         'generated_models_dir': temp_generated_models_dir,
+        **library_inputs(file_prefix),
     })
-    
+
     # Verify parameter file exists
     param_file_path = os.path.join(resources_dir, input_param_file)
     assert os.path.exists(param_file_path), f"Parameter file not found: {param_file_path}"
@@ -123,10 +127,10 @@ def test_generate_python_model_succeeds(file_prefix, input_param_file, model_typ
             temp_generated_models_dir, file_prefix, f'{file_prefix}.py'
         )
         with open(model_path) as f:
-            source = f.read()
-        assert 'heart_module_r_lin_trv' in source, "heart_nonstiff linear valve resistance should be in generated model"
-        assert 'heart_module_r_lin_trv * state.heart_module_v_trv' in source
-        assert 'heart_module_b_trv * state.heart_module_v_trv * fabs(state.heart_module_v_trv)' not in source
+            source = re.sub(r'\s+', '', f.read())
+        assert 'heart_trv_module_r_lin' in source, "heart_nonstiff linear valve resistance should be in generated model"
+        assert 'heart_trv_module_r_lin*state.heart_trv_module_v' in source
+        assert 'heart_trv_module_b*state.heart_trv_module_v*fabs(state.heart_trv_module_v)' not in source
 
 
 @pytest.mark.integration

@@ -581,6 +581,19 @@ jobs:
     steps:
     - uses: actions/checkout@v4
 
+    # control_phys and control_parasymp take their heart from the module library (as in `test`).
+    - name: Read the pinned module library commit
+      id: module-library
+      run: echo "ref=$(grep -v '^#' tests/MODULE_LIBRARY_REF | grep -m1 .)" >> "$GITHUB_OUTPUT"
+
+    - name: Check out the module library
+      uses: actions/checkout@v4
+      with:
+        repository: physiomelinks/physiome-modules
+        ref: ${{ steps.module-library.outputs.ref }}
+        path: _module_library
+        sparse-checkout: modules
+
     - name: Set up Python
       uses: actions/setup-python@v5
       with:
@@ -606,6 +619,8 @@ jobs:
 
     - name: Run the ${{ matrix.shard }} tests
       env:
+        CUFLYNX_MODULE_LIBRARY: ${{ github.workspace }}/_module_library/modules
+        CUFLYNX_REQUIRE_MODULE_LIBRARY: "1"
         CUFLYNX_REQUIRED_BACKENDS: myokit,casadi,mpi4py,cmake,sundials
         CUFLYNX_TEST_CACHE: /home/runner/.cache/cuflynx-test-references
       run: |
@@ -701,8 +716,9 @@ jobs:
     steps:
     - uses: actions/checkout@v4
 
-    # The module-library tests (tests/test_parameterisations.py) run against the real
-    # circulatory-autogen-modules, at the commit pinned in tests/MODULE_LIBRARY_REF. Only its
+    # The module-library tests (tests/test_parameterisations.py), and the test models whose
+    # heart is the library's (tests/_module_library.py LIBRARY_MODELS), run against the real
+    # physiome-modules, at the commit pinned in tests/MODULE_LIBRARY_REF. Only its
     # modules/ directory is needed.
     - name: Read the pinned module library commit
       id: module-library
@@ -711,13 +727,26 @@ jobs:
     - name: Check out the module library
       uses: actions/checkout@v4
       with:
-        repository: physiomelinks/circulatory-autogen-modules
+        repository: physiomelinks/physiome-modules
         ref: ${{ steps.module-library.outputs.ref }}
         path: _module_library
         sparse-checkout: modules
 
     # tests/test_phlynx_consistency.py reads PhLynx's CA-format files and its value lists with
     # CA's readers and schemas. main, not a pin: the point is to hear when the two drift.
+    # tests/test_physiome_schemas.py checks the vendored physiome_schemas copies against the
+    # tag pinned in src/libcuflynx/schemas/physiome_schemas/pin.json.
+    - name: Read the pinned physiome_schemas tag
+      id: physiome-schemas
+      run: echo "tag=$(python3 -c "import json; print(json.load(open('src/libcuflynx/schemas/physiome_schemas/pin.json'))['tag'])")" >> "$GITHUB_OUTPUT"
+
+    - name: Check out physiome_schemas
+      uses: actions/checkout@v4
+      with:
+        repository: physiomelinks/physiome_schemas
+        ref: ${{ steps.physiome-schemas.outputs.tag }}
+        path: _physiome_schemas
+
     - name: Check out PhLynx
       uses: actions/checkout@v4
       with:
@@ -761,6 +790,8 @@ jobs:
         CUFLYNX_MODULE_LIBRARY: ${{ github.workspace }}/_module_library/modules
         # a missing library fails these tests rather than skipping them green
         CUFLYNX_REQUIRE_MODULE_LIBRARY: "1"
+        PHYSIOME_SCHEMAS_DIR: ${{ github.workspace }}/_physiome_schemas
+        CUFLYNX_REQUIRE_PHYSIOME_SCHEMAS: "1"
         PHLYNX_DIR: ${{ github.workspace }}/_phlynx
         CUFLYNX_REQUIRE_PHLYNX: "1"
         # A test that skips because one of these is missing fails (tests/_required_backends.py):

@@ -56,7 +56,8 @@ its exit ports in `out_instances` order (an instance with no port of that type i
 monolithic heart's three `vessel_port` entrances are `v_ivc`, `v_svc` and `v_pvn`, so its
 vessel inputs are listed inferior vena cava, superior vena cava, pulmonary vein; its two exits
 are the aorta and the pulmonary artery. The rows' order in the array does not matter. A port
-left unconnected is a boundary condition, which needs a value in the parameters file; to leave
+left unconnected is a boundary condition, which takes its value from the parameters file or else
+its module's default parameterisation (see [boundary conditions](#boundary-condition-values)); to leave
 an earlier port out while connecting a later one, list a module that sets it in its place, e.g.
 a `zero_flow` instance (`module_type` `zero_flow`, `module_subtype` `nn`) first among a heart's
 vessel inputs for a heart with one vena cava.
@@ -96,7 +97,7 @@ python -m libcuflynx.utilities.config_schemas to-json resources/my_model_module_
 
 This writes `my_model_module_array.json` next to each CSV, one record per line. From Python, use `libcuflynx.utilities.config_schemas.module_array_to_json(csv_path, json_path=None)`, and `read_module_array_records(path)` to read either a CSV or a JSON array as records.
 
-JSON Schemas for the module array, for module config files and for the top level of obs_data files ship with the package, in `libcuflynx/schemas/`: `module_array.schema.json`, `module_config.schema.json` and `obs_data.schema.json`. libcuflynx checks every file against its schema when it reads it, so a file that an editor or PhLynx validates against the schema is one libcuflynx accepts. Errors name the file, the record (with its name) and the key, and say what the key is for.
+JSON Schemas for the module array, for module config files and for the top level of obs_data files ship with the package, in `libcuflynx/schemas/`: `module_array.schema.json`, `module_config.schema.json` and `obs_data.schema.json`. The module array, module config and parameters schemas are a pinned version of [physiome_schemas](https://github.com/physiomelinks/physiome_schemas), shared with PhLynx, CUFLynx and physiome-modules (`libcuflynx/schemas/physiome_schemas/`; `libcuflynx.schemas.PHYSIOME_SCHEMAS` names the version). libcuflynx checks every file against its schema when it reads it, so a file that an editor or PhLynx validates against the schema is one libcuflynx accepts. Errors name the file, the record (with its name) and the key, and say what the key is for.
 
 Below figure is an example of a module_array file.
 
@@ -153,15 +154,36 @@ In the `[CA_dir]/src/libcuflynx/generators/resources` directory, there are sever
 
 If you want to create a new module, create or add to a `module_config_user/[module_category]_modules.cellml` file and a matching JSON config file (e.g. `module_config_user/[module_category]_modules_config.json`). You can also keep these files outside the repo by setting `external_modules_dir` in your `user_inputs.yaml` to a directory containing `*_modules.cellml`, `*_modules_config.json`, and optionally any `*units.cellml` files (e.g. `user_units.cellml`).
 
-To use a module library laid out one module per directory (for example [circulatory-autogen-modules](https://github.com/physiomelinks/circulatory-autogen-modules)), set `module_library_dirs` to one or more directories. Each one is searched recursively for `*_modules.cellml`, `*_modules_config.json` (or `*_module_config.json`) and `*units.cellml` files; other JSON files, such as parameter or obs_data files kept next to a module, are ignored. Set `use_builtin_modules: false` to use only external modules. The built-in and `module_config_user` modules are then not loaded. Units defined identically in several files are written once; a unit defined differently in two files is an error.
+To use a module library laid out one module per directory (for example [physiome-modules](https://github.com/physiomelinks/physiome-modules)), set `module_library_dirs` to one or more directories. Each one is searched recursively for `*_modules.cellml`, `*_modules_config.json` (or `*_module_config.json`) and `*units.cellml` files; other JSON files, such as parameter or obs_data files kept next to a module, are ignored. Set `use_builtin_modules: false` to use only external modules. The built-in and `module_config_user` modules are then not loaded. Units defined identically in several files are written once; a unit defined differently in two files is an error.
 
 A `(module_type, module_subtype)` defined in more than one source comes from the most specific source: `external_modules_dir` first, then `module_library_dirs` in the order you list them, then `module_config_user`, then the built-in modules. The other definitions' config entries and CellML components are left out of the model. Because one module silently replacing another is easy to miss, a `ModuleShadowWarning` lists every type defined more than once and which source won. For a library that replaces the built-in modules, set `use_builtin_modules: false` to avoid the warning. A type defined twice within one source (two files of one library, say) is an error.
 
 ```yaml
 module_library_dirs:
-  - /path/to/circulatory-autogen-modules/modules
+  - /path/to/physiome-modules/modules
 use_builtin_modules: false
 ```
+
+#### Downloaded module libraries
+
+A `module_library_dirs` entry can also be a release: the URL of a library archive (`.tar.gz` or `.zip`) and the sha256 of its bytes. The first use downloads it, checks the sha256, unpacks it into the user cache and uses its `modules/` folder; later runs read the cache without a network.
+
+```yaml
+module_library_dirs:
+  - url: https://github.com/physiomelinks/physiome-modules/releases/download/v2026.12.1/physiome-modules-v2026.12.1.tar.gz
+    sha256: <the release's .sha256 file>
+```
+
+libcuflynx pins one physiome-modules release. When `use_builtin_modules` is not set, the pinned release takes the place of the built-in modules: it is downloaded on first use, and comes after any `module_library_dirs` you list and before `module_config_user`. Set `use_builtin_modules: true` to keep the built-in modules instead, or `false` to use only the libraries you list. Until the pin names a release, an unset `use_builtin_modules` means the built-in modules.
+
+The cache is `$CUFLYNX_CACHE_DIR` when set, else the platform's user cache (`~/.cache/libcuflynx` on Linux, `~/Library/Caches/libcuflynx` on macOS, `%LOCALAPPDATA%\libcuflynx` on Windows). On a machine without a network, such as an HPC compute node, download ahead of time on a login node:
+
+```bash
+cuflynx-modules fetch --config user_run_files/user_inputs.yaml
+cuflynx-modules status --config user_run_files/user_inputs.yaml
+```
+
+`fetch` downloads the pinned release and every release the config (a `user_inputs.yaml` or a calibration workflow JSON) lists; `status` says which are downloaded.
 
 As shown in the below figure, there are three different parts for each module: the primary specification (module_type, module_subtype, component_file, component_type), then the ports and their types, and finally, variables and constants.
 
@@ -219,8 +241,7 @@ The keys are PhLynx's. An entry with the older keys `vessel_type`, `BC_type` or 
     - [1] **variable unit**: corresponsing to the unit specification in `units.cellml`
     - [2] **access or no_access**: whether the variable can be accessed within the cellml simulation. This should always be "access" for accessibility, unless you want to decrease memory usage.
     - [3] **parameter type**: can be constant, global_constant, variable, or boundary_condition.
-      - If parameter_type is boundary_condition it will be set to a variable accesses from another module if the corresponding port is connected. However, if the 
-        corresponding port is not connected, the boundary_condition will be set to a constant, and required to be set in the `[resources_dir]/[file_prefix]_parameters.json` file 
+      - <a id="boundary-condition-values"></a>If parameter_type is boundary_condition, a connected port sets it from the module on the other side, and it needs no value. An unconnected one is a constant, whose value comes from `[resources_dir]/[file_prefix]_parameters.json` (`[vessel_name]/[variable_name]`) or, when that file does not set it, from the module's default parameterisation. A default is recommended but optional: with neither, generation stops and writes `[file_prefix]_parameters_unfinished.json`, where the value to fill in is `EMPTY_MUST_BE_FILLED`.
 
     !!! Note
         All constants are required to be entered in the `[resources_dir]/[file_prefix]_parameters.json` file, under their vessel: **[vessel_name]/[variable_name]** (see [Naming parameters](#naming-parameters)).
@@ -262,8 +283,18 @@ and the others, which then owns the node. A node with several ends on **both** s
 owned by one end and is refused: join those vessels through a `vv` vessel they merge into and
 split from, whose inlet and outlet then each own a node. Nodes with a
 1D (`FV1D_vessel`) end are coupled by the 1D coupler and are not checked. See issue #616.
-`resources/generic_junction_test_open_loop_module_array.csv` follows the rule at every split;
+`tests/test_inputs/resources/generic_junction_test_open_loop_module_array.csv` follows the rule at every split;
 `generic_junction_test2_open_loop` is the same network with four of its splits mixed, and is refused.
+
+**Models made with renamed module versions.** The module library renamed many versions, most of
+them from the placeholder `nn` to the model's published name (`BVC_GI nn` is now `BVC_GI
+ArgusUNPUBLISHED_v01`, `baroreceptor nn` is `baroreceptor Ursino1998_v01`); generation then
+stops with "combination of module_type = ... and module_subtype = ... doesn't exist". The
+equations are the same, so convert the module array once with
+`cuflynx-upgrade module-names [resources_dir]/[file_prefix]_module_array.json --module-library-dir [library]/modules`
+(or with `CUFLYNX_MODULE_LIBRARY` set). It retypes each instance as the library's `renames.json`
+says; instance names, and so the parameters, obs_data and params_for_id, do not change. The
+instances of a junction module type are listed for `cuflynx-upgrade junctions`, below.
 
 **Models made with the junction module types.** The module library had junction module types
 (`Min_junction`, `Nout_junction`, `MinNout_junction`, `split_junction`, `merge_junction`,
@@ -280,6 +311,30 @@ same), splits an `inlet_flow constant_2` into two `constant` sources, removes a 
 become `v_in` and `v_out`, and a numbered port flow (`J/v_out_1`) becomes the inflow of the
 neighbour on that port (`s1/v`). It lists values the new version has no variable for, which it
 drops, and any name it could not map.
+
+**Models made with the flat heart.** The module library split its flat heart versions (`heart`
+`vp`, `vp_LVprop`, `vp_wCont`, `vp_wCont_ASD` and `vp_wCont_nonstiff`, also known by their older
+types `heart_LVprop`, `heart_ASD` and `heart_nonstiff`) into heart supermodules
+(`Argus2026_v01`, `controlled_Argus2026_v01`, `nonstiff_Argus2026_v01`) of a cardiac clock, four
+chambers and four valves. Convert a model once with
+`cuflynx-upgrade heart [resources_dir]/[file_prefix]_module_array.json --module-library-dir [library]/modules`.
+Its heart record becomes a supermodule instance whose neighbours are given per submodule: a vena
+cava goes to `ra`, the pulmonary vein to `la`, the aorta and the pulmonary artery to `aov` and
+`puv`, a volume sum to the four chambers and each control effector to the chamber or clock it
+drives (a CSV array becomes the `.json` beside it, since a CSV cannot hold `per_submodule_*`).
+A neighbour whose version has no port its submodule takes, under the older name of a version that
+has (`efferent_heart_elastance_effector nn_lv`, now `lv`), takes the library's name; any other such
+neighbour is refused. The
+`vp_wCont_ASD` heart's shunt becomes an `asd_shunt` resistor from `la` to `ra`. Its values move
+into the submodules (`global/E_lv_A` becomes `heart/lv/E_A`; `T_ac` becomes `heart/ra/T_c` and
+`heart/la/T_c`), and so do the names in `[file_prefix]_obs_data*.json` (`heart/q_lv` becomes
+`heart/lv/q`) and `[file_prefix]_params_for_id*.json`. `rho`, `T`, `T_min` and `l_eff` stay
+global. The library's `renames.json` (`heart_parameters`) says what each flat name becomes. The
+command refuses, and writes nothing, for a flat heart with no supermodule version (`vp_new_valve`,
+`vp_Ca`), for an output with no single counterpart (`heart/q_heart`, the sum of the chambers:
+sum `heart/ra/q` ... `heart/lv/q` instead), and for a `vp_LVprop` calibration of `E_lv_A`, which
+sets the four chambers' `E_A` at different factors: calibrate that through a `modifies` entry
+with the `scale` modifier.
 
 ### Coupling to other models: the `api` block
 
@@ -396,7 +451,7 @@ Expansion stops with an error that names the file, the instance and the key when
 
 ### Module versions and parameterisations
 
-A module library (such as [circulatory-autogen-modules](https://github.com/physiomelinks/circulatory-autogen-modules)) lays out each version of a module with its *parameterisations*, named parameter sets:
+A module library (such as [physiome-modules](https://github.com/physiomelinks/physiome-modules)) lays out each version of a module with its *parameterisations*, named parameter sets:
 
 ```
 modules/<category>/<module_type>/versions/<version>/

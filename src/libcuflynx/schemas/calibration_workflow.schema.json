@@ -31,10 +31,25 @@
     "module_library_dirs": {
       "type": "array",
       "items": {
-        "type": "string",
-        "minLength": 1
+        "oneOf": [
+          {
+            "type": "string",
+            "minLength": 1
+          },
+          {
+            "type": "object",
+            "properties": {
+              "url": {"type": "string", "minLength": 1},
+              "sha256": {"type": "string", "pattern": "^[0-9a-fA-F]{64}$"},
+              "tag": {"type": "string"}
+            },
+            "required": ["url", "sha256"],
+            "additionalProperties": false,
+            "description": "A library release archive (.tar.gz or .zip) and its sha256, downloaded on first use."
+          }
+        ]
       },
-      "description": "module libraries, relative to this file; more can be given on the command line"
+      "description": "module libraries: folders, relative to this file, or release archives to download; more can be given on the command line"
     },
     "settings": {
       "$ref": "#/$defs/settings"

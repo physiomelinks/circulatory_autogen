@@ -47,6 +47,30 @@ def resolve_gradient_strategy(method, solver_info):
     return SEMI_IMPLICIT_SIGNED_METHOD, strategy
 
 
+def refuse_grouped_entries(param_id_info):
+    """Raise for a params_for_id entry the AADC gradient cannot differentiate.
+
+    The tape marks one input per entry, so a grouped row (one value shared by several
+    parameters) or a modifier (``modifies``) would get the gradient of its first member only,
+    and a modifier's members would be set to theta itself rather than through its function
+    (#391; support is #372).
+    """
+    grouped = [names for names in param_id_info["param_names"]
+               if isinstance(names, (list, tuple)) and len(names) > 1]
+    modifiers = [mod["name"] for mod in param_id_info.get("modifiers") or []]
+    if not grouped and not modifiers:
+        return
+    what = []
+    if modifiers:
+        what.append(f"modifier entries {modifiers}")
+    if grouped:
+        what.append(f"grouped rows {[list(g) for g in grouped]}")
+    raise NotImplementedError(
+        f"the AADC gradient (model_type aadc_python with do_ad) does not support "
+        f"{' or '.join(what)} in params_for_id yet. Use model_type casadi_python or cellml with "
+        f"CVODE_myokit, whose gradients support them, or set do_ad: false.")
+
+
 def cost_and_grad(pid, param_vals):
     """Compute J(p) and ∇J(p) via AADC.
 
@@ -57,6 +81,7 @@ def cost_and_grad(pid, param_vals):
     sensitivity. No full tape — just a small kernel for compute_rates, replayed per step.
     This is the AADC analogue of CasADi's symbolic BDF with rootfinder + IFT.
     """
+    refuse_grouped_entries(pid.param_id_info)
     # Common setup: resolve param names and set values
     param_names_raw = pid.param_id_info["param_names"]
     param_names = []

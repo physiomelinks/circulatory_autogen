@@ -813,11 +813,17 @@ def best_fit(fit, out_dir):
     subexperiment (or the part of it the operation reads), drawn whether or not the solver
     logged a trace; one measured
     from the trace's minimum (horizontal_from_min) is drawn from that minimum; vertical is a
-    time. A series is its values with +-1 std bars.'''
+    time. A series is its values with +-1 std bars. Constants whose ``plot_type`` is
+    separate_vs_subexp or separate_vs_params_to_change are drawn by ``_subexp_features``
+    instead.'''
+    from libcuflynx.utilities.obs_data_helpers import SEPARATE_PLOT_TYPES
     items = [item for item in fit['items'] if item['data_type'] in ('constant', 'series')]
-    pages = {}
+    pages, separate = {}, {}
     for item in items:
-        pages.setdefault((item['trace_name'], item['experiment_idx']), []).append(item)
+        if item['plot_type'] in SEPARATE_PLOT_TYPES:
+            separate.setdefault((item['item_name'], item['experiment_idx']), []).append(item)
+        else:
+            pages.setdefault((item['trace_name'], item['experiment_idx']), []).append(item)
     labels = fit.get('experiment_labels') or []
     plt = _pyplot()
     paths = []
@@ -879,9 +885,52 @@ def best_fit(fit, out_dir):
         ax.set_title(title, fontsize=9)
         figure.tight_layout()
         paths.append(_save(figure, out_dir, f'best_fit_{_stem(trace)}_exp_{e}.png'))
+    paths += _subexp_features(separate, labels, fit.get('params_to_change') or {}, out_dir)
     if not paths:
         raise ValueError('no data_item of the calibration has a model trace or a value to '
                          'draw.')
+    return paths
+
+
+def _subexp_features(groups, labels, params_to_change, out_dir):
+    '''``best_fit_<item>_exp_<e>.png`` per (item_name, experiment) of ``best_fit``'s constants
+    drawn on a figure of their own: per subexperiment, the data with a +-1 std bar and the
+    calibrated model's value beside it, against the subexperiment index or, for
+    separate_vs_params_to_change, the value its params_to_change entry sets.'''
+    from libcuflynx.utilities.obs_data_helpers import separate_feature_axis
+    plt = _pyplot()
+    paths = []
+    for (name, e), group in groups.items():
+        xs, xlabel, step = separate_feature_axis(
+            group[0]['plot_type'], params_to_change, e,
+            [item['subexperiment_idx'] for item in group])
+        figure, ax = plt.subplots(figsize=(6.4, 3.8))
+        drawn = False
+        for x, item in zip(xs, group):
+            value, std, fit = item['value'], item['std'], item['fit']
+            if value is not None:
+                ax.errorbar(x - 0.1 * step, value, fmt='o', color='k', markersize=4, capsize=3,
+                            yerr=None if std is None or not np.isfinite(std) else abs(std),
+                            label='data' if not drawn else '_nolegend_')
+            if fit is not None:
+                ax.plot(x + 0.1 * step, fit, 'o', color=PALETTE[0], markerfacecolor='none',
+                        label='model' if not drawn else '_nolegend_')
+            drawn = drawn or value is not None or fit is not None
+        if not drawn:
+            plt.close(figure)
+            continue
+        ticks = sorted(set(xs))
+        ax.set_xticks(ticks)
+        ax.set_xlim(ticks[0] - 0.5 * step, ticks[-1] + 0.5 * step)
+        ax.set_xlabel(xlabel if xlabel != 'subexperiment' else 'sub-experiment', fontsize=8)
+        unit = group[0]['unit']
+        ax.set_ylabel(f'{name} [{unit}]' if unit else name, fontsize=8)
+        ax.tick_params(labelsize=7)
+        ax.legend(fontsize=6)
+        ax.set_title(labels[e] if e < len(labels) and labels[e] else f'experiment {e}',
+                     fontsize=9)
+        figure.tight_layout()
+        paths.append(_save(figure, out_dir, f'best_fit_{_stem(name)}_exp_{e}.png'))
     return paths
 
 

@@ -91,6 +91,16 @@ def _flow_source(name, flow_units):
         _eq('<ci>u_seen</ci>', '<ci>u_out</ci>')])
 
 
+# flow_source_mm3's units, which the module library does not define
+UNITS_CELLML = (
+    "<?xml version='1.0' encoding='UTF-8'?>\n"
+    '<model name="units" xmlns="http://www.cellml.org/cellml/1.1#">\n'
+    '    <units name="mm3_per_s">\n'
+    '        <unit exponent="3" prefix="milli" units="metre"/>\n'
+    '        <unit exponent="-1" units="second"/>\n'
+    '    </units>\n'
+    '</model>\n')
+
 MODULES_CELLML = (
     "<?xml version='1.0' encoding='UTF-8'?>\n"
     '<model name="modules" xmlns="http://www.cellml.org/cellml/1.1#" '
@@ -356,6 +366,7 @@ def external_modules_dir(tmp_path_factory):
     (modules_dir / "multiport_test_modules.cellml").write_text(MODULES_CELLML)
     (modules_dir / "multiport_test_modules_config.json").write_text(
         json.dumps(MODULES_CONFIG, indent=2))
+    (modules_dir / "multiport_test_units.cellml").write_text(UNITS_CELLML)
     return str(modules_dir)
 
 
@@ -621,8 +632,9 @@ def test_flow_merge_three_upstream_vessels(tmp_path, external_modules_dir):
         assert _mapped(conns, f"{vessel}_module", "u_out", "merge_module", "u")
     assert _mapped(conns, "src_c_module", "v", "multiport_sum_merge_v_in", "v_src_c")
     assert _mapped(conns, "src_c_module", "u_out", "merge_module", "u")
-    # the one-to-one connections upstream of the vessels are untouched
-    assert _mapped(conns, "src_a_module", "v", "art_a_module", "v_in")
+    # upstream, the library's arterial_simple vp sums its own inflow, from its one neighbour
+    assert _mapped(conns, "src_a_module", "v", "multiport_sum_art_a_v_in", "v_src_a")
+    assert _mapped(conns, "multiport_sum_art_a_v_in", "v_in", "art_a_module", "v_in")
     assert _mapped(conns, "src_a_module", "u_out", "art_a_module", "u")
 
     res = _simulate(cellml_path, ["art_a/v", "art_b/v", "src_c/v", "merge/v_out", "merge/u",

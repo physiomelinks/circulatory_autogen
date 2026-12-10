@@ -17,6 +17,7 @@ from libcuflynx.utilities.module_library import (ModuleSources, ModuleShadowWarn
 from libcuflynx.generators.port_order import neighbour_port_index
 from libcuflynx.generators.vessel_nodes import check_vessel_nodes
 from libcuflynx.errors import CAInputError
+from libcuflynx.derivations.embed import remove_generated, units_blocks as units_blocks_for_derivations
 from libcuflynx.utilities.vessel_bc import is_vessel_module
 
 generators_dir = os.path.dirname(__file__)
@@ -114,6 +115,8 @@ class CVS0DCellMLGenerator(object):
         Constructor
         '''
         self._units_line_re = re.compile('[ \t]*<units .*/>')
+        # an element's id or cmeta:id attribute, which the modules file leaves out
+        self._id_attribute_re = re.compile(r'''\s(?:cmeta:)?id\s*=\s*(?:"[^"]*"|'[^']*')''')
 
         self.model = model
         self.output_dir = inp_data_dict['generated_models_subdir']
@@ -175,6 +178,10 @@ class CVS0DCellMLGenerator(object):
         self.__write_parameters_json()
         self.__generate_parameters_file()
         self.__generate_modules_file()
+        if self.__embedding():
+            self.__embedding().write_generated(self.output_dir, self.file_prefix)
+        else:
+            remove_generated(self.output_dir, self.file_prefix)
 
         # TODO check that model generation is successful, possibly by calling to opencor
         print('Model generation complete.')
@@ -367,6 +374,15 @@ class CVS0DCellMLGenerator(object):
                 pass
             raise
 
+    def __embedding(self):
+        '''The model's embedded derivations (derivations/embed.py), or None.'''
+        return getattr(self.model, 'embedded_derivations', None)
+
+    def __derived(self):
+        '''``{model name: (component, variable)}`` of the parameters derivations set.'''
+        embedding = self.__embedding()
+        return embedding.derived if embedding else {}
+
     def __adjust_units_import_line(self, line):
         if 'import xlink:href="units.cellml"' in line:
             line = re.sub('units', f'{self.file_prefix}_units', line)
@@ -452,6 +468,10 @@ class CVS0DCellMLGenerator(object):
                 print('writing mappings between constant params')
                 self.__write_section_break(wf, 'parameters mapping to modules')
                 self.__write_param_mappings(wf, self.model.vessels_df, params_array=self.model.parameters_array)
+
+                if self.__embedding():
+                    self.__write_section_break(wf, 'derivations')
+                    self.__write_derivations(wf)
 
                 # map environment time to module times
                 print('writing writing time mappings between environment and modules')
@@ -581,6 +601,8 @@ class CVS0DCellMLGenerator(object):
         # Units are merged from every units file in use; a unit defined identically in several
         # files (e.g. one per module in a module library) is written once.
         units_blocks = collect_units(self.units_scripts)
+        if self.__embedding():
+            units_blocks += units_blocks_for_derivations(self.__embedding(), units_blocks)
 
         def _write_units_file(wf):
             wf.write("<?xml version='1.0' encoding='UTF-8'?>\n")
@@ -616,8 +638,12 @@ class CVS0DCellMLGenerator(object):
 
             # A set, built once: this is tested on every line of every module file, and with
             # pandas 3 a test against `.values` (a StringArray) costs ~2 s per generation.
-            used_component_types = set(self.model.vessels_df.component_type)
+            # Keyed by file as well as name: two sources may each define a component of one
+            # name for different modules, and only the definition a module uses is written.
+            used_components = set(zip(self.model.vessels_df.component_path,
+                                      self.model.vessels_df.component_type))
             for II, module_file_path in enumerate(self.module_scripts):
+                real_path = os.path.realpath(module_file_path)
                 with open(module_file_path, 'r') as rf:
                     # skip first lines that are either intro lines written above or comments.
                     lines = rf.readlines()
@@ -641,10 +667,11 @@ class CVS0DCellMLGenerator(object):
                         if "<component name" in line:
                             # check the name of the module we are in
                             component_type = re.search('name="(.*?)"', line).group(1)
-                        if component_type in used_component_types \
-                                and self.module_sources.uses_component(module_file_path, component_type):
-                            # (a type a more specific module source defines is written from there)
-                            wf.write(line)
+                        if (real_path, component_type) in used_components:
+                            # Ids are left out: each instance imports the component, so the
+                            # flattened model would repeat them (libCellML and Myokit refuse
+                            # that), and this file does not declare the cmeta namespace.
+                            wf.write(self._id_attribute_re.sub('', line))
             wf.write('</model>\n')
 
         self._write_text_file_atomic(output_path, _write_modules)
@@ -2007,6 +2034,8 @@ class CVS0DCellMLGenerator(object):
         for parameter, unit, const_type in zip(parameters_array["variable_name"], parameters_array["units"], parameters_array["const_type"]):
             if const_type == 'global_constant':
                 lines_to_write.append(f'   <variable name="{parameter}" public_interface="in" units="{unit}"/>\n')
+        for parameter, unit in self.__derived_globals().items():
+            lines_to_write.append(f'   <variable name="{parameter}" public_interface="in" units="{unit}"/>\n')
         wf.writelines(lines_to_write)
         wf.write('</component>\n')
 
@@ -2032,6 +2061,31 @@ class CVS0DCellMLGenerator(object):
         out_vars = inp_vars
 
         self.__write_mapping(wf, 'global', 'parameters_global' ,inp_vars, out_vars)
+        for parameter in self.__derived_globals():
+            component, variable = self.__derived()[parameter]
+            self._add_connection(component, 'global', [(variable, parameter)])
+
+    def __derived_globals(self):
+        '''``{name: units}`` of the global constants derivations set.'''
+        embedding = self.__embedding()
+        if not embedding:
+            return {}
+        units = {e.component: e.units for e in embedding.embedded}
+        globals_ = {v[0] for row in self.model.vessels_df["variables_and_units"]
+                    if isinstance(row, list) for v in row if len(v) > 3
+                    and v[3] == 'global_constant'}
+        return {name: units[component][variable]
+                for name, (component, variable) in embedding.derived.items()
+                if name in globals_}
+
+    def __write_derivations(self, wf):
+        '''Each embedded derivation's component, connected from the parameters and derivations
+        its constants read. Its outputs are connected where the parameters it sets are used
+        (__write_param_mappings_for_row).'''
+        for embedded in self.__embedding().embedded:
+            wf.write(embedded.component_xml())
+            for symbol, (component, variable) in embedded.sources.items():
+                self._add_connection(component, embedded.component, [(variable, symbol)])
 
     def __write_param_mappings(self, wf, vessel_df, params_array=None):
         vessel_df.apply(self.__write_param_mappings_for_row, args=(wf,), params_array=params_array, axis=1)
@@ -2060,6 +2114,16 @@ class CVS0DCellMLGenerator(object):
         global_vars = [vessel_row["variables_and_units"][i][0] for
                        i in range(len(vessel_row["variables_and_units"])) if
                        vessel_row["variables_and_units"][i][3] == 'global_constant']
+
+        # a parameter a derivation sets is connected from the derivation's component
+        derived = self.__derived()
+        for name, var in list(zip(module_vars, vars)) + list(zip(global_vars, global_vars)):
+            if name in derived:
+                component, variable = derived[name]
+                self._add_connection(component, vessel_name + module_addon, [(variable, var)])
+        vars = [var for name, var in zip(module_vars, vars) if name not in derived]
+        module_vars = [name for name in module_vars if name not in derived]
+        global_vars = [name for name in global_vars if name not in derived]
 
         # check that the variables are in the parameter array
         if params_array is not None:

@@ -36,11 +36,9 @@ from libcuflynx.utilities import mpi_utils
 def _run(body, env=None):
     """Run `body` in a fresh interpreter with CA's src importable."""
     code = 'import sys; sys.path.insert(0, %r)\n' % SRC + textwrap.dedent(body)
-    full_env = dict(os.environ)
     # A test runner may itself be under mpiexec; start from a clean slate so the
     # cases below control the answer.
-    for var in mpi_utils.LAUNCHER_ENV_VARS:
-        full_env.pop(var, None)
+    full_env = mpi_utils.launcher_environment(os.environ)
     full_env.update(env or {})
     proc = subprocess.run([sys.executable, '-c', code], capture_output=True,
                           text=True, timeout=300, env=full_env)
@@ -418,3 +416,57 @@ def test_abort_does_not_return_and_exits_non_zero():
     with pytest.raises(SystemExit) as excinfo:
         comm.Abort(3)
     assert excinfo.value.code == 3
+
+
+# ---------------------------------------------------------------------------
+# A child process started from inside an MPI job (the suite runs under mpiexec) must not
+# inherit the job's launcher variables: it then tries to join the job as a second rank, its
+# MPI_Init fails, and the parent hangs in MPI_Finalize after its tests have finished (#772).
+# ---------------------------------------------------------------------------
+@pytest.mark.unit
+def test_launcher_environment_drops_every_variable_that_marks_a_launch():
+    env = {var: '1' for var in mpi_utils.LAUNCHER_ENV_VARS}
+    assert mpi_utils.launched_by_mpiexec(env)
+    assert not mpi_utils.launched_by_mpiexec(mpi_utils.launcher_environment(env))
+
+
+@pytest.mark.unit
+def test_no_test_hands_a_child_process_this_jobs_environment():
+    """A copy of ``os.environ`` for a subprocess (``dict``, ``.copy()`` or a comprehension) goes
+    through ``launcher_environment``, and a Python child (``sys.executable``) is always given one: inheriting the suite's environment, it
+    joins the suite's MPI job if it initialises MPI, fails in MPI_Init, and the suite then hangs
+    in MPI_Finalize.
+
+    ``tests/executable/`` is left out: its job runs a frozen CUFLynx without libcuflynx
+    installed, and not under mpiexec.
+    """
+    import ast
+    from pathlib import Path
+
+    tests_dir = Path(__file__).resolve().parent
+    found = []
+    for path in sorted(tests_dir.rglob('*.py')):
+        if path.parent.name == 'executable':
+            continue
+        for node in ast.walk(ast.parse(path.read_text(), str(path))):
+            # filtering os.environ by hand keeps the job's other variables (OMPI_*, PMIX_*)
+            if isinstance(node, ast.DictComp) and any(
+                    ast.unparse(g.iter) == 'os.environ.items()' for g in node.generators):
+                found.append(f'{path.relative_to(tests_dir)}:{node.lineno}')
+            if not isinstance(node, ast.Call):
+                continue
+            func, args = node.func, node.args
+            copies = (
+                (isinstance(func, ast.Name) and func.id == 'dict' and len(args) == 1
+                 and ast.unparse(args[0]) == 'os.environ')
+                or (isinstance(func, ast.Attribute) and func.attr == 'copy'
+                    and ast.unparse(func.value) == 'os.environ'))
+            inherits = (
+                isinstance(func, ast.Attribute) and ast.unparse(func.value) == 'subprocess'
+                and args and isinstance(args[0], ast.List) and args[0].elts
+                and ast.unparse(args[0].elts[0]) == 'sys.executable'
+                and not any(k.arg == 'env' for k in node.keywords))
+            if copies or inherits:
+                found.append(f'{path.relative_to(tests_dir)}:{node.lineno}')
+    assert not found, ('give a subprocess env=mpi_utils.launcher_environment(os.environ): '
+                       + ', '.join(found))

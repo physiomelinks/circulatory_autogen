@@ -12,7 +12,7 @@ The NE diffusing around the varicosity is the same FEniCS model as in the
 compared with a finite-volume grid of CellML cells.
 
 The files are in the module library
-[circulatory-autogen-modules](https://github.com/physiomelinks/circulatory-autogen-modules):
+[physiome-modules](https://github.com/physiomelinks/physiome-modules):
 
 | Path | What it is |
 |---|---|

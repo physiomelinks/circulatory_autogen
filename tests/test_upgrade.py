@@ -91,23 +91,22 @@ def test_a_module_array_is_converted_and_renamed(tmp_path):
 
 
 @pytest.mark.integration
-def test_a_one_output_heart_is_not_given_par_and_pvn(tmp_path, capsys):
+def test_a_one_output_heart_is_not_given_par_and_pvn(tmp_path, resources_dir):
     """A heart is a module like any other: neither the converter nor the generator adds a
-    pulmonary artery and vein for a heart with one output. Its pulmonary ports are left
-    unconnected, so generation stops at their boundary conditions and names them."""
+    pulmonary artery and vein for a heart supermodule whose la and puv are not connected.
+    (The library's heart parameterisation gives those ports values, so the model generates.)"""
     from libcuflynx.scripts.script_generate_with_new_architecture import \
         generate_with_new_architecture
-    resources = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                             'resources')
     work = tmp_path / 'resources'
     work.mkdir()
-    for suffix in ('_module_array.csv', '_parameters.json'):
-        shutil.copy(os.path.join(resources, 'cvs_model_0d' + suffix), work)
-    array = work / 'cvs_model_0d_module_array.csv'
-    rows = [r for r in array.read_text().splitlines() if not r.startswith(('par,', 'pvn,'))]
-    rows = [r.replace(' pvn,', ',').replace(' par', '') if r.startswith('heart,') else r
-            for r in rows]
-    array.write_text('\n'.join(rows) + '\n')
+    for suffix in ('_module_array.json', '_parameters.json'):
+        shutil.copy(os.path.join(resources_dir, 'cvs_model_0d' + suffix), work)
+    array = work / 'cvs_model_0d_module_array.json'
+    records = [r for r in json.loads(array.read_text()) if r['name'] not in ('par', 'pvn')]
+    heart = next(r for r in records if r['name'] == 'heart')
+    heart['per_submodule_inputs'].pop('la')
+    heart['per_submodule_outputs'].pop('puv')
+    array.write_text(json.dumps(records, indent=1))
     parameters = work / 'cvs_model_0d_parameters.json'
     document = json.loads(parameters.read_text())
     for instance in ('par', 'pvn'):
@@ -119,11 +118,7 @@ def test_a_one_output_heart_is_not_given_par_and_pvn(tmp_path, capsys):
     config = {'file_prefix': 'cvs_model_0d', 'input_param_file': 'cvs_model_0d_parameters.json',
               'model_type': 'cellml', 'solver': 'CVODE_myokit', 'resources_dir': str(work),
               'generated_models_dir': str(tmp_path / 'generated'), 'DEBUG': False}
-    capsys.readouterr()
-    assert not generate_with_new_architecture(False, config)
-    out = capsys.readouterr().out
-    for variable in ('u_par', 'v_pvn'):
-        assert f'heart/{variable}: a boundary condition of "heart" that no connected module' in out
+    assert generate_with_new_architecture(False, config)
     cellml = (tmp_path / 'generated' / 'cvs_model_0d' / 'cvs_model_0d.cellml').read_text()
     assert 'name="par"' not in cellml and 'name="pvn"' not in cellml
     assert 'zero_flow' not in cellml

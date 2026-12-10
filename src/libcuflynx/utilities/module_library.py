@@ -16,15 +16,18 @@ Modules come from up to four places, in this order:
    obs_data or other JSON files can live next to a module.
 
 ``use_builtin_modules: false`` switches off (1) and (2) so a module library such as
-circulatory-autogen-modules can be the only source of modules.
+physiome-modules can be the only source of modules. Left unset, it means the built-in modules
+while libcuflynx pins no physiome-modules release (``library_download.pinned_release``); once
+it pins one, that release (downloaded on first use) takes the place of (1), after any
+``module_library_dirs`` and before ``module_config_user``.
 
 A (module_type, module_subtype) defined in more than one source is taken from the most specific:
 
-    external_modules_dir > module_library_dirs (in the order listed) > module_config_user
-                         > built-in
+    external_modules_dir > module_library_dirs (in the order listed) > the pinned release
+                         > module_config_user > built-in
 
-The others' config entries and CellML components for it are left out
-(``ModuleSources.excluded_entries`` / ``excluded_components``), and one
+The others' config entries for it are left out (``ModuleSources.excluded_entries``; the
+generator writes a component only from the CellML file of a config entry a module uses), and one
 ``ModuleShadowWarning`` lists every type that more than one source defines, and which source
 won. Defining a type twice within one source is an error: that is a broken source, not a
 choice between two. One file reached through several sources (a directory listed twice, or
@@ -107,13 +110,11 @@ def _config_entries(path):
 
 def resolve_duplicate_types(config_files, source_of, precedence):
     '''
-    Which config entries and CellML components a type defined in several sources leaves out.
+    Which config entries a type defined in several sources leaves out.
 
     ``source_of`` maps each of ``config_files`` to its source's label and ``precedence`` lists
-    the labels, most specific first. Returns ``(excluded_entries, excluded_components)``:
-    ``{(config file, (module_type, module_subtype))}`` of the shadowed definitions, and
-    ``{(realpath of a CellML file, component name)}`` of their components that no definition
-    still in use needs. Warns once (``ModuleShadowWarning``) when any type is shadowed; raises
+    the labels, most specific first. Returns ``{(config file, (module_type, module_subtype))}``
+    of the shadowed definitions. Warns once (``ModuleShadowWarning``) when any type is shadowed; raises
     ValueError for a type defined twice within one source.
     '''
     definitions = {}
@@ -139,19 +140,6 @@ def resolve_duplicate_types(config_files, source_of, precedence):
         excluded |= {(path, key) for path in losers}
         shadowed[key] = (ranked[0][0], losers)
 
-    def component(path, entry):
-        if not entry.get('component_file') or not entry.get('component_type'):
-            return None
-        cellml = os.path.join(os.path.dirname(os.path.abspath(path)), entry['component_file'])
-        return os.path.realpath(cellml), entry['component_type']
-
-    kept = {component(path, entry) for found in definitions.values() for path, entry in found
-            if (path, (entry['module_type'], entry['module_subtype'])) not in excluded}
-    excluded_components = {component(path, entry) for found in definitions.values()
-                           for path, entry in found
-                           if (path, (entry['module_type'], entry['module_subtype'])) in excluded}
-    excluded_components = {c for c in excluded_components if c is not None and c not in kept}
-
     if shadowed:
         listed = '; '.join(f'{key[0]}/{key[1]}: {source_of[winner]} ({winner}) over '
                            + ', '.join(f'{source_of[p]} ({p})' for p in losers)
@@ -162,7 +150,7 @@ def resolve_duplicate_types(config_files, source_of, precedence):
             f'in order, then module_config_user, then the built-in modules): {listed}. Remove '
             f'the copies you do not mean to use, or set use_builtin_modules: false if a library '
             f'replaces the built-in modules.', shadowed), stacklevel=3)
-    return excluded, excluded_components
+    return excluded
 
 
 def as_dir_list(dirs):
@@ -178,9 +166,14 @@ class ModuleSources(object):
     '''The module, config and units files a model is generated from.'''
 
     def __init__(self, inp_data_dict):
-        use_builtin = inp_data_dict.get('use_builtin_modules', True)
+        use_builtin = inp_data_dict.get('use_builtin_modules')
+        # Unset: the pinned physiome-modules release when libcuflynx pins one (downloaded on
+        # first use), else the built-in modules.
+        pinned_dir = None
         if use_builtin is None:
-            use_builtin = True
+            from libcuflynx.utilities.library_download import pinned_library_dir
+            pinned_dir = pinned_library_dir()
+            use_builtin = pinned_dir is None
         external_dir = inp_data_dict.get('external_modules_dir')
         library_dirs = as_dir_list(inp_data_dict.get('module_library_dirs'))
 
@@ -195,6 +188,7 @@ class ModuleSources(object):
             sources.append(('the built-in modules', _list_flat(builtin, _is_module_cellml),
                             _list_flat(builtin, _is_any_json),
                             [os.path.join(builtin, 'units.cellml')]))
+        if use_builtin or pinned_dir:
             # module_config_user/ is a checkout directory, absent in a pip install
             # (#431/#432), so a missing one is "no user modules", not an error.
             user_dir = default_module_config_user_dir()
@@ -224,8 +218,15 @@ class ModuleSources(object):
                             _list_recursive(library_dir, _is_library_config_json),
                             _list_recursive(library_dir, _is_units_cellml)))
 
+        pinned = []
+        if pinned_dir:
+            pinned.append(f'the pinned physiome-modules release ({pinned_dir})')
+            sources.append((pinned[0], _list_recursive(pinned_dir, _is_module_cellml),
+                            _list_recursive(pinned_dir, _is_library_config_json),
+                            _list_recursive(pinned_dir, _is_units_cellml)))
+
         # the most specific source first
-        precedence = (externals + libraries
+        precedence = (externals + libraries + pinned
                       + ['module_config_user', 'the built-in modules'])
         # A file reached through several sources (a directory listed twice, or one inside
         # another) is one definition: it is read from the most specific of them only.
@@ -245,7 +246,7 @@ class ModuleSources(object):
         self.config_files = [p for _, _, configs, _ in sources for p in configs]
         self.units_files = [p for _, _, _, units in sources for p in units]
         source_of = {str(p): label for label, _, configs, _ in sources for p in configs}
-        self.excluded_entries, self.excluded_components = resolve_duplicate_types(
+        self.excluded_entries = resolve_duplicate_types(
             self.config_files, source_of, precedence)
 
     def component_registry(self):
@@ -258,11 +259,6 @@ class ModuleSources(object):
         out.'''
         from libcuflynx.utilities.config_schemas import load_supermodule_registry
         return load_supermodule_registry(self.config_files, exclude=self.excluded_entries)
-
-    def uses_component(self, cellml_file, component):
-        '''Whether ``component`` of the module file ``cellml_file`` belongs in the model, i.e.
-        is not the CellML of a type a more specific source defines.'''
-        return (os.path.realpath(cellml_file), component) not in self.excluded_components
 
 
 def _canonical_units(block):

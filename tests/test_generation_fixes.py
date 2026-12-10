@@ -21,7 +21,7 @@ from libcuflynx.scripts.script_generate_with_new_architecture import generate_wi
 from libcuflynx.solver_wrappers import get_simulation_helper
 from libcuflynx.utilities import libcellml_helper_funcs as cellml_helpers
 
-REPO_RESOURCES_DIR = os.path.join(os.path.dirname(__file__), '..', 'resources')
+REPO_RESOURCES_DIR = os.path.join(os.path.dirname(__file__), '..', 'tests', 'test_inputs', 'resources')
 
 
 def _read_resource(filename):
@@ -30,10 +30,11 @@ def _read_resource(filename):
 
 
 def _generate(tmp_path, prefix, module_array, parameters, model_type='cellml',
-              external_modules_dir=None, succeeds=True):
+              external_modules_dir=None, succeeds=True, builtin_modules=False):
     """Write ``{prefix}_module_array.csv`` / ``_parameters.json`` (``parameters`` laid out as
     CSV rows, or the text of a parameters file) and generate the model; ``succeeds`` is what
-    generation must return.
+    generation must return. ``builtin_modules`` generates from the built-in modules in place of
+    the module library.
 
     Returns the directory the model was generated into.
     """
@@ -52,6 +53,8 @@ def _generate(tmp_path, prefix, module_array, parameters, model_type='cellml',
         'external_modules_dir': external_modules_dir,
         'DEBUG': False,
     }
+    if builtin_modules:
+        config['use_builtin_modules'] = True
     if model_type == 'python':
         config['solver_info'] = {'method': 'RK45', 'max_step': 0.01}
     assert generate_with_new_architecture(False, config) is succeeds
@@ -317,7 +320,7 @@ def _empty_sum_inputs(q=None):
     """3compartment with a second volume_sum, ``extra_sum``, that nothing connects to; its q is
     given the value ``q`` in the parameters file, unless None."""
     module_array = _read_resource('3compartment_module_array.csv').rstrip('\n') + \
-        '\nextra_sum, nn, volume_sum, , \n'
+        '\nextra_sum, ArgusUNPUBLISHED_v01, volume_sum, , \n'
     parameters = json.loads(_read_resource('3compartment_parameters.json'))
     if q is not None:
         parameters['extra_sum'] = {
@@ -346,10 +349,24 @@ def test_unconnected_sum_takes_its_value_from_the_parameters(tmp_path):
 @pytest.mark.integration
 def test_unconnected_sum_without_a_value_is_a_missing_boundary_condition(tmp_path, capsys):
     """#525: with no value for the unconnected volume_sum's q, generation fails with the report
-    every unset boundary condition gets."""
-    module_array, parameters = _empty_sum_inputs()
+    every unset boundary condition gets. The built-in volume_sum has no default for q; the
+    library's sets it to 0."""
     capsys.readouterr()
-    _generate(tmp_path, 'empty_sum', module_array, parameters, succeeds=False)
+    _generate(
+        tmp_path, 'empty_sum',
+        """\
+        name,module_subtype,module_type,inp_instances,out_instances
+        flow_in,nn_constant,inlet_flow,,va
+        va,vp,arterial_simple,flow_in,p_out
+        p_out,nn_constant,outlet_pressure,va,
+        extra_sum,nn,volume_sum,,
+        """,
+        """\
+        variable_name,units,value,data_reference
+        flow_in/v,m3_per_s,1.0e-4,test
+        p_out/P,J_per_m3,666.0,test
+        """ + VESSEL_PARAMETERS,
+        succeeds=False, builtin_modules=True)
     out = capsys.readouterr().out
     assert 'extra_sum/q: a boundary condition of "extra_sum" that no connected module' in out
 
@@ -370,15 +387,15 @@ VESSEL_PARAMETERS = """\
 
 @pytest.mark.integration
 def test_constant_flow_into_vessel_draining_to_constant_pressure(tmp_path):
-    """#529: inlet_flow / outlet_pressure nn_constant connect to a vessel. Generation used
+    """#529: inlet_flow / outlet_pressure constant connect to a vessel. Generation used
     to stop with "the port variable v is not a variable for vessel type: outlet_pressure"."""
     generated_dir = _generate(
         tmp_path, 'const_flow_bc',
         """\
         name,module_subtype,module_type,inp_instances,out_instances
-        flow_in,nn_constant,inlet_flow,,va
+        flow_in,constant,inlet_flow,,va
         va,vp,arterial_simple,flow_in,p_out
-        p_out,nn_constant,outlet_pressure,va,
+        p_out,constant,outlet_pressure,va,
         """,
         """\
         variable_name,units,value,data_reference
@@ -393,14 +410,14 @@ def test_constant_flow_into_vessel_draining_to_constant_pressure(tmp_path):
 
 @pytest.mark.integration
 def test_constant_pressure_into_vessel_drained_by_constant_flow(tmp_path):
-    """#529: inlet_pressure / outlet_flow nn_constant connect to a vessel."""
+    """#529: inlet_pressure / outlet_flow constant connect to a vessel."""
     generated_dir = _generate(
         tmp_path, 'const_pressure_bc',
         """\
         name,module_subtype,module_type,inp_instances,out_instances
-        p_in,nn_constant,inlet_pressure,,va
+        p_in,constant,inlet_pressure,,va
         va,pv,arterial_simple,p_in,flow_out
-        flow_out,nn_constant,outlet_flow,va,
+        flow_out,constant,outlet_flow,va,
         """,
         """\
         variable_name,units,value,data_reference
@@ -417,7 +434,7 @@ def test_constant_pressure_into_vessel_drained_by_constant_flow(tmp_path):
 # #524: generic junctions include boundary-condition neighbours
 # ---------------------------------------------------------------------------------------
 
-# Min_junction vp geometry and wall law as in circulatory-autogen-modules (modules/BG,
+# Min_junction vp geometry and wall law as in physiome-modules (modules/BG,
 # Min_junction vp), with the library's test viscosity/density (mu = rho = 1) so the
 # resistive pressure drop across the junction is large enough to check.
 JUNCTION_PARAMETERS = """\
@@ -444,7 +461,7 @@ JUNCTION_PARAMETERS = """\
 
 @pytest.mark.integration
 def test_min_junction_fed_by_boundary_conditions(tmp_path):
-    """#524: a Min_junction whose inlet node is two constant-inflow BCs (module_subtype
+    """#524: a built-in Min_junction whose inlet node is two constant-inflow BCs (module_subtype
     nn_constant) generates and runs. It used to stop with "Min_junction junc has NO other
     vessels connected to its inlet node"."""
     generated_dir = _generate(
@@ -456,7 +473,7 @@ def test_min_junction_fed_by_boundary_conditions(tmp_path):
         junc,vp,Min_junction,inflow_a inflow_b,outp
         outp,nn_constant,outlet_pressure,junc,
         """,
-        JUNCTION_PARAMETERS)
+        JUNCTION_PARAMETERS, builtin_modules=True)
 
     model_text = (generated_dir / 'junction_bc.cellml').read_text()
     # Each BC's port flow goes into the junction's flow sum, and the junction's pressure
@@ -585,7 +602,7 @@ def test_old_libcellml_is_refused():
 
 
 def test_minimum_libcellml_matches_the_package_requirement():
-    with open(os.path.join(REPO_RESOURCES_DIR, '..', 'pyproject.toml')) as f:
+    with open(os.path.join(os.path.dirname(__file__), '..', 'pyproject.toml')) as f:
         assert f'"libcellml>={cellml_helpers.MIN_LIBCELLML_VERSION}"' in f.read()
 
 
@@ -624,3 +641,52 @@ def test_flattening_keeps_units_and_one_definition_of_each(tmp_path):
     names = [flat.units(index).name() for index in range(flat.unitsCount())]
     assert names.count('flux') == 1
     assert not [name for name in names if name.startswith('flux_')]
+
+
+# ---------------------------------------------------------------------------------------
+# Module versions whose variables carry CellML ids (PhLynx annotation sidecars name them)
+# ---------------------------------------------------------------------------------------
+
+@pytest.mark.integration
+def test_a_module_with_ids_used_by_two_instances_generates(tmp_path):
+    """Ids in a module's CellML (``id`` and the CellML 1.1 ``cmeta:id``) are not written into
+    the generated modules file: two instances of the component would repeat them in the
+    flattened model, which libCellML and Myokit refuse, and ``cmeta`` is not declared there."""
+    cellml = LOGIC_MODULES_CELLML.replace(
+        'xmlns:cellml="http://www.cellml.org/cellml/1.1#"',
+        'xmlns:cellml="http://www.cellml.org/cellml/1.1#" '
+        'xmlns:cmeta="http://www.cellml.org/metadata/1.0#"').replace(
+        '<variable initial_value="0" name="y" ',
+        '<variable id="logic_y" initial_value="0" name="y" ').replace(
+        '<variable initial_value="0" name="z" ',
+        '<variable cmeta:id="logic_z" initial_value="0" name="z" ')
+    assert 'id="logic_y"' in cellml and 'cmeta:id="logic_z"' in cellml
+    modules_dir = tmp_path / 'external_modules'
+    modules_dir.mkdir()
+    (modules_dir / 'logic_test_modules.cellml').write_text(cellml)
+    (modules_dir / 'logic_test_modules_config.json').write_text(LOGIC_MODULES_CONFIG)
+
+    generated_dir = _generate(
+        tmp_path, 'ids_test',
+        """\
+        name,module_subtype,module_type,inp_instances,out_instances
+        logic1,nn,logic_rate,,
+        logic2,nn,logic_rate,,
+        """,
+        """\
+        variable_name,units,value,data_reference
+        logic1/k,dimensionless,1.0,test
+        logic1/a,per_s,2.0,test
+        logic1/b,per_s,0.5,test
+        logic2/k,dimensionless,3.0,test
+        logic2/a,per_s,2.0,test
+        logic2/b,per_s,0.5,test
+        """,
+        external_modules_dir=str(modules_dir))
+
+    modules = (generated_dir / 'ids_test_modules.cellml').read_text()
+    assert 'logic_y' not in modules and 'logic_z' not in modules
+    # dy/dt = min(a, b) = 0.5 for k = 1 and k = 3 alike
+    t, results = _run(generated_dir / 'ids_test.cellml', ['logic1/y', 'logic2/y'])
+    assert results['logic1/y'][-1] == pytest.approx(0.5 * t[-1], rel=1e-6)
+    assert results['logic2/y'][-1] == pytest.approx(0.5 * t[-1], rel=1e-6)

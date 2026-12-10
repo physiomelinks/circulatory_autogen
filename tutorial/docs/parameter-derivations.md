@@ -6,8 +6,9 @@ pulse pressure. A **derivations file** records each calculation: its inputs, wit
 uncertainties and sources, the equation, and the parameters it sets. `cuflynx-derive` evaluates it,
 checks the values cached in the parameters file, and with `--write` updates them.
 
-Derivations are for data only. They never run inside a simulation; a parameter you calibrate stays a
-model parameter in `params_for_id`, and a derived value can be its starting value.
+A model's `cellml` derivations also run inside its simulation: generation embeds them in the
+generated model (see [In the generated model](#in-the-generated-model)). `python` derivations
+only set the cached values.
 
 ## The inputs: `input_items` in obs_data
 
@@ -229,3 +230,67 @@ below it. A module version from a library is packed whole, with its derivations.
 A study's working dir does the same: when the parameters file is copied into
 `inputs/system/<date>/`, its derivations file and the files it reads are copied beside it, and an
 edit to any of them makes a new dated copy.
+
+## In the generated model
+
+Generating a model whose parameters file has a derivations file beside it
+(`<prefix>_derivations.json` beside `<prefix>_parameters.json`) puts each `cellml` derivation into
+the model as a component `derivation_<name>`:
+
+- each parameter it sets is connected from the component and is no longer a parameter of the
+  model, so it follows its inputs when they change, in a calibration too. A parameter whose leaf
+  has origin `calibrated` stays a parameter (its derivation only gave the starting value);
+- a `parameter` input reads that parameter, or the component of the derivation that sets it;
+- an `input_item` or `data_item` input, and each fixed constant, becomes a parameter of its own,
+  `derivation_<name>/<symbol>` in the parameters file, in the CellML variable's units. It can be
+  edited and calibrated like any other. Its value is the parameters file's when the file has it;
+  otherwise the obs_data item's (from `param_id_obs_path`, converted to the variable's units, origin
+  `measured`) or the fixed constant's initial value.
+
+The derivation model is one component, written in CellML 2.0 as for `cuflynx-derive`. Its units
+are added to the model's units; a unit name the module library defines must mean the same there,
+or generation stops and names it.
+
+The generated folder holds the parameters file with the derivations' own parameters, a
+`<prefix>_derivations.json` with the embedded derivations, and their CellML files under
+`derivations/<name>/`, so generating again from that folder gives the same model. `python`
+derivations are not embedded: their outputs stay parameters with their cached values.
+
+## In a module library
+
+A parameterisation in a module library may have derivations too: `<name>_derivations.json` beside
+its `<name>_parameters.json`, in `parameterisations/<name>/`. The file names parameters as the
+parameterisation does:
+
+- a supermodule's parameterisation names a submodule's variable `lv/E_A` and a global `global/T`
+  (or the plain `T`);
+- a component module's parameterisation names its own variable `C` and a global `global/T` (or a
+  global constant of the module by its plain name); it cannot name another instance (`a/C`).
+
+Its derivations' own parameters (fixed constants and obs_data inputs) are under a top key
+`derivation_<name>` of the parameterisation's parameters file:
+
+```json
+{
+  "derivation_omega": {"ratio": {"value": 4.0, "units": "per_s", "data_reference": "..."}},
+  "g": {"amp": {"value": 0.25, "units": "dimensionless", "data_reference": "..."}}
+}
+```
+
+Generating a model embeds, for every instance that uses the parameterisation, its own copy of each
+`cellml` derivation, as the component `<instance>__derivation_<name>`:
+
+- its parameters are the instance's: `g/amp` of the instance `heart` is `heart/g/amp`, a component
+  module `src`'s `C` is `src/C`;
+- its own parameters are `<instance>/derivation_<name>/<symbol>` in the model's parameters file.
+  Their value is the model file's when it has one, so one instance can be changed alone;
+  otherwise the parameterisation's `derivation_<name>/<symbol>`, the obs_data item's, or the fixed
+  constant's initial value, as above;
+- an output whose leaf in the model's parameters file has origin `calibrated` or `set_by_hand`
+  stays a parameter with that value.
+
+`cuflynx-upgrade supermodule-instances` does not copy the `derivation_<name>` keys into a model's
+parameters file. The generated folder's `<prefix>_derivations.json` holds only the model's own
+derivations: generating again reads the library's from the library. Only the derivations of a
+supermodule instance at the top of the module array are embedded, not those of one nested inside
+another supermodule.

@@ -1,0 +1,127 @@
+{
+ "schema_version": 1,
+ "global": {
+  "rho": {"value": 1050, "units": "Js2_per_m5", "data_reference": "known", "comp_env": "heart"},
+  "T": {"value": 1.0, "units": "second", "data_reference": "defined_by_user", "comp_env": "heart"},
+  "l_eff": {"value": 0.01, "units": "metre", "data_reference": "to_be_identified", "comp_env": "heart"}
+ },
+ "par": {
+  "C": {"value": 0.0309077e-8, "units": "m6_per_J", "data_reference": "to_be_identified", "comp_env": "pulmonary"},
+  "R": {"value": 10.664e+6, "units": "Js_per_m6", "data_reference": "Blanco_2013_Table_8", "comp_env": "pulmonary"},
+  "I": {"value": 1.0e-6, "units": "Js2_per_m6", "data_reference": "Blanco_2013_Table_8", "comp_env": "pulmonary"}
+ },
+ "pvn": {
+  "C": {"value": 0.60015e-8, "units": "m6_per_J", "data_reference": "to_be_identified", "comp_env": "pulmonary"},
+  "R": {"value": 1.333e+6, "units": "Js_per_m6", "data_reference": "Blanco_2013_Table_8", "comp_env": "pulmonary"},
+  "I": {"value": 1.0e-6, "units": "Js2_per_m6", "data_reference": "Blanco_2013_Table_8", "comp_env": "pulmonary"}
+ },
+ "aortic_root": {
+  "R": {"value": 1.0e+6, "units": "Js_per_m6", "data_reference": "to_be_identified", "comp_env": "systemic"},
+  "C": {"value": 1.0e-8, "units": "m6_per_J", "data_reference": "to_be_identified", "comp_env": "systemic"},
+  "I": {"value": 1.0e+4, "units": "Js2_per_m6", "data_reference": "to_be_identified", "comp_env": "systemic"}
+ },
+ "venous_svc": {
+  "R": {"value": 1.0e7, "units": "Js_per_m6", "data_reference": "small_chosen", "comp_env": "systemic"},
+  "C": {"value": 1.0e-9, "units": "m6_per_J", "data_reference": "to_be_identified", "comp_env": "systemic"},
+  "I": {"value": 1.0e-3, "units": "Js2_per_m6", "data_reference": "small_chosen", "comp_env": "systemic"}
+ },
+ "heart": {
+  "clock": {},
+  "ra": {
+   "v_in": {"value": 0.0001, "units": "m3_per_s", "data_reference": "definitional; harness value for the stand-alone test (the clock and the neighbours set it in a model)", "sourced": "no"},
+   "v_out": {"value": 0.0001, "units": "m3_per_s", "data_reference": "definitional; harness value for the stand-alone test (the clock and the neighbours set it in a model)", "sourced": "no"},
+   "mt": {"value": 0.5, "units": "dimensionless", "data_reference": "definitional; harness value for the stand-alone test (the clock and the neighbours set it in a model)", "sourced": "no"},
+   "T_eff": {"value": 1, "units": "second", "data_reference": "definitional; harness value for the stand-alone test (the clock and the neighbours set it in a model)", "sourced": "no"},
+   "T_c": {"value": 0.17, "units": "second", "data_reference": "Liang_2009_Table_2", "comp_env": "heart"},
+   "T_r": {"value": 0.17, "units": "second", "data_reference": "Liang_2009_Table_2", "comp_env": "heart"},
+   "t_start": {"value": 0.80, "units": "second", "data_reference": "Liang_2009_Table_2", "comp_env": "heart"},
+   "E_A": {"value": 7.998e+6, "units": "J_per_m6", "data_reference": "Liang_2009_Table_2", "comp_env": "heart"},
+   "E_B": {"value": 9.331e+6, "units": "J_per_m6", "data_reference": "Liang_2009_Table_2", "comp_env": "heart"},
+   "Delta_E": {"value": 0, "units": "J_per_m6", "data_reference": "no elastance control", "sourced": "yes"},
+   "q_us": {"value": 4e-06, "units": "m3", "data_reference": "Korakianitis_2006_Table_1", "sourced": "yes"},
+   "q_init": {"value": 4e-06, "units": "m3", "data_reference": "Korakianitis_2006_Table_1", "sourced": "yes"},
+   "u_ext": {"value": 0, "units": "J_per_m3", "data_reference": "no intrathoracic pressure", "sourced": "yes"}
+  },
+  "rv": {
+   "v_in": {"value": 0.0001, "units": "m3_per_s", "data_reference": "definitional; harness value for the stand-alone test (the clock and the neighbours set it in a model)", "sourced": "no"},
+   "v_out": {"value": 0.0001, "units": "m3_per_s", "data_reference": "definitional; harness value for the stand-alone test (the clock and the neighbours set it in a model)", "sourced": "no"},
+   "mt": {"value": 0.5, "units": "dimensionless", "data_reference": "definitional; harness value for the stand-alone test (the clock and the neighbours set it in a model)", "sourced": "no"},
+   "T_eff": {"value": 1, "units": "second", "data_reference": "definitional; harness value for the stand-alone test (the clock and the neighbours set it in a model)", "sourced": "no"},
+   "T_c": {"value": 0.34, "units": "second", "data_reference": "Liang_2009_Table_2", "comp_env": "heart"},
+   "T_r": {"value": 0.15, "units": "second", "data_reference": "Liang_2009_Table_2", "comp_env": "heart"},
+   "t_start": {"value": 0.0, "units": "second", "data_reference": "Liang_2009_Table_2", "comp_env": "heart"},
+   "E_A": {"value": 73.315e+6, "units": "J_per_m6", "data_reference": "Liang_2009_Table_2", "comp_env": "heart"},
+   "E_B": {"value": 6.665e+6, "units": "J_per_m6", "data_reference": "Liang_2009_Table_2", "comp_env": "heart"},
+   "Delta_E": {"value": 0, "units": "J_per_m6", "data_reference": "no elastance control", "sourced": "yes"},
+   "q_us": {"value": 1e-05, "units": "m3", "data_reference": "Korakianitis_2006_Table_1", "sourced": "yes"},
+   "q_init": {"value": 1e-05, "units": "m3", "data_reference": "Korakianitis_2006_Table_1", "sourced": "yes"},
+   "u_ext": {"value": 0, "units": "J_per_m3", "data_reference": "no intrathoracic pressure", "sourced": "yes"}
+  },
+  "la": {
+   "v_in": {"value": 0.0001, "units": "m3_per_s", "data_reference": "definitional; harness value for the stand-alone test (the clock and the neighbours set it in a model)", "sourced": "no"},
+   "v_out": {"value": 0.0001, "units": "m3_per_s", "data_reference": "definitional; harness value for the stand-alone test (the clock and the neighbours set it in a model)", "sourced": "no"},
+   "mt": {"value": 0.5, "units": "dimensionless", "data_reference": "definitional; harness value for the stand-alone test (the clock and the neighbours set it in a model)", "sourced": "no"},
+   "T_eff": {"value": 1, "units": "second", "data_reference": "definitional; harness value for the stand-alone test (the clock and the neighbours set it in a model)", "sourced": "no"},
+   "T_c": {"value": 0.17, "units": "second", "data_reference": "Liang_2009_Table_2", "comp_env": "heart"},
+   "T_r": {"value": 0.17, "units": "second", "data_reference": "Liang_2009_Table_2", "comp_env": "heart"},
+   "t_start": {"value": 0.80, "units": "second", "data_reference": "Liang_2009_Table_2", "comp_env": "heart"},
+   "E_A": {"value": 9.331e+6, "units": "J_per_m6", "data_reference": "Liang_2009_Table_2", "comp_env": "heart"},
+   "E_B": {"value": 11.997e+6, "units": "J_per_m6", "data_reference": "Liang_2009_Table_2", "comp_env": "heart"},
+   "Delta_E": {"value": 0, "units": "J_per_m6", "data_reference": "no elastance control", "sourced": "yes"},
+   "q_us": {"value": 4e-06, "units": "m3", "data_reference": "Korakianitis_2006_Table_1", "sourced": "yes"},
+   "q_init": {"value": 4e-06, "units": "m3", "data_reference": "Korakianitis_2006_Table_1", "sourced": "yes"},
+   "u_ext": {"value": 0, "units": "J_per_m3", "data_reference": "no intrathoracic pressure", "sourced": "yes"}
+  },
+  "lv": {
+   "v_in": {"value": 0.0001, "units": "m3_per_s", "data_reference": "definitional; harness value for the stand-alone test (the clock and the neighbours set it in a model)", "sourced": "no"},
+   "v_out": {"value": 0.0001, "units": "m3_per_s", "data_reference": "definitional; harness value for the stand-alone test (the clock and the neighbours set it in a model)", "sourced": "no"},
+   "mt": {"value": 0.5, "units": "dimensionless", "data_reference": "definitional; harness value for the stand-alone test (the clock and the neighbours set it in a model)", "sourced": "no"},
+   "T_eff": {"value": 1, "units": "second", "data_reference": "definitional; harness value for the stand-alone test (the clock and the neighbours set it in a model)", "sourced": "no"},
+   "T_c": {"value": 0.34, "units": "second", "data_reference": "Liang_2009_Table_2", "comp_env": "heart"},
+   "T_r": {"value": 0.15, "units": "second", "data_reference": "Liang_2009_Table_2", "comp_env": "heart"},
+   "t_start": {"value": 0.0, "units": "second", "data_reference": "Liang_2009_Table_2", "comp_env": "heart"},
+   "E_A": {"value": 366.575e+6, "units": "J_per_m6", "data_reference": "Liang_2009_Table_2", "comp_env": "heart"},
+   "E_B": {"value": 10.664e+6, "units": "J_per_m6", "data_reference": "Liang_2009_Table_2", "comp_env": "heart"},
+   "Delta_E": {"value": 0, "units": "J_per_m6", "data_reference": "no elastance control", "sourced": "yes"},
+   "q_us": {"value": 5e-06, "units": "m3", "data_reference": "Korakianitis_2006_Table_1", "sourced": "yes"},
+   "q_init": {"value": 0.002, "units": "m3", "data_reference": "to_be_identified", "sourced": "no"},
+   "u_ext": {"value": 0, "units": "J_per_m3", "data_reference": "no intrathoracic pressure", "sourced": "yes"}
+  },
+  "trv": {
+   "u_in": {"value": 13332, "units": "J_per_m3", "data_reference": "harness test value (definitional for a stand-alone test)", "sourced": "no"},
+   "u_out": {"value": 10666, "units": "J_per_m3", "data_reference": "harness test value (definitional for a stand-alone test)", "sourced": "no"},
+   "A_nn": {"value": 0.0008, "units": "m2", "data_reference": "Mynard_2012", "comp_env": "heart"},
+   "M_st": {"value": 1, "units": "dimensionless", "data_reference": "Mynard_2012", "comp_env": "heart"},
+   "M_rg": {"value": 0, "units": "dimensionless", "data_reference": "Mynard_2012", "comp_env": "heart"},
+   "K_vo": {"value": 0.3, "units": "m3_per_Js", "data_reference": "Mynard_2012", "comp_env": "heart"},
+   "K_vc": {"value": 0.4, "units": "m3_per_Js", "data_reference": "Mynard_2012", "comp_env": "heart"}
+  },
+  "puv": {
+   "u_in": {"value": 13332, "units": "J_per_m3", "data_reference": "harness test value (definitional for a stand-alone test)", "sourced": "no"},
+   "u_out": {"value": 10666, "units": "J_per_m3", "data_reference": "harness test value (definitional for a stand-alone test)", "sourced": "no"},
+   "A_nn": {"value": 0.00071, "units": "m2", "data_reference": "Mynard_2012", "comp_env": "heart"},
+   "M_st": {"value": 1, "units": "dimensionless", "data_reference": "Mynard_2012", "comp_env": "heart"},
+   "M_rg": {"value": 0, "units": "dimensionless", "data_reference": "Mynard_2012", "comp_env": "heart"},
+   "K_vo": {"value": 0.2, "units": "m3_per_Js", "data_reference": "Mynard_2012", "comp_env": "heart"},
+   "K_vc": {"value": 0.2, "units": "m3_per_Js", "data_reference": "Mynard_2012", "comp_env": "heart"}
+  },
+  "miv": {
+   "u_in": {"value": 13332, "units": "J_per_m3", "data_reference": "harness test value (definitional for a stand-alone test)", "sourced": "no"},
+   "u_out": {"value": 10666, "units": "J_per_m3", "data_reference": "harness test value (definitional for a stand-alone test)", "sourced": "no"},
+   "A_nn": {"value": 0.00077, "units": "m2", "data_reference": "Mynard_2012", "comp_env": "heart"},
+   "M_st": {"value": 1, "units": "dimensionless", "data_reference": "Mynard_2012", "comp_env": "heart"},
+   "M_rg": {"value": 0, "units": "dimensionless", "data_reference": "Mynard_2012", "comp_env": "heart"},
+   "K_vo": {"value": 0.3, "units": "m3_per_Js", "data_reference": "Mynard_2012", "comp_env": "heart"},
+   "K_vc": {"value": 0.4, "units": "m3_per_Js", "data_reference": "Mynard_2012", "comp_env": "heart"}
+  },
+  "aov": {
+   "u_in": {"value": 13332, "units": "J_per_m3", "data_reference": "harness test value (definitional for a stand-alone test)", "sourced": "no"},
+   "u_out": {"value": 10666, "units": "J_per_m3", "data_reference": "harness test value (definitional for a stand-alone test)", "sourced": "no"},
+   "A_nn": {"value": 0.00068, "units": "m2", "data_reference": "Mynard_2012", "comp_env": "heart"},
+   "M_st": {"value": 1, "units": "dimensionless", "data_reference": "Mynard_2012", "comp_env": "heart"},
+   "M_rg": {"value": 0, "units": "dimensionless", "data_reference": "Mynard_2012", "comp_env": "heart"},
+   "K_vo": {"value": 0.12, "units": "m3_per_Js", "data_reference": "Mynard_2012", "comp_env": "heart"},
+   "K_vc": {"value": 0.12, "units": "m3_per_Js", "data_reference": "Mynard_2012", "comp_env": "heart"}
+  }
+ }
+}

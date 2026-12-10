@@ -681,6 +681,11 @@ PARAM_MODIFIERS = {
 DEFAULT_PARAM_MODIFIER = 'scale'
 
 
+def _is_missing_plot_type(plot_type):
+    """An absent plot_type: None or NaN (pandas fills a row that lacks the key)."""
+    return plot_type is None or (isinstance(plot_type, float) and np.isnan(plot_type))
+
+
 def _empty_prediction_info():
     """The shape ``process_obs_info`` fills for prediction_items.
 
@@ -3070,9 +3075,8 @@ class YamlFileParser(object):
             solver_method = inp_data_dict['solver_info']['method']
         else:
             if inp_data_dict.get('model_type') == 'cpp':
-                # each cpp solver is its own one method; a prefix (RK4_cpp) names it too
-                solver_method = next(
-                    (s for s in valid_cpp_solvers if solver_name.startswith(s)), None)
+                # each cpp solver is its own one method
+                solver_method = solver_name if solver_name in valid_cpp_solvers else None
                 if solver_method is not None:
                     inp_data_dict['solver_info']['method'] = solver_method
                 else:
@@ -3203,19 +3207,20 @@ class YamlFileParser(object):
             else:
                 inp_data_dict['external_modules_dir'] = resolved[0]
 
-        # module_library_dirs: one path or a list, each searched recursively for modules;
-        # relative paths are relative to the user_inputs.yaml directory, like external_modules_dir.
+        # module_library_dirs: one entry or a list, each searched recursively for modules. An
+        # entry is a path, relative to the user_inputs.yaml directory like external_modules_dir,
+        # or a release {"url", "sha256"}, downloaded into the user cache on first use.
+        from libcuflynx.utilities.library_download import resolve_library_entry
         module_library_dirs = []
-        for library_dir in as_dir_list(inp_data_dict.get('module_library_dirs')):
-            if not os.path.isabs(library_dir):
-                library_dir = os.path.join(user_files_dir, library_dir)
+        library_entries = inp_data_dict.get('module_library_dirs')
+        if isinstance(library_entries, dict):
+            library_entries = [library_entries]
+        for entry in as_dir_list(library_entries):
+            library_dir = resolve_library_entry(entry, user_files_dir)
             if not os.path.isdir(library_dir):
                 raise FileNotFoundError(f'module_library_dirs entry {library_dir} does not exist.')
             module_library_dirs.append(library_dir)
         inp_data_dict['module_library_dirs'] = module_library_dirs or None
-
-        if inp_data_dict.get('use_builtin_modules') is None:
-            inp_data_dict['use_builtin_modules'] = True
 
         # for sensitivity analysis and parameter identification
         if not 'sa_options' in inp_data_dict.keys():
@@ -3752,6 +3757,10 @@ class JSONFileParser(object):
         for entry in entries:
             if isinstance(entry, dict) and isinstance(entry.get('api'), dict):
                 entry['api'].setdefault('_config_dir', config_dir)
+            # the CellML file this definition's component is written from: another source may
+            # define a component of the same name for a different module
+            entry['component_path'] = (os.path.realpath(os.path.join(config_dir, entry['component_file']))
+                                       if entry.get('component_file') else None)
         return pd.DataFrame(entries)
 
     def json_files_to_dataframe(self, json_files, exclude=()):
@@ -3818,7 +3827,10 @@ class JSONFileParser(object):
             if this_vessel_module_df.empty:
                 raise CAInputError(f'combination of module_type = {module_type} and module_subtype = '
                                    f'{module_subtype} doesn\'t exist, check module_config.json for '
-                                   f'this combination')
+                                   f'this combination. If the module library renamed this '
+                                   f'version, convert the module array with: cuflynx-upgrade '
+                                   f'module-names <module array> --module-library-dir '
+                                   f'<library>/modules')
             for column in add_on_lists:
                 # deepcopy to make sure that the lists for different vessel same module are not linked
                 val = this_vessel_module_df[column]
@@ -4146,6 +4158,11 @@ class ObsAndParamDataParser(object):
 
         if 'data_items' in json_obj:
             data_items = _hydrate_series_data_items(json_obj['data_items'])
+            # An explicit null plot_type draws no marker; an absent one takes the default
+            # below. Both are missing to the defaults fill, so null is spelled out first.
+            for item in data_items:
+                if 'plot_type' in item and item['plot_type'] is None:
+                    item['plot_type'] = 'None'
             gt_df = pd.DataFrame(data_items)
 
         protocol_info = copy.deepcopy(json_obj['protocol_info'])
@@ -4326,6 +4343,7 @@ class ObsAndParamDataParser(object):
                 "std": np.nan,
                 "experiment_idx": 0,
                 "subexperiment_idx": 0,
+                # Missing: the default is set from data_type in process_obs_info.
                 "plot_type": None,
                 "plot_color": None,
                 "comment": None,
@@ -4475,29 +4493,14 @@ class ObsAndParamDataParser(object):
         obs_info["plot_colors"] = [gt_df.iloc[II].get("plot_color", possible_colors[II % len(possible_colors)]) 
                                         for II in range(N)]
         
-        # --- Plotting Type Defaults (Logic preserved) ---
-        obs_info["plot_type"] = []
-        warning_printed = False
-        for II in range(N):
-            if "plot_type" not in gt_df.iloc[II].keys():
-                if gt_df.iloc[II]["data_type"] == "constant":
-                    if not warning_printed:
-                        print('constant data types plot type defaults to horizontal lines',
-                            'change "plot_type" in obs_data.json to change this')
-                        warning_printed = True
-                    obs_info["plot_type"].append("horizontal")
-                elif gt_df.iloc[II]["data_type"] == "series":
-                    obs_info["plot_type"].append("series")
-                elif gt_df.iloc[II]["data_type"] == "frequency":
-                    obs_info["plot_type"].append("frequency")
-                elif gt_df.iloc[II]["data_type"] == "plot_dist":
-                    obs_info["plot_type"].append("horizontal")
-                else:
-                    print(f'data type {gt_df.iloc[II]["data_type"]} not recognised')
-            else:
-                obs_info["plot_type"].append(gt_df.iloc[II]["plot_type"])
-                if obs_info["plot_type"][II] in ["None", "null", "Null", "none", "NONE"]:
-                    obs_info["plot_type"][II] = None
+        # --- Plot types: a missing one is the schema's default, horizontal for a constant
+        # and the data_type otherwise; "None" (an explicit null on read) draws no marker ---
+        plot_types = gt_df["plot_type"] if "plot_type" in gt_df.columns else [None] * N
+        obs_info["plot_type"] = [
+            ("horizontal" if data_type == "constant" else data_type)
+            if _is_missing_plot_type(plot_type)
+            else None if plot_type in ["None", "null", "Null", "none", "NONE"] else plot_type
+            for plot_type, data_type in zip(plot_types, gt_df["data_type"])]
 
         # --- Operations ---
         obs_info["operations"] = []

@@ -34,6 +34,7 @@ import json
 import os
 import re
 
+from libcuflynx.errors import CAInputError
 from libcuflynx.utilities.config_schemas import module_array_csv_to_records
 
 BY = 'cuflynx-upgrade junctions'
@@ -42,20 +43,31 @@ RENAMES_FILE = 'renames.json'
 
 # ------------------------------------------------------------------------------------- library
 
-def library_entries(module_library_dirs):
-    '''{(module_type, version): entry} of every junction entry in the libraries' renames.json.'''
-    entries = {}
+def renames_files(module_library_dirs):
+    '''(path, document) of each library's renames.json, in the order of the libraries.'''
     for directory in module_library_dirs:
         path = os.path.join(directory, RENAMES_FILE)
-        if not os.path.exists(path):
-            continue
-        with open(path, encoding='utf-8') as f:
-            doc = json.load(f)
+        if os.path.exists(path):
+            with open(path, encoding='utf-8') as f:
+                yield path, json.load(f)
+
+
+def entries_by(module_library_dirs, by):
+    '''{(module_type, version): entry} of the libraries' renames.json entries whose ``by`` is
+    ``by`` (None: the plain renames); of two for one version the first library's is kept.'''
+    entries = {}
+    for _, doc in renames_files(module_library_dirs):
         for entry in doc.get('renames', []):
-            if entry.get('by') == BY:
+            if entry.get('by') == by:
                 entries.setdefault(tuple(entry['from']), entry)
+    return entries
+
+
+def library_entries(module_library_dirs):
+    '''{(module_type, version): entry} of every junction entry in the libraries' renames.json.'''
+    entries = entries_by(module_library_dirs, BY)
     if not entries:
-        raise SystemExit(f'No junction entries ("by": "{BY}") in {RENAMES_FILE} of '
+        raise CAInputError(f'No junction entries ("by": "{BY}") in {RENAMES_FILE} of '
                          f'{", ".join(module_library_dirs) or "any module library"}. Give the '
                          'module library with --module-library-dir (its modules/ directory).')
     return entries
@@ -143,7 +155,7 @@ def convert_records(records, entries, configs):
             continue
         name = record['name']
         if entry.get('to') is None and not entry.get('join'):
-            raise SystemExit(f'"{name}" is a {key[0]} {key[1]}, which the module library removed '
+            raise CAInputError(f'"{name}" is a {key[0]} {key[1]}, which the module library removed '
                              f'with no replacement: {entry.get("note", "")}')
         if entry.get('join'):
             removed.add(name)
@@ -164,7 +176,7 @@ def convert_records(records, entries, configs):
             side = join['side']
             others = neighbours(record, side)
             if len(others) != 1:
-                raise SystemExit(f'"{name}" ({key[0]} {key[1]}) has {len(others)} neighbours on its '
+                raise CAInputError(f'"{name}" ({key[0]} {key[1]}) has {len(others)} neighbours on its '
                                  f'{side} side; the upgrade joins its neighbours only when it has one.')
             other = by_name[others[0]]
             other_cfg = configs.get(retyped.get(other['name'], (None, (other.get('module_type'),

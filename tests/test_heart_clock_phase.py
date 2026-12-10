@@ -1,6 +1,6 @@
 """
 The built-in heart modules' chamber phase clocks (generators/resources/heart_modules.cellml) compute the atrial and
-ventricular phase from the beat phase s, as the module library's heart versions do (circulatory-autogen-modules
+ventricular phase from the beat phase s, as the module library's heart versions do (physiome-modules
 docs/heart/cardiac_clock_phase.md):
     chi_floor = P(s), piecewise linear over contraction, relaxation and rest with durations scaled by the period
     chi = 0 before the first onset, then floor(s - t_start/T) + P(s)
@@ -600,7 +600,7 @@ def test_converter_round_trip(component):
     assert math_signature(convert(there, 'phase')) == math_signature(text)
 
 
-# ---- 3compartment with the built-in heart (vp_Ca) -----------------------------------------------------------------
+# ---- 3compartment with the library's heart (vp_Ca) -----------------------------------------------------------------
 
 def _generate_3compartment(tmp_path):
     from libcuflynx.scripts.script_generate_with_new_architecture import generate_with_new_architecture
@@ -608,11 +608,9 @@ def _generate_3compartment(tmp_path):
     resources.mkdir()
     for name in ('3compartment_module_array.csv', '3compartment_parameters.json'):
         shutil.copy(os.path.join(RESOURCES, name), resources / name)
-    (tmp_path / 'library').mkdir()
     config = {'file_prefix': '3compartment', 'input_param_file': '3compartment_parameters.json', 'model_type': 'cellml',
               'solver': 'CVODE_myokit', 'resources_dir': str(resources),
-              'generated_models_dir': str(tmp_path / 'generated_models'),
-              'module_library_dirs': [str(tmp_path / 'library')], 'use_builtin_modules': True, 'DEBUG': False}
+              'generated_models_dir': str(tmp_path / 'generated_models'), 'DEBUG': False}
     with _quiet():
         assert generate_with_new_architecture(False, config)
     return str(tmp_path / 'generated_models' / '3compartment' / '3compartment.cellml')
@@ -643,7 +641,7 @@ def _convert_component(comp):
 
 @pytest.mark.integration
 def test_original_law_and_closed_form_agree(tmp_path):
-    """3compartment with the built-in heart, and with its clocks rebuilt as the original law: CVODE at rtol = atol =
+    """3compartment with the library's heart, and with its clocks rebuilt as the original law: CVODE at rtol = atol =
     1e-12 (at 1e-10 the integrated form's own error is larger than the difference between the forms)."""
     path = _generate_3compartment(tmp_path)
     models = {'phase': myokit_model(path), 'integrated': myokit_model(_with_original_law(path, str(tmp_path / 'original')))}

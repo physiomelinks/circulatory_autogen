@@ -41,8 +41,10 @@ def exact_tangent(rule):
 
 
 def _window(x, start_frac, end_frac):
-    """The slice the ``*_in_range`` operations reduce over."""
-    return slice(int(start_frac * (len(x) - 1)), int(end_frac * (len(x) - 1)))
+    """The slice the ``*_in_range`` operations reduce over: samples ``int(start_frac*(n-1))`` to
+    ``int(end_frac*(n-1))``, both included. ``x`` is an array, a list or a CasADi vector."""
+    n = x.numel() if hasattr(x, "numel") else len(x)
+    return slice(int(start_frac * (n - 1)), int(end_frac * (n - 1)) + 1)
 
 
 mb = make_math_backend("numpy")

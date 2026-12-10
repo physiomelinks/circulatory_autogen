@@ -28,7 +28,7 @@ import pytest
 from _mpi_probes import _pymc_available
 
 from libcuflynx.param_id.paramID import MCMC
-from libcuflynx.utilities.mpi_utils import LAUNCHER_ENV_VARS
+from libcuflynx.utilities.mpi_utils import launcher_environment
 
 # Probed on rank 0 only (see _mpi_probes): `import pymc` on every rank races in arviz.
 pymc_installed = _pymc_available()
@@ -133,6 +133,21 @@ def test_positions_cluster_around_the_calibrated_fit_when_there_is_one():
 
     np.testing.assert_allclose(positions.mean(axis=0), best, atol=0.01)
     assert positions.std(axis=0).max() < 0.05, 'a tight ball, not a draw over the whole box'
+
+
+@pytest.mark.parametrize('best', [[1.0, 0.5], [0.0, 0.5]])
+def test_a_fit_on_a_bound_still_gives_emcee_independent_walkers(best):
+    """A fit on a bound of its range: each walker that the ball puts past it would clip to the
+    same value, and when all 8 do (0.54**8, about 1 seed in 140) that parameter has no spread
+    and emcee refuses the start ("Initial state has a large condition number")."""
+    from emcee.ensemble import walkers_independent
+
+    for seed in range(1000):
+        np.random.seed(seed)
+        positions = _engine(num_walkers=8,
+                            best_param_vals=np.array(best))._initial_walker_positions(0.01)
+        assert walkers_independent(positions), f'seed {seed}: walkers not independent'
+        assert positions.min() > 0.0 and positions.max() < 1.0, f'seed {seed}: outside the box'
 
 
 def test_positions_spread_over_the_prior_box_when_there_is_no_fit():
@@ -320,7 +335,7 @@ def test_two_ranks_finish_instead_of_hanging(tmp_path, library, num_walkers):
     src = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'src')
     code = textwrap.dedent(_TWO_RANK_RUN).format(src=src, output_dir=str(tmp_path),
                                                  library=library, num_walkers=num_walkers)
-    env = {key: value for key, value in os.environ.items() if key not in LAUNCHER_ENV_VARS}
+    env = launcher_environment(os.environ)
 
     try:
         proc = subprocess.run(['mpiexec', '-n', '2', sys.executable, '-c', code],
