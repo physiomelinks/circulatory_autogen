@@ -20,6 +20,7 @@ though nothing is integrated.
 import numpy as np
 
 from libcuflynx.emulators.emulator_bundle import EmulatorBundle
+from libcuflynx.errors import CAInputError
 from libcuflynx.solver_wrappers.param_grouping import pair_names_with_values
 from libcuflynx.solver_wrappers.experiment_time import ExperimentTimeMixin
 
@@ -376,8 +377,9 @@ class ChainedSimulationHelper(SimulationHelper):
 
     The interface is the whole-protocol helper's: one prediction per theta fills every
     data_item's feature. Here that prediction steps through the calibration's protocol --
-    the warm-up, then each sub-experiment's type emulator from the previous end states --
-    as mapped by :meth:`configure`, which calibration calls before the first evaluation.
+    the model run through pre_time for the start states, then each sub-experiment's type
+    emulator from the previous end states -- as mapped by :meth:`configure`, which
+    calibration calls before the first evaluation, giving it a helper on the model.
     """
 
     is_chained = True
@@ -390,18 +392,45 @@ class ChainedSimulationHelper(SimulationHelper):
         super().__init__(emulator_dir, dt, sim_time, solver_info, pre_time,
                          bundle=ChainedBundleView(self.chained), out_of_bounds=out_of_bounds)
 
-    def configure(self, obs_info, protocol_info, param_id_info, model_path=None, min_r2=None):
-        """Check the emulator against this calibration and map its protocol onto the types."""
+    def configure(self, obs_info, protocol_info, param_id_info, model_path=None, min_r2=None,
+                  check_start_states=True, model_helper=None):
+        """Check the emulator against this calibration and map its protocol onto the types.
+        ``model_helper`` is a solver helper on the model, which runs each pre_time."""
         from libcuflynx.emulators.chained_emulator import ChainPlan, check_chained_matches
         check_chained_matches(self.chained, param_id_info, model_path)
+        if model_helper is None or not hasattr(model_helper, 'get_state_values'):
+            raise CAInputError('a chained emulator runs the model through pre_time for the '
+                               'start states, so it needs a solver helper on the model that '
+                               'gives its states (CVODE_myokit or solve_ivp)')
+        trained = list(self.chained.meta.get('all_state_names') or [])
+        here = list(model_helper.get_state_names())
+        if trained and here != trained:
+            raise CAInputError(f'the model has states {here}, the chained emulator was trained '
+                               f'with {trained}; retrain it')
+        self.chained.check_start_states = bool(check_start_states)
         self.plan = ChainPlan(self.chained, obs_info, protocol_info, min_r2=min_r2)
+        self._model_helper = model_helper
+        self._param_id_info = param_id_info
         self._features = None
+
+    def _start_states(self, theta, pre_time, first_values):
+        """The model's states after pre_time at theta, from its initial values."""
+        from libcuflynx.emulators.subexperiment_samples import run_pre_time
+        from libcuflynx.parsers.PrimitiveParsers import expand_modifier_param_vals
+        helper = self._model_helper
+        values = expand_modifier_param_vals(self._param_id_info, np.asarray(theta, float))
+        if not run_pre_time(helper, self._param_id_info['param_names'], values,
+                            self.plan.ptc_names, first_values, pre_time):
+            raise RuntimeError(f'the model failed in pre_time ({pre_time}) at theta {theta}')
+        states = np.asarray(helper.get_state_values(), float).copy()
+        helper.reset_and_clear()
+        return states
 
     def _predict(self, theta):
         if self.plan is None:
             raise RuntimeError('the chained emulator has not been configured for an obs_data; '
                                'calibration does that before the first evaluation.')
-        return self.plan.evaluate(theta, self.out_of_bounds)
+        return self.plan.evaluate(theta, self._start_states, self.out_of_bounds)
 
     def run(self):
         if self._theta is None:

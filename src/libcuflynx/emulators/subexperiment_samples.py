@@ -1,10 +1,10 @@
 """Training samples for a chained emulator: one emulator per sub-experiment type.
 
 A protocol whose sub-experiments are labelled (``protocol_info.subexperiment_types``) is
-emulated as a chain: a warm-up emulator gives the states after ``pre_time``, and each
+emulated as a chain: the model is run through ``pre_time`` (:func:`run_pre_time`), and each
 sub-experiment's emulator, picked by its type, maps
 
-    (theta, its ranged inputs, its duration, states at its start)
+    (theta, its ranged inputs, states at its start)
         -> (its type's features, states at its end)
 
 so one trained set of emulators serves any protocol made of the same types, however the
@@ -12,8 +12,9 @@ sub-experiments are grouped into experiments.
 
 Training data come from *realizations*: copies of the training protocol with every
 ``emulator_ranges`` value drawn at random, each run once through the real model at a random
-theta. Every sub-experiment of a realization is one sample for its type, and its start
-states are whatever the model reached, so no ranges are needed for the states.
+theta. A ranged shape field is drawn like a number, and the drawn shape is given to the
+solver as a trace. Every sub-experiment of a realization is one sample for its type, and its
+start states are whatever the model reached, so no ranges are needed for the states.
 
 A type's features are the distinct (operation, operands, operation_kwargs) of the weighted
 constant data_items on sub-experiments of that type. A feature that uses the ``time``
@@ -31,7 +32,12 @@ import numpy as np
 from libcuflynx.errors import CAInputError
 from libcuflynx.parsers.PrimitiveParsers import expand_modifier_param_vals
 from libcuflynx.utilities.obs_data_helpers import obs_item_names
-from libcuflynx.utilities.subexperiment_types import subexperiment_type_list
+from libcuflynx.utilities.protocol_shapes import expand_shape
+from libcuflynx.utilities.subexperiment_types import (draw_shape, emulator_type_settings,
+                                                      fixed_value, is_shape_range,
+                                                      same_fixed_value, shape_fields,
+                                                      shape_template, subexperiment_type_list,
+                                                      type_input_names, _named_shape)
 
 TIME_OPERAND = 'time'
 SHIFTS = 'shifts'          # feature moves with time, learned from the sub-experiment start
@@ -66,21 +72,19 @@ class SubexperimentType:
     """A type's features and what training varies for it."""
     name: str
     features: list = field(default_factory=list)
-    ranged_params: list = field(default_factory=list)      # params_to_change names
+    ranges: dict = field(default_factory=dict)              # its emulator_ranges entry
+    ranged_params: list = field(default_factory=list)      # params_to_change ranged as numbers
+    shape_params: dict = field(default_factory=dict)       # name -> (fields, template shape)
     ranged_duration: bool = False
-    ranged_pre_time: bool = False      # only on the type that starts the experiments
+    ranged_pre_time: bool = False      # only on a type that starts experiments
     fixed_params: dict = field(default_factory=dict)        # name -> value, same in every sub
     fixed_duration: float = None
+    start_states: bool = True          # emulator_types: whether its emulator takes them
+    end_states: str = 'emulated'       # or 'start': passed on unchanged
 
     @property
     def input_names(self):
-        return list(self.ranged_params) + (['sim_times'] if self.ranged_duration else [])
-
-    @property
-    def warmup_input_names(self):
-        """The warm-up's inputs (besides theta) when this type starts the experiments:
-        pre_times when it has a range, and this type's inputs, which the warm-up runs with."""
-        return (['pre_times'] if self.ranged_pre_time else []) + self.input_names
+        return type_input_names(self.ranges)
 
 
 def _kwargs(raw):
@@ -152,27 +156,21 @@ def _item_weights(obs_info):
 
 def subexperiment_types_from_protocol(protocol_info, features):
     """{type: SubexperimentType} for the training protocol, checking that it can be
-    trained over: every value without a range is the same in every sub-experiment of its
-    type, and the experiments share one pre_time."""
+    trained over: every value without a range (a ranged shape's unranged fields included) is
+    the same in every sub-experiment of its type."""
     ranges = protocol_info.get('emulator_ranges') or {}
     sim_times = protocol_info['sim_times']
     ptc = protocol_info.get('params_to_change') or {}
-    pre_times = protocol_info['pre_times']
     errors = []
-    first_types = sorted({str(row[0]) for row in protocol_info.get('subexperiment_types') or []
-                          if row})
-    pre_ranged = any((ranges.get(t) or {}).get('pre_times') is not None for t in first_types)
-    if not pre_ranged and len(set(float(p) for p in pre_times)) > 1:
-        errors.append(f'  pre_times differ between experiments ({pre_times}); the warm-up '
-                      f'emulator is trained for one pre_time unless the type the experiments '
-                      f'start with has a pre_times range in emulator_ranges')
     out = {}
     slots = subexperiment_type_list(protocol_info)
     for name in dict.fromkeys(t for _, _, t in slots if t is not None):
         subs = [(e, s) for e, s, t in slots if t == name]
         type_ranges = ranges.get(name) or {}
-        st = SubexperimentType(name, features=features.get(name, []))
-        st.ranged_params = list((type_ranges.get('params_to_change') or {}).keys())
+        st = SubexperimentType(name, features=features.get(name, []), ranges=type_ranges)
+        st.start_states, st.end_states = emulator_type_settings(protocol_info, name)
+        ranged = type_ranges.get('params_to_change') or {}
+        st.ranged_params = [p for p, r in ranged.items() if not is_shape_range(r)]
         st.ranged_duration = type_ranges.get('sim_times') is not None
         st.ranged_pre_time = type_ranges.get('pre_times') is not None
         if not st.ranged_duration:
@@ -181,21 +179,32 @@ def subexperiment_types_from_protocol(protocol_info, features):
                 errors.append(f"  '{name}': sim_times differ ({durations}) but have no "
                               f"range; give '{name}' a sim_times range")
             st.fixed_duration = durations[0]
+        for param, rng in ranged.items():
+            if not is_shape_range(rng):
+                continue
+            fields = shape_fields(rng)
+            templates = []
+            for e, s in subs:
+                template = shape_template(_named_shape(protocol_info, ptc[param][e][s]), fields)
+                if template not in templates:
+                    templates.append(template)
+            if len(templates) > 1:
+                errors.append(f"  '{name}': {param}'s shapes differ in fields that are not "
+                              f"ranged ({templates})")
+            st.shape_params[param] = (fields, templates[0])
         for param, rows in ptc.items():
-            if param in st.ranged_params:
+            if param in ranged:
                 continue
             values = []
             for e, s in subs:
-                if rows[e][s] not in values:
-                    values.append(rows[e][s])
+                value = fixed_value(protocol_info, rows[e][s])
+                if not any(same_fixed_value(value, v) for v in values):
+                    values.append(value)
             if len(values) > 1:
                 errors.append(f"  '{name}': {param} differs between its sub-experiments "
                               f"({values}) but has no range")
             st.fixed_params[param] = values[0]
         out[name] = st
-    if len(first_types) > 1:
-        errors.append(f'  experiments start with different types ({first_types}); the warm-up '
-                      f'emulator is trained for one')
     untyped = [(e, s) for e, s, t in slots if t is None]
     if untyped:
         errors.append(f'  sub-experiment(s) {untyped} have no type; a chain steps through '
@@ -203,29 +212,32 @@ def subexperiment_types_from_protocol(protocol_info, features):
                       f'just carries the states on)')
     for e, row in enumerate(protocol_info.get('subexperiment_types') or []):
         if any(isinstance(rows[e][0], str) for rows in ptc.values()):
-            errors.append(f'  experiment {e}: sub-experiment 0 uses a trace, which the '
-                          f'warm-up (pre_time) would also run; use a number there')
+            errors.append(f'  experiment {e}: sub-experiment 0 uses a trace or shape, which '
+                          f'pre_time would also run; use a number there')
     if errors:
         raise CAInputError('the training protocol cannot be used for a chained emulator:\n'
                            + '\n'.join(errors))
     return out
 
 
-def draw_realization(protocol_info, rng):
+def draw_realization(protocol_info, rng, types=None):
     """A copy of protocol_info with every emulator_ranges value drawn uniformly, and the
-    drawn values by (exp, sub): {name: value}, 'sim_times' for a sim_times value and, on an
-    experiment's first sub-experiment, 'pre_times' for its pre_time."""
+    drawn values by (exp, sub): {name: value} keyed by the type's input names ('sim_times'
+    for a sim_times value, '<param>.<field>' for a shape field, each shared input by name)
+    and, on an experiment's first sub-experiment, 'pre_times' for its pre_time. A drawn
+    shape is expanded into ``protocol_traces`` under a name of its own, which its
+    params_to_change entry then names."""
+    if types is None:
+        types = subexperiment_types_from_protocol(protocol_info, {})
     ranges = protocol_info.get('emulator_ranges') or {}
     out = copy.deepcopy({k: protocol_info[k] for k in ('pre_times', 'sim_times',
                                                         'params_to_change')})
     out['params_to_change'] = out['params_to_change'] or {}
+    out['protocol_traces'] = {}
     drawn = {}
     for e, s, sub_type in subexperiment_type_list(protocol_info):
         type_ranges = ranges.get(sub_type) or {}
         values = {}
-        for name, rng_ in (type_ranges.get('params_to_change') or {}).items():
-            values[name] = float(rng.uniform(rng_['min'], rng_['max']))
-            out['params_to_change'][name][e][s] = values[name]
         if type_ranges.get('sim_times') is not None:
             d = type_ranges['sim_times']
             values['sim_times'] = float(rng.uniform(d['min'], d['max']))
@@ -234,8 +246,42 @@ def draw_realization(protocol_info, rng):
             p = type_ranges['pre_times']
             values['pre_times'] = float(rng.uniform(p['min'], p['max']))
             out['pre_times'][e] = values['pre_times']
+        for name, rng_ in (type_ranges.get('inputs') or {}).items():
+            values[name] = float(rng.uniform(rng_['min'], rng_['max']))
+        st = types.get(sub_type)
+        for name, rng_ in (type_ranges.get('params_to_change') or {}).items():
+            if not is_shape_range(rng_):
+                values[name] = float(rng.uniform(rng_['min'], rng_['max']))
+                out['params_to_change'][name][e][s] = values[name]
+                continue
+            fields, template = st.shape_params[name]
+            shape, field_values = draw_shape(template, fields, values, rng)
+            for f, v in field_values.items():
+                if not isinstance(fields[f], str):
+                    values[f'{name}.{f}'] = v
+            trace = f'__emulator_{name}_{e}_{s}'
+            duration = shape.get('duration', out['sim_times'][e][s])
+            out['protocol_traces'][trace] = expand_shape(shape, duration, name=trace)
+            out['params_to_change'][name][e][s] = trace
         drawn[(e, s)] = values
     return out, drawn
+
+
+def run_pre_time(helper, param_names, param_values, ptc_names, first_values, pre_time):
+    """Run the model through pre_time from its initial values, at these parameter values and
+    with the params_to_change values of an experiment's first sub-experiment, as a
+    calibration's first run does; returns False when the solver fails. The helper is left
+    at the start of that sub-experiment."""
+    helper.set_param_vals(param_names, param_values)
+    helper.reset_states()
+    if pre_time > 0:
+        helper.update_times(helper.dt, 0.0, float(pre_time), 0.0)
+        if ptc_names:
+            helper.set_param_vals(list(ptc_names), list(first_values), change_states=True)
+        return bool(helper.run())
+    if ptc_names:
+        helper.set_param_vals(list(ptc_names), list(first_values), change_states=True)
+    return True
 
 
 @dataclass
@@ -255,7 +301,6 @@ class SegmentSample:
 class WarmupSample:
     """The states after one experiment's pre_time."""
     exp: int
-    inputs: np.ndarray          # that type's warmup_input_names
     end_state: np.ndarray
 
 
@@ -280,38 +325,34 @@ class SubexperimentSampler:
         self.protocol_info = pid.protocol_info
         self.features, self.item_map = type_features(pid.obs_info, self.protocol_info)
         self.types = subexperiment_types_from_protocol(self.protocol_info, self.features)
+        if any(st.shape_params for st in self.types.values()) and \
+                getattr(helper, 'protocol_info', None) is None:
+            raise CAInputError(f'a ranged shape is given to the solver as a trace, which the '
+                               f'{type(helper).__name__} solver helper does not take')
         self.state_names = list(helper.get_state_names())
 
     # ------------------------------------------------------------------ running
 
     def run(self, theta, realization, drawn):
-        """(warm-up samples, segment samples) of one realization at theta, or None when a
+        """(samples of the states after pre_time, segment samples) of one realization at theta, or None when a
         simulation fails."""
         helper = self.helper
         names = self.pid.param_id_info['param_names']
         values = expand_modifier_param_vals(self.pid.param_id_info, np.asarray(theta, float))
         ptc = realization['params_to_change']
         types = self.protocol_info['subexperiment_types']
+        drawn_traces = realization.get('protocol_traces') or {}
+        known = helper.protocol_info.setdefault('protocol_traces', {}) if drawn_traces else {}
+        known.update(drawn_traces)
         warmups, segments = [], []
         try:
             for e, row in enumerate(realization['sim_times']):
-                helper.set_param_vals(names, values)
-                helper.reset_states()
-                pre = float(realization['pre_times'][e])
                 sub_values = lambda s: [ptc[k][e][s] for k in ptc]
-                if pre > 0:
-                    helper.update_times(helper.dt, 0.0, pre, 0.0)
-                    if ptc:
-                        helper.set_param_vals(list(ptc), sub_values(0), change_states=True)
-                    if not helper.run():
-                        return None
-                elif ptc:
-                    helper.set_param_vals(list(ptc), sub_values(0), change_states=True)
-                first = self.types[types[e][0]]
-                warmups.append(WarmupSample(
-                    e, self._inputs(first, drawn[(e, 0)], first.warmup_input_names),
-                    helper.get_state_values().copy()))
-                current = pre
+                if not run_pre_time(helper, names, values, list(ptc), sub_values(0) if ptc else [],
+                                    float(realization['pre_times'][e])):
+                    return None
+                warmups.append(WarmupSample(e, helper.get_state_values().copy()))
+                current = float(realization['pre_times'][e])
                 for s, sim_time in enumerate(row):
                     helper.update_times(helper.dt, current, float(sim_time), 0.0)
                     if ptc and s > 0:
@@ -336,12 +377,14 @@ class SubexperimentSampler:
             except Exception:
                 pass
             return None
+        finally:
+            for trace in drawn_traces:
+                known.pop(trace, None)
         return warmups, segments
 
     @staticmethod
-    def _inputs(st, drawn, names=None):
-        names = st.input_names if names is None else names
-        return np.asarray([drawn[name] for name in names], dtype=float)
+    def _inputs(st, drawn):
+        return np.asarray([drawn[name] for name in st.input_names], dtype=float)
 
     def _features(self, st):
         """The type's features on the segment just run, time-valued ones from its start."""
@@ -388,23 +431,22 @@ class SubexperimentSampler:
 
 @dataclass
 class TrainingSet:
-    """The samples of many realizations, as one table per type and one for the warm-up.
+    """The samples of many realizations, as one table per type.
 
     Rows of a type's ``x`` are [theta, the type's inputs, start states] and of its ``y``
-    [the type's features, end states]; the warm-up's are [theta, the first type's inputs]
-    and [states after pre_time] (see SubexperimentType.warmup_input_names). ``*_realization`` gives each row's realization, so held-out
-    rows can be whole realizations.
+    [the type's features, end states]; ``warmup_y`` holds the states after each pre_time.
+    ``*realization`` gives each row's realization, so held-out rows can be whole
+    realizations.
     """
     state_names: list
-    warmup_x: np.ndarray
     warmup_y: np.ndarray
     warmup_realization: np.ndarray
     x: dict
     y: dict
     realization: dict
     num_failed: int = 0
-    # {realization: (theta, [(warm-up inputs, [(type, inputs, features), ...]) per experiment])}
-    # -- each realization in order, so a chain can be run through it again
+    # {realization: (theta, [(states after pre_time, [(type, inputs, features), ...]) per
+    # experiment])} -- each realization in order, so a chain can be run through it again
     chains: dict = field(default_factory=dict)
 
 
@@ -422,7 +464,12 @@ def collect_training_set(sampler, design, seed, comm=None):
     end = start + per + (1 if rank < extra else 0)
     local = []
     for i in range(start, end):
-        real, drawn = draw_realization(sampler.protocol_info, realization_rng(seed, i))
+        try:
+            real, drawn = draw_realization(sampler.protocol_info, realization_rng(seed, i),
+                                           sampler.types)
+        except ValueError as exc:            # a drawn shape that fires nothing, say
+            print(f'[emulator] realization {i} cannot be drawn: {exc}')
+            continue
         out = sampler.run(design[i], real, drawn)
         if out is None or not is_finite_sample(*out):
             print(f'[emulator] realization {i} failed; dropping it')
@@ -436,16 +483,15 @@ def collect_training_set(sampler, design, seed, comm=None):
         raise RuntimeError('every training realization failed; no emulator can be fitted. '
                            'Check that the model runs at the params_for_id bounds and over '
                            'the emulator_ranges.')
-    wx, wy, wr = [], [], []
+    wy, wr = [], []
     x, y, r = {}, {}, {}
     chains = {}
     for i, (warmups, segments) in rows:
         theta = design[i]
-        chains[i] = (theta, [(w.inputs, [(seg.type, seg.inputs, seg.features)
-                                         for seg in segments if seg.exp == w.exp])
+        chains[i] = (theta, [(w.end_state, [(seg.type, seg.inputs, seg.features)
+                                            for seg in segments if seg.exp == w.exp])
                              for w in warmups])
         for w in warmups:
-            wx.append(np.concatenate([theta, w.inputs]))
             wy.append(w.end_state)
             wr.append(i)
         for seg in segments:
@@ -454,7 +500,7 @@ def collect_training_set(sampler, design, seed, comm=None):
             y.setdefault(seg.type, []).append(np.concatenate([seg.features, seg.end_state]))
             r.setdefault(seg.type, []).append(i)
     as_arr = lambda d: {k: np.asarray(v, dtype=float) for k, v in d.items()}
-    return TrainingSet(list(sampler.state_names), np.asarray(wx, float), np.asarray(wy, float),
+    return TrainingSet(list(sampler.state_names), np.asarray(wy, float),
                        np.asarray(wr, int), as_arr(x), as_arr(y),
                        {k: np.asarray(v, int) for k, v in r.items()}, n - len(rows), chains)
 
@@ -481,4 +527,5 @@ def is_finite_sample(warmups, segments):
 __all__ = ['TypeFeature', 'SubexperimentType', 'SegmentSample', 'WarmupSample',
            'TrainingSet', 'collect_training_set',
            'SubexperimentSampler', 'type_features', 'subexperiment_types_from_protocol',
-           'draw_realization', 'protocol_clock_start', 'realization_rng', 'is_finite_sample', 'SHIFTS', 'INVARIANT']
+           'draw_realization', 'run_pre_time', 'protocol_clock_start', 'realization_rng',
+           'is_finite_sample', 'SHIFTS', 'INVARIANT']

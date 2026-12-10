@@ -307,15 +307,18 @@ class EmulatorBundle:
                 f'configured min_r2 of {min_r2}. Increase emulator_settings.num_train_samples, '
                 f'widen emulator_settings.models, or lower min_r2 if you accept the error.')
 
-    def check_bounds(self, theta, policy='error'):
+    def check_bounds(self, theta, policy='error', unchecked=0):
         """Apply the out-of-training-box policy, returning the theta to evaluate.
 
         An emulator is an interpolant; outside its design it is an extrapolation with no
-        error estimate at all. Refusing is the default for that reason.
+        error estimate at all. Refusing is the default for that reason. The last
+        ``unchecked`` inputs are passed through as they are.
         """
         theta = np.asarray(theta, dtype=float)
         below = theta < self.param_mins
         above = theta > self.param_maxs
+        if unchecked:
+            below[-unchecked:] = above[-unchecked:] = False
         if not (below.any() or above.any()):
             return theta
         offenders = [
@@ -325,7 +328,7 @@ class EmulatorBundle:
         message = ('emulator evaluated outside the parameter box it was trained in: '
                    + '; '.join(offenders))
         if policy == 'clip':
-            return np.clip(theta, self.param_mins, self.param_maxs)
+            return np.where(below, self.param_mins, np.where(above, self.param_maxs, theta))
         if policy == 'warn':
             print(f'WARNING: {message}. Predictions there are extrapolation.')
             return theta
@@ -429,12 +432,13 @@ class EmulatorBundle:
 
     # ------------------------------------------------------------------ predict
 
-    def predict(self, theta, out_of_bounds='error'):
-        """Predicted scalar features for one theta (1-D) or many (2-D)."""
+    def predict(self, theta, out_of_bounds='error', unchecked=0):
+        """Predicted scalar features for one theta (1-D) or many (2-D). The last
+        ``unchecked`` inputs are not checked against the training box."""
         theta = np.asarray(theta, dtype=float)
         single = theta.ndim == 1
         rows = theta.reshape(1, -1) if single else theta
-        checked = np.vstack([self.check_bounds(row, out_of_bounds) for row in rows])
+        checked = np.vstack([self.check_bounds(row, out_of_bounds, unchecked) for row in rows])
         y_scaled = self._predict_scaled(self.scale_x(checked))
         features = self.unscale_y(y_scaled)
         return features[0] if single else features

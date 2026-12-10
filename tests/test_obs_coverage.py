@@ -48,9 +48,9 @@ def test_values_inside_the_ranges_pass(tmp_path):
 @pytest.mark.unit
 @pytest.mark.parametrize('change, message', [
     (lambda d: _pi(d)['sim_times'][0].__setitem__(3, 4.0),
-     r"\[0\]\[3\] step: sim_times 4.0 outside 0.5-3.5"),
+     r"\[0\]\[3\] step: sim_times 4 outside 0.5-3.5"),
     (lambda d: _pi(d)['params_to_change'][Q][0].__setitem__(1, 7.0),
-     r"\[0\]\[1\] step: benchmark/q 7.0 outside 0.0-6.0"),
+     r"\[0\]\[1\] step: benchmark/q 7 outside 0.0-6.0"),
     (lambda d: _pi(d).__setitem__('pre_times', [5.0]),
      r"experiment 0: pre_time 5.0 outside 1.0-3.0"),
 ])
@@ -87,7 +87,7 @@ def test_only_ranged_values_are_checked(tmp_path):
     pi['params_to_change'] = {k: v * 2 for k, v in pi['params_to_change'].items()}
     _write(tmp_path, 'obs.json', doc)
     assert coverage_report(_ranges(), str(tmp_path))[1][os.path.join(str(tmp_path), 'obs.json')] \
-        == ['[1][1] step: sim_times 9.0 outside 0.5-3.5']
+        == ['[1][1] step: sim_times 9 outside 0.5-3.5']
 
 
 @pytest.mark.unit
@@ -143,7 +143,7 @@ def test_training_refuses_before_any_simulation(tmp_path, monkeypatch):
     bad = _doc()
     _pi(bad)['sim_times'][0][3] = 10.0
     _write(tmp_path / 'res', 'obs.json', bad)
-    with pytest.raises(CAInputError, match=r'sim_times 10.0 outside 0.5-3.5'):
+    with pytest.raises(CAInputError, match=r'sim_times 10 outside 0.5-3.5'):
         chained_emulator.train_chained(_trainer(tmp_path, {}, str(tmp_path / 'res')))
     # turned off, training goes on to simulate
     trainer = _trainer(tmp_path, {'check_obs_data_coverage': False}, str(tmp_path / 'res'))

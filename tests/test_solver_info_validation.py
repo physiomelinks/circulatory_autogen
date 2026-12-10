@@ -565,12 +565,15 @@ def test_analysis_options_schema_well_formed():
     # search at all while the regression halves each got n_iter draws.
     # check_obs_data_coverage is read by chained_emulator.train_chained, before the
     # training simulations.
+    # check_start_states is read when a chained emulator is configured for a calibration,
+    # end_state_rtol by train_chained.
     assert names('emulation') == {
         'emulator_dir', 'model_serialiser', 'models', 'num_train_samples', 'reuse_samples',
         'sample_type', 'num_stages', 'frac_per_stage', 'method_per_stage', 'weight_per_stage',
         'log_scale_params', 'random_seed', 'test_fraction', 'n_splits', 'n_iter',
         'classifier_n_iter', 'tuning_metric', 'min_r2', 'out_of_bounds', 'fd_rel_step',
-        'include_prediction_items', 'check_obs_data_coverage'}
+        'include_prediction_items', 'check_obs_data_coverage', 'check_start_states',
+        'end_state_rtol'}
     # read by ParamReduction.from_options, which takes its names and defaults from here
     # (tests/test_parameter_reduction.py checks each is read by a method); the two paths say
     # which Sobol run to read and where the reduced params_for_id goes.

@@ -4,16 +4,17 @@ Trained from an obs_data whose protocol labels its sub-experiments
 (``protocol_info.subexperiment_types``; see ``utilities/subexperiment_types.py`` and
 ``emulators/subexperiment_samples.py``). It holds
 
-* a warm-up emulator: (theta, warm-up inputs) -> states after pre_time, and
-* per type: (theta, the type's inputs, start states) -> (its features, end states),
-
-each an ordinary :class:`EmulatorBundle` in its own folder::
+per type: (theta, the type's inputs, start states) -> (its features, end states), an
+ordinary :class:`EmulatorBundle` in its own folder::
 
     <emulator_dir>/chained_emulator.json
-    <emulator_dir>/warmup/
     <emulator_dir>/types/<n>_<type>/
 
-Any protocol made of the trained types is emulated by running the warm-up and then the
+A type set in ``protocol_info.emulator_types`` can leave its start states out of its inputs,
+and pass its start states on as its end states instead of emulating them.
+
+Any protocol made of the trained types is emulated by running the model through pre_time
+(the start states of each experiment's first sub-experiment, exact and cheap) and then the
 type emulators in order, each from the previous one's end states. Whole realizations are
 held out of every fit and run through the chain afterwards (chain validation), so the
 reported error includes what builds up along a chain.
@@ -30,26 +31,33 @@ import re
 import numpy as np
 
 from libcuflynx.emulators.emulator_bundle import (METADATA_FILE, EmulatorBoundsError,
-                                                  EmulatorBundle, model_content_digest)
+                                                  EmulatorBundle, EmulatorQualityError,
+                                                  model_content_digest)
 from libcuflynx.emulators.obs_coverage import check_obs_data_coverage
 from libcuflynx.emulators.subexperiment_samples import (SHIFTS, SubexperimentSampler,
                                                         collect_training_set)
 from libcuflynx.errors import CAInputError
+from libcuflynx.utilities.subexperiment_types import (fixed_value, same_fixed_value,
+                                                      subexperiment_inputs,
+                                                      type_input_range)
 
 CHAINED_FILE = 'chained_emulator.json'
 CHAIN_VALIDATION_FILE = 'chain_validation.npz'
-WARMUP_DIR = 'warmup'
 TYPES_DIR = 'types'
 CHAINED_VERSION = 1
-#: States are bounded by what training saw, widened by this fraction of their spread on
-#: each side: a chain's states are predictions, and a hair outside the training range is
-#: not an extrapolation worth refusing.
+#: States are bounded by what training saw, widened on each side by this fraction of the
+#: state's spread over all of training: a chain's states are predictions, and a hair outside
+#: the training range is not an extrapolation worth refusing.
 STATE_MARGIN = 0.1
 
 #: A state whose spread over training is at most this fraction of its size is not carried
 #: through the chain: it is a constant (a closed valve at every boundary, say) up to rounding,
 #: and as an input it would be rounding noise stretched to a full-size input.
 CONSTANT_STATE_RTOL = 1e-6
+
+#: A type with end_states "start" must end where it starts, to this fraction of each state's
+#: spread over training.
+END_STATE_RTOL = 1e-3
 
 #: emulator_settings a chained emulator cannot honour, with the reason.
 UNSUPPORTED_SETTINGS = {
@@ -101,16 +109,19 @@ def _check_settings(settings):
 # ---------------------------------------------------------------------------- the emulator
 
 class ChainedEmulator:
-    """The warm-up and type emulators with what is needed to chain and check them."""
+    """The type emulators with what is needed to chain and check them."""
 
-    def __init__(self, meta, warmup, types):
+    def __init__(self, meta, types):
         self.meta = meta
-        self.warmup = warmup
-        self.types = types                       # {type name: EmulatorBundle}
+        self.types = types                       # {type name: EmulatorBundle or None}
         self.state_names = list(meta['state_names'])
+        all_names = list(meta.get('all_state_names') or self.state_names)
+        self._carried = [all_names.index(n) for n in self.state_names]
         self.param_entry_labels = list(meta['param_entry_labels'])
         self.param_mins = np.asarray(meta['param_mins'], dtype=float)
         self.param_maxs = np.asarray(meta['param_maxs'], dtype=float)
+        # emulator_settings.check_start_states: false leaves the start states unchecked
+        self.check_start_states = True
 
     def type_info(self, sub_type):
         return self.meta['types'][sub_type]
@@ -118,28 +129,57 @@ class ChainedEmulator:
     def num_features(self, sub_type):
         return len(self.type_info(sub_type)['features'])
 
+    def carried(self, model_states):
+        """The carried states, from a vector of all the model's states."""
+        return np.asarray(model_states, float)[self._carried]
+
     # ---------------------------------------------------------------- predict
 
-    def warmup_states(self, theta, inputs, out_of_bounds='error'):
-        """States after pre_time."""
-        x = np.concatenate([np.asarray(theta, float), np.asarray(inputs, float)])
-        return _predict(self.warmup, x, out_of_bounds, 'the warm-up')
-
     def step(self, sub_type, theta, inputs, state, out_of_bounds='error'):
-        """(features from the sub-experiment start, end states) of one sub-experiment."""
+        """(features from the sub-experiment start, end states) of one sub-experiment,
+        from its carried start states."""
         if sub_type not in self.types:
             raise CAInputError(f"no emulator for sub-experiment type '{sub_type}'; this "
                                f"chained emulator has {sorted(self.types)}")
-        x = np.concatenate([np.asarray(theta, float), np.asarray(inputs, float),
-                            np.asarray(state, float)])
-        y = _predict(self.types[sub_type], x, out_of_bounds, f"type '{sub_type}'")
+        info = self.type_info(sub_type)
+        takes_states = info.get('start_states', True)
+        passes_states = info.get('end_states', 'emulated') == 'start'
+        state = np.asarray(state, float)
         n = self.num_features(sub_type)
-        return y[:n], y[n:]
+        bundle = self.types[sub_type]
+        if bundle is None:                       # nothing to emulate: no features, states on
+            return np.zeros(0), state
+        parts = [np.asarray(theta, float), np.asarray(inputs, float)]
+        if takes_states:
+            parts.append(state)
+        x = np.concatenate(parts)
+        unchecked = 0
+        if takes_states:
+            x = self._hold_start_states(sub_type, x)
+            unchecked = 0 if self.check_start_states else len(self.state_names)
+        y = _predict(bundle, x, out_of_bounds, f"type '{sub_type}'", unchecked)
+        return y[:n], (state if passes_states else y[n:])
 
-    def run_experiment(self, theta, warmup_inputs, segments, out_of_bounds='error'):
-        """Each segment's features for one experiment: the warm-up, then ``segments``
-        [(type, inputs)] in order, states carried from one to the next."""
-        state = self.warmup_states(theta, warmup_inputs, out_of_bounds)
+    def _hold_start_states(self, sub_type, x):
+        """x with each start state that was constant over the type's training set to that
+        constant, when it is within the bounds. The type emulator learned nothing from it, so
+        a predicted value that differs by a small error would only add noise."""
+        held = (self.meta.get('held_start_states') or {}).get(sub_type) or {}
+        if not held:
+            return x
+        bundle = self.types[sub_type]
+        first = len(x) - len(self.state_names)
+        x = x.copy()
+        for name, value in held.items():
+            i = first + self.state_names.index(name)
+            if bundle.param_mins[i] <= x[i] <= bundle.param_maxs[i]:
+                x[i] = value
+        return x
+
+    def run_experiment(self, theta, start_state, segments, out_of_bounds='error'):
+        """Each segment's features for one experiment: ``segments`` [(type, inputs)] in order
+        from the carried states after pre_time, states carried from one to the next."""
+        state = np.asarray(start_state, float)
         out = []
         for sub_type, inputs in segments:
             features, state = self.step(sub_type, theta, inputs, state, out_of_bounds)
@@ -150,9 +190,9 @@ class ChainedEmulator:
 
     def save(self, directory):
         os.makedirs(directory, exist_ok=True)
-        self.warmup.save(os.path.join(directory, WARMUP_DIR))
         for sub_type, bundle in self.types.items():
-            bundle.save(os.path.join(directory, self.meta['type_dirs'][sub_type]))
+            if bundle is not None:
+                bundle.save(os.path.join(directory, self.meta['type_dirs'][sub_type]))
         # written last, so a folder holding it holds a complete emulator
         with open(os.path.join(directory, CHAINED_FILE), 'w') as file:
             json.dump(self.meta, file, indent=2, default=str)
@@ -166,22 +206,22 @@ class ChainedEmulator:
                                     f'missing)')
         with open(path) as file:
             meta = json.load(file)
-        warmup = EmulatorBundle.load(os.path.join(directory, WARMUP_DIR))
-        types = {t: EmulatorBundle.load(os.path.join(directory, d))
+        types = {t: EmulatorBundle.load(os.path.join(directory, d)) if d else None
                  for t, d in meta['type_dirs'].items()}
-        return cls(meta, warmup, types)
+        return cls(meta, types)
 
 
-def _predict(bundle, x, out_of_bounds, what):
+def _predict(bundle, x, out_of_bounds, what, unchecked=0):
     try:
-        return bundle.predict(x, out_of_bounds=out_of_bounds)
+        return bundle.predict(x, out_of_bounds=out_of_bounds, unchecked=unchecked)
     except EmulatorBoundsError as error:
         detail = str(error).split(': ', 1)[-1].split('. Retrain')[0]
         raise EmulatorBoundsError(
             f'the {what} emulator was given values outside what it was trained over '
             f'(the params_for_id box, the emulator_ranges, and the states training reached '
             f'plus a margin): {detail}. Widen the params_for_id bounds or emulator_ranges and '
-            f'retrain, or set emulator_settings.out_of_bounds to "warn" or "clip".') from None
+            f'retrain, or set emulator_settings.out_of_bounds to "warn" or "clip" (or '
+            f'check_start_states to false, for the start states only).') from None
 
 
 # ---------------------------------------------------------------------------- training
@@ -194,22 +234,33 @@ def _range_bounds(protocol_info, sub_type, names):
     ranges = (protocol_info.get('emulator_ranges') or {}).get(sub_type) or {}
     lo, hi = [], []
     for name in names:
-        rng = ranges.get(name) if name in ('sim_times', 'pre_times') else \
-            (ranges.get('params_to_change') or {}).get(name)
+        rng = type_input_range(ranges, name)
         lo.append(float(rng['min']))
         hi.append(float(rng['max']))
     return lo, hi
 
 
-def _state_bounds(states):
+def _state_bounds(states, spread):
+    """Bounds of a type's start states: what the type saw, padded by a fraction of each
+    state's spread over all of training (a type can see a state at one value only)."""
     states = np.asarray(states, dtype=float)
     lo, hi = states.min(axis=0), states.max(axis=0)
-    pad = STATE_MARGIN * np.where(hi > lo, hi - lo, np.maximum(np.abs(hi), 1e-12))
+    spread = np.asarray(spread, dtype=float)
+    pad = STATE_MARGIN * np.where(spread > 0, spread, np.maximum(np.abs(hi), 1e-12))
     return list(lo - pad), list(hi + pad)
 
 
+def held_start_states(start_states, names, spread):
+    """{state: value} of the start states that are constant over a type's training, up to
+    CONSTANT_STATE_RTOL of their spread over all of training."""
+    start_states = np.asarray(start_states, dtype=float)
+    width = start_states.max(axis=0) - start_states.min(axis=0)
+    return {name: float(start_states[:, j].mean()) for j, name in enumerate(names)
+            if width[j] <= CONSTANT_STATE_RTOL * spread[j]}
+
+
 def _all_state_values(ts):
-    """Every state value training recorded: after the warm-ups, and at the start and end of
+    """Every state value training recorded: after pre_time, and at the start and end of
     every sub-experiment."""
     n_states = len(ts.state_names)
     blocks = [np.asarray(ts.warmup_y, float).reshape(-1, n_states)]
@@ -242,7 +293,7 @@ def _worst_state_error(validation, spread, n_features):
     all of training (``spread``, carried states only).
 
     Not R2: a state that is the same in every held-out row (a valve closed at every boundary
-    there, a state fixed during the warm-up) has no held-out variance, and its R2 is then an
+    there, a state fixed during pre_time) has no held-out variance, and its R2 is then an
     arbitrarily large negative number however small the error."""
     rmse = np.asarray(validation['rmse'], float)[n_features:]
     if rmse.size == 0:
@@ -290,7 +341,7 @@ def _component_meta(trainer, x_labels, lo, hi, y_labels, fit_out, fp, component)
 
 def chained_fingerprint(core, model_path=None):
     """Digest of what the chained emulator means: the parameter box, the types (inputs,
-    ranges, fixed values, features), the warm-up and the model's content."""
+    ranges, fixed values, features, state settings) and the model's content."""
     blob = json.dumps(core, sort_keys=True, default=str).encode('utf-8')
     digest = {'inputs_sha256': hashlib.sha256(blob).hexdigest()}
     if model_path and os.path.isfile(model_path):
@@ -306,7 +357,9 @@ def _types_meta(sampler, protocol_info):
             'input_names': st.input_names,
             'input_mins': lo,
             'input_maxs': hi,
-            'warmup_input_names': st.warmup_input_names,
+            'ranges': st.ranges,
+            'start_states': st.start_states,
+            'end_states': st.end_states,
             'fixed_params': st.fixed_params,
             'fixed_duration': st.fixed_duration,
             'features': [{'operation': f.operation, 'operands': list(f.operands),
@@ -316,9 +369,33 @@ def _types_meta(sampler, protocol_info):
     return out
 
 
+def _check_end_states(ts, types_meta, mask, spread, rtol=END_STATE_RTOL):
+    """Refuse a type with end_states "start" whose end states differ from its start states."""
+    errors = []
+    n_states = len(ts.state_names)
+    for name, info in types_meta.items():
+        if info['end_states'] != 'start' or name not in ts.x:
+            continue
+        start = np.asarray(ts.x[name], float)[:, -n_states:][:, mask]
+        end = np.asarray(ts.y[name], float)[:, -n_states:][:, mask]
+        rel = np.max(np.abs(end - start), axis=0) / np.where(spread > 0, spread, 1.0)
+        worst = int(np.argmax(rel))
+        if rel[worst] > rtol:
+            states = [s for s, keep in zip(ts.state_names, mask) if keep]
+            errors.append(f"  '{name}': {states[worst]} changes by up to {rel[worst]:.2%} of its "
+                          f"range over training")
+    if errors:
+        raise CAInputError(f'emulator_types sets end_states "start", but these types drift '
+                           f'more than end_state_rtol ({rtol:.2%}) over a sub-experiment (not '
+                           f'at steady state; a longer pre_time may settle them):\n'
+                           + '\n'.join(errors)
+                           + '\nSet end_states to "emulated" for them, or raise '
+                             'emulator_settings.end_state_rtol.')
+
+
 def train_chained(trainer):
-    """Simulate realizations, fit the warm-up and type emulators, run chain validation
-    and save. Returns the ChainedEmulator on rank 0, None elsewhere."""
+    """Simulate realizations, fit the type emulators, run chain validation and save.
+    Returns the ChainedEmulator on rank 0, None elsewhere."""
     from libcuflynx.emulators.emulator_trainer import (ModelProgress, _jsonable_names,
                                                        _param_labels, _provenance)
     pid = trainer.pid
@@ -364,12 +441,10 @@ def train_chained(trainer):
         print(f'[emulator] {len(fixed_states)} of {len(all_states)} states do not vary in '
               f'training and are held constant, not carried: {sorted(fixed_states)}')
     types_meta = _types_meta(sampler, protocol_info)
-    first_type = protocol_info['subexperiment_types'][0][0]
-    pre_ranged = 'pre_times' in types_meta[first_type]['warmup_input_names']
+    _check_end_states(ts, types_meta, mask, spread,
+                      float(trainer._setting('end_state_rtol', END_STATE_RTOL)))
     core = {'param_entry_labels': theta_labels, 'param_mins': p_lo, 'param_maxs': p_hi,
-            'state_names': states, 'first_type': first_type,
-            'pre_time': None if pre_ranged else float(protocol_info['pre_times'][0]),
-            'types': types_meta}
+            'state_names': states, 'all_state_names': all_states, 'types': types_meta}
     fp = chained_fingerprint(core, pid.model_path)
 
     def fit(x, y, rows, component, n_features=0):
@@ -383,17 +458,8 @@ def train_chained(trainer):
               f'worst end state error {_worst_state_error(out[1], spread, n_features)}')
         return out
 
-    # warm-up
-    w_names = types_meta[first_type]['warmup_input_names']
-    w_lo, w_hi = _range_bounds(protocol_info, first_type, w_names)
-    w_y = np.asarray(ts.warmup_y, float)[:, mask]
-    w_out = fit(ts.warmup_x, w_y, ts.warmup_realization, 'warm-up')
-    warmup = EmulatorBundle(w_out[0], _component_meta(
-        trainer, theta_labels + w_names, p_lo + w_lo, p_hi + w_hi,
-        [f'end {s}' for s in states], w_out, fp, 'warmup'),
-        x_train=ts.warmup_x, y_train=w_y, validation=w_out[1])
-
-    bundles, type_dirs = {}, {}
+    bundles, type_dirs, held_starts = {}, {}, {}
+    settings_meta = None
     for index, name in enumerate(sorted(types_meta)):
         info = types_meta[name]
         if name not in ts.x:
@@ -402,21 +468,37 @@ def train_chained(trainer):
         n_feat = len(info['features'])
         x = _carry(ts.x[name], mask, n_in)
         y = _carry(ts.y[name], mask, n_feat)
-        s_lo, s_hi = _state_bounds(x[:, n_in:])
+        x_labels = theta_labels + info['input_names']
+        lo, hi = p_lo + info['input_mins'], p_hi + info['input_maxs']
+        if info['start_states']:
+            s_lo, s_hi = _state_bounds(x[:, n_in:], spread)
+            held_starts[name] = held_start_states(x[:, n_in:], states, spread)
+            x_labels, lo, hi = x_labels + [f'start {s}' for s in states], lo + s_lo, hi + s_hi
+        else:
+            x = x[:, :n_in]
+        y_labels = [f['label'] for f in info['features']]
+        if info['end_states'] == 'emulated':
+            y_labels += [f'end {s}' for s in states]
+        else:
+            y = y[:, :n_feat]
+        if not y_labels:
+            print(f"[emulator] type '{name}': no features and end states passed on, so "
+                  f"nothing to fit")
+            bundles[name], type_dirs[name] = None, None
+            continue
         out = fit(x, y, ts.realization[name], f"type '{name}'", n_feat)
         bundles[name] = EmulatorBundle(out[0], _component_meta(
-            trainer, theta_labels + info['input_names'] + [f'start {s}' for s in states],
-            p_lo + info['input_mins'] + s_lo, p_hi + info['input_maxs'] + s_hi,
-            [f['label'] for f in info['features']] + [f'end {s}' for s in states],
-            out, fp, f'type:{name}'), x_train=x, y_train=y, validation=out[1])
+            trainer, x_labels, lo, hi, y_labels, out, fp, f'type:{name}'),
+            x_train=x, y_train=y, validation=out[1])
+        settings_meta = settings_meta or bundles[name].meta['settings']
         type_dirs[name] = _type_dir(index, name)
 
     meta = dict(core)
     meta.update({
         'kind': 'chained',
         'version': CHAINED_VERSION,
-        'all_state_names': all_states,
         'fixed_states': fixed_states,
+        'held_start_states': {k: v for k, v in held_starts.items() if v},
         'type_dirs': type_dirs,
         'param_names': _jsonable_names(pid.param_id_info['param_names']),
         'has_modifiers': bool(pid.param_id_info.get('modifiers')),
@@ -427,10 +509,10 @@ def train_chained(trainer):
                    'sample_type': trainer._setting('sample_type', 'sobol'),
                    'log_scale_params': bool(trainer._setting('log_scale_params', False)),
                    'random_seed': seed},
-        'settings': warmup.meta['settings'],
+        'settings': settings_meta,
         'provenance': _provenance(pid),
     })
-    chained = ChainedEmulator(meta, warmup, bundles)
+    chained = ChainedEmulator(meta, bundles)
     report, points = chain_validation(chained, ts, held)
     meta['chain_validation'] = report
     chained.save(out_dir)
@@ -455,12 +537,15 @@ def chain_validation(chained, training_set, held):
     clipped = 0
     for i in sorted(held):
         theta, experiments = training_set.chains[i]
-        for e, (warm_inputs, segments) in enumerate(experiments):
-            state = chained.warmup_states(theta, warm_inputs, out_of_bounds='clip')
+        for e, (pre_state, segments) in enumerate(experiments):
+            state = chained.carried(pre_state)
             for pos, (sub_type, inputs, truth) in enumerate(segments):
                 bundle = chained.types[sub_type]
-                x = np.concatenate([theta, inputs, state])
-                if np.any(x < bundle.param_mins) or np.any(x > bundle.param_maxs):
+                parts = [theta, inputs] + ([state] if chained.type_info(sub_type).get(
+                    'start_states', True) else [])
+                x = np.concatenate(parts)
+                if bundle is not None and (np.any(x < bundle.param_mins) or
+                                           np.any(x > bundle.param_maxs)):
                     clipped += 1
                 features, state = chained.step(sub_type, theta, inputs, state,
                                                out_of_bounds='clip')
@@ -551,9 +636,11 @@ class ChainPlan:
 
     Built once per obs_data, before the first evaluation, and refuses everything the
     emulator cannot answer for: an untyped or unknown sub-experiment, a value fixed in
-    training that differs here, a pre_time or sim_times value it was not trained for, a data_item
-    whose definition is not one of its type's features, or a chain-validation R2 below
-    min_r2 for a feature the calibration reads.
+    training that differs here, an input that is not of the form training drew it in, a
+    type without start states anywhere but first, a data_item whose definition is not one of
+    its type's features, or a chain-validation R2 below min_r2 for a feature the calibration
+    reads. Each experiment's start states come from running the model through its pre_time
+    (``start_states(theta, pre_time, first_values)``, given to :meth:`evaluate`).
     """
 
     def __init__(self, chained, obs_info, protocol_info, min_r2=None):
@@ -579,8 +666,8 @@ class ChainPlan:
                          if weights[k] != 0})
         trained_ptc = set()
         for info in meta['types'].values():
-            trained_ptc |= set(info['input_names']) | set(info['fixed_params'])
-        trained_ptc -= {'sim_times', 'pre_times'}
+            trained_ptc |= set((info['ranges'].get('params_to_change') or {})) | \
+                set(info['fixed_params'])
         missing_ptc = sorted(trained_ptc - set(ptc))
         extra_ptc = sorted(set(ptc) - trained_ptc)
         if missing_ptc:
@@ -588,23 +675,15 @@ class ChainPlan:
                           f'every sub-experiment; give them their values here')
         if extra_ptc:
             errors.append(f'  params_to_change has {extra_ptc}, which training never changed')
+        self.ptc_names = sorted(ptc)
 
         self.experiments = {}
         for e in wanted:
             row = types[e]
-            if row[0] != meta['first_type']:
-                errors.append(f"  experiment {e} starts with '{row[0]}'; the warm-up was "
-                              f"trained for experiments starting with '{meta['first_type']}'")
-                continue
-            first = meta['types'][meta['first_type']]
-            warm = []
-            for name in first['warmup_input_names']:
-                warm.append(float(pre_times[e]) if name == 'pre_times' else
-                            self._input(name, e, 0, sim_times, ptc))
-            if meta.get('pre_time') is not None and not _close(pre_times[e], meta['pre_time']):
-                errors.append(f'  experiment {e}: pre_time {pre_times[e]} but the warm-up was '
-                              f'trained for {meta["pre_time"]} only (give the first type a '
-                              f'pre_times range in emulator_ranges and retrain to vary it)')
+            first_values = [ptc[k][e][0] for k in self.ptc_names]
+            if any(isinstance(v, str) for v in first_values):
+                errors.append(f'  experiment {e}: sub-experiment 0 uses a trace or shape, which '
+                              f'pre_time would also run; use a number there')
             segments = []
             starts = [protocol_clock_start(sim_times[e], s) for s in range(len(row))]
             for s, sub_type in enumerate(row):
@@ -614,30 +693,25 @@ class ChainPlan:
                                   f"types {sorted(meta['types'])}")
                     continue
                 info = meta['types'][sub_type]
+                if not info.get('start_states', True) and s > 0:
+                    errors.append(f"  {where}: '{sub_type}' was trained without start states, "
+                                  f"so it can only start an experiment")
                 if info['fixed_duration'] is not None and not _close(sim_times[e][s],
                                                                      info['fixed_duration']):
                     errors.append(f"  {where}: sim_times {sim_times[e][s]} but '{sub_type}' "
                                   f"was trained for {info['fixed_duration']} only")
                 for name, value in info['fixed_params'].items():
-                    here = ptc.get(name, [[None]])[e][s] if name in ptc else None
-                    if here is None:
+                    if name not in ptc:
                         continue
-                    if isinstance(value, str) or isinstance(here, str):
-                        same = value == here
-                    else:
-                        same = _close(here, value)
-                    if not same:
-                        errors.append(f"  {where}: {name} is {here} but '{sub_type}' was "
-                                      f"trained with {value} only")
-                inputs = []
-                for name in info['input_names']:
-                    value = self._input(name, e, s, sim_times, ptc)
-                    if value is None:
-                        errors.append(f"  {where}: {name} must be a number for '{sub_type}'")
-                        value = float('nan')
-                    inputs.append(value)
+                    here = fixed_value(protocol_info, ptc[name][e][s])
+                    if not same_fixed_value(here, value):
+                        errors.append(f"  {where}: {name} is {ptc[name][e][s]!r} but "
+                                      f"'{sub_type}' was trained with {value} only")
+                values, problems = subexperiment_inputs(info['ranges'], protocol_info, e, s)
+                errors += [f"  {where} ('{sub_type}'): {p}" for p in problems]
+                inputs = [values.get(name, float('nan')) for name in info['input_names']]
                 segments.append((sub_type, inputs))
-            self.experiments[e] = (warm, segments, starts)
+            self.experiments[e] = (float(pre_times[e]), first_values, segments, starts)
 
         # each data_item -> (experiment, position, feature, time shift)
         self.slots = []
@@ -667,7 +741,7 @@ class ChainPlan:
                 continue
             f_idx = keys.index(key)
             feat = info['features'][f_idx]
-            start = self.experiments[e][2][s]
+            start = self.experiments[e][3][s]
             shift = 0.0
             if feat['time_behaviour'] == SHIFTS:
                 shift = start
@@ -697,18 +771,18 @@ class ChainPlan:
             raise CAInputError('the chained emulator cannot answer for this obs_data:\n'
                                + '\n'.join(errors))
 
-    @staticmethod
-    def _input(name, e, s, sim_times, ptc):
-        if name == 'sim_times':
-            return float(sim_times[e][s])
-        value = ptc[name][e][s] if name in ptc else None
-        return None if value is None or isinstance(value, str) else float(value)
-
-    def evaluate(self, theta, out_of_bounds='error'):
+    def evaluate(self, theta, start_states, out_of_bounds='error'):
         """Each const data_item's feature (const_idx_to_obs_idx order); 0 for one the
-        calibration does not weight."""
-        per_exp = {e: self.chained.run_experiment(theta, warm, segments, out_of_bounds)
-                   for e, (warm, segments, _) in self.experiments.items()}
+        calibration does not weight. ``start_states(theta, pre_time, first_values)`` gives the
+        model's states after pre_time; experiments with the same pre_time and first values
+        share one run."""
+        cache = {}
+        per_exp = {}
+        for e, (pre_time, first_values, segments, _) in self.experiments.items():
+            key = (pre_time, tuple(first_values))
+            if key not in cache:
+                cache[key] = self.chained.carried(start_states(theta, pre_time, first_values))
+            per_exp[e] = self.chained.run_experiment(theta, cache[key], segments, out_of_bounds)
         out = np.zeros(len(self.slots))
         for k, slot in enumerate(self.slots):
             if slot is not None:
@@ -745,21 +819,28 @@ class ChainedBundleView:
 
 
 def check_chained_matches(chained, param_id_info, model_path=None):
-    """Refuse a chained emulator trained for another parameter box or model."""
+    """Refuse a chained emulator trained for another parameter set, parameter box or model,
+    as EmulatorBundle.check_matches does for a whole-protocol one."""
     from libcuflynx.parsers.PrimitiveParsers import param_entry_labels
     meta = chained.meta
-    errors = []
     live = [str(v) for v in param_entry_labels(param_id_info)]
     if live != list(meta['param_entry_labels']):
-        errors.append(f'  parameters {live}, trained on {meta["param_entry_labels"]}')
+        raise EmulatorQualityError(
+            f'chained emulator was trained for parameters {meta["param_entry_labels"]} but '
+            f'this run calibrates {live}. Retrain the emulator.')
     for key in ('param_mins', 'param_maxs'):
-        if not np.allclose(np.asarray(param_id_info[key], float), meta[key], rtol=1e-12):
-            errors.append(f'  {key} {list(param_id_info[key])}, trained with {meta[key]}')
+        value = [float(v) for v in param_id_info[key]]
+        if not np.allclose(value, meta[key], rtol=1e-12):
+            raise EmulatorQualityError(
+                f'chained emulator is stale: {key} has changed since it was trained '
+                f'({meta[key]} -> {value}). Retrain it with do_emulation: true, or point '
+                f'emulator_dir at the right one.')
     trained = (meta.get('fingerprint') or {}).get('model_content_sha256')
     if trained and model_path and os.path.isfile(model_path):
-        if model_content_digest(model_path) != trained:
-            errors.append(f'  the model {model_path} has changed since training')
-    if errors:
-        raise CAInputError('the chained emulator was trained for something else:\n'
-                           + '\n'.join(errors) + '\nRetrain it, or point emulator_dir at '
-                                                 'the right one.')
+        live_sha = model_content_digest(model_path)
+        if live_sha != trained:
+            raise EmulatorQualityError(
+                f'chained emulator is stale: model_content_sha256 has changed since it was '
+                f'trained ({trained[:12]}... -> {live_sha[:12]}...). The model {model_path} '
+                f'differs. Retrain it with do_emulation: true, or point emulator_dir at the '
+                f'right one.')

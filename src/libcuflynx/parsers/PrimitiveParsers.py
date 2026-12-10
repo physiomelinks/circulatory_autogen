@@ -25,6 +25,7 @@ import re
 from libcuflynx.errors import CAInputError
 from libcuflynx.utilities.protocol_shapes import materialise_shapes, validate_trace_references
 from libcuflynx.utilities.subexperiment_types import (validate_emulator_ranges,
+                                                     validate_emulator_types,
                                                      validate_subexperiment_types)
 from libcuflynx.parsers.solver_names import canonical_solver_name
 from libcuflynx.schemas import OBS_DATA_SCHEMA, PARAMS_FOR_ID_SCHEMA
@@ -2307,6 +2308,16 @@ ANALYSIS_OPTIONS = {
              'choices': ['error', 'warn', 'clip'],
              'description': ('What to do when a parameter falls outside the box the emulator '
                              'was trained in: refuse, warn and extrapolate, or clip to the box.')},
+            {'name': 'check_start_states', 'type': 'bool', 'default': True, 'required': False,
+             'description': ('Chained emulators: check the states each sub-experiment starts '
+                             'from against what training saw, under out_of_bounds. False '
+                             'passes them through unchecked; parameters and the '
+                             'emulator_ranges inputs are still checked.')},
+            # Read by chained_emulator.train_chained, after the training simulations.
+            {'name': 'end_state_rtol', 'type': 'float', 'default': 1e-3, 'required': False,
+             'description': ('Chained emulators: how far a type with end_states "start" may '
+                             'drift over a sub-experiment, as a fraction of each state\'s '
+                             'spread over training. Training refuses a type that drifts more.')},
             # Read by chained_emulator.train_chained, before the training simulations.
             {'name': 'check_obs_data_coverage', 'type': 'bool', 'default': True,
              'required': False,
@@ -3277,6 +3288,8 @@ class YamlFileParser(object):
         emulator_settings.setdefault('min_r2', 0.9)
         emulator_settings.setdefault('out_of_bounds', 'error')
         emulator_settings.setdefault('check_obs_data_coverage', True)
+        emulator_settings.setdefault('check_start_states', True)
+        emulator_settings.setdefault('end_state_rtol', 1e-3)
         emulator_settings.setdefault('fd_rel_step', 1e-3)
         emulator_settings.setdefault('include_prediction_items', False)
 
@@ -4102,10 +4115,12 @@ class ObsAndParamDataParser(object):
             # The same waveforms written as Myokit-style events rather than
             # point tables; expanded into protocol_traces below.
             "protocol_shapes": {},
-            # sub-experiment labels and the ranges an emulator is trained over
-            # (utilities/subexperiment_types.py); a calibration ignores both
+            # sub-experiment labels, the ranges an emulator is trained over and how each
+            # type's emulator uses the states (utilities/subexperiment_types.py); a
+            # calibration with the model ignores them
             "subexperiment_types": None,
             "emulator_ranges": None,
+            "emulator_types": None,
         }
 
         # keys and types are the schema's; here each missing key gets its default
@@ -4123,6 +4138,7 @@ class ObsAndParamDataParser(object):
         validate_params_to_change(protocol_info)
         validate_subexperiment_types(protocol_info)
         validate_emulator_ranges(protocol_info)
+        validate_emulator_types(protocol_info)
         # Shapes become traces here, once, so every consumer downstream --
         # solver helpers, plotting, anything added later -- keeps seeing only
         # protocol_traces and needs no knowledge of shapes.

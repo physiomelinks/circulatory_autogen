@@ -131,7 +131,7 @@ def test_the_reader_refuses(changes, message):
 def test_a_trace_cannot_be_ranged():
     doc = _doc(params_to_change={Q: [[1.0, "ramp", 1.0], [1.0, 5.0, 1.0]]})
     doc["protocol_info"]["protocol_traces"] = {"ramp": {"t": [0.0, 2.0], "values": [1.0, 4.0]}}
-    with pytest.raises(CAInputError, match=r"a trace name, not a number, at "
+    with pytest.raises(CAInputError, match=r"a trace or shape name, not a number, at "
                                            r"sub-experiment\(s\) \[\(0, 1\)\]"):
         _parse(doc)
 

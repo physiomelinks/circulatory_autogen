@@ -1,9 +1,10 @@
 """Check, before a chained emulator is trained, that its ``emulator_ranges`` cover the values
 in the obs_data files of a study.
 
-For every sub-experiment whose type has ranges, its sim_times and each ranged
-params_to_change value must lie inside them, and an experiment's pre_time inside the
-pre_times range of its first type, if that has one. Types without ranges are not looked at.
+For every sub-experiment whose type has ranges, each value its emulator would take -- its
+sim_times, each ranged params_to_change number, each ranged shape field and shared input --
+must lie inside them, and an experiment's pre_time inside the pre_times range of its first
+type, if that has one. Types without ranges are not looked at.
 :func:`check_obs_data_coverage` reads every obs_data under a directory (``resources_dir``
 by default) and refuses training when a value is outside, so the ranges can be widened
 before the training simulations are run.
@@ -13,6 +14,7 @@ import json
 import os
 
 from libcuflynx.errors import CAInputError
+from libcuflynx.utilities.subexperiment_types import subexperiment_inputs, type_input_range
 
 #: Problems listed per file before the rest are counted.
 MAX_LINES_PER_FILE = 5
@@ -47,9 +49,7 @@ def _outside(value, rng):
 def range_problems(ranges, protocol_info):
     """The values of protocol_info outside ranges (an emulator_ranges dict), as strings."""
     types = protocol_info.get('subexperiment_types') or []
-    sim_times = protocol_info['sim_times']
     pre_times = protocol_info.get('pre_times') or []
-    ptc = protocol_info.get('params_to_change') or {}
     out = []
     for e, row in enumerate(types):
         pre_range = (ranges.get(row[0]) or {}).get('pre_times') if row else None
@@ -57,15 +57,16 @@ def range_problems(ranges, protocol_info):
             out.append(f"experiment {e}: pre_time {pre_times[e]} outside "
                        f"{pre_range['min']}-{pre_range['max']}")
         for s, sub_type in enumerate(row):
-            rng = ranges.get(sub_type) or {}
+            rng = ranges.get(sub_type)
+            if not rng:
+                continue
             where = f'[{e}][{s}] {sub_type}'
-            if rng.get('sim_times') and _outside(sim_times[e][s], rng['sim_times']):
-                out.append(f"{where}: sim_times {sim_times[e][s]} outside "
-                           f"{rng['sim_times']['min']}-{rng['sim_times']['max']}")
-            for name, prange in (rng.get('params_to_change') or {}).items():
-                if name in ptc and _outside(ptc[name][e][s], prange):
-                    out.append(f"{where}: {name} {ptc[name][e][s]} outside "
-                               f"{prange['min']}-{prange['max']}")
+            values, problems = subexperiment_inputs(rng, protocol_info, e, s)
+            out += [f'{where}: {p}' for p in problems]
+            for name, value in values.items():
+                r = type_input_range(rng, name)
+                if _outside(value, r):
+                    out.append(f"{where}: {name} {value:g} outside {r['min']}-{r['max']}")
     return out
 
 

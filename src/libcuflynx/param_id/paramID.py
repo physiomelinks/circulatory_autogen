@@ -2431,7 +2431,10 @@ class ParamID():
             # one emulator per sub-experiment type: checked and mapped onto this protocol
             self.sim_helper.configure(self.obs_info, self.protocol_info, self.param_id_info,
                                       self.model_path,
-                                      min_r2=self._use_time_setting('min_r2', 0.9, bundle))
+                                      min_r2=self._use_time_setting('min_r2', 0.9, bundle),
+                                      check_start_states=self._use_time_setting(
+                                          'check_start_states', True, bundle),
+                                      model_helper=self._chained_model_helper())
             self.sim_helper.set_obs_map(self.obs_info['const_idx_to_obs_idx'],
                                         num_obs=self.obs_info['num_obs'])
             return
@@ -2459,6 +2462,14 @@ class ParamID():
         bundle.check_quality(self._use_time_setting('min_r2', 0.9, bundle))
         self.sim_helper.set_obs_map(self.obs_info['const_idx_to_obs_idx'],
                                     num_obs=self.obs_info['num_obs'])
+
+    def _chained_model_helper(self):
+        """A solver helper on the model (not the emulator), which a chained emulator runs
+        through each experiment's pre_time for the start states."""
+        return get_simulation_helper(solver=self.solver_info.get('solver'),
+                                     model_type=self.model_type, model_path=self.model_path,
+                                     dt=self.dt, sim_time=self.sim_time,
+                                     solver_info=self.solver_info, pre_time=self.pre_time)
 
     def _use_time_setting(self, name, default, bundle=None):
         """An ``emulator_settings`` value that is read when the emulator is *used*.

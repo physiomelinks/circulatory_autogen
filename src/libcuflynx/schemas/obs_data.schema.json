@@ -1182,7 +1182,17 @@
           "additionalProperties": {
             "$ref": "#/$defs/emulatorTypeRanges"
           },
-          "description": "{type: ranges}: what emulator training varies for each sub-experiment type in subexperiment_types. A calibration ignores it and uses the exact sim_times and params_to_change. Needs subexperiment_types. Default: none."
+          "description": "{type: ranges}: what emulator training varies for each sub-experiment type in subexperiment_types. A calibration with the model ignores it and uses the exact sim_times and params_to_change. Needs subexperiment_types. Default: none."
+        },
+        "emulator_types": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "$ref": "#/$defs/emulatorTypeSettings"
+          },
+          "description": "{type: settings}: how a chained emulator's type emulator uses the model states. Needs subexperiment_types. Not read by a calibration with the model. Default: none (every type takes its start states and emulates its end states)."
         }
       },
       "required": [
@@ -1355,15 +1365,84 @@
         "pre_times": {
           "$ref": "#/$defs/range"
         },
-        "params_to_change": {
+        "inputs": {
           "type": "object",
           "additionalProperties": {
             "$ref": "#/$defs/range"
           },
-          "description": "{params_to_change qname: range}. Each name must be a params_to_change key with numbers (not trace names) in every sub-experiment of the type."
+          "description": "{name: range}: values drawn once per sub-experiment and shared by the shape fields that name them (e.g. one pulse length for several inputs). Each is an emulator input."
+        },
+        "params_to_change": {
+          "type": "object",
+          "additionalProperties": {
+            "oneOf": [
+              {
+                "$ref": "#/$defs/range"
+              },
+              {
+                "$ref": "#/$defs/shapeRange"
+              }
+            ]
+          },
+          "description": "{params_to_change qname: range}. A {min, max} range is for a name holding numbers in every sub-experiment of the type; a shape range for one naming a protocol_shapes entry there."
         }
       },
-      "description": "Ranges for one sub-experiment type. sim_times is the range of its sim_times values (its sub-experiments' durations); pre_times, only on the type that starts the experiments, the range of pre_times values the warm-up is trained over (without it every experiment needs the same pre_time). A value with no range keeps the protocol's value."
+      "description": "Ranges for one sub-experiment type. sim_times is the range of its sim_times values (its sub-experiments' durations); pre_times, only on a type that starts experiments, the range of pre_times training draws from, so the type sees the start states they give. A value with no range keeps the protocol's value."
+    },
+    "shapeRange": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "shape"
+      ],
+      "properties": {
+        "shape": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {
+            "enum": [
+              "level",
+              "start",
+              "length",
+              "period",
+              "baseline",
+              "from",
+              "to"
+            ]
+          },
+          "additionalProperties": {
+            "oneOf": [
+              {
+                "$ref": "#/$defs/range"
+              },
+              {
+                "type": "string",
+                "description": "The name of an entry of inputs."
+              }
+            ]
+          },
+          "description": "{field: range or input name}: the fields of the shape training draws (a one-event shape's level, start, length, period, baseline; a ramp's from, to). Fields not named keep the protocol's values, which must be the same in every sub-experiment of the type."
+        }
+      },
+      "description": "A range for a params_to_change name that follows a protocol_shapes entry."
+    },
+    "emulatorTypeSettings": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "start_states": {
+          "type": "boolean",
+          "description": "Whether the type's emulator takes the states it starts from. false for a type that only starts experiments, whose start states follow from the parameters and its settings. Default: true."
+        },
+        "end_states": {
+          "enum": [
+            "emulated",
+            "start"
+          ],
+          "description": "\"emulated\" to emulate the states it ends at, \"start\" to pass its start states on unchanged (a type that stays at steady state; training checks it does). Default: \"emulated\"."
+        }
+      },
+      "description": "How one type's emulator uses the model states."
     }
   }
 }

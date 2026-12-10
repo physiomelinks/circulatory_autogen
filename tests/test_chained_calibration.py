@@ -16,8 +16,8 @@ from test_subexperiment_samples import _infos
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STEPS_OBS = os.path.join(ROOT, 'tests', 'test_inputs', 'Simple_ODE_Benchmark_steps_obs_data.json')
 
-# A chain with known answers. One state s and theta = [a] (the parameter a/a).
-#   warm-up:  s = a
+# A chain with known answers. One state s and theta = [a] (the parameter a/a); pre_time
+# leaves s = a (see _start).
 #   'hold':   a/u fixed at 0, 1 s long; s unchanged
 #   'up':     inputs a/u and duration d; features max = s + u*d and peak time d (from the
 #             sub-experiment start); end state s + u*d
@@ -47,8 +47,12 @@ PEAK = {'operation': 'first_peak_time', 'operands': ['time', 'a/s'], 'operation_
         'time_behaviour': 'shifts', 'label': 'first_peak_time(time, a/s)'}
 
 
+def _start(theta, pre_time, first_values):
+    """The model's states after pre_time, as the chained helper gets them: s = a."""
+    return [float(theta[0])]
+
+
 def _chain(r2=0.99):
-    warmup = _bundle(lambda x: [x[0]], ['a/a'], [0.0], [10.0], ['end a/s'])
     up = _bundle(lambda x: [x[3] + x[1] * x[2], x[2], x[3] + x[1] * x[2]],
                  ['a/a', 'a/u', 'sim_times', 'start a/s'], [0.0, 0.0, 0.5, -100.0],
                  [10.0, 2.0, 10.0, 100.0], ['max(a/s)', 'first_peak_time(time, a/s)',
@@ -58,11 +62,13 @@ def _chain(r2=0.99):
     meta = {
         'param_entry_labels': ['a/a'], 'param_mins': [0.0], 'param_maxs': [10.0],
         'param_names': [['a/a']], 'param_defaults': {'a/a': 1.0}, 'has_modifiers': False,
-        'state_names': ['a/s'], 'first_type': 'hold', 'pre_time': 5.0,
+        'state_names': ['a/s'], 'all_state_names': ['a/s'], 'version': 1,
         'types': {
-            'hold': {'input_names': [], 'warmup_input_names': [], 'fixed_params': {'a/u': 0.0},
+            'hold': {'input_names': [], 'ranges': {}, 'fixed_params': {'a/u': 0.0},
                      'fixed_duration': 1.0, 'features': []},
             'up': {'input_names': ['a/u', 'sim_times'], 'fixed_params': {},
+                   'ranges': {'sim_times': {'min': 0.5, 'max': 10.0},
+                              'params_to_change': {'a/u': {'min': 0.0, 'max': 2.0}}},
                    'fixed_duration': None, 'features': [MAX, PEAK]}},
         'type_dirs': {'hold': 'types/0_hold', 'up': 'types/1_up'},
         'settings': {'out_of_bounds': 'error'},
@@ -71,7 +77,7 @@ def _chain(r2=0.99):
             {'type': 'up', 'feature': 'max(a/s)', 'r2': r2},
             {'type': 'up', 'feature': 'first_peak_time(time, a/s)', 'r2': r2}]},
     }
-    return ChainedEmulator(meta, warmup, {'hold': hold, 'up': up})
+    return ChainedEmulator(meta, {'hold': hold, 'up': up})
 
 
 def _item(name, op, operands, sub, unit='m', exp=0, **extra):
@@ -100,7 +106,32 @@ def test_each_data_item_is_read_from_the_chain(tmp_path):
     plan = _plan(_doc(), tmp_path)
     # a = 3: up(u=1, d=2) from s=3 -> max 5, peak at 2 s into a sub-experiment starting at 1 s;
     # up(u=0.5, d=4) from s=5 -> max 7, peak at 4 s into one starting at 4 s
-    np.testing.assert_allclose(plan.evaluate([3.0]), [5.0, 3.0, 7.0, 8.0])
+    np.testing.assert_allclose(plan.evaluate([3.0], _start), [5.0, 3.0, 7.0, 8.0])
+
+
+@pytest.mark.unit
+def test_the_start_states_come_from_pre_time_once_per_distinct_start(tmp_path):
+    """Any pre_time is answered (the model runs it); experiments starting alike share one
+    run."""
+    doc = _doc(pre_times=[7.0, 7.0], sim_times=[[1.0, 2.0], [1.0, 2.0]],
+               subexperiment_types=[['hold', 'up'], ['hold', 'up']],
+               params_to_change={'a/u': [[0.0, 1.0], [0.0, 1.0]]})
+    doc['data_items'] = [_item('m0', 'max', ['a/s'], 1, exp=0),
+                         _item('m1', 'max', ['a/s'], 1, exp=1)]
+    calls = []
+    start = lambda theta, pre, first: calls.append((pre, list(first))) or [float(theta[0])]
+    np.testing.assert_allclose(_plan(doc, tmp_path).evaluate([3.0], start), [5.0, 5.0])
+    assert calls == [(7.0, [0.0])]
+
+
+@pytest.mark.unit
+def test_a_type_without_start_states_only_starts_experiments(tmp_path):
+    chained = _chain()
+    chained.meta['types']['hold']['start_states'] = False
+    obs_info, protocol_info = _infos(_doc(), tmp_path)
+    with pytest.raises(CAInputError, match=r"sub-experiment 2: 'hold' was trained without "
+                                           r"start states, so it can only start an experiment"):
+        ChainPlan(chained, obs_info, protocol_info, min_r2=0.9)
 
 
 @pytest.mark.unit
@@ -115,7 +146,7 @@ def test_any_protocol_of_the_trained_types_is_answered(tmp_path):
                          _item('p1', 'first_peak_time', ['time', 'a/s'], 5, 's', exp=1)]
     plan = _plan(doc, tmp_path)
     # exp 0: 2 + 2*3 = 8; exp 1: 2 + 1 + 1 + 2 = 6, peak 2 s into a sub starting at 5 s
-    np.testing.assert_allclose(plan.evaluate([2.0]), [8.0, 6.0, 7.0])
+    np.testing.assert_allclose(plan.evaluate([2.0], _start), [8.0, 6.0, 7.0])
 
 
 @pytest.mark.unit
@@ -124,15 +155,16 @@ def test_any_protocol_of_the_trained_types_is_answered(tmp_path):
      r'needs protocol_info.subexperiment_types, labelled with the trained types'),
     (lambda d: d['protocol_info']['subexperiment_types'][0].__setitem__(2, 'washout'),
      r"sub-experiment 2: type 'washout' is not one of the trained types \['hold', 'up'\]"),
-    (lambda d: d['protocol_info']['subexperiment_types'][0].__setitem__(0, 'up'),
-     r"experiment 0 starts with 'up'; the warm-up was trained for experiments starting "
-     r"with 'hold'"),
+    (lambda d: d['protocol_info']['subexperiment_types'][0].__setitem__(1, 'hold'),
+     r"sub-experiment 1: sim_times 2.0 but 'hold' was trained for 1.0 only"),
+    (lambda d: d['protocol_info']['params_to_change']['a/u'][0].__setitem__(1, 'trace_1')
+     or d['protocol_info'].update({'protocol_traces': {'trace_1': {'t': [0, 2],
+                                                                   'values': [1, 1]}}}),
+     r"sub-experiment 1 \('up'\): a/u is 'trace_1'; a number is ranged"),
     (lambda d: d['protocol_info']['sim_times'][0].__setitem__(2, 1.5),
      r"sub-experiment 2: sim_times 1.5 but 'hold' was trained for 1.0 only"),
     (lambda d: d['protocol_info']['params_to_change']['a/u'][0].__setitem__(2, 0.3),
      r"sub-experiment 2: a/u is 0.3 but 'hold' was trained with 0.0 only"),
-    (lambda d: d['protocol_info'].update({'pre_times': [7.0]}),
-     r'pre_time 7.0 but the warm-up was trained for 5.0 only'),
     (lambda d: d['protocol_info']['params_to_change'].update({'a/k': [[1.0] * 4]}),
      r"params_to_change has \['a/k'\], which training never changed"),
     (lambda d: d['protocol_info'].update({'params_to_change': {}}),
@@ -174,7 +206,37 @@ def test_an_unweighted_item_the_chain_cannot_answer_is_left_out(tmp_path):
     doc = _doc()
     doc['data_items'].append(_item('min 1', 'min', ['a/s'], 1, weight=0.0))
     plan = _plan(doc, tmp_path)
-    np.testing.assert_allclose(plan.evaluate([3.0]), [5.0, 3.0, 7.0, 8.0, 0.0])
+    np.testing.assert_allclose(plan.evaluate([3.0], _start), [5.0, 3.0, 7.0, 8.0, 0.0])
+
+
+class _ModelHelper:
+    """Stands in for a solver helper on the model: pre_time leaves s = a."""
+    dt = 0.1
+
+    def __init__(self, names=('a/s',)):
+        self.names, self.values = list(names), {}
+
+    def get_state_names(self):
+        return self.names
+
+    def set_param_vals(self, names, values, change_states=True):
+        for name, value in zip(names, values):
+            self.values[name[0] if isinstance(name, list) else name] = value
+
+    def reset_states(self):
+        pass
+
+    def update_times(self, *args):
+        pass
+
+    def run(self):
+        return True
+
+    def get_state_values(self):
+        return np.array([self.values['a/a']])
+
+    def reset_and_clear(self):
+        pass
 
 
 @pytest.mark.unit
@@ -183,8 +245,13 @@ def test_the_helper_answers_each_data_item_from_the_chain(tmp_path):
     obs_info, protocol_info = _infos(_doc(), tmp_path)
     helper = ChainedSimulationHelper(None, chained=_chain())
     helper.set_protocol_info(protocol_info)
-    helper.configure(obs_info, protocol_info, {'param_names': [['a/a']], 'param_mins': [0.0],
-                                               'param_maxs': [10.0]}, min_r2=0.9)
+    info = {'param_names': [['a/a']], 'param_mins': [0.0], 'param_maxs': [10.0]}
+    with pytest.raises(CAInputError, match='needs a solver helper on the model'):
+        helper.configure(obs_info, protocol_info, info, min_r2=0.9)
+    with pytest.raises(CAInputError, match=r"the model has states \['a/x'\]"):
+        helper.configure(obs_info, protocol_info, info, min_r2=0.9,
+                         model_helper=_ModelHelper(['a/x']))
+    helper.configure(obs_info, protocol_info, info, min_r2=0.9, model_helper=_ModelHelper())
     helper.set_obs_map(obs_info['const_idx_to_obs_idx'], num_obs=obs_info['num_obs'])
     helper.set_theta([3.0])
     assert helper.run()
@@ -199,9 +266,24 @@ def test_the_helper_answers_each_data_item_from_the_chain(tmp_path):
 @pytest.mark.unit
 def test_a_chained_emulator_trained_for_another_box_is_refused(tmp_path):
     from libcuflynx.emulators.chained_emulator import check_chained_matches
-    with pytest.raises(CAInputError, match=r'param_maxs \[20.0\], trained with \[10.0\]'):
+    from libcuflynx.emulators.emulator_bundle import EmulatorQualityError
+    with pytest.raises(EmulatorQualityError,
+                       match=r'chained emulator is stale: param_maxs has changed since it was '
+                             r'trained \(\[10.0\] -> \[20.0\]\)'):
         check_chained_matches(_chain(), {'param_names': [['a/a']], 'param_mins': [0.0],
                                          'param_maxs': [20.0]})
+    with pytest.raises(EmulatorQualityError,
+                       match=r"trained for parameters \['a/a'\] but this run calibrates "
+                             r"\['a/b'\]. Retrain the emulator."):
+        check_chained_matches(_chain(), {'param_names': [['a/b']], 'param_mins': [0.0],
+                                         'param_maxs': [10.0]})
+    model = tmp_path / 'model.cellml'
+    model.write_text('<model/>')
+    chained = _chain()
+    chained.meta['fingerprint'] = {'model_content_sha256': 'f' * 64}
+    with pytest.raises(EmulatorQualityError, match=r'model_content_sha256 has changed'):
+        check_chained_matches(chained, {'param_names': [['a/a']], 'param_mins': [0.0],
+                                        'param_maxs': [10.0]}, str(model))
 
 
 @pytest.mark.unit
@@ -271,7 +353,7 @@ def test_a_calibration_reads_its_features_from_the_chained_emulator(
     theta = 0.5 * (np.asarray(pid.param_id_info['param_mins'])
                    + np.asarray(pid.param_id_info['param_maxs']))
     got = observable_features(pid, theta)
-    state = chained.warmup_states(theta, [1.5], 'clip')
+    state = chained.carried(pid.sim_helper._start_states(theta, 1.5, [1.0]))
     _, state = chained.step('baseline', theta, [], state, 'clip')
     f_step, state = chained.step('step', theta, [4.0, 2.5], state, 'clip')
     f_base, _ = chained.step('baseline', theta, [], state, 'clip')
