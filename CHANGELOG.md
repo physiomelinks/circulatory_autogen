@@ -17,6 +17,10 @@ next release; add to that section as you land a change.
   (a period, a ratio): it is drawn on a figure of its own, the data (+-1 std) and the best fit
   at each subexperiment index (`subexp_features_<prefix>_<obs>_<n>`, and the workflow's
   `best_fit` standard figure), and no longer on its trace's page.
+- `plot_type: separate_vs_params_to_change`: the same figure, against the value a
+  `params_to_change` entry sets in each subexperiment (the first that is a number in every
+  subexperiment of the experiment and not the same in all; `subexp_input`), labelled by its
+  name. With no such entry it is drawn against the subexperiment index.
 - Module libraries as downloaded releases: a `module_library_dirs` entry can be
   `{url, sha256}`, a library archive downloaded on first use, sha256-checked and kept in the
   user cache (`$CUFLYNX_CACHE_DIR`, else the platform's). libcuflynx pins one physiome-modules
