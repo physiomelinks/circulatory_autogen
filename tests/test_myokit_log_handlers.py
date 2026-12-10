@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 import libcuflynx
-from libcuflynx.utilities.mpi_utils import LAUNCHER_ENV_VARS
+from libcuflynx.utilities.mpi_utils import launcher_environment
 from test_myokit_get_results import CELLML
 
 pytestmark = pytest.mark.unit
@@ -41,7 +41,7 @@ def test_a_warning_after_a_myokit_compile_is_printed(tmp_path):
     src = str(Path(libcuflynx.__file__).resolve().parents[1])  # the libcuflynx under test
     paths = [src, os.environ.get('PYTHONPATH')]
     # Without the launcher's variables the child does not start MPI outside any job.
-    env = {k: v for k, v in os.environ.items() if k not in LAUNCHER_ENV_VARS}
+    env = launcher_environment(os.environ)
     env['PYTHONPATH'] = os.pathsep.join(filter(None, paths))
     run = subprocess.run([sys.executable, str(script), str(model)], capture_output=True,
                          text=True, timeout=300, cwd=tmp_path, env=env)
