@@ -7,6 +7,10 @@ next release; add to that section as you land a change.
 
 ### Added
 
+- Each of a calibration workflow plan's `target_values` names the derivation whose output it is
+  in the generated model, `derivation` (the target's own derivation, or a library one as its
+  instance's, `heart/la_E_A`), None where no derivation sets it or its value is calibrated or
+  set by hand (`derivations.embed.derived_outputs`).
 - `cuflynx-upgrade heart` gives a flat heart the parameterisation its `renames.json`
   `heart_versions` entry names (`"parameterisation": "LVprop"` for `vp_LVprop`, once the module
   library says so). The heart then starts from that parameterisation's values, and its
@@ -19,8 +23,8 @@ next release; add to that section as you land a change.
   different values of), with a warning (`calibration_workflow.overwrites`).
 - Generation embeds a model's CellML derivations (`<prefix>_derivations.json` beside its
   parameters file): each is a component `derivation_<name>` of the generated model, the
-  parameters it sets are connected from it and leave the parameters file (a calibrated one
-  stays), and its obs_data inputs and fixed constants become parameters
+  parameters it sets are connected from it and leave the parameters file (one calibrated or
+  set by hand stays), and its obs_data inputs and fixed constants become parameters
   `derivation_<name>/<symbol>` that can be edited and calibrated. Python derivations are
   unchanged.
 - A module library's parameterisation may have derivations (`<name>_derivations.json` beside
@@ -67,6 +71,10 @@ next release; add to that section as you land a change.
 
 ### Changed
 
+- A derivation leaves a parameter set by hand as it is, as it does a calibrated one: the
+  host's derivations too, not only a library's (`cuflynx-derive` neither checks nor writes it,
+  and generation keeps it a parameter). `derivations.is_calibrated` and `calibrated_outputs`
+  are now `is_kept` and `kept_outputs`, with the origins in `KEPT_ORIGINS`.
 - libcuflynx pins physiome-modules v2026.12.1, so a model whose user inputs leave
   `use_builtin_modules` unset generates from that release; `use_builtin_modules: true` still
   gives the built-in modules. Every model shipped with libcuflynx (`resources/`, the test
