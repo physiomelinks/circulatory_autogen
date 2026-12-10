@@ -31,7 +31,7 @@ from libcuflynx.scripts.script_generate_with_new_architecture import generate_wi
 from libcuflynx.utilities import parameters_file
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-RESOURCES_DIR = os.path.join(REPO_ROOT, 'resources')
+RESOURCES_DIR = os.path.join(REPO_ROOT, 'tests', 'test_inputs', 'resources')
 PREFIX = 'm'
 
 

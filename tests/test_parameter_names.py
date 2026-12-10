@@ -24,7 +24,7 @@ from libcuflynx.utilities.parameter_names import (host_model_names, model_name, 
 from _parameters import MODEL, MODULE, read_parameters, write_parameters
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-RESOURCES_DIR = os.path.join(REPO_ROOT, 'resources')
+RESOURCES_DIR = os.path.join(REPO_ROOT, 'tests', 'test_inputs', 'resources')
 
 # --------------------------------------------------------------------------------------------
 # the names

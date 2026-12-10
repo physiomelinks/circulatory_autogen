@@ -19,7 +19,7 @@ from libcuflynx.parsers.PrimitiveParsers import (
 from libcuflynx.upgrade import main as upgrade
 from libcuflynx.utilities import params_for_id_file as pfi
 
-RESOURCES = pathlib.Path(__file__).resolve().parent.parent / 'resources'
+RESOURCES = pathlib.Path(__file__).resolve().parent / 'test_inputs' / 'resources'
 FIXTURES = sorted(RESOURCES.glob('*params_for_id.json'))
 
 #: a CSV with every column the converter reads: grouped, nested and global vessels, priors,

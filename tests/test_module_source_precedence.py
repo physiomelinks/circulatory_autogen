@@ -18,7 +18,7 @@ from libcuflynx.utilities.module_library import ModuleShadowWarning, ModuleSourc
 from libcuflynx.utilities.package_resources import builtin_modules_dir
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-RESOURCES_DIR = os.path.join(REPO_ROOT, 'resources')
+RESOURCES_DIR = os.path.join(REPO_ROOT, 'tests', 'test_inputs', 'resources')
 KEY = ('Lotka_Volterra', 'nn')
 BUILTIN_CONFIG = os.path.join(builtin_modules_dir(), 'Lotka_Volterra_module_config.json')
 BUILTIN_CELLML = os.path.join(builtin_modules_dir(), 'Lotka_Volterra_modules.cellml')
