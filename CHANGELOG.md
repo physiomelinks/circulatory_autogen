@@ -13,6 +13,12 @@ next release; add to that section as you land a change.
   predictive draw it in its own unit, and validation of a prediction item compares in its
   unit. A unit of another dimension, or a distribution item in other units, raises
   `CAInputError`. Items with an operation, and external_python models, are not converted.
+- `cuflynx-upgrade heart` gives a flat heart the parameterisation its `renames.json`
+  `heart_versions` entry names (`"parameterisation": "LVprop"` for `vp_LVprop`, once the module
+  library says so). The heart then starts from that parameterisation's values, and its
+  derivations set the parameters the flat version computed (`la`, `ra`, `rv` elastances from
+  `lv`'s) in the model, so a calibration of `E_lv_A` becomes one of `heart/lv/E_A` instead of
+  being refused.
 - A calibration workflow's plan says where a value is replaced or used differently along one
   serial path: each step's `overwritten_by` (the parameters it gives that a later step gives
   again) and the plan's `value_differences` (a parameter two steps on one path run with
@@ -116,6 +122,15 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- `CVODE_myokit`: setting a constant moves a state whose initial value depends on it through
+  computed variables (`x(0) = x_init`, `x_init = a * b`), not only one whose initial value
+  names it. Before, such a state kept its old initial value, so calibrating the constant
+  changed nothing. With FSA on and every parameter left to finite differences, a run no longer
+  fails.
+- `substitute_parameter_values` (the calibrated-model writer) finds PhLynx's
+  `instance_parameters` and `global_parameters` by their component ids. In a model where a
+  modeller's own component has the name, PhLynx calls its own `instance_parameters_1`; the
+  value went into the modeller's component, or was left unresolved (CUFLynx #307).
 - A model coupled to 1D (`couple_to_1d`) with a supermodule, such as a heart supermodule, now
   generates: the 0D part of the 1D split no longer stops on its expanded names (`heart__lv`).
 - A parameterisation value of `TODO` (the module library's placeholder for a value the model
