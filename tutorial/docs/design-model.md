@@ -87,6 +87,14 @@ The module array can also be a JSON file, `[file_prefix]_module_array.json`: a l
 
 A record uses these keys. `name` and the type and subtype are required. The input and output lists are optional JSON lists; a space-separated string is accepted too. A record may also name the parameterisation whose parameters it uses, `"parameterisation": "[name]"` (see [Module versions and parameterisations](#module-versions-and-parameterisations)). Other keys are allowed, and keys holding plain values become extra columns, as extra CSV columns do.
 
+A connection couples every port type the two instances share. To couple only some, write the
+entry as an object naming them: `"inp_instances": [{"name": "aorta", "port_types": ["vessel_port"]}]`.
+Either instance's entry may name them; if both do, they must name the same ones, and each must be
+a port type of both instances' facing ports. A type the connection leaves out stays unconnected by
+it (its boundary conditions need values in the parameters file), and the connection is not counted
+in the port order above for that type. A CSV cannot hold this form, and neither can a model with
+1D vessels yet.
+
 A CSV module array is read by converting each row to this record first, so a CSV and its JSON conversion generate byte-identical models. The generator looks for the module array in this order: `[file_prefix]_module_array.json`, then `[file_prefix]_module_array.csv`. A `[file_prefix]_vessel_array.json` or `.csv` is refused; `cuflynx-upgrade module-array [file]` renames and converts it.
 
 To convert CSV arrays, run

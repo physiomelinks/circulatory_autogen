@@ -31,6 +31,10 @@ next release; add to that section as you land a change.
   `CVODE_myokit`: the solver's copy gets an `environment.time`, the file is unchanged, and each
   output is its value at the current parameters, at every output time. The python, casadi and
   `BE_batched_c` generators refuse one, naming `CVODE_myokit`.
+- A module-array connection may name the port types it couples:
+  `{"name": "aorta", "port_types": ["vessel_port"]}` in `inp_instances`/`out_instances`
+  (physiome_schemas module_array). Without them a connection couples every shared port type, as
+  before. The two sides must agree, and each type must be on both modules' facing ports.
 
 - `cuflynx-upgrade module-names <module_array> --module-library-dir <library>/modules` retypes a
   model's modules whose version the module library renamed (`BVC_GI nn` to
@@ -70,6 +74,10 @@ next release; add to that section as you land a change.
   library's `arteriole`, `venule`, `vein` and `capillary pv/vv_micro` are in uL rather than m3.
   `artery vv_micro` stays until its `u = u_0 + u_C + u_ext + 2` (the library's has no `+ 2`) is
   settled.
+- On an emulator (`use_emulator: true`), the genetic algorithm and CMA-ES predict each
+  generation in one emulator call on rank 0 (`ParamID.get_costs_from_ensemble`), as the MCMC
+  ensemble does since #490, instead of one call per candidate spread over the ranks. Same
+  candidates, same result; solver-backed runs are unchanged (#493).
 - `resources/` holds only the 3compartment example that the tutorial, `user_inputs.yaml` and
   `cuflynx-init` use. The test models moved to `tests/test_inputs/resources/` (the tests'
   `resources_dir`; the benchmarks and the `generation_and_calibration` notebook read them there).
@@ -85,19 +93,26 @@ next release; add to that section as you land a change.
   `int(start_frac*(n-1))` to `int(end_frac*(n-1))`, both included. A feature can move by one
   sample; `steady_state_min`/`avg` are `min_in_range`/`mean_in_range` over `[0.5, 1]`. The
   `*_in_range` operations now also run on `casadi_python` models.
-- `CVODE_myokit` returns a constant output (one Myokit cannot log) at every output time, not as
-  a single value, so it lines up with the time series.
 - The module config, module array and parameters schemas are now
   [physiome_schemas](https://github.com/physiomelinks/physiome_schemas) v0.1.0, shared with
   PhLynx, CUFLynx and physiome-modules. Their rules are unchanged; their `$id` names
   physiome_schemas. They ship in `libcuflynx/schemas/physiome_schemas/`, and
   `libcuflynx.schemas.PHYSIOME_SCHEMAS` gives the pinned tag and commit. Format changes to these
   files are physiome_schemas PRs; `python -m libcuflynx.schemas.pin_physiome_schemas` re-pins.
+- **Breaking:** `user_inputs.yaml` no longer holds `pre_time` or `sim_time`. Every run, a plain
+  simulation too, takes its times from the `protocol_info` of the obs_data that
+  `param_id_obs_path` names (a plain simulation runs experiment 0's first sub-experiment; its
+  obs_data may have no data items). A user_inputs file that sets them is refused;
+  `cuflynx-upgrade user-inputs <user_inputs.yaml>` moves them into that obs_data's
+  `protocol_info` when it has none, warns when it has different times, and removes them from
+  the file. A configuration dict built in code may still set them. (#597)
 - The module library is now [physiome-modules](https://github.com/physiomelinks/physiome-modules)
   (renamed from circulatory-autogen-modules; its reports are at
   https://physiomelinks.github.io/physiome-modules/). The docs and CI use the new name; the tests
   find a `physiome-modules` checkout beside this repository, or one still in a
   `circulatory-autogen-modules` folder.
+- `CVODE_myokit` returns a constant output (one Myokit cannot log) at every output time, not as
+  a single value, so it lines up with the time series.
 
 ### Fixed
 
@@ -110,7 +125,14 @@ next release; add to that section as you land a change.
   entry the model uses. Two sources defining a component of one name for different modules
   (`module_config_user`'s `material_prop_visco_const` and the library's `Olufsen2000_v01` both
   define `material_prop_visco_const_type`) had both been written, and the first one read won.
-
+- A module whose CellML gives its elements ids (`id`, or the CellML 1.1 `cmeta:id` that PhLynx
+  annotations name variables by) generates. The ids were copied into the generated modules file,
+  so two instances of the module repeated them in the flattened model, which libCellML and Myokit
+  refuse, and a `cmeta:id` made the file invalid XML. The generated model leaves them out.
+- `CVS0DParamID.plot_outputs()` under MPI plots on rank 0 and returns on the other ranks. Every
+  other rank stopped with `AttributeError: ... no attribute 'plot_dir'`, as only rank 0 has the
+  output directories, so a calibration script calling it on every rank (as
+  `cuflynx-generate-pipeline`'s `run_pipeline.py` and `run_multiple_param_id` do) failed.
 - The AADC gradient (`model_type: aadc_python` with `do_ad`) refuses a params_for_id grouped row
   or modifier entry, naming the backends that support them. It had returned the gradient for the
   entry's first member only, and set a modifier's members to theta itself (#391).
@@ -127,24 +149,12 @@ next release; add to that section as you land a change.
 - Tests that start a child process now give it the environment without the suite's MPI job.
   Under `mpiexec` the child had tried to join the job, failed in `MPI_Init`, and left the run
   hanging in `MPI_Finalize` after its tests had finished (#772).
-- AADC's `tape` gradient strategy no longer keeps a disk cache of its tape (#748). The tape
-  could not be saved, so the first calibration left an empty file and the next one on the same
-  model stopped with `EOFError`. Tapes are now cached in memory, keyed on the cost as well as
-  the model, so one study's tape is never replayed for another.
 - After a `CVODE_myokit` model compiled, every warning sent through Python's logging (such as
   matplotlib's PostScript one when `plot_outputs` saves `.eps` figures) printed
   `--- Logging error --- ValueError: I/O operation on closed file` instead of the warning.
   setuptools set up the root logger during Myokit's compile, while Myokit had pointed stdout
   and stderr at temporary files it then closed. Those handlers are now removed after each
   compile; logging the user configured is left alone.
-- A module whose CellML gives its elements ids (`id`, or the CellML 1.1 `cmeta:id` that PhLynx
-  annotations name variables by) generates. The ids were copied into the generated modules file,
-  so two instances of the module repeated them in the flattened model, which libCellML and Myokit
-  refuse, and a `cmeta:id` made the file invalid XML. The generated model leaves them out.
-- `CVS0DParamID.plot_outputs()` under MPI plots on rank 0 and returns on the other ranks. Every
-  other rank stopped with `AttributeError: ... no attribute 'plot_dir'`, as only rank 0 has the
-  output directories, so a calibration script calling it on every rank (as
-  `cuflynx-generate-pipeline`'s `run_pipeline.py` and `run_multiple_param_id` do) failed.
 
 ## 0.8.1 — 2026-12-04
 

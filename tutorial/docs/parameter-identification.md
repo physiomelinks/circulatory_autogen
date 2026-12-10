@@ -913,8 +913,7 @@ To run the parameter identification we need to set a few entries in the `[CA_dir
     - **bayesian**: Bayesian optimization using scikit-optimize (deprecated, untested)
     - **sp_minimize**: Gradient-based optimizer (L-BFGS-B, local only)
     - **multi_start_sp_minimize**: Multi-start L-BFGS-B — a gradient-based descent from many scattered starting points, so it exploits the gradient but still escapes local minima
-- **pre_time**: the unlogged time a plain simulation (no obs_data) runs to reach steady state. A calibration is timed by the `pre_times` and `sim_times` in the obs_data's `protocol_info`, which every obs_data must have (see the next section).
-- **sim_time**: the logged duration of a plain simulation (no obs_data). A calibration takes its durations from the obs_data's `sim_times`. 
+- **Times**: user_inputs has no `pre_time` or `sim_time`. Every run, a plain simulation too, takes its times from the `pre_times` and `sim_times` in the `protocol_info` of the obs_data named by `param_id_obs_path` (see the next section); a plain simulation runs the first sub-experiment of experiment 0, and an obs_data for one may have no data items. A user_inputs file that sets them is refused; `cuflynx-upgrade user-inputs [user_inputs.yaml]` moves them into its obs_data.
 - **dt**: The output (sample) time step for model outputs
 - **solver_info.MaximumStep**: The CVODE maximum step size (`CVODE_myokit`, `CVODE_libopencor`)
 - **solver_info.dt_solver**: The step of the fixed-step and C++ solvers. A CellML solver does not
@@ -1802,6 +1801,9 @@ is MCMC with the defaults below, or the workflow's `UQ_options` when it has some
 | `num_samples` | 2000 draws of the Gaussian, before those outside the bounds are dropped | laplace |
 | `posterior_predictive` | `true` | every uq step |
 | `posterior_predictive_samples` | 100 | the posterior predictive check |
+
+With `library: pymc` the chains run in parallel only across MPI ranks: each rank samples its
+share of the `num_walkers` chains. On one rank (no `mpiexec`) pyMC samples every chain in turn.
 
 A uq step then runs the posterior predictive check (`libcuflynx.param_id.posterior_predictive`):
 the model at `UQ_options.posterior_predictive_samples` (default 100) posterior draws, from the

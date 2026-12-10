@@ -1079,7 +1079,7 @@
     },
     "protocolInfo": {
       "type": "object",
-      "description": "The simulation protocol: experiments, each a run of sub-experiments. Unknown keys are refused. pre_times and sim_times are required unless pre_time and sim_time are set in user_inputs.yaml (then one experiment of one sub-experiment). Checked by parse_obs_data_json, which also checks that params_to_change rows match sim_times and that every trace name it uses is defined.",
+      "description": "The simulation protocol: experiments, each a run of sub-experiments. Unknown keys are refused. pre_times and sim_times are required: they time every run, a plain simulation (experiment 0, its first sub-experiment) too. Checked by parse_obs_data_json, which also checks that params_to_change rows match sim_times and that every trace name it uses is defined.",
       "additionalProperties": false,
       "properties": {
         "pre_times": {
@@ -1090,7 +1090,7 @@
           "items": {
             "type": "number"
           },
-          "description": "One per experiment: the time (s) simulated before it to reach steady state, not recorded. Default: [pre_time] from user_inputs.yaml."
+          "description": "One per experiment: the time (s) simulated before it to reach steady state, not recorded."
         },
         "sim_times": {
           "type": [
@@ -1103,7 +1103,7 @@
               "type": "number"
             }
           },
-          "description": "One list per experiment of its sub-experiment durations (s). Default: [[sim_time]] from user_inputs.yaml."
+          "description": "One list per experiment of its sub-experiment durations (s)."
         },
         "params_to_change": {
           "type": [

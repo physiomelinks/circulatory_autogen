@@ -74,11 +74,11 @@
           "description": "Required. The module version: the module_subtype of that entry."
         },
         "inp_instances": {
-          "$ref": "#/$defs/nameList",
+          "$ref": "#/$defs/connectionList",
           "description": "The instances feeding this one (connected to its entrance ports). Default: none."
         },
         "out_instances": {
-          "$ref": "#/$defs/nameList",
+          "$ref": "#/$defs/connectionList",
           "description": "The instances this one feeds (connected to its exit ports). Default: none."
         },
         "per_submodule_inputs": {
@@ -148,6 +148,55 @@
       "type": "string",
       "pattern": "^\\s*(?!_)(?![^\\s/]*__)[^\\s/]*[^\\s/_]\\s*$",
       "description": "an instance name (surrounding whitespace is dropped): no whitespace inside, no \"/\", no \"__\", and no \"_\" at either end (nested levels are joined with \"__\": heart/lv is heart__lv)"
+    },
+    "connection": {
+      "type": "object",
+      "description": "A connection that couples only some port types: {\"name\": \"aorta\", \"port_types\": [\"vessel_port\"]}. Without port_types (or as a plain name) a connection couples every port type the two instances share, ports of one type paired in order. When both instances' entries for one connection name port_types, they name the same ones (the loader checks this; JSON Schema cannot). A record that uses this form writes its list form: a space-separated string cannot carry it.",
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The neighbouring instance, as in the plain form (a path such as \"heart/ra\" names a submodule)."
+        },
+        "port_types": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "uniqueItems": true,
+          "description": "The port types this connection couples (each a port_type of a port of both instances, e.g. \"vessel_port\")."
+        }
+      }
+    },
+    "connectionList": {
+      "description": "The connections of one side: a list of instance names or connection objects, or one space-separated string of names (null: none). A name may be a path to a submodule of a supermodule instance, \"heart/ra\" (\"neuron/soma/membrane\" two levels down).",
+      "oneOf": [
+        {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/connection"
+              }
+            ]
+          }
+        },
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   }
 }

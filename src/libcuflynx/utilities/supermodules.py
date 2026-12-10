@@ -63,7 +63,8 @@ import copy
 
 import os
 
-from libcuflynx.utilities.config_schemas import (PER_SUBMODULE_KEYS, SUPERMODULE_FORMAT,
+from libcuflynx.utilities.config_schemas import (PER_SUBMODULE_KEYS, PORT_TYPES_KEYS,
+                                                 SUPERMODULE_FORMAT,
                                                  model_parameters_path,
                                                  read_module_array_records)
 from libcuflynx.utilities.parameterisations import (first_rows_win, is_global_row,
@@ -348,6 +349,18 @@ def _unique(names):
     return list(dict.fromkeys(names))
 
 
+def _rename_port_types(record, list_key, replacements):
+    """Re-key ``record``'s port types for ``list_key`` after names in that list were replaced:
+    ``replacements`` maps an old name to its new names (the submodules a supermodule instance
+    became), each of which couples the same port types."""
+    types_key = PORT_TYPES_KEYS[list_key]
+    old = record.get(types_key)
+    if not old:
+        return
+    record[types_key] = {new: types for n, types in old.items()
+                         for new in replacements.get(n, [n])}
+
+
 def check_interface(supermodule, registry, where):
     """ValueError unless ``supermodule``'s ``interface`` has unique names and existing paths."""
     interface = supermodule.get('interface')
@@ -536,6 +549,15 @@ def _expand_one(records, index, registry, source, ancestry, components=None):
         record['out_instances'] = ([prefixed(n) for n in sub['out_instances']]
                                    + list(per_outputs.get(sub['name'], []))
                                    + path_outputs.get(sub['name'], []))
+        # port types between siblings, and those the instance names for its hosts
+        for list_key, per in (('inp_instances', per_inputs), ('out_instances', per_outputs)):
+            types_key = PORT_TYPES_KEYS[list_key]
+            types = {prefixed(n): t for n, t in (sub.get(types_key) or {}).items()}
+            types.update({h: (instance.get(types_key) or {})[h] for h in per.get(sub['name'], [])
+                          if h in (instance.get(types_key) or {})})
+            record.pop(types_key, None)
+            if types:
+                record[types_key] = types
         for per_key in PER_SUBMODULE_KEYS:
             if per_key in record:
                 record[per_key] = {s: [prefixed(h) for h in hosts]
@@ -551,18 +573,14 @@ def _expand_one(records, index, registry, source, ancestry, components=None):
                          f'in the module array. Rename the instance or the clashing records.')
 
     for other in by_name.values():
-        for list_key in ('out_instances', 'inp_instances'):
+        for list_key, per in (('out_instances', per_inputs), ('inp_instances', per_outputs)):
+            replacements = {n: [renamed[n]] for n in other[list_key] if n in renamed}
             other[list_key] = [renamed.get(n, n) for n in other[list_key]]
-        if name in other['out_instances']:
-            other['out_instances'] = _splice(
-                other['out_instances'], name,
-                _unique(prefixed(_head(s)[0]) for s, hosts in per_inputs.items()
-                        if other['name'] in hosts))
-        if name in other['inp_instances']:
-            other['inp_instances'] = _splice(
-                other['inp_instances'], name,
-                _unique(prefixed(_head(s)[0]) for s, hosts in per_outputs.items()
-                        if other['name'] in hosts))
+            if name in other[list_key]:
+                replacements[name] = _unique(prefixed(_head(s)[0]) for s, hosts in per.items()
+                                             if other['name'] in hosts)
+                other[list_key] = _splice(other[list_key], name, replacements[name])
+            _rename_port_types(other, list_key, replacements)
         # another instance not expanded yet that names this one as a host: its per_submodule_*
         # lists now name the submodules that link to it (whichever of the two expands first)
         for per_key, links in (('per_submodule_inputs', per_outputs),

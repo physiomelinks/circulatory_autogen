@@ -80,7 +80,11 @@ key                   meaning
                       default_parameterisation)
 ====================  ==================================================
 
-A list may also be given as one space-separated string. Other keys are allowed. A supermodule
+A list may also be given as one space-separated string. A list entry may be a connection
+object, ``{"name": ..., "port_types": [...]}``, that couples only those port types: the record
+keeps the name in its list and the types in ``inp_port_types``/``out_port_types``
+(``{neighbour: [types]}``), which ``share_connection_port_types`` copies to the other side.
+Other keys are allowed. A supermodule
 instance adds
 
 * ``per_submodule_inputs`` -- ``{submodule: [host, ...]}``: the hosts feeding that
@@ -106,6 +110,7 @@ import sys
 
 import pandas as pd
 
+from libcuflynx.errors import CAInputError
 from libcuflynx.generators.multi_port import normalise_port_multi_port
 from libcuflynx.utilities.parameter_names import check_instance_name
 from libcuflynx.upgrade import hint
@@ -135,6 +140,10 @@ MODULE_ARRAY_COLUMN_ORDER = ('name', 'module_type', 'module_subtype', 'inp_insta
                              'out_instances')
 # a record's keys whose values are lists of instance names
 _LIST_COLUMNS = ('inp_instances', 'out_instances')
+# a normalised record's {neighbour: [port types]} for the connections of each list that name
+# port_types (a connection object, {"name", "port_types"}); a connection not in it couples every
+# port type the two instances share
+PORT_TYPES_KEYS = {'inp_instances': 'inp_port_types', 'out_instances': 'out_port_types'}
 PER_SUBMODULE_KEYS = ('per_submodule_inputs', 'per_submodule_outputs')
 # keys PhLynx writes for itself (layout, interface metadata): read and dropped
 PHLYNX_ONLY_KEY_PREFIX = 'phlynx_'
@@ -544,6 +553,42 @@ def _name_list(value, where, key):
                      f'not {value!r}.')
 
 
+def _connection_list(value, where, key):
+    '''``(names, {name: [port types]})`` from an inp/out list: names, connection objects
+    ``{"name", "port_types"}`` (the dict holds those that name port_types), or one
+    space-separated string of names.'''
+    if not isinstance(value, list):
+        return _name_list(value, where, key), {}
+    names, port_types = [], {}
+    for item in value:
+        if not isinstance(item, dict):
+            names += _name_list([item], where, key)
+            continue
+        name = item.get('name')
+        if not isinstance(name, str) or len(name.split()) != 1:
+            raise ValueError(f'{where}: a connection in "{key}" needs a "name" (one instance '
+                             f'name), not {item!r}.')
+        name = name.strip()
+        names.append(name)
+        if 'port_types' in item:
+            types = item['port_types']
+            if not isinstance(types, list) or not types or \
+                    not all(isinstance(t, str) and t.strip() for t in types):
+                raise ValueError(f'{where}: "{key}" connection "{name}" has port_types '
+                                 f'{types!r}; give a non-empty list of port types, or leave '
+                                 f'port_types out to couple every port type the two share.')
+            port_types[name] = [t.strip() for t in types]
+    return names, port_types
+
+
+def _connection_entries(record, key):
+    '''A normalised record's ``key`` list in its JSON form: names, and a connection object
+    for each neighbour it couples only some port types with.'''
+    port_types = record.get(PORT_TYPES_KEYS[key]) or {}
+    return [{'name': n, 'port_types': list(port_types[n])} if n in port_types else n
+            for n in record.get(key, [])]
+
+
 def normalise_per_submodule(value, where, key):
     '''
     ``per_submodule_inputs``/``per_submodule_outputs`` as an ordered ``{submodule: [hosts]}``
@@ -608,7 +653,13 @@ def normalise_vessel_record(record, source=None, index=None, what='module array'
         if key in ('name', 'module_type', 'module_subtype'):
             continue
         if key in _LIST_COLUMNS:
-            out[key] = _name_list(value, where, key)
+            out[key], port_types = _connection_list(value, where, key)
+            if port_types:
+                out[PORT_TYPES_KEYS[key]] = port_types
+        elif key in PORT_TYPES_KEYS.values():
+            raise ValueError(f'{where}: "{key}" is not a module-array key; name a connection\'s '
+                             f'port types in its {key.split("_")[0]}_instances entry, '
+                             f'{{"name": ..., "port_types": [...]}}.')
         elif key in PER_SUBMODULE_KEYS:
             out[key] = normalise_per_submodule(value, where, key)
         else:
@@ -705,9 +756,11 @@ def vessel_records_to_frame(records):
     columns first, then every other scalar key (in the order first seen); inp/out cells are
     lists, every other cell its first token, or ``[]`` if empty -- the frame
     ``CSVFileParser.get_data_as_dataframe_multistrings(..., vessel_array=True)`` returns for
-    a CSV. Keys holding objects or lists (``per_submodule_*``, positions...) are not columns.
+    a CSV. Keys holding objects or lists (``per_submodule_*``, positions...) are not columns,
+    except ``inp_port_types``/``out_port_types``: a ``{neighbour: [port types]}`` dict in every
+    row (``port_order.couples`` reads them).
     '''
-    columns = list(MODULE_ARRAY_COLUMN_ORDER)
+    columns = list(MODULE_ARRAY_COLUMN_ORDER) + list(PORT_TYPES_KEYS.values())
     for record in records:
         for key, value in record.items():
             if key not in columns and not isinstance(value, (dict, list)):
@@ -715,20 +768,55 @@ def vessel_records_to_frame(records):
     df = pd.DataFrame(index=range(len(records)), columns=columns, dtype=object)
     for i, record in enumerate(records):
         for j, column in enumerate(columns):
-            df.iat[i, j] = _frame_cell(record.get(column), column in _LIST_COLUMNS)
+            if column in PORT_TYPES_KEYS.values():
+                df.iat[i, j] = {n: list(t) for n, t in (record.get(column) or {}).items()}
+            else:
+                df.iat[i, j] = _frame_cell(record.get(column), column in _LIST_COLUMNS)
     return df
 
 
 def vessel_records_to_string_frame(records):
     '''
     Normalised vessel records as a dataframe of strings (lists joined by spaces, empty cells
-    ''), the form a CSV module array is written from.
+    ''), the form a CSV module array is written from. A CSV cannot name a connection's port
+    types: they are left out.
     '''
-    frame = vessel_records_to_frame(records)
+    frame = vessel_records_to_frame(records).drop(columns=list(PORT_TYPES_KEYS.values()))
     for column in frame.columns:
         frame[column] = [' '.join(v) if column in _LIST_COLUMNS else (v if isinstance(v, str) else '')
                          for v in frame[column]]
     return frame
+
+
+def share_connection_port_types(records, source=None):
+    '''
+    ``records`` (normalised, supermodules expanded) with each connection's port types on both
+    of its instances: when ``a`` lists ``b`` with port_types, ``b``'s entry for ``a`` gets
+    them too. Raises CAInputError when the two entries of one connection name different port
+    types. ``records`` is not modified.
+    '''
+    records = [dict(r) for r in records]
+    by_name = {r['name']: r for r in records}
+    for record in records:
+        for key, other_key in (('out_instances', 'inp_instances'),
+                               ('inp_instances', 'out_instances')):
+            for neighbour, types in (record.get(PORT_TYPES_KEYS[key]) or {}).items():
+                other = by_name.get(neighbour)
+                if other is None or record['name'] not in other[other_key]:
+                    continue  # the generator reports a connection only one side lists
+                other_types = dict(other.get(PORT_TYPES_KEYS[other_key]) or {})
+                given = other_types.get(record['name'])
+                if given is not None and set(given) != set(types):
+                    raise CAInputError(
+                        f'{source or "module array"}: the connection from '
+                        f'"{record["name"] if key == "out_instances" else neighbour}" to '
+                        f'"{neighbour if key == "out_instances" else record["name"]}" names '
+                        f'port_types {types} in "{record["name"]}"\'s {key} but {given} in '
+                        f'"{neighbour}"\'s {other_key}. Name the same port types on both sides, '
+                        f'or on one only.')
+                other_types[record['name']] = list(types)
+                other[PORT_TYPES_KEYS[other_key]] = other_types
+    return records
 
 
 def load_expanded_vessel_records(path, supermodule_registry=None, component_registry=None,
@@ -762,7 +850,7 @@ def load_expanded_vessel_records(path, supermodule_registry=None, component_regi
         extra_param_rows = first_rows_win(extra_param_rows + component_parameterisation_rows(
             records, component_registry, str(path), settings=settings))
     warn_conflicting_globals(settings, str(path))
-    return records, extra_param_rows
+    return share_connection_port_types(records, str(path)), extra_param_rows
 
 
 def load_module_array(path, supermodule_registry=None, component_registry=None, parameters=None):
@@ -783,8 +871,15 @@ def load_module_array(path, supermodule_registry=None, component_registry=None, 
 
 
 def dump_vessel_records(records):
-    '''JSON text of a module array: a list with one record per line, indent 1.'''
-    lines = [' ' + json.dumps(r) for r in records]
+    '''JSON text of a module array: a list with one record per line, indent 1. A connection
+    that names port types is written as its object.'''
+    def json_form(record):
+        out = {k: v for k, v in record.items() if k not in PORT_TYPES_KEYS.values()}
+        for key in _LIST_COLUMNS:
+            if key in out:
+                out[key] = _connection_entries(record, key)
+        return out
+    lines = [' ' + json.dumps(json_form(r)) for r in records]
     return '[\n' + ',\n'.join(lines) + '\n]\n' if lines else '[]\n'
 
 

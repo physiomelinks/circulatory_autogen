@@ -589,6 +589,78 @@ def test_the_speedup_is_close_to_the_ensemble_size(base_user_inputs, resources_d
         f'them one at a time; the surrogate is evidently still being called per walker')
 
 
+# ------------------------------------------- population optimisers batch through the emulator
+# The genetic algorithm and CMA-ES evaluate a population per generation; on an emulator each
+# generation is one predict_ensemble call on rank 0 (#493). Checked by call count against the
+# same seeded run evaluated one vector at a time.
+
+def test_costs_from_ensemble_match_one_at_a_time(base_user_inputs, resources_dir, tmp_path):
+    inner, stub, ensemble = _ensemble_paramid(base_user_inputs, resources_dir, tmp_path)
+
+    stub.calls = 0
+    batched = inner.get_costs_from_ensemble(ensemble)
+    assert stub.calls == 1
+    one_by_one = np.array([inner.get_cost_from_params(theta) for theta in ensemble])
+    assert np.allclose(batched, one_by_one, rtol=1e-12, atol=0)
+
+
+def _run_optimiser(inner, stub, monkeypatch, out_dir, optimiser_cls, batch, options):
+    """Run one seeded optimiser, batched or not; return it, the stub's calls and rows, and
+    the number of generations it wrote to its history."""
+    monkeypatch.setattr(inner, 'can_batch_costs', lambda: batch)
+    out_dir.mkdir()
+    stub.calls = stub.rows = 0
+    optimiser = optimiser_cls(inner, inner.param_id_info, inner.param_norm_obj,
+                              inner.num_params, str(out_dir),
+                              optimiser_options=dict(options), DEBUG=True)
+    optimiser.run()
+    generations = len((out_dir / 'best_cost_history.csv').read_text().splitlines())
+    return optimiser, stub.calls, stub.rows, generations
+
+
+@pytest.mark.parametrize('objective_function', ['cost', 'likelihood'])
+def test_genetic_algorithm_predicts_each_generation_once(base_user_inputs, resources_dir,
+                                                         tmp_path, monkeypatch,
+                                                         objective_function):
+    from libcuflynx.param_id.optimisers import GeneticAlgorithmOptimiser
+
+    inner, stub, _ = _ensemble_paramid(base_user_inputs, resources_dir, tmp_path)
+    # DEBUG population: 6 survivors + 12 mutations + 10 cross-breeds = 28; four generations.
+    options = {'num_calls_to_function': 4 * 28, 'seed': 3, 'cost_convergence': 0.0,
+               'objective_function': objective_function}
+    serial, serial_calls, serial_rows, _ = _run_optimiser(
+        inner, stub, monkeypatch, tmp_path / 'serial', GeneticAlgorithmOptimiser, False,
+        options)
+    batched, calls, rows, generations = _run_optimiser(
+        inner, stub, monkeypatch, tmp_path / 'batched', GeneticAlgorithmOptimiser, True,
+        options)
+
+    assert serial_calls == serial_rows > generations
+    assert calls == generations, f'{generations} generations took {calls} emulator calls'
+    assert rows == serial_rows, 'batching changed which points were evaluated'
+    assert np.isclose(batched.best_cost, serial.best_cost, rtol=1e-12)
+    assert np.allclose(batched.best_param_vals, serial.best_param_vals, rtol=1e-12)
+
+
+def test_cmaes_predicts_each_generation_once(base_user_inputs, resources_dir, tmp_path,
+                                             monkeypatch):
+    from libcuflynx.param_id.optimisers import CMAESOptimiser
+
+    inner, stub, _ = _ensemble_paramid(base_user_inputs, resources_dir, tmp_path)
+    options = {'num_calls_to_function': 40, 'seed': 3, 'cost_convergence': 0.0}
+    serial, serial_calls, serial_rows, _ = _run_optimiser(
+        inner, stub, monkeypatch, tmp_path / 'serial', CMAESOptimiser, False, options)
+    batched, calls, rows, generations = _run_optimiser(
+        inner, stub, monkeypatch, tmp_path / 'batched', CMAESOptimiser, True, options)
+
+    assert serial_calls == serial_rows > generations + 2
+    # One call each for the start point and the final recommendation, one per generation.
+    assert calls == generations + 2, f'{generations} generations took {calls} emulator calls'
+    assert rows == serial_rows, 'batching changed which points were evaluated'
+    assert np.isclose(batched.best_cost, serial.best_cost, rtol=1e-12)
+    assert np.allclose(batched.best_param_vals, serial.best_param_vals, rtol=1e-12)
+
+
 # ------------------------------------------------- the prediction survives a protocol reset
 
 class PredictCounter(LinearStub):
