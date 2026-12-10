@@ -55,16 +55,12 @@ def test_a_library_s_copy_of_a_built_in_module_wins_with_a_warning(tmp_path):
     assert 'Lotka_Volterra/nn' in str(shadow) and 'module_library_dirs[0]' in str(shadow)
     assert sources.component_registry()[KEY]['config_path'] == config
     assert (BUILTIN_CONFIG, KEY) in sources.excluded_entries
-    # the built-in component is left out of the model; the library's is used
-    assert not sources.uses_component(BUILTIN_CELLML, 'Lotka_Volterra')
-    assert sources.uses_component(os.path.join(library, 'lv', 'Lotka_Volterra_modules.cellml'),
-                                  'Lotka_Volterra')
 
 
 @pytest.mark.unit
 def test_without_competition_nothing_is_left_out_or_warned_about(tmp_path):
     sources, shadows = _sources()
-    assert not shadows and not sources.excluded_entries and not sources.excluded_components
+    assert not shadows and not sources.excluded_entries
     library = str(tmp_path / 'library')
     _copy(os.path.join(library, 'lv'), 'library')
     sources, shadows = _sources(module_library_dirs=[library], use_builtin_modules=False)
@@ -132,33 +128,6 @@ def test_a_type_defined_twice_within_one_source_is_an_error(tmp_path):
         _sources(module_library_dirs=[library], use_builtin_modules=False)
 
 
-@pytest.mark.unit
-def test_a_component_another_kept_type_still_needs_is_not_left_out(tmp_path):
-    # the library's one file defines Lotka_Volterra/nn and /vv on one component; external
-    # modules win nn, but the library's vv still needs that component
-    library = str(tmp_path / 'library')
-    config = _copy(os.path.join(library, 'lv'), 'library')
-    with open(config) as f:
-        entry = json.load(f)[0]
-    with open(config, 'w') as f:
-        json.dump([entry, dict(entry, module_subtype='vv')], f)
-    library_cellml = os.path.join(library, 'lv', 'Lotka_Volterra_modules.cellml')
-    external = str(tmp_path / 'external')
-    _copy(external, 'external')
-    sources, (shadow,) = _sources(module_library_dirs=[library], external_modules_dir=external,
-                                  use_builtin_modules=False)
-    assert list(shadow.shadowed) == [KEY]
-    assert sources.component_registry()[('Lotka_Volterra', 'vv')]['config_path'] == config
-    assert sources.uses_component(library_cellml, 'Lotka_Volterra')
-
-    # once nothing in the library uses it any more, it is left out
-    with open(config, 'w') as f:
-        json.dump([entry], f)
-    sources, _ = _sources(module_library_dirs=[library], external_modules_dir=external,
-                          use_builtin_modules=False)
-    assert not sources.uses_component(library_cellml, 'Lotka_Volterra')
-
-
 @pytest.mark.integration
 def test_generation_uses_the_winning_source_s_module_once(tmp_path):
     from libcuflynx.scripts.script_generate_with_new_architecture import \
@@ -192,3 +161,37 @@ def test_generation_uses_the_winning_source_s_module_once(tmp_path):
     assert 'from the library' in with_library
     assert with_library.count('<component name="Lotka_Volterra">') == 1
     assert with_library.replace('\n        <!-- from the library -->', '') == builtin_only
+
+
+@pytest.mark.integration
+def test_a_component_name_two_sources_use_for_different_modules_comes_from_the_module_s_file(
+        tmp_path):
+    # the library defines another Lotka_Volterra version on a component of the built-in's
+    # name; a model of that version gets the library's component alone
+    from libcuflynx.scripts.script_generate_with_new_architecture import \
+        generate_with_new_architecture
+    prefix = 'Lotka_Volterra'
+    resources = tmp_path / 'resources'
+    os.makedirs(resources)
+    shutil.copy(os.path.join(RESOURCES_DIR, f'{prefix}_parameters.json'), resources)
+    with open(os.path.join(RESOURCES_DIR, f'{prefix}_module_array.csv')) as f:
+        array = f.read()
+    (subtype,) = {line.split(',')[1] for line in array.splitlines()[1:]}
+    with open(resources / f'{prefix}_module_array.csv', 'w') as f:
+        f.write(array.replace(f',{subtype},', ',library_v01,'))
+    library = str(tmp_path / 'library')
+    config = _copy(os.path.join(library, 'lv'), 'from the library')
+    with open(config) as f:
+        entries = json.load(f)
+    with open(config, 'w') as f:
+        json.dump([dict(entry, module_subtype='library_v01') for entry in entries], f)
+    out = tmp_path / 'generated'
+    assert generate_with_new_architecture(False, {
+        'file_prefix': prefix, 'input_param_file': f'{prefix}_parameters.json',
+        'model_type': 'cellml', 'solver': 'CVODE_myokit', 'resources_dir': str(resources),
+        'generated_models_dir': str(out), 'DEBUG': False, 'use_builtin_modules': True,
+        'module_library_dirs': [library]})
+    with open(out / prefix / f'{prefix}_modules.cellml') as f:
+        modules = f.read()
+    assert modules.count('<component name="Lotka_Volterra">') == 1
+    assert 'from the library' in modules

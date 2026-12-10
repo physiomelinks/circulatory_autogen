@@ -638,8 +638,12 @@ class CVS0DCellMLGenerator(object):
 
             # A set, built once: this is tested on every line of every module file, and with
             # pandas 3 a test against `.values` (a StringArray) costs ~2 s per generation.
-            used_component_types = set(self.model.vessels_df.component_type)
+            # Keyed by file as well as name: two sources may each define a component of one
+            # name for different modules, and only the definition a module uses is written.
+            used_components = set(zip(self.model.vessels_df.component_path,
+                                      self.model.vessels_df.component_type))
             for II, module_file_path in enumerate(self.module_scripts):
+                real_path = os.path.realpath(module_file_path)
                 with open(module_file_path, 'r') as rf:
                     # skip first lines that are either intro lines written above or comments.
                     lines = rf.readlines()
@@ -663,9 +667,7 @@ class CVS0DCellMLGenerator(object):
                         if "<component name" in line:
                             # check the name of the module we are in
                             component_type = re.search('name="(.*?)"', line).group(1)
-                        if component_type in used_component_types \
-                                and self.module_sources.uses_component(module_file_path, component_type):
-                            # (a type a more specific module source defines is written from there)
+                        if (real_path, component_type) in used_components:
                             # Ids are left out: each instance imports the component, so the
                             # flattened model would repeat them (libCellML and Myokit refuse
                             # that), and this file does not declare the cmeta namespace.

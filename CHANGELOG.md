@@ -86,6 +86,11 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- A model's modules file writes each component only from the CellML file of the module config
+  entry the model uses. Two sources defining a component of one name for different modules
+  (`module_config_user`'s `material_prop_visco_const` and the library's `Olufsen2000_v01` both
+  define `material_prop_visco_const_type`) had both been written, and the first one read won.
+
 - The AADC gradient (`model_type: aadc_python` with `do_ad`) refuses a params_for_id grouped row
   or modifier entry, naming the backends that support them. It had returned the gradient for the
   entry's first member only, and set a modifier's members to theta itself (#391).
