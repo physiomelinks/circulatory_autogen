@@ -34,6 +34,7 @@ import json
 import os
 import re
 
+from libcuflynx.errors import CAInputError
 from libcuflynx.utilities.config_schemas import module_array_csv_to_records
 
 BY = 'cuflynx-upgrade junctions'
@@ -55,7 +56,7 @@ def library_entries(module_library_dirs):
             if entry.get('by') == BY:
                 entries.setdefault(tuple(entry['from']), entry)
     if not entries:
-        raise SystemExit(f'No junction entries ("by": "{BY}") in {RENAMES_FILE} of '
+        raise CAInputError(f'No junction entries ("by": "{BY}") in {RENAMES_FILE} of '
                          f'{", ".join(module_library_dirs) or "any module library"}. Give the '
                          'module library with --module-library-dir (its modules/ directory).')
     return entries
@@ -143,7 +144,7 @@ def convert_records(records, entries, configs):
             continue
         name = record['name']
         if entry.get('to') is None and not entry.get('join'):
-            raise SystemExit(f'"{name}" is a {key[0]} {key[1]}, which the module library removed '
+            raise CAInputError(f'"{name}" is a {key[0]} {key[1]}, which the module library removed '
                              f'with no replacement: {entry.get("note", "")}')
         if entry.get('join'):
             removed.add(name)
@@ -164,7 +165,7 @@ def convert_records(records, entries, configs):
             side = join['side']
             others = neighbours(record, side)
             if len(others) != 1:
-                raise SystemExit(f'"{name}" ({key[0]} {key[1]}) has {len(others)} neighbours on its '
+                raise CAInputError(f'"{name}" ({key[0]} {key[1]}) has {len(others)} neighbours on its '
                                  f'{side} side; the upgrade joins its neighbours only when it has one.')
             other = by_name[others[0]]
             other_cfg = configs.get(retyped.get(other['name'], (None, (other.get('module_type'),

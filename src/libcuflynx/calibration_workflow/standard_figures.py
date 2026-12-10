@@ -813,11 +813,15 @@ def best_fit(fit, out_dir):
     subexperiment (or the part of it the operation reads), drawn whether or not the solver
     logged a trace; one measured
     from the trace's minimum (horizontal_from_min) is drawn from that minimum; vertical is a
-    time. A series is its values with +-1 std bars.'''
+    time. A series is its values with +-1 std bars. Constants whose ``plot_type`` is
+    separate_vs_subexp are drawn by ``_subexp_features`` instead.'''
     items = [item for item in fit['items'] if item['data_type'] in ('constant', 'series')]
-    pages = {}
+    pages, separate = {}, {}
     for item in items:
-        pages.setdefault((item['trace_name'], item['experiment_idx']), []).append(item)
+        if item['plot_type'] == 'separate_vs_subexp':
+            separate.setdefault((item['item_name'], item['experiment_idx']), []).append(item)
+        else:
+            pages.setdefault((item['trace_name'], item['experiment_idx']), []).append(item)
     labels = fit.get('experiment_labels') or []
     plt = _pyplot()
     paths = []
@@ -879,9 +883,48 @@ def best_fit(fit, out_dir):
         ax.set_title(title, fontsize=9)
         figure.tight_layout()
         paths.append(_save(figure, out_dir, f'best_fit_{_stem(trace)}_exp_{e}.png'))
+    paths += _subexp_features(separate, labels, out_dir)
     if not paths:
         raise ValueError('no data_item of the calibration has a model trace or a value to '
                          'draw.')
+    return paths
+
+
+def _subexp_features(groups, labels, out_dir):
+    '''``best_fit_<item>_exp_<e>.png`` per (item_name, experiment) of ``best_fit``'s
+    separate_vs_subexp constants: at each subexperiment index, the data with a +-1 std bar and
+    the calibrated model's value beside it.'''
+    plt = _pyplot()
+    paths = []
+    for (name, e), group in groups.items():
+        rows = [(item['subexperiment_idx'], item['value'], item['std'], item['fit'])
+                for item in group]
+        figure, ax = plt.subplots(figsize=(6.4, 3.8))
+        drawn = False
+        for k, value, std, fit in rows:
+            if value is not None:
+                ax.errorbar(k - 0.1, value, fmt='o', color='k', markersize=4, capsize=3,
+                            yerr=None if std is None or not np.isfinite(std) else abs(std),
+                            label='data' if not drawn else '_nolegend_')
+            if fit is not None:
+                ax.plot(k + 0.1, fit, 'o', color=PALETTE[0], markerfacecolor='none',
+                        label='model' if not drawn else '_nolegend_')
+            drawn = drawn or value is not None or fit is not None
+        if not drawn:
+            plt.close(figure)
+            continue
+        subs = sorted({k for k, *_ in rows})
+        ax.set_xticks(subs)
+        ax.set_xlim(subs[0] - 0.5, subs[-1] + 0.5)
+        ax.set_xlabel('sub-experiment', fontsize=8)
+        unit = group[0]['unit']
+        ax.set_ylabel(f'{name} [{unit}]' if unit else name, fontsize=8)
+        ax.tick_params(labelsize=7)
+        ax.legend(fontsize=6)
+        ax.set_title(labels[e] if e < len(labels) and labels[e] else f'experiment {e}',
+                     fontsize=9)
+        figure.tight_layout()
+        paths.append(_save(figure, out_dir, f'best_fit_{_stem(name)}_exp_{e}.png'))
     return paths
 
 

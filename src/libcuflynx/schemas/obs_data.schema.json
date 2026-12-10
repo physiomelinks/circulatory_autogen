@@ -448,7 +448,7 @@
             "string",
             "null"
           ],
-          "description": "How the ground truth is drawn: \"horizontal\", \"vertical\", \"horizontal_from_min\", \"series\" or \"frequency\" (null or \"None\" draws no marker). Default: \"horizontal\" for a constant, \"series\" for a series, \"frequency\" for a frequency item."
+          "description": "How the ground truth is drawn: \"horizontal\", \"vertical\", \"horizontal_from_min\", \"series\", \"frequency\" or \"separate_vs_subexp\" (a constant drawn on a figure of its own against the subexperiment index, for a feature not in its trace's units; null or \"None\" draws no marker). Default: \"horizontal\" for a constant, \"series\" for a series, \"frequency\" for a frequency item."
         },
         "plot_color": {
           "type": [

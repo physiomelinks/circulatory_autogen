@@ -7,6 +7,10 @@ next release; add to that section as you land a change.
 
 ### Added
 
+- `plot_type: separate_vs_subexp` for a constant data_item whose units are not its trace's
+  (a period, a ratio): it is drawn on a figure of its own, the data (+-1 std) and the best fit
+  at each subexperiment index (`subexp_features_<prefix>_<obs>_<n>`, and the workflow's
+  `best_fit` standard figure), and no longer on its trace's page.
 - Module libraries as downloaded releases: a `module_library_dirs` entry can be
   `{url, sha256}`, a library archive downloaded on first use, sha256-checked and kept in the
   user cache (`$CUFLYNX_CACHE_DIR`, else the platform's). libcuflynx pins one physiome-modules
@@ -37,6 +41,9 @@ next release; add to that section as you land a change.
   with `libcuflynx/utilities/elic_run.py`. The few study files physiome-modules lacks
   (`aortic_bif_hybrid_V2`, the ADAN arm's extra parameters, the pulmonary lobe obs data) stay in
   `resources/` until physiome-modules takes them.
+- The `cuflynx-upgrade` conversions (`libcuflynx.upgrade`, `heart_upgrade`, `junction_upgrade`)
+  raise `CAInputError` on bad input when called from Python; the command still exits with the
+  message.
 - The `*_in_range` operations, and the windowed spike, AP-threshold and `steady_state_min`/`avg`
   operations, include their window's end sample: `[start_frac, end_frac]` covers samples
   `int(start_frac*(n-1))` to `int(end_frac*(n-1))`, both included. A feature can move by one

@@ -17,7 +17,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 from libcuflynx.utilities.obs_data_helpers import (obs_item_names, obs_item_labels,
                                                     obs_trace_labels, obs_item_references,
-                                                    data_reference_line)
+                                                    data_reference_line, SEPARATE_VS_SUBEXP)
 from libcuflynx.utilities.paperPlotSetup import paper_style
 
 #: The best fit's error per observable, in a calibration's output directory: percent and
@@ -138,6 +138,7 @@ class ParamIDPlotOutputs:
                 n_steps_per_sub_count,
             )
         )
+        self.plot_subexp_feature_pages(list_of_obs_dicts)
         self.save_error_vectors(percent_error_vec, std_error_vec)
         obs_names_for_plot = self._observable_names_for_error_plots()
         self.plot_percent_error_bar_pages(obs_names_for_plot, percent_error_vec)
@@ -343,6 +344,13 @@ class ParamIDPlotOutputs:
             tup = (group_name, obs_info["experiment_idxs"][idx])
             if tup not in obs_tuples_unique:
                 obs_tuples_unique.append(tup)
+        # Pages whose every item is drawn by plot_subexp_feature_pages instead: their errors
+        # are still computed below, but no page is saved for them.
+        off_trace_pages = {
+            tup for tup in obs_tuples_unique
+            if all(obs_info["plot_type"][idx] == SEPARATE_VS_SUBEXP
+                   for idx in range(obs_info["num_obs"])
+                   if (group_keys[idx], obs_info["experiment_idxs"][idx]) == tup)}
 
         percent_error_vec = np.zeros((obs_info["num_obs"],))
         phase_error_vec = np.zeros((obs_info["num_obs"],))
@@ -609,13 +617,16 @@ class ParamIDPlotOutputs:
                         "Null",
                         np.nan,
                         "nan",
+                        # drawn against the subexperiment index by plot_subexp_feature_pages
+                        SEPARATE_VS_SUBEXP,
                     ):
                         pass
                     elif save_figures:
                         raise CAInputError(
                             f'plot_type for {obs_item_names(obs_info)[II]} '
                             f"of {obs_info['plot_type'][II]} is not recognised: "
-                            "for constants it must be in [None, horizontal, vertical, horizontal_from_min]")
+                            "for constants it must be in [None, horizontal, vertical, "
+                            f"horizontal_from_min, vertical_from_subexp_start, {SEPARATE_VS_SUBEXP}]")
                 elif (obs_info["data_types"][II] == "series"
                       and len(obs_info["ground_truth_series"][series_idx]) > 0):
                     start_time = np.sum(
@@ -765,7 +776,9 @@ class ParamIDPlotOutputs:
             axs.legend(fontsize=10)
             if phase:
                 axs_phase.legend(loc="upper right", fontsize=10)
-            if save_figures:
+            page_saved = (save_figures
+                          and obs_tuples_unique[unique_obs_count] not in off_trace_pages)
+            if page_saved:
                 fig.tight_layout()
                 if phase:
                     fig_phase.tight_layout()
@@ -785,7 +798,8 @@ class ParamIDPlotOutputs:
                 plt.close(fig_phase)
 
             plot_saved = True
-            plot_idx += 1
+            if page_saved:
+                plot_idx += 1
             if unique_obs_count != len(obs_tuples_unique) - 1:
                 fig, axs = plt.subplots(squeeze=False)
                 axs = axs[0, 0]
@@ -804,6 +818,63 @@ class ParamIDPlotOutputs:
                 plt.close(fig_phase)
 
         return percent_error_vec, std_error_vec, phase_error_vec
+
+    @paper_style()
+    def plot_subexp_feature_pages(self, list_of_obs_dicts) -> List[str]:
+        """``subexp_features_<prefix>_<obs>_<n>`` (.pdf, .png) per experiment and group of
+        constants whose ``plot_type`` is ``separate_vs_subexp``, a group being the items that
+        share an ``item_name_for_plotting``: at each subexperiment index, the data with a
+        +-1 std bar and the best fit's value beside it. Returns the png paths."""
+        obs_info = self.client.obs_info
+        num_sub_per_exp = self.client.protocol_info["num_sub_per_exp"]
+        names = obs_item_names(obs_info)
+        labels = obs_item_labels(obs_info)
+        pages = {}
+        const_idx = -1
+        for II in range(obs_info["num_obs"]):
+            if obs_info["data_types"][II] != "constant":
+                continue
+            const_idx += 1
+            if obs_info["plot_type"][II] != SEPARATE_VS_SUBEXP:
+                continue
+            exp_idx = obs_info["experiment_idxs"][II]
+            sub_idx = obs_info["subexperiment_idxs"][II]
+            subexp_count = int(np.sum(num_sub_per_exp[:exp_idx]) + sub_idx)
+            label = str(labels[II]) if II < len(labels) and labels[II] else str(names[II])
+            pages.setdefault((label, exp_idx), []).append((
+                II, sub_idx, obs_info["ground_truth_const"][const_idx],
+                obs_info["std_const_vec"][const_idx],
+                list_of_obs_dicts[subexp_count]["const"][const_idx]))
+        paths = []
+        for n, ((label, exp_idx), rows) in enumerate(pages.items()):
+            first = rows[0][0]
+            subs, value, std, model = (np.array([row[k] for row in rows], dtype=float)
+                                       for k in range(1, 5))
+            fig, ax = plt.subplots()
+            has = np.isfinite(value)
+            if has.any():
+                ax.errorbar(subs[has] - 0.1, value[has],
+                            yerr=np.where(np.isfinite(std[has]), np.abs(std[has]), 0.0),
+                            fmt="o", color="k", capsize=4, label="data")
+            ax.plot(subs + 0.1, model, linestyle="", marker="o", markerfacecolor="none",
+                    color=obs_info["plot_colors"][first], label="model output")
+            ax.set_xticks(sorted(set(subs.astype(int))))
+            ax.set_xlim(subs.min() - 0.5, subs.max() + 0.5)
+            ax.set_xlabel("subexperiment", fontsize=18)
+            unit = obs_info["units"][first]
+            ax.set_ylabel(f"{label} [{unit}]" if unit else label, fontsize=18)
+            ax.set_title(f"experiment {exp_idx}")
+            ax.legend(fontsize=12)
+            fig.tight_layout()
+            base = os.path.join(
+                self.client.plot_dir,
+                f"subexp_features_{self.client.file_name_prefix}_"
+                f"{self.client.param_id_obs_file_prefix}_{n}")
+            fig.savefig(base + ".pdf")
+            fig.savefig(base + ".png")
+            plt.close(fig)
+            paths.append(base + ".png")
+        return paths
 
     @paper_style()
     def finalize_reconstruction_if_unsaved(
