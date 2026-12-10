@@ -4,10 +4,15 @@ An item that reads one variable directly has its value and std scaled from its o
 variable's; units of another dimension are refused; an item with an operation is left as
 written. Plots divide by the recorded factor, so they draw in the item's unit.
 """
+import json
+import os
+
 import numpy as np
 import pytest
+from test_best_fit_errors import config  # noqa: F401  (generates Simple_ODE_Benchmark)
 
 from libcuflynx.errors import CAInputError
+from libcuflynx.param_id.paramID import CVS0DParamID
 from libcuflynx.parsers.PrimitiveParsers import ObsAndParamDataParser
 from libcuflynx.utilities.obs_units import UNIT_FACTOR, cellml_for, to_model_units
 
@@ -98,3 +103,33 @@ def test_a_model_without_a_cellml_file_is_not_converted(tmp_path):
         "protocol_info": {"pre_times": [0.0], "sim_times": [[1.0]]}})
     gt_df = to_model_units(parsed["gt_df"], str(tmp_path / "external_model.py"))
     assert gt_df is parsed["gt_df"]
+
+
+def _benchmark_study(config, tmp_path, unit, scale):
+    """Simple_ODE_Benchmark's obs_data with benchmark/x a series read directly (no operation),
+    in ``unit`` with its values and std times ``scale``."""
+    with open(os.path.join(config["resources_dir"], "Simple_ODE_Benchmark_obs_data.json")) as f:
+        study = json.load(f)
+    x = study["data_items"][0]
+    x.pop("operation")
+    x.update(unit=unit, data_type="series", obs_dt=1.0, plot_type="series",
+             value=[v * scale for v in (0.0, 0.6, 0.85, 0.95, 0.98, 0.99, 1.0, 1.0, 1.0)],
+             std=x["std"] * scale)
+    path = tmp_path / f"obs_{unit}.json"
+    path.write_text(json.dumps(study))
+    return str(path)
+
+
+def test_a_calibration_scores_an_item_in_other_units_as_in_the_models(config, tmp_path):
+    """ParamID on a generated CellML model: benchmark/x (dimensionless) given in percent is
+    scored exactly as the same study given in the model's units."""
+    costs, obs = [], []
+    for unit, scale in (("dimensionless", 1.0), ("percent", 100.0)):
+        pid = CVS0DParamID.init_from_dict(
+            {**config, "param_id_obs_path": _benchmark_study(config, tmp_path, unit, scale)})
+        obs.append(pid.param_id.obs_info)
+        costs.append(pid.param_id.get_cost_from_params(np.array([1.2, 0.8])))
+    np.testing.assert_allclose(obs[1]["ground_truth_series"][0], obs[0]["ground_truth_series"][0])
+    np.testing.assert_allclose(obs[1]["std_series_vec"][0], obs[0]["std_series_vec"][0])
+    np.testing.assert_allclose(obs[1]["unit_factors"], [0.01, 1.0])
+    np.testing.assert_allclose(costs[1], costs[0])

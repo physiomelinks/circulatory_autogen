@@ -1733,7 +1733,8 @@ class CVS0DParamID():
         return predict_on(self.param_id._protocol_executor, self.protocol_info,
                           self.prediction_info, self.param_id.operation_funcs_dict,
                           id_param_names=info['param_names'],
-                          id_param_vals=expand_modifier_param_vals(info, best))
+                          id_param_vals=expand_modifier_param_vals(info, best),
+                          model_path=self.model_path)
 
     def _data_item_feature_values(self, plots):
         """``{data_item_name: value}`` at the best fit for the data_items in ``plots``' groups,

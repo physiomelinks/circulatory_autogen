@@ -7,6 +7,12 @@ next release; add to that section as you land a change.
 
 ### Added
 
+- An obs_data item that reads one model variable directly (no `operation`) may be in any unit
+  of the variable's dimension (#243). Its value and std are converted to the variable's units
+  for the cost (from the model's CellML units, else pint); calibration plots and the posterior
+  predictive draw it in its own unit, and validation of a prediction item compares in its
+  unit. A unit of another dimension, or a distribution item in other units, raises
+  `CAInputError`. Items with an operation, and external_python models, are not converted.
 - A calibration workflow's plan says where a value is replaced or used differently along one
   serial path: each step's `overwritten_by` (the parameters it gives that a later step gives
   again) and the plan's `value_differences` (a parameter two steps on one path run with

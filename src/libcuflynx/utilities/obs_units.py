@@ -86,38 +86,57 @@ def to_model_units(gt_df, model_path):
         return gt_df
     units = ModelUnits(path)
     gt_df = gt_df.copy()
-    factors = []
-    for _, row in gt_df.iterrows():
-        operands = row.get('operands')
-        operands = [o for o in (operands if isinstance(operands, (list, tuple)) else [])
-                    if not _missing(o)]
-        unit = row.get('unit')
-        model_unit = units.of(operands[0]) if len(operands) == 1 else None
-        if (not _missing(row.get('operation')) or row.get('data_type') not in SCALED_TYPES
-                or _missing(unit) or model_unit is None):
-            factors.append(1.0)
-            continue
-        try:
-            factor = units.factor(str(unit), model_unit)
-        except ValueError as e:
-            raise CAInputError(
-                f"obs_data item '{row.get('data_item_name')}' is in '{unit}', but its model "
-                f"variable '{operands[0]}' is in '{model_unit}', which cannot be converted to "
-                f"it ({e}). Give the item's value and std in units of one dimension with "
-                f"'{model_unit}', or an operation that turns the variable into its unit."
-            ) from None
-        if factor != 1.0 and isinstance(row.get('prob_dist_params'), dict):
-            raise CAInputError(
-                f"obs_data item '{row.get('data_item_name')}' is in '{unit}' and its model "
-                f"variable '{operands[0]}' in '{model_unit}': its prob_dist_params cannot be "
-                f"converted. Give them in '{model_unit}' and set the item's unit to it.")
-        factors.append(factor)
+    factors = [_item_factor(units, row.get('data_item_name'), row.get('operands'),
+                            row.get('operation'), row.get('data_type'), row.get('unit'),
+                            row.get('prob_dist_params'))
+               for _, row in gt_df.iterrows()]
     gt_df[UNIT_FACTOR] = factors
     for column in ('value', 'std'):
         if column in gt_df.columns:
             gt_df[column] = [_scale(x, f) if f != 1.0 else x
                              for x, f in zip(gt_df[column], factors)]
     return gt_df
+
+
+def prediction_unit_factors(prediction_info, model_path):
+    """Each prediction item's factor (model value = f * value in the item's ``unit``) for the
+    items :func:`to_model_units` would convert, 1 for the rest and for a model with no CellML
+    file. CAInputError as there."""
+    names = (prediction_info or {}).get('data_item_names') or []
+    path = cellml_for(model_path)
+    if path is None:
+        return [1.0] * len(names)
+    units = ModelUnits(path)
+    info, n = prediction_info, len(names)
+    return [_item_factor(units, names[i], info['operands'][i],
+                         (info.get('operations') or [None] * n)[i],
+                         (info.get('data_types') or [None] * n)[i],
+                         (info.get('units') or [None] * n)[i])
+            for i in range(n)]
+
+
+def _item_factor(units, name, operands, operation, data_type, unit, prob_dist_params=None):
+    """The factor of one item that reads one variable directly; 1 for any other item."""
+    operands = [o for o in (operands if isinstance(operands, (list, tuple)) else [])
+                if not _missing(o)]
+    model_unit = units.of(operands[0]) if len(operands) == 1 else None
+    if (not _missing(operation) or data_type not in SCALED_TYPES or _missing(unit)
+            or model_unit is None):
+        return 1.0
+    try:
+        factor = units.factor(str(unit), model_unit)
+    except ValueError as e:
+        raise CAInputError(
+            f"obs_data item '{name}' is in '{unit}', but its model variable '{operands[0]}' is "
+            f"in '{model_unit}', which cannot be converted to it ({e}). Give the item's value "
+            f"and std in units of one dimension with '{model_unit}', or an operation that "
+            f"turns the variable into its unit.") from None
+    if factor != 1.0 and isinstance(prob_dist_params, dict):
+        raise CAInputError(
+            f"obs_data item '{name}' is in '{unit}' and its model variable '{operands[0]}' in "
+            f"'{model_unit}': its prob_dist_params cannot be converted. Give them in "
+            f"'{model_unit}' and set the item's unit to it.")
+    return factor
 
 
 def unit_factors(gt_df):
