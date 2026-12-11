@@ -4734,6 +4734,10 @@ class MCMC(ParamID):
             self._sample(init_param_vals, progress=True, tune=True)
             print(f'mcmc time = {time.time() - start_time}')
             pool.close()
+            # schwimmbad registers pool.close at exit too, which sends to the workers again.
+            # A console command has called MPI.Finalize by then (scripts._cli.run_stage), and
+            # that send aborts the job with exit 1. With no workers left it sends nothing.
+            pool.workers = set()
 
         elif num_procs > 1:
             # Every rank samples its own chains and they are gathered at the end, so no rank is

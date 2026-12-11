@@ -88,6 +88,7 @@ class EmbeddingPlan:
     required: dict = field(default_factory=dict)    # model name -> const_type, parameters read
     file_names: dict = field(default_factory=dict)  # model name -> name in the parameters file
     accepted: dict = field(default_factory=dict)    # vessel -> {variable: kind}, extra names
+    own: dict = field(default_factory=dict)         # model name -> derivation of its own parameter
 
     def units(self):
         '''``{name: libCellML Units}`` the derivation models define. DerivationModelError when
@@ -238,12 +239,13 @@ def derived_outputs(parameters_path, library=()):
     return found
 
 
-def plan_embedding(parameters_path, obs_data_path=None, library=()):
+def plan_embedding(parameters_path, obs_data_path=None, library=(), require_obs=True):
     '''The :class:`EmbeddingPlan` of the derivations file beside ``parameters_path`` and of the
     ``library`` derivations (:func:`library_sources`), or None when there are none (a plan may
     embed nothing and only name parameters the file holds for its python derivations).
     ``obs_data_path`` gives the values of obs_data inputs whose parameter the parameters file
-    does not hold yet. CAInputError for a derivation that cannot be embedded.
+    does not hold yet; with ``require_obs`` False and no ``obs_data_path``, such a row has the
+    value None (a listing, not a model). CAInputError for a derivation that cannot be embedded.
 
     A library derivation ``n`` of the instance ``heart`` is the component
     ``heart__derivation_n``, with its own parameters ``heart/derivation_n/<symbol>``: the model's
@@ -355,6 +357,7 @@ def plan_embedding(parameters_path, obs_data_path=None, library=()):
             plan.required[name] = 'constant'
             plan.file_names[name] = file_name
             plan.accepted.setdefault(component, {})[symbol] = 'constant'
+            plan.own[name] = d.name
             sources[symbol] = ('parameters', name)
             if pf.get_leaf(doc, own_path) is not None:
                 continue  # the parameters file's value
@@ -378,6 +381,8 @@ def plan_embedding(parameters_path, obs_data_path=None, library=()):
                            reason=info_.get('reason', ''),
                            data_reference=info_.get('data_reference')
                            or f'{local} derivation model: fixed constant')
+            elif obs_data_path is None and not require_obs:
+                row.update(value=None, origin=pf.MEASURED, data_reference=f'obs_data {kind} {ref}')
             else:
                 if obs_data_path is None:
                     raise CAInputError(

@@ -13,6 +13,11 @@ next release; add to that section as you land a change.
   predictive draw it in its own unit, and validation of a prediction item compares in its
   unit. A unit of another dimension, or a distribution item in other units, raises
   `CAInputError`. Items with an operation, and external_python models, are not converted.
+- A calibration workflow plan's `target_values` lists every embedded derivation's own
+  parameters (`derivation_<name>/<symbol>`, an obs_data input or a fixed constant), with
+  `constant_of` naming the derivation (None for every other row), so a front-end can offer them
+  to calibrate or set by hand. One the parameters file does not hold has its derivation
+  model's value, or None when it is read from obs_data.
 - Each of a calibration workflow plan's `target_values` names the derivation whose output it is
   in the generated model, `derivation` (the target's own derivation, or a library one as its
   instance's, `heart/la_E_A`), None where no derivation sets it or its value is calibrated or
@@ -130,6 +135,10 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- A console command whose MCMC ran emcee or zeus on several ranks (`cuflynx-param-id`,
+  `cuflynx-calibration-workflow`) exited 1 after writing every result: the sampler's worker pool
+  sent its stop message again at exit, after `MPI.Finalize`, and Open MPI aborted the job. It now
+  exits 0.
 - `CVODE_myokit`: setting a constant moves a state whose initial value depends on it through
   computed variables (`x(0) = x_init`, `x_init = a * b`), not only one whose initial value
   names it. Before, such a state kept its old initial value, so calibrating the constant

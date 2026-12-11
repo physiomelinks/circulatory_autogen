@@ -2241,8 +2241,13 @@ def _target_values(target, steps, library_inputs=None):
     calibration steps (``steps``, the plan's entries) whose values land on it. ``derivation``
     names the derivation whose output the value is in the generated model (the target's own,
     or a library one as its instance's, ``heart/la_E_A``; :func:`derived_outputs`), None where
-    no derivation sets it or the value is kept (calibrated or set by hand).'''
-    from libcuflynx.derivations.embed import derived_outputs
+    no derivation sets it or the value is kept (calibrated or set by hand). A derivation's own
+    parameters (``derivation_<name>/<symbol>``: an obs_data input or a fixed constant of an
+    embedded derivation) are listed too, after the rest when the file does not hold them;
+    ``constant_of`` names their derivation, None for every other row. One the file does not
+    hold has its derivation model's value (origin from its ``fixed_constants`` entry) or, read
+    from obs_data, the value None (each step's obs_data gives its own) and origin measured.'''
+    from libcuflynx.derivations.embed import derived_outputs, plan_embedding
     from libcuflynx.utilities import parameters_file as pf
     from libcuflynx.utilities.parameter_names import model_name
     from libcuflynx.utilities.parameterisations import SOURCE_ROW_KEY
@@ -2265,12 +2270,20 @@ def _target_values(target, steps, library_inputs=None):
         named = {model_name(row['variable_name']) for row in rows}
         library_rows, library = _library_rows(target, library_inputs)
         rows += [row for row in library_rows if model_name(row['variable_name']) not in named]
-    try:
-        derived = derived_outputs(path, library) if path and os.path.isfile(path) else {}
-    except (OSError, ValueError) as exc:
-        warnings.warn(f'the derivations of {path} are not listed: {exc}', UserWarning,
-                      stacklevel=2)
-        derived = {}
+    derived, own = {}, {}
+    if path and os.path.isfile(path):
+        try:
+            derived = derived_outputs(path, library)
+            plan = plan_embedding(path, library=library, require_obs=False)
+        except (OSError, ValueError) as exc:
+            warnings.warn(f'the derivations of {path} are not listed: {exc}', UserWarning,
+                          stacklevel=2)
+            plan = None
+        if plan is not None:
+            own = plan.own
+            named = {model_name(row['variable_name']) for row in rows}
+            rows += [dict(row, variable_name=plan.file_names[row['variable_name']])
+                     for row in plan.rows if row['variable_name'] not in named]
     values = []
     for row in rows:
         try:
@@ -2285,7 +2298,8 @@ def _target_values(target, steps, library_inputs=None):
                        'reason': row.get('reason') or '',
                        'source': row.get(SOURCE_ROW_KEY) or '',
                        'calibrated_by': calibrated_by.get(model_name(row['variable_name']), []),
-                       'derivation': derived.get(model_name(row['variable_name']))})
+                       'derivation': derived.get(model_name(row['variable_name'])),
+                       'constant_of': own.get(model_name(row['variable_name']))})
     return values
 
 
