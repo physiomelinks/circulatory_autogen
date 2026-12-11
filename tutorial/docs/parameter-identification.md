@@ -185,7 +185,12 @@ The entries in the data_item list in the `obs_data.json` file are:
   Replaces the old **variable** entry, which also stood in as the operand — the model
   variable now always goes in **operands**.
 - **data_type**: The format of the data. This can be *"constant"*, *"series"*, or *"frequency"* as shown above.
-- **unit**: The unit of the observable.
+- **unit**: The unit of the observable. An item that reads one model variable directly (no
+  `operation`) can be in any unit of the variable's dimension, for example `mL_per_s` for a
+  variable in `m3_per_s`: its `value` and `std` are converted to the variable's units for the
+  cost, and the plots draw the data and the model output in the item's unit. A unit of another
+  dimension is an error. An item with an operation is not converted: give it in the unit of
+  the operation's result.
 - **trace_name_for_plotting**: The axis label for the *trace* this item is drawn from, in latex
   format. May repeat: the mean and the max of one variable are two features of one series, so
   they share it. Defaults to the first operand.
@@ -499,7 +504,8 @@ You can include a `prediction_items` list in `obs_data.json` to request addition
   `prediction_item` in the file.
 - **operands**: The model variable to record, as a list — e.g. `["heart/lv/u"]`. This is what
   the old **variable** entry named; it no longer doubles as the item's name.
-- **unit**: The unit of the recorded variable.
+- **unit**: The unit of the recorded variable. As for a data item, an item with no `operation`
+  may be in another unit of the variable's dimension; validation compares in the item's unit.
 - **experiment_idx** (optional; defaults to 0)
 - **subexperiment_idx** (optional): the sub-experiment of `experiment_idx` whose run the item is
   recorded over. Defaults to that experiment's **last** sub-experiment, and must exist.

@@ -118,14 +118,16 @@ def _series_output(func, operands, kwargs):
 
 
 def validation_results(prediction_info, time_per_exp, prediction_per_item,
-                       operation_funcs_dict=None, time_per_item=None):
+                       operation_funcs_dict=None, time_per_item=None, unit_factors=None):
     """The validation of every prediction item that carries data (see the module docstring).
 
     ``prediction_info`` is the parser's (``values``, ``data_types``, ``stds``, ``obs_dts``,
     ``operands``, ``units``, ``data_item_names``, ``experiment_idxs``, ``operations``,
     ``operation_kwargs``). Items without data are left out, so an obs_data with no held-out
     data gives an empty ``items`` list. ``operation_funcs_dict`` is the operation registry the
-    run uses (user funcs included); the built-in one when omitted.
+    run uses (user funcs included); the built-in one when omitted. ``unit_factors`` (one per
+    item, ``obs_units.prediction_unit_factors``) puts the model output of an item that reads a
+    variable directly into the item's unit: model output / factor.
     """
     from libcuflynx.param_id import prediction_features
 
@@ -181,6 +183,8 @@ def validation_results(prediction_info, time_per_exp, prediction_per_item,
         model = series_outputs.get(i)
         if model is None:
             model = _operand_series(prediction_per_item[i])[0]
+            if unit_factors is not None:
+                model = model / unit_factors[i]
         t_sim = time_per_item[i] if time_per_item is not None else time_per_exp[exp_idx]
         items.append(_item_result(
             prediction_info['data_item_names'][i], str(operands[0]) if len(operands) else '',
