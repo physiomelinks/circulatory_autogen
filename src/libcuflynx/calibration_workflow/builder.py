@@ -591,7 +591,9 @@ class WorkflowBuilder:
             start_from: a calibration or set step at whose values this step's own
                 parameters start.
             emulator_from: an emulation step (:meth:`add_emulation`) whose emulator this
-                step is evaluated on; give the same model, obs_data and params_for_id. With
+                step is evaluated on; give the same model and params_for_id. The obs_data
+                may differ in values and weights, not in operations or protocol (checked
+                when the step starts). With
                 ``params_for_id_from`` a reduction of that emulator's params_for_id, the step
                 calibrates the parameters the reduction kept and holds the emulator's others
                 at their values in the emulation step's model.
