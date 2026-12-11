@@ -2431,6 +2431,17 @@ class ParamID():
         """
         from libcuflynx.emulators.emulator_bundle import fingerprint
         bundle = self.sim_helper.bundle
+        if getattr(self.sim_helper, 'is_chained', False):
+            # one emulator per sub-experiment type: checked and mapped onto this protocol
+            self.sim_helper.configure(self.obs_info, self.protocol_info, self.param_id_info,
+                                      self.model_path,
+                                      min_r2=self._use_time_setting('min_r2', 0.9, bundle),
+                                      check_start_states=self._use_time_setting(
+                                          'check_start_states', True, bundle),
+                                      model_helper=self._chained_model_helper())
+            self.sim_helper.set_obs_map(self.obs_info['const_idx_to_obs_idx'],
+                                        num_obs=self.obs_info['num_obs'])
+            return
 
         # Zero-weighted non-scalars are exempt: they are not in the cost, so the emulator is
         # never asked for them. The rule lives in emulator_bundle so this and the trainer's
@@ -2455,6 +2466,19 @@ class ParamID():
         bundle.check_quality(self._use_time_setting('min_r2', 0.9, bundle))
         self.sim_helper.set_obs_map(self.obs_info['const_idx_to_obs_idx'],
                                     num_obs=self.obs_info['num_obs'])
+
+    def _chained_model_helper(self):
+        """A solver helper on the model (not the emulator), which a chained emulator runs
+        through each experiment's pre_time for the start states. It starts from the
+        protocol's offline_pre_time warm-up, as training's helper did."""
+        helper = get_simulation_helper(solver=self.solver_info.get('solver'),
+                                       model_type=self.model_type, model_path=self.model_path,
+                                       dt=self.dt, sim_time=self.sim_time,
+                                       solver_info=self.solver_info, pre_time=self.pre_time)
+        if self.protocol_info is not None:
+            helper.set_protocol_info(self.protocol_info)
+        apply_offline_pre_time(helper, self.protocol_info, self.param_id_info)
+        return helper
 
     def _use_time_setting(self, name, default, bundle=None):
         """An ``emulator_settings`` value read when the emulator is *used*: this run's own,

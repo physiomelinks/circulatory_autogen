@@ -5,6 +5,37 @@ next release; add to that section as you land a change.
 
 ## Unreleased
 
+### Added — chained emulators: one emulator per sub-experiment type
+
+- An obs_data can label its sub-experiments (`protocol_info.subexperiment_types`) and give, per
+  type, the ranges an emulator is trained over (`protocol_info.emulator_ranges`: `sim_times`,
+  constant `params_to_change` values, fields of `protocol_shapes` shapes, and `inputs` drawn
+  once per sub-experiment and shared between shape fields). A calibration with the model
+  ignores them.
+- Training from such an obs_data fits a **chained emulator**: one emulator per type
+  ((θ, inputs, start states) → (features, end states)), from realizations of the protocol
+  with every ranged value drawn at random. Each experiment starts from a `pre_time` run of the
+  model itself, so any type can start an experiment. Any protocol of
+  the trained types is then emulated by chaining them through the states, so one training
+  serves protocols of any length and layout. Whole realizations are held out and run through
+  the chain (chain validation), and a calibration refuses a feature whose chain-validation R²
+  is below `min_r2`. See `tutorial/docs/emulators.md`.
+- Before a chained emulator's training simulations, the values in every obs_data in
+  `resources_dir` are checked against `emulator_ranges`, and training is refused, listing the
+  files, when one is outside (`emulator_settings.check_obs_data_coverage`, default true).
+- A chained emulator's start states are bounded by what each type saw, padded by 10% of the
+  state's spread over all of training; one constant over a type's training is held at that
+  value. `emulator_settings.check_start_states: false` leaves start states unchecked.
+- `protocol_info.emulator_types` sets, per type, `start_states: false` (start states are not an
+  input; the type can only start experiments) and `end_states: "start"` (the start states are
+  passed on, for a type at steady state; training checks it, to within
+  `emulator_settings.end_state_rtol`, default 0.001 of each state's spread).
+- `get_state_names()` / `get_state_values()` on the `CVODE_myokit` and `solve_ivp` helpers,
+  which training reads the states through. Other solvers are refused for a chained emulator.
+- Calibration (param id, MCMC) uses a chained emulator; Sobol SA refuses one for now.
+  Whole-protocol emulators are unchanged, and neither kind is written into a folder holding
+  the other.
+
 ### Added
 
 - A calibration workflow's plan says where a value is replaced or used differently along one

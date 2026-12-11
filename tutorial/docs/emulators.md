@@ -81,6 +81,9 @@ emulator_settings:
   out_of_bounds: error       # error | warn | clip
   fd_rel_step: 1.0e-3        # step for the finite-difference gradient over the emulator
   include_prediction_items: false  # also emulate prediction items that have an operation
+  check_obs_data_coverage: true    # chained: check emulator_ranges cover the resources_dir obs_data first
+  check_start_states: true         # chained: check each start state against what training saw
+  end_state_rtol: 0.001            # chained: drift allowed for end_states "start" (fraction of spread)
 ```
 
 The available `models` names come from the installed autoemulate and are discoverable in code:
@@ -244,6 +247,209 @@ emulator.
   without the option it stops, saying to retrain with
   `emulator_settings.include_prediction_items: true`.
 
+## Chained emulators: one per sub-experiment type
+
+The emulator above is trained for **one protocol**: θ → every feature of that protocol. A
+different protocol (other input values or timings, or more sub-experiments) needs a new
+emulator. When your protocols vary but are built from the same kinds of
+sub-experiment, train a **chained emulator** instead: one emulator per *type* of
+sub-experiment, joined through the model's states.
+
+* one per **type**: (θ, the type's inputs, its start states) → (its features, its end states)
+
+Each experiment starts from the states after its `pre_time`, which CA gets by running the
+model itself (a `pre_time` run is cheap next to training an emulator for it), with
+sub-experiment 0's `params_to_change`. Any protocol made of the trained types is then emulated
+by running each sub-experiment's emulator in order, from the previous one's end states. One
+training serves every protocol of those types: one experiment of many sub-experiments, or many
+experiments of a few, with any number of each type in any order, as long as the inputs stay
+inside the trained ranges.
+
+### Labelling the types and giving the ranges
+
+Both go in `protocol_info`. A calibration with the model ignores them and runs the exact
+`sim_times` and `params_to_change`.
+
+For a model with an input `q` (here `dx/dt = -x + p`, `dy/dt = -3y + q`, calibrating `p`),
+stepped up and back down:
+
+```json
+"protocol_info": {
+  "pre_times": [2.0],
+  "sim_times": [[1.0, 2.0, 1.0, 3.0, 1.0]],
+  "subexperiment_types": [["baseline", "step", "baseline", "step", "baseline"]],
+  "params_to_change": {"benchmark/q": [[1.0, 3.0, 1.0, 5.0, 1.0]]},
+  "emulator_ranges": {
+    "baseline": {"pre_times": {"min": 1.0, "max": 3.0}},
+    "step":     {"sim_times": {"min": 0.5, "max": 3.5},
+                 "params_to_change": {"benchmark/q": {"min": 0.0, "max": 6.0}}}
+  }
+}
+```
+
+* `subexperiment_types` has one label per sub-experiment, the same shape as `sim_times`.
+* `emulator_ranges` gives, per type, the `{min, max}` ranges training draws from: `sim_times`
+  (its sub-experiments' durations, required) and any constant `params_to_change` value. A
+  value without a range keeps the protocol's value and must be the same in every
+  sub-experiment of its type. A `pre_times` range on a type that starts experiments varies the
+  training's `pre_time`; it is not an emulator input, as `pre_time` is run on the model.
+* Sub-experiment 0 of each experiment gives its `params_to_change` as numbers (they are what
+  `pre_time` runs with), not a trace or shape.
+
+#### Shaped inputs
+
+An input given as a `protocol_shapes` shape (a pulse, a step) is ranged field by field. A
+type whose sub-experiments each start with a pulse of `q`, of drawn height and length,
+followed by the response:
+
+```json
+"protocol_info": {
+  "pre_times": [2.0],
+  "sim_times": [[1.0, 3.0, 2.5]],
+  "subexperiment_types": [["rest", "pulse", "pulse"]],
+  "params_to_change": {"benchmark/q": [[0.0, "q1", "q2"]],
+                       "benchmark/r": [[0.0, "r1", "r2"]]},
+  "protocol_shapes": {
+    "q1": {"events": [{"level": 2.0, "start": 0, "length": 0.5}]},
+    "q2": {"events": [{"level": 4.0, "start": 0, "length": 0.8}]},
+    "r1": {"events": [{"level": 1.0, "start": 0, "length": 0.5}]},
+    "r2": {"events": [{"level": 1.0, "start": 0, "length": 0.8}]}
+  },
+  "emulator_ranges": {
+    "pulse": {
+      "sim_times": {"min": 0.5, "max": 4.0},
+      "inputs": {"pulse_length": {"min": 0.1, "max": 1.0}},
+      "params_to_change": {
+        "benchmark/q": {"shape": {"level": {"min": 0.0, "max": 6.0},
+                                  "length": "pulse_length"}},
+        "benchmark/r": {"shape": {"length": "pulse_length"}}
+      }
+    }
+  },
+  "emulator_types": {"rest": {"start_states": false, "end_states": "start"}}
+}
+```
+
+* `{"shape": {field: range}}` draws that field of a one-event shape (`level`, `start`,
+  `length`, `period`, `baseline`) or a ramp (`from`, `to`). Fields not named keep the
+  protocol's values, the same in every sub-experiment of the type.
+* `inputs` are values drawn once per sub-experiment and shared: a field given an input's name
+  instead of a range takes that input's value, so `q` and `r` above always have the same
+  length. Each input must be used by a field.
+* Each drawn shape is run as a trace for that sub-experiment; the emulator's inputs are the
+  drawn fields and `inputs` (`benchmark/q.level`, `pulse_length`, `sim_times`). In a
+  calibration the same values are read from the obs_data's shapes, which must have the form
+  training drew (one event, the same unranged fields, one value per input).
+
+#### Per-type state settings
+
+`emulator_types` sets, per type:
+
+* `start_states` (default true): false leaves the start states out of the type's inputs.
+  Such a type can only start experiments, where its start state is the `pre_time` state,
+  which θ and its inputs already decide.
+* `end_states`: `"emulated"` (default) learns them; `"start"` passes the start states on
+  unchanged, for a type that stays at steady state. Training checks that every such
+  sub-experiment ends within `emulator_settings.end_state_rtol` (default 0.001, i.e. 0.1%) of
+  each state's spread of where it started, and refuses otherwise. The drift it allows is
+  carried into the next sub-experiment as an error, so keep it below what an emulator of
+  the end states would get wrong. A type with `"start"` and no features is not fitted at all.
+* A type's **features** are the distinct `operation` / `operands` / `operation_kwargs` of the
+  data items on sub-experiments of that type; their measured `value`s are not used in
+  training. Each feature is computed within its own sub-experiment, so define a feature the
+  same way in every sub-experiment of a type (for example a window in seconds from the start
+  of the sub-experiment rather than a fraction of it), and not from another data item.
+* A feature on the `time` operand (`first_peak_time`, a time of maximum) is learned from the
+  start of its sub-experiment and put back on the calibration's clock when used. Training
+  checks that each such feature moves with the start time; one that neither moves with it nor
+  stays the same is refused.
+
+### Training
+
+Train as for any emulator, with this obs_data as `param_id_obs_path`. A protocol with
+`subexperiment_types` trains a chained emulator; nothing else is needed. Each of the
+`num_train_samples` **realizations** draws θ from the `params_for_id` box and every ranged
+value from `emulator_ranges`, and runs the whole protocol through the model once. Every
+sub-experiment of it is one training sample for its type, with the start states the model
+actually reached, so the states need no ranges. Longer training protocols give more samples
+per realization.
+
+Before the first simulation, training checks that `emulator_ranges` cover the values in
+every obs_data under `resources_dir` (the default resources directory when none is given): in
+each sub-experiment of a type with ranges, its `sim_times`, each ranged `params_to_change`
+value or shape field and each `inputs` value, and each experiment's `pre_times` value when its
+first type has a `pre_times` range. When a
+value is outside, training stops and lists the files and sub-experiments, so a range can be
+widened before the simulations are paid for:
+
+```
+1 of the 21 obs_data file(s) in resources have values outside emulator_ranges, ...:
+  obs_data/protocol_7/obs_cal03.json:
+    [0][12] step: sim_times 4.0 outside 0.5-3.5
+```
+
+Only ranged values are checked: types without ranges, values without a range, obs_data with
+none of the ranged types, and the training obs_data itself are left alone. Set
+`emulator_settings.check_obs_data_coverage: false` to train without the check.
+
+`test_fraction` holds out whole realizations. Each emulator is scored on them, and they are
+run through the chain from the *predicted* states (**chain validation**), so the error that
+builds up along a chain is measured too:
+
+```
+[emulator] chain validation on 8 held-out realization(s) (0 step(s) started outside the training states):
+    R2   <r2>   step: mean(benchmark/x)
+    R2   <r2>   step: max(benchmark/y)
+```
+
+The folder holds `chained_emulator.json` (types, features, ranges, the chain validation
+report), `types/<n>_<type>/` (ordinary emulators, each with its own held-out
+scores) and `chain_validation.npz` (every held-out point: realization, experiment, position
+in the chain, type, feature, true and predicted value). Keep it in its own `emulator_dir`:
+neither kind of emulator is written into a folder holding the other.
+
+!!! warning "Which states a chain carries well"
+    A type emulator learns the end states from the start states, and the next one starts from
+    those predictions. That works for states that move smoothly with the inputs and settle.
+    It works badly for:
+
+    * **oscillating states** (a beating heart, a pacing cell): the end state depends on where
+      in a cycle a sub-experiment stops, which swings once per cycle as the duration or period
+      changes. Keep the boundaries at the same phase: durations in whole cycles, at a fixed
+      period.
+    * **switching states** (a valve open or closed): mostly at one value at a boundary,
+      occasionally at another. A small prediction error then puts the next emulator where
+      training never was.
+    * **states that count time** (a cycle clock, a running integral): they grow with the
+      protocol's length, so a longer calibration protocol takes them outside training.
+
+    A state that does not vary in training at all is held constant and not carried.
+    Training prints, per emulator, the worst feature's held-out R² and the worst end state's
+    error as a fraction of that state's range; a single-step feature R² close to 1 with a
+    poor chain-validation R² points at the states.
+
+### Calibrating with it
+
+Label the calibration's obs_data with the same types, and set `use_emulator: true` with
+`emulator_dir` pointing at the chained emulator. The calibration's protocol need not be the
+training protocol: any order and number of the trained types will do. Before the first
+evaluation CA checks it and refuses, naming the sub-experiment or data item, when
+
+* a sub-experiment is untyped or of a type that was not trained,
+* a type trained without start states is anywhere but the start of an experiment,
+* sub-experiment 0 of an experiment uses a trace or shape,
+* a value without a range (a `sim_times` value, a `params_to_change` value or shape) differs
+  from training, a shape does not have the form training drew, or `params_to_change` names a
+  parameter training never set or misses one it did,
+* a data item's definition is not one of its type's features,
+* the chain-validation R² of a feature it reads is below `min_r2`.
+
+Each experiment's start states come from a `pre_time` run of the model (the `solver` named in
+`user_inputs`), once per distinct `pre_time` and sub-experiment-0 values for each θ.
+
+Calibration (param id) and MCMC use a chained emulator. Sobol sensitivity analysis and the
+other uses need a whole-protocol emulator for now, and refuse a chained one.
+
 ## When CA refuses
 
 An unvalidated emulator does not fail loudly; it returns plausible wrong numbers, and every
@@ -254,12 +460,16 @@ refuses rather than proceeding quietly:
 |---|---|
 | Worst held-out R² below `min_r2` | refused at setup, naming the observable and its R² |
 | A parameter outside the training box | refused (or warns/clips, per `out_of_bounds`) |
-| Parameter bounds, observables, operations, protocol or the model file changed since training | refused as **stale** — retrain |
+| Parameter bounds, observables, operations, protocol or the model file changed since training (for a chained emulator: the parameters, their bounds or the model) | refused as **stale** — retrain |
 | A `series` or `frequency` data item | refused: the emulator predicts scalars only |
 | `sa_options.include_prediction_items` on an emulator trained without `include_prediction_items`, or for other prediction items | refused — retrain with `emulator_settings.include_prediction_items: true` |
 | `reuse_samples: true` with no previous emulator, or one saved without its samples | refused, naming the directory it looked in — train once without the setting first |
 | `reuse_samples: true` after the bounds, obs_data, protocol or model changed | refused as **stale** — retrain with `reuse_samples: false` |
 | `autoemulate` not installed | refused, naming the install command |
+| A chained emulator: an untyped or untrained sub-experiment, a fixed value that differs from training, a data item that is not one of its type's features, or a chain-validation R² below `min_r2` | refused at setup, naming the sub-experiment or data item ([Chained emulators](#calibrating-with-it)) |
+| Training a chained emulator when an obs_data in `resources_dir` has a value outside `emulator_ranges` | refused before the training simulations, listing the files and sub-experiments (`check_obs_data_coverage: false` turns it off) |
+| A chained emulator given a start state outside what training reached for that type (plus 10% of the state's spread over all of training) | refused (or warns/clips, per `out_of_bounds`), naming the type and the state; `check_start_states: false` passes start states through unchecked. A start state that was constant over a type's training is held at that value when it is inside the bounds |
+| A folder holding both a chained and a whole-protocol emulator | refused: keep each in its own `emulator_dir` |
 
 An emulator is an interpolant. Outside the box it was trained in it is an extrapolation with no
 error estimate at all, which is why `out_of_bounds: error` is the default.
