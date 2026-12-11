@@ -18,7 +18,6 @@ Two things every one of them needs, defined once here:
 """
 import argparse
 import os
-import sys
 import traceback
 
 import yaml
@@ -132,13 +131,11 @@ def run_stage(stage, MPI, finalize=True):
     try:
         stage()
     except BaseException:  # noqa: E722 - the historical bare `except:`, kept deliberately
-        # flushed: MPI_Abort kills the process before buffered output (a pipe, tee) is written
-        print(traceback.format_exc(), flush=True)
-        sys.stderr.flush()
+        print(traceback.format_exc())
         # Does not return: real MPI_Abort tears the whole job down, and the one-rank
         # stub raises SystemExit(1). The status below is for an implementation that
         # somehow does return -- exiting 0 after a traceback would be the worst outcome.
-        comm.Abort(1)
+        comm.Abort()
         return 1
     if finalize:
         MPI.Finalize()
