@@ -115,11 +115,11 @@ def attach_python_derivations(helper, model_path):
     python derivations, when it has any: each runs once now, from the values the helper starts
     with, and its ``set_param_vals`` (and a CasADi or AADC helper's
     ``_create_param_subset``) then also sets the outputs of every derivation that reads a
-    parameter it set. ``helper.python_derivations`` is the :class:`PythonDerivations`, or None.
-    Returns ``helper``.'''
+    parameter it set, and ``helper.python_derivations`` is the :class:`PythonDerivations`.
+    A model without python derivations leaves ``helper`` as it is (read the attribute with
+    ``getattr(helper, 'python_derivations', None)``). Returns ``helper``.'''
     path = runtime_file_for(model_path) if model_path else None
     if path is None or not os.path.isfile(path):
-        helper.python_derivations = None
         return helper
     runtime = PythonDerivations(path)
     names = sorted(runtime.inputs | runtime.outputs)

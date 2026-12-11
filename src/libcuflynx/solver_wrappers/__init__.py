@@ -178,7 +178,8 @@ def get_simulation_helper(model_path: str = None, solver: str = None,
         SimulationHelper: The backend instance for the requested solver. When the generated
         model has python derivations (``<prefix>_python_derivations.json`` beside it), its
         ``set_param_vals`` also sets the outputs of those that read a parameter it set
-        (`libcuflynx.derivations.runtime`), and ``python_derivations`` holds them.
+        (`libcuflynx.derivations.runtime`), and its ``python_derivations`` holds them; any other
+        helper is returned as the backend built it.
 
     Raises:
         ValueError: If the solver is unknown or incompatible with ``model_type``.
