@@ -6,7 +6,7 @@ refuses the file and names the command here that converts it::
 
     cuflynx-upgrade module-config <*_modules_config.json>... [--module-library-dir <dir>]
     cuflynx-upgrade module-array <*_module_array|_vessel_array .json|.csv>...
-    cuflynx-upgrade obs-data <*_obs_data.json>... --user-inputs <user_inputs.yaml>
+    cuflynx-upgrade obs-data <*_obs_data.json>... [--user-inputs <user_inputs.yaml>]
     cuflynx-upgrade user-inputs <user_inputs.yaml>...
     cuflynx-upgrade parameter-names --module-array <array> --module-library-dir <dir> ...
     cuflynx-upgrade parameters <parameters CSV | *_modules_config.json | directory>...
@@ -38,8 +38,12 @@ What each converts:
   ``<prefix>_vessel_array.*`` is renamed ``<prefix>_module_array.*``. No module is added: an
   array lists every module of its model (a heart with one output gets no pulmonary artery and
   vein; add ``par`` and ``pvn`` to the array if the model has them).
-* ``obs-data``: a bare list of data items, or an obs_data with no ``protocol_info``, gets the
-  one-experiment ``protocol_info`` of ``pre_time`` and ``sim_time`` from user_inputs.yaml.
+* ``obs-data``: its items' older keys ``variable``/``name_for_plotting``/``dt`` become
+  ``data_item_name``/``trace_name_for_plotting``/``obs_dt`` (a ``variable`` that names more than
+  one item gets the item's ``sub<k>``, then ``exp<e> sub<k>``, so that names are unique; a
+  prediction item's ``variable`` is also its ``operands``). A bare list of data items, or an
+  obs_data with no ``protocol_info``, gets the one-experiment ``protocol_info`` of ``pre_time``
+  and ``sim_time`` from user_inputs.yaml (``--user-inputs``, needed only then).
 * ``user-inputs``: a user_inputs file's ``pre_time`` and ``sim_time`` move into the obs_data it
   names (``param_id_obs_path``), as ``obs-data`` does, when that has no ``protocol_info``, and
   are removed from the file (comments kept). A run takes its times from its obs_data's
@@ -187,7 +191,7 @@ def upgrade_module_config(path, dry_run=False, module_library_dirs=(), builtin_m
     if changes:
         _write(path, text, dry_run, changes)
         if not dry_run:
-            upgrade_parameters(path)
+            _convert_config(path, dry_run)
     return changes
 
 
@@ -490,13 +494,91 @@ def upgrade_module_array(path, dry_run=False):
 
 # ------------------------------------------------------------------------------------ obs_data
 
-def upgrade_obs_data(path, pre_time, sim_time, dry_run=False):
-    '''Give the obs_data at ``path`` a protocol_info (one experiment of ``pre_time`` then
-    ``sim_time``) if it has none; returns the changes made.'''
+#: older obs_data item key -> key (``dt`` is still accepted, as metadata, when ``obs_dt`` is set)
+OBS_ITEM_RENAMES = (('variable', 'data_item_name'), ('name_for_plotting', 'trace_name_for_plotting'),
+                    ('dt', 'obs_dt'))
+#: the older item keys that make a reader refuse an obs_data
+OLDER_OBS_ITEM_KEYS = ('variable', 'name_for_plotting')
+
+
+def _obs_item_lists(doc):
+    '''(key, items) for each item list of an obs_data (a bare list is its data_items).'''
+    if isinstance(doc, list):
+        return [('data_items', doc)]
+    return [(key, doc.get(key) or []) for key in ('data_items', 'prediction_items', 'input_items')]
+
+
+def older_obs_data(doc):
+    '''What makes the obs_data ``doc`` an older one, or None when it is current.'''
+    if not isinstance(doc, dict):
+        return 'a bare list of data items, with no protocol_info'
+    if 'protocol_info' not in doc:
+        return 'no protocol_info (it times its experiment from user_inputs.yaml)'
+    old = sorted({key for _, items in _obs_item_lists(doc) for item in items
+                  if isinstance(item, dict) for key in OLDER_OBS_ITEM_KEYS if key in item})
+    return f'items with the older keys {", ".join(old)}' if old else None
+
+
+def _unique_name(name, item, taken):
+    '''``name``, or ``name`` with the item's subexperiment (and experiment) when it is taken.'''
+    sub, exp = item.get('subexperiment_idx', 0), item.get('experiment_idx', 0)
+    for candidate in (name, f'{name} sub{sub}', f'{name} exp{exp} sub{sub}'):
+        if candidate not in taken:
+            return candidate
+    n = 2
+    while f'{name} exp{exp} sub{sub} ({n})' in taken:
+        n += 1
+    return f'{name} exp{exp} sub{sub} ({n})'
+
+
+def _rename_obs_items(doc, where):
+    '''Rename the older keys of ``doc``'s items in place: ``variable`` (made unique across the
+    file) to ``data_item_name``, ``name_for_plotting`` to ``trace_name_for_plotting``, ``dt`` to
+    ``obs_dt``; a prediction item's ``variable`` is also its operand. Returns the changes.'''
+    lists = _obs_item_lists(doc)
+    items = [item for _, its in lists for item in its if isinstance(item, dict)]
+    variables = [item['variable'] for item in items if 'variable' in item]
+    shared = {v for v in variables if variables.count(v) > 1}
+    taken = {item['data_item_name'] for item in items if 'data_item_name' in item} | set(variables)
+    changes = []
+    for key, its in lists:
+        for i, item in enumerate(its):
+            renames = [(o, n) for o, n in OBS_ITEM_RENAMES if isinstance(item, dict) and o in item
+                       and not (o == 'dt' and 'obs_dt' in item)]
+            if not renames:
+                continue
+            its[i] = new = _renamed(item, renames, f'{where}: {key}[{i}]')
+            said = [f'{o} -> {n}' for o, n in renames]
+            variable = item.get('variable')
+            if variable is not None:
+                name = _unique_name(variable, item,
+                                    taken if variable in shared else taken - {variable})
+                taken.add(name)
+                new['data_item_name'] = name
+                if name != variable:
+                    said[0] += f' "{name}" ("{variable}" names {variables.count(variable)} items)'
+                if key == 'prediction_items' and not new.get('operands'):
+                    new['operands'] = [variable]
+                    said.append('operands from variable')
+            changes.append(f'{key}[{i}]: ' + ', '.join(said))
+    return changes
+
+
+def upgrade_obs_data(path, pre_time=None, sim_time=None, dry_run=False):
+    '''Convert the obs_data at ``path``: its items' older keys are renamed (``_rename_obs_items``)
+    and, when it has no protocol_info, it gets one experiment of ``pre_time`` then ``sim_time``.
+    Returns the changes made.'''
     text = open(path, encoding='utf-8-sig').read()
     doc = json.loads(text)
+    changes = _rename_obs_items(doc, path)
     if isinstance(doc, dict) and 'protocol_info' in doc:
-        return []
+        if changes:
+            _rewrite_json(path, text, doc, OBS_ITEM_RENAMES, changes, dry_run)
+        return changes
+    if pre_time is None or sim_time is None:
+        raise CAInputError(f'{path} has no protocol_info, so obs-data needs pre_time and '
+                           'sim_time: give --user-inputs <user_inputs.yaml> (its pre_time and '
+                           'sim_time), or --pre-time and --sim-time.')
     protocol_info = {'pre_times': [float(pre_time)], 'sim_times': [[float(sim_time)]],
                      'params_to_change': {}}
     if isinstance(doc, list):
@@ -505,13 +587,14 @@ def upgrade_obs_data(path, pre_time, sim_time, dry_run=False):
     else:
         doc = {'protocol_info': protocol_info, **doc}
         change = 'protocol_info added'
-    _write(path, json.dumps(doc, indent=2, ensure_ascii=False) + '\n', dry_run,
-           [f'{change} (pre_time {pre_time}, sim_time {sim_time})'])
-    return [change]
+    changes.append(f'{change} (pre_time {pre_time}, sim_time {sim_time})')
+    _write(path, json.dumps(doc, indent=2, ensure_ascii=False) + '\n', dry_run, changes)
+    return changes
 
 
 def _times(args):
-    '''pre_time and sim_time for obs-data: --pre-time/--sim-time win over --user-inputs.'''
+    '''pre_time and sim_time for obs-data (None when not given): --pre-time/--sim-time win over
+    --user-inputs.'''
     pre, sim = args.pre_time, args.sim_time
     if args.user_inputs:
         import yaml
@@ -519,10 +602,6 @@ def _times(args):
             inputs = yaml.safe_load(f) or {}
         pre = inputs.get('pre_time') if pre is None else pre
         sim = inputs.get('sim_time') if sim is None else sim
-    if pre is None or sim is None:
-        raise CAInputError('obs-data needs pre_time and sim_time: give --user-inputs '
-                         '<user_inputs.yaml> (its pre_time and sim_time), or --pre-time and '
-                         '--sim-time.')
     return pre, sim
 
 
@@ -595,6 +674,16 @@ def _is_parameters_csv(path):
     return all(c in [str(x).strip() for x in columns] for c in _PARAMETERS_CSV_COLUMNS)
 
 
+def _is_module_config(path):
+    '''Whether ``path`` is a module config, whatever its name: a JSON list, in a file the module
+    sources read as a config (not a module array or parameters file).'''
+    from libcuflynx.utilities.module_library import _is_any_json
+    if not (os.path.isfile(path) and _is_any_json(os.path.basename(path))):
+        return False
+    with open(path, encoding='utf-8-sig') as f:
+        return isinstance(json.load(f), list)
+
+
 def _parameterisation_config(path):
     '''``(config path, entries)`` of the module version a parameterisation file at
     ``<version>/parameterisations/<name>/<file>`` belongs to; ``(None, [])`` for a file that is
@@ -604,10 +693,11 @@ def _parameterisation_config(path):
     if os.path.basename(os.path.dirname(directory)) != PARAMETERISATIONS_DIR:
         return None, []
     version_dir = os.path.dirname(os.path.dirname(directory))
-    configs = sorted(n for n in os.listdir(version_dir) if n.endswith('_modules_config.json'))
+    configs = sorted(n for n in os.listdir(version_dir)
+                     if _is_module_config(os.path.join(version_dir, n)))
     if not configs:
-        raise CAInputError(f'{path}: a parameterisation, but {version_dir} has no '
-                         f'*_modules_config.json, which says which of its rows are globals.')
+        raise CAInputError(f'{path}: a parameterisation, but {version_dir} has no module config, '
+                         f'which says which of its rows are globals.')
     config = os.path.join(version_dir, configs[0])
     entries = json.load(open(config, encoding='utf-8-sig'))
     return config, [e for e in entries if isinstance(e, dict)] if isinstance(entries, list) else []
@@ -770,7 +860,8 @@ def _convert_config(path, dry_run):
 
 def upgrade_parameters(path, dry_run=False):
     '''Convert the parameters of ``path`` -- a parameters CSV, a model's parameters JSON with the
-    older instance directory beside it, a ``*_modules_config.json``, or a directory of them --
+    older instance directory beside it, a module config (``*_modules_config.json`` or a JSON list
+    under another name), or a directory of them --
     to nested JSON (see the module docstring). Returns the changes made.'''
     changes = []
     if os.path.isdir(path):
@@ -779,7 +870,7 @@ def upgrade_parameters(path, dry_run=False):
             dirs[:] = sorted(d for d in dirs if not d.startswith('.'))
             for name in sorted(files):
                 full = os.path.join(root, name)
-                if name.endswith('_modules_config.json'):
+                if name.endswith('_modules_config.json') or _is_module_config(full):
                     configs.append(full)
                 else:
                     others.append(full)
@@ -794,7 +885,7 @@ def upgrade_parameters(path, dry_run=False):
                     other[:-len('_parameters.json')] + '_supermodule_parameters'):
                 changes += _fold_model_json(other, dry_run)
         return changes
-    if path.endswith('_modules_config.json'):
+    if path.endswith('_modules_config.json') or _is_module_config(path):
         return _convert_config(path, dry_run)
     if path.lower().endswith('.json'):
         return _fold_model_json(path, dry_run)
@@ -1004,8 +1095,9 @@ def main(argv=None):
                                   f'renames.json says what replaces each {replaced}; default: '
                                   '$CUFLYNX_MODULE_LIBRARY')
         if name in ('junctions', 'heart'):
-            sub.add_argument('--external-modules-dir', metavar='DIR',
-                             help="the model's external_modules_dir")
+            sub.add_argument('--external-modules-dir', dest='external_modules_dirs',
+                             action='append', metavar='DIR',
+                             help="the model's external_modules_dir (repeatable)")
         if name in ('module-config', 'supermodule-instances'):
             sub.add_argument('--module-library-dir', dest='module_library_dirs', action='append',
                              default=[], metavar='DIR',
@@ -1017,8 +1109,9 @@ def main(argv=None):
             sub.add_argument('--no-builtin-modules', action='store_true',
                              help="leave libcuflynx's built-in modules out")
         if name == 'supermodule-instances':
-            sub.add_argument('--external-modules-dir', metavar='DIR',
-                             help="the model's external_modules_dir")
+            sub.add_argument('--external-modules-dir', dest='external_modules_dirs',
+                             action='append', metavar='DIR',
+                             help="the model's external_modules_dir (repeatable)")
             sub.add_argument('--instance', dest='instances', action='append', metavar='NAME',
                              help='only this supermodule instance (repeatable)')
             sub.add_argument('--replace', action='store_true',
@@ -1052,7 +1145,7 @@ def _upgrade_one(args, path):
     if args.command == 'supermodule-instances':
         return bool(upgrade_supermodule_instances(
             path, args.dry_run, args.module_library_dirs, not args.no_builtin_modules,
-            args.external_modules_dir, args.instances, args.replace, args.parameters))
+            args.external_modules_dirs, args.instances, args.replace, args.parameters))
     if args.command == 'parameters':
         return bool(upgrade_parameters(path, args.dry_run))
     if args.command == 'params-for-id':
@@ -1066,7 +1159,7 @@ def _upgrade_one(args, path):
         if args.command == 'module-names':
             return bool(upgrade_module_names(path, dirs, args.dry_run))
         upgrade = upgrade_junctions if args.command == 'junctions' else upgrade_heart
-        return bool(upgrade(path, dirs, args.external_modules_dir, args.dry_run))
+        return bool(upgrade(path, dirs, args.external_modules_dirs, args.dry_run))
     if args.command == 'workflow':
         return bool(upgrade_workflow(path, args.dry_run))
     if args.command == 'user-inputs':

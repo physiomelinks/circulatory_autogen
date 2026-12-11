@@ -87,7 +87,7 @@ field is for.
 
 This file defines the simulation protocol (protocol_info), and ground truth observables that will be used in the cost function for the parameter id optimisation algorithm. It also defines the measurement standard deviation, and weighting for each observable.
 
-Every obs_data is a JSON object with a `protocol_info` that has `pre_times` and `sim_times`. A bare list of data items, or an object without `protocol_info`, is refused; convert it once with `cuflynx-upgrade obs-data [file] --user-inputs [user_inputs.yaml]`, which writes a one-experiment `protocol_info` from that yaml's `pre_time` and `sim_time`.
+Every obs_data is a JSON object with a `protocol_info` that has `pre_times` and `sim_times`. A bare list of data items, or an object without `protocol_info`, is refused; convert it once with `cuflynx-upgrade obs-data [file] --user-inputs [user_inputs.yaml]`, which writes a one-experiment `protocol_info` from that yaml's `pre_time` and `sim_time`. The same command renames the older item keys `variable`, `name_for_plotting` and `dt` to `data_item_name`, `trace_name_for_plotting` and `obs_dt`.
 
 File path of the `obs_data.json` file should be defined as **param_id_obs_path** in `[CA_dir]/user_run_files/user_inputs.yaml`. This path can be absolute or relative to the location of your `user_inputs.yaml`.
 
@@ -125,6 +125,10 @@ subexperiment rather than being held constant.
 - **protocol_shapes** (optional): The same thing written as events rather than as a table of points --
 see below. A name is defined in `protocol_traces` **or** in `protocol_shapes`, whichever suits; both are
 referred to from `params_to_change` the same way.
+- **subexperiment_types** and **emulator_ranges** (optional): a type label per sub-experiment (the
+shape of `sim_times`) and, per type, the `{min, max}` ranges an emulator is trained over. Only a
+[chained emulator](emulators.md#chained-emulators-one-per-sub-experiment-type) reads them; a
+calibration with the model ignores both.
 
 #### Time-varying inputs: protocol_shapes
 
@@ -185,7 +189,12 @@ The entries in the data_item list in the `obs_data.json` file are:
   Replaces the old **variable** entry, which also stood in as the operand — the model
   variable now always goes in **operands**.
 - **data_type**: The format of the data. This can be *"constant"*, *"series"*, or *"frequency"* as shown above.
-- **unit**: The unit of the observable.
+- **unit**: The unit of the observable. An item that reads one model variable directly (no
+  `operation`) can be in any unit of the variable's dimension, for example `mL_per_s` for a
+  variable in `m3_per_s`: its `value` and `std` are converted to the variable's units for the
+  cost, and the plots draw the data and the model output in the item's unit. A unit of another
+  dimension is an error. An item with an operation is not converted: give it in the unit of
+  the operation's result.
 - **trace_name_for_plotting**: The axis label for the *trace* this item is drawn from, in latex
   format. May repeat: the mean and the max of one variable are two features of one series, so
   they share it. Defaults to the first operand.
@@ -499,7 +508,8 @@ You can include a `prediction_items` list in `obs_data.json` to request addition
   `prediction_item` in the file.
 - **operands**: The model variable to record, as a list — e.g. `["heart/lv/u"]`. This is what
   the old **variable** entry named; it no longer doubles as the item's name.
-- **unit**: The unit of the recorded variable.
+- **unit**: The unit of the recorded variable. As for a data item, an item with no `operation`
+  may be in another unit of the variable's dimension; validation compares in the item's unit.
 - **experiment_idx** (optional; defaults to 0)
 - **subexperiment_idx** (optional): the sub-experiment of `experiment_idx` whose run the item is
   recorded over. Defaults to that experiment's **last** sub-experiment, and must exist.
@@ -679,6 +689,9 @@ top-level `prediction_plots` list draws one figure per entry. There are four kin
   model variable can be drawn. An output the model does not have is refused before anything
   runs.
 - `experiments` (optional) lists the experiments to draw. The default is all of them.
+- The output is drawn in the `unit` of the first data_item that has it as a series, with the
+  model output converted to it, and in the model's unit when none does. In the feature kinds,
+  a data_item that reads a variable directly is drawn in its own unit too.
 
 The structure is checked when the obs_data is read: a `params_to_change` key the protocol does
 not set, a `subexperiment_idx` or experiment out of range, a malformed `reduce`, an `at` after

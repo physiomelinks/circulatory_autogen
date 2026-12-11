@@ -7,8 +7,9 @@ uncertainties and sources, the equation, and the parameters it sets. `cuflynx-de
 checks the values cached in the parameters file, and with `--write` updates them.
 
 A model's `cellml` derivations also run inside its simulation: generation embeds them in the
-generated model (see [In the generated model](#in-the-generated-model)). `python` derivations
-only set the cached values.
+generated model, and its `python` derivations run beside it whenever a parameter they read is
+set (see [In the generated model](#in-the-generated-model)). Either way a calibration may vary
+their inputs.
 
 ## The inputs: `input_items` in obs_data
 
@@ -28,7 +29,10 @@ validated against.
 | Key | |
 |---|---|
 | `data_item_name` | Required. Unique across the file's data, prediction and input items. |
-| `value`, `unit` | Required. One number and its unit (a CellML unit name). |
+| `value`, `unit` | Required. One number and its unit (a CellML unit name); a series' list of samples, or its `value_path`. |
+| `data_type` | `constant` (the default) or `series`: samples `obs_dt` seconds apart, from the start of the sub-experiment. Only a python derivation reads a series. |
+| `obs_dt` | A series' sample spacing in seconds. |
+| `t_path`, `value_path` | A series' times and samples as `.npy` files (relative to the working directory), instead of `value`; `obs_dt` defaults to the times' mean spacing. |
 | `std` | Its standard deviation. |
 | `data_reference` | Where it comes from (a citation key, DOI or reference); carried into each derivation's inputs. An input item does not take `source`: one with it is refused, naming `data_reference` (a data item's `source` is still read as its `data_reference`, with a warning). |
 | `comment`, `species`, `location` | Free text; not read. |
@@ -37,6 +41,15 @@ validated against.
 A derivation may also read a `data_item` with a constant value, when the same number is a
 calibration target and an input (mean arterial pressure, say): then the target and the input are
 one number.
+
+A python derivation may read a series too: a `data_item` with `data_type: series`, or an
+`input_item` with `data_type: series` when the trace is not a calibration target (a ventilator's
+pressure, flow and volume, say, or a breath-start marker):
+
+```json
+{"data_item_name": "P_vent_case3", "data_type": "series", "unit": "cmH2O",
+ "t_path": "data/case3_t.npy", "value_path": "data/case3_P.npy"}
+```
 
 ## The derivations file
 
@@ -68,8 +81,10 @@ Python files next to it or below it. Paths in it are relative to it.
   Derivations run in the order their inputs need, whatever their order in the file; a loop is an
   error.
 - **Method**: exactly one of `cellml` or `python`.
-- **`fixed_constants`** (`cellml` only): constants of the CellML model that keep their initial
-  value from the CellML file, such as the gas constant. See below.
+- **`fixed_constants`**: constants that are not inputs, such as the gas constant. A `cellml`
+  derivation names constants of its CellML model, which keep their initial value from the
+  CellML file (see below); a `python` one gives each its `value` and `units` (see
+  [A Python function](#a-python-function)).
 
 The structure is defined by `src/libcuflynx/schemas/derivations.schema.json`.
 
@@ -158,6 +173,32 @@ def flow_share(inputs, units):
 It is called with `inputs` (`{symbol: value}`, in each source's units) and `units` (`{symbol:
 units}` for the inputs and outputs), and returns `{output symbol: value}` in the output parameters'
 units: it converts units itself. A template is in `funcs_user/derivation_funcs_example.py`.
+
+A series input's value is `{"t": ndarray, "value": ndarray}`: the sample times in seconds from the
+start of the item's sub-experiment (`k * obs_dt`, as a calibration places them) and the samples,
+in the item's unit (`units[symbol]`). The arrays are read-only. A `cellml` derivation that names a
+series is refused.
+
+```python
+def peak_pressure_time(inputs, units):
+    P = inputs['P']                     # {"t": ndarray, "value": ndarray}
+    return {'t_peak': P['t'][P['value'].argmax()]}
+```
+
+A python derivation's fixed constants are entries with a `value` and `units`, which the function
+reads in `inputs` and `units` as it reads an input:
+
+```json
+{"name": "Q_T0",
+ "inputs": {"CO": {"input_item": "CO"}},
+ "fixed_constants": [{"name": "frac", "value": 0.8, "units": "dimensionless",
+                      "origin": "set_by_hand", "reason": "share of the cardiac output"}],
+ "outputs": {"Q": "systemic_T/Q_T0"},
+ "python": "derivations/derivation_funcs.py:flow_share"}
+```
+
+The parameters file's `derivation_<name>/<symbol>` (`derivation_Q_T0/frac`), when it has one,
+replaces the `value`.
 
 ## The parameters file
 
@@ -253,8 +294,31 @@ or generation stops and names it.
 
 The generated folder holds the parameters file with the derivations' own parameters, a
 `<prefix>_derivations.json` with the embedded derivations, and their CellML files under
-`derivations/<name>/`, so generating again from that folder gives the same model. `python`
-derivations are not embedded: their outputs stay parameters with their cached values.
+`derivations/<name>/`, so generating again from that folder gives the same model.
+
+A `python` derivation is not embedded: the parameters it sets stay parameters of the model, and
+the model's simulation helper (`get_simulation_helper`, which every run and calibration uses)
+calls its function, at the start and again whenever a parameter it reads changes, before the
+simulation, and sets them. Its obs_data inputs and fixed constants are parameters of their own,
+`derivation_<name>/<symbol>`, as an embedded derivation's are, so they too can be edited and
+calibrated. It may not read a parameter an embedded `cellml` derivation sets, which is not a
+parameter of the model; make that derivation `python` too. The generated folder lists the
+model's python derivations in `<prefix>_python_derivations.json`, with a copy of each function's
+file under `derivations/<name>/`.
+
+A series input is not a parameter and cannot be calibrated: generation copies its times and
+samples (from `param_id_obs_path`) into `<prefix>_python_derivations.json`, and the function gets
+them on every call. Changing the value of a parameter it reads is what runs the function again
+(setting the value it already has does not), so a derivation none of whose parameter inputs or
+fixed constants a calibration changes runs once per simulation helper:
+once on each MPI rank, however long the calibration. A slow fit from traces (seconds) costs that
+once; calibrating one of its parameter inputs runs it before every simulation. To use new
+traces, generate the model again.
+
+A gradient method cannot differentiate through the Python function, so for a calibrated
+parameter a python derivation reads, the gradient of the cost is taken by central finite
+differences (step `fd_rel_step`, relative), whatever the gradient method; the other parameters
+keep the method's exact gradient.
 
 ## In a module library
 

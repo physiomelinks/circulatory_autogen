@@ -24,6 +24,9 @@ import re
 
 from libcuflynx.errors import CAInputError
 from libcuflynx.utilities.protocol_shapes import materialise_shapes, validate_trace_references
+from libcuflynx.utilities.subexperiment_types import (validate_emulator_ranges,
+                                                     validate_emulator_types,
+                                                     validate_subexperiment_types)
 from libcuflynx.parsers.solver_names import canonical_solver_name
 from libcuflynx.schemas import OBS_DATA_SCHEMA, PARAMS_FOR_ID_SCHEMA
 from libcuflynx.schemas.validation import validate as validate_schema
@@ -2344,6 +2347,22 @@ ANALYSIS_OPTIONS = {
              'choices': ['error', 'warn', 'clip'],
              'description': ('What to do when a parameter falls outside the box the emulator '
                              'was trained in: refuse, warn and extrapolate, or clip to the box.')},
+            {'name': 'check_start_states', 'type': 'bool', 'default': True, 'required': False,
+             'description': ('Chained emulators: check the states each sub-experiment starts '
+                             'from against what training saw, under out_of_bounds. False '
+                             'passes them through unchecked; parameters and the '
+                             'emulator_ranges inputs are still checked.')},
+            # Read by chained_emulator.train_chained, after the training simulations.
+            {'name': 'end_state_rtol', 'type': 'float', 'default': 1e-3, 'required': False,
+             'description': ('Chained emulators: how far a type with end_states "start" may '
+                             'drift over a sub-experiment, as a fraction of each state\'s '
+                             'spread over training. Training refuses a type that drifts more.')},
+            # Read by chained_emulator.train_chained, before the training simulations.
+            {'name': 'check_obs_data_coverage', 'type': 'bool', 'default': True,
+             'required': False,
+             'description': ('Chained emulators: before training, check that emulator_ranges '
+                             'cover the values in every obs_data in resources_dir, and refuse '
+                             'to train when one is outside.')},
             {'name': 'fd_rel_step', 'type': 'float', 'default': 1e-3, 'required': False,
              'description': ('Relative step for the finite-difference gradient over the '
                              'emulator, which is the only gradient source an emulator has.')},
@@ -3332,6 +3351,9 @@ class YamlFileParser(object):
         emulator_settings.setdefault('n_iter', 10)
         emulator_settings.setdefault('classifier_n_iter', 4)
         emulator_settings.setdefault('tuning_metric', 'r2')
+        # chained emulators: read by train_chained
+        emulator_settings.setdefault('check_obs_data_coverage', True)
+        emulator_settings.setdefault('end_state_rtol', 1e-3)
         emulator_settings.setdefault('include_prediction_items', False)
         # The settings read again when an emulator is used (USE_TIME_SETTINGS) are defaulted
         # only for a run that trains one, and saved with it. A run that only uses an emulator
@@ -3979,7 +4001,8 @@ class ObsAndParamDataParser(object):
         Loads the ground truth observation data from the JSON file and returns
         the core data structures: gt_df, protocol_info, and prediction_info.
         An obs_data written without a protocol_info (a bare list of data items, timed by
-        user_inputs.yaml) is refused, naming ``cuflynx-upgrade obs-data``.
+        user_inputs.yaml), or with items' older keys (``variable``, ``name_for_plotting``), is
+        refused, naming ``cuflynx-upgrade obs-data``.
         """
         
         if param_id_obs_path is not None:
@@ -3991,13 +4014,15 @@ class ObsAndParamDataParser(object):
             print("No obs data path or obs data dict provided, exiting")
             return None
 
-        if not isinstance(json_obj, dict) or 'protocol_info' not in json_obj:
-            from libcuflynx.upgrade import hint
+        from libcuflynx.upgrade import hint, older_obs_data
+        older = older_obs_data(json_obj)
+        if older:
             where = param_id_obs_path or 'obs_data'
+            timed = isinstance(json_obj, dict) and 'protocol_info' in json_obj
             raise ValueError(
-                f'{where} has no protocol_info ({"a bare list of data items" if isinstance(json_obj, list) else "it times its experiment from user_inputs.yaml"}), '
-                f'which libcuflynx no longer reads. '
-                + hint('obs-data', where, ' --user-inputs <the user_inputs.yaml it ran with>'))
+                f'{where} has {older}, which libcuflynx no longer reads. '
+                + hint('obs-data', where,
+                       '' if timed else ' --user-inputs <the user_inputs.yaml it ran with>'))
 
         # The schema owns the file's structure (keys, types, enums); what follows reads it,
         # fills defaults, and checks what needs the protocol.
@@ -4177,6 +4202,12 @@ class ObsAndParamDataParser(object):
             # The same waveforms written as Myokit-style events rather than
             # point tables; expanded into protocol_traces below.
             "protocol_shapes": {},
+            # sub-experiment labels, the ranges an emulator is trained over and how each
+            # type's emulator uses the states (utilities/subexperiment_types.py); a
+            # calibration with the model ignores them
+            "subexperiment_types": None,
+            "emulator_ranges": None,
+            "emulator_types": None,
         }
 
         # keys and types are the schema's; here each missing key gets its default
@@ -4192,6 +4223,9 @@ class ObsAndParamDataParser(object):
                 "params_to_change.")
         protocol_info.pop('params_to_change_factors', None)
         validate_params_to_change(protocol_info)
+        validate_subexperiment_types(protocol_info)
+        validate_emulator_ranges(protocol_info)
+        validate_emulator_types(protocol_info)
         # Shapes become traces here, once, so every consumer downstream --
         # solver helpers, plotting, anything added later -- keeps seeing only
         # protocol_traces and needs no knowledge of shapes.
@@ -4485,6 +4519,9 @@ class ObsAndParamDataParser(object):
         obs_info["data_item_names"] = gt_df["data_item_name"].tolist()
         obs_info["data_types"] = gt_df["data_type"].tolist()
         obs_info["units"] = gt_df["unit"].tolist()
+        # value in the model's units = factor * value in the item's unit (utilities.obs_units)
+        from libcuflynx.utilities.obs_units import unit_factors
+        obs_info["unit_factors"] = unit_factors(gt_df)
         obs_info["experiment_idxs"] = [gt_df.iloc[II].get("experiment_idx", 0) for II in range(N)]
         obs_info["subexperiment_idxs"] = [gt_df.iloc[II].get("subexperiment_idx", 0) for II in range(N)]
 

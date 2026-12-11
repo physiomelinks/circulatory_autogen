@@ -612,7 +612,8 @@ class CSV0DModelParser(object):
         model_0D.all_parameters_array = parameters_array_orig
         # {model name: the name the model's parameters file gives it}
         model_0D.parameter_file_names = self.parameter_file_names
-        model_0D.embedded_derivations = embedding if embedding and embedding.embedded else None
+        model_0D.embedded_derivations = embedding if embedding and (embedding.embedded or embedding.python) \
+            else None
 
         # get the allowable types from the modules_config.json file
         model_0D.possible_module_type_subtypes = list(set(list(zip(module_df["module_type"].to_list(), module_df["module_subtype"].to_list()))))

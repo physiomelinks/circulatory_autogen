@@ -1,0 +1,107 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/physiomelinks/circulatory_autogen/schemas/python_derivations.schema.json",
+  "title": "libcuflynx generated python derivations (<prefix>_python_derivations.json)",
+  "description": "An output of generation, beside a generated model: the python derivations the model's simulation helper evaluates before a simulation whenever a parameter they read is set, in evaluation order, each parameter named as the parameters file names it. Written by libcuflynx.derivations.embed; read by libcuflynx.derivations.runtime.",
+  "type": "object",
+  "required": [
+    "derivations"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "derivations": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/derivation"
+      },
+      "description": "The derivations, each after those whose outputs it reads."
+    }
+  },
+  "$defs": {
+    "derivation": {
+      "type": "object",
+      "required": [
+        "name",
+        "python",
+        "inputs",
+        "outputs",
+        "units"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^\\S+$",
+          "description": "The derivation's name; a library one's is qualified by its instance (heart/E_fit)."
+        },
+        "python": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "The function: file.py:function with the file relative to this one (a copy beside the model), or the name of a function libcuflynx ships."
+        },
+        "inputs": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/name"
+          },
+          "description": "Input or fixed constant symbol -> the model parameter that holds its value (a series input is in series instead)."
+        },
+        "outputs": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+            "$ref": "#/$defs/name"
+          },
+          "description": "Output symbol -> the model parameter it sets."
+        },
+        "kept_outputs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Output symbols of the function whose parameter the parameters file keeps (origin calibrated or set_by_hand): not in outputs, and the value the function returns for them is not set."
+        },
+        "units": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Symbol -> units, of the inputs, series, fixed constants and outputs: the function's units argument."
+        },
+        "series": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "required": [
+              "t",
+              "value"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "t": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "description": "Sample times in seconds from the start of the item's sub-experiment."
+              },
+              "value": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "description": "The samples, in the symbol's units."
+              }
+            }
+          },
+          "description": "Series input symbol -> the obs_data series it reads, which is not a parameter: the function gets it as numpy arrays on every call, and it never triggers one."
+        }
+      }
+    },
+    "name": {
+      "type": "string",
+      "pattern": "^\\S+$",
+      "description": "A parameter of the generated model, as its parameters file names it (<vessel>/<variable>, derivation_<name>/<symbol>, or a global's plain name)."
+    }
+  }
+}

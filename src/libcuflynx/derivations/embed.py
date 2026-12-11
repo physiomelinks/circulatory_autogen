@@ -5,7 +5,8 @@ Generation reads ``<prefix>_derivations.json`` beside the model's parameters fil
 ``cellml`` derivation into the model as a component ``derivation_<name>``: its equations run in
 the simulation, so a derived parameter follows its inputs when they change (in a calibration
 too). Each output parameter the derivation sets is connected from that component and is no
-longer a parameter of the model; a calibrated output (origin ``calibrated``) stays a parameter.
+longer a parameter of the model; an output calibrated or set by hand (origin ``calibrated`` or
+``set_by_hand``) stays a parameter.
 
 Every constant of the derivation model gets a source:
 
@@ -16,7 +17,16 @@ Every constant of the derivation model gets a source:
   calibrated. Its value is the parameters file's when it has one, otherwise the obs_data item's
   (converted to the variable's units) or the fixed constant's initial value.
 
-``python`` derivations are not embedded: their outputs keep their cached values.
+A ``python`` derivation is not a component: its outputs stay parameters of the model, and
+the model's simulation helper calls its function before a simulation whenever a parameter it
+reads has been set (:mod:`.runtime`), so a calibration may vary its inputs. Its obs_data inputs
+and fixed constants (``{name, value, units}``) are parameters of the model as a CellML
+derivation's are, ``derivation_<name>/<symbol>``, valued by the parameters file, else the
+obs_data item (in its own units) or the constant's ``value``. It may not read the output of an
+embedded CellML derivation, which is not a parameter. Generation writes the generated model's
+python derivations, with the names its parameters file gives their parameters, to
+``<prefix>_python_derivations.json``
+(:data:`RUNTIME_SUFFIX`) with a copy of each function's file.
 
 The parameterisations a module array's instances use may have derivations too
 (:func:`library_sources`). Each instance gets its own copy, the component
@@ -36,19 +46,22 @@ import libcellml as lc
 
 from libcuflynx.derivations.cellml_method import (DerivationModelError, load_derivation_model,
                                                   units_factor)
-from libcuflynx.derivations.core import (DERIVATIONS_SUFFIX, Derivation, derivations_file_for,
-                                         load_derivations, load_obs_items,
-                                         order_derivations, parameter_path, read_parameters,
-                                         resolve_inputs)
+from libcuflynx.derivations.core import (DERIVATIONS_SUFFIX, OWN_PREFIX, Derivation,
+                                         derivations_file_for, is_kept, is_series,
+                                         load_derivations, load_obs_items, order_derivations,
+                                         parameter_path, read_parameters, resolve_inputs)
+from libcuflynx.derivations.python_method import derivation_function, split_python_spec
 from libcuflynx.errors import CAInputError
 from libcuflynx.utilities import parameters_file as pf
 from libcuflynx.utilities.parameter_names import (LEVEL_SEPARATOR, check_instance_name,
                                                   flat_name, model_name)
 from libcuflynx.utilities.parameterisations import GLOBAL_PREFIX
 
-COMPONENT_PREFIX = 'derivation_'
-#: where a generated model keeps the flattened CellML of its embedded derivations
+COMPONENT_PREFIX = OWN_PREFIX
+#: where a generated model keeps the files of its derivations
 GENERATED_DIR = 'derivations'
+#: a generated model's python derivations (:mod:`.runtime` reads it)
+RUNTIME_SUFFIX = '_python_derivations.json'
 _CELLML_2_NS = 'http://www.cellml.org/cellml/2.0#'
 _CELLML_1_1_NS = 'http://www.cellml.org/cellml/1.1#'
 _IDENTIFIER = re.compile(r'[A-Za-z_][A-Za-z0-9_]*$')
@@ -79,6 +92,46 @@ class EmbeddedDerivation:
 
 
 @dataclass
+class PythonDerivation:
+    '''One python derivation of a generated model, its parameters named as the parameters
+    file names them (``systemic_T/C_T``, ``derivation_C_T/k``).'''
+    derivation: Derivation
+    entry: dict             # its entry in the host's derivations file; None: a library's
+    folder: str             # where the generated model keeps a copy of its file
+    inputs: dict            # input or fixed constant symbol -> its parameter (file name)
+    outputs: dict           # output symbol -> the parameter it sets (file name)
+    units: dict             # symbol -> units, of inputs, series, fixed constants and outputs
+    series: dict = field(default_factory=dict)  # series input symbol -> {'t', 'value'} arrays
+    kept: tuple = ()        # output symbols whose parameter is kept (calibrated, set by hand)
+
+    def runtime_entry(self):
+        '''Its entry in ``<prefix>_python_derivations.json``.'''
+        file, function = split_python_spec(self.derivation.spec, self.derivation.base_dir)
+        python = function if file is None else \
+            f'{GENERATED_DIR}/{self.folder}/{os.path.basename(file)}:{function}'
+        entry = {'name': self.derivation.name, 'python': python, 'inputs': self.inputs,
+                 'outputs': self.outputs, 'units': self.units}
+        if self.kept:
+            entry['kept_outputs'] = list(self.kept)
+        if self.series:
+            entry['series'] = {s: {k: v.tolist() for k, v in data.items()}
+                               for s, data in self.series.items()}
+        return entry
+
+
+def _copy_files(files, target_dir):
+    '''Copy ``files`` (absolute) into ``target_dir`` at their paths relative to their common
+    folder; the first one's relative path, with ``/``.'''
+    root = os.path.commonpath([os.path.dirname(f) for f in files])
+    for file in files:
+        target = os.path.join(target_dir, os.path.relpath(file, root))
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        if not (os.path.exists(target) and os.path.samefile(file, target)):
+            shutil.copyfile(file, target)
+    return os.path.relpath(files[0], root).replace(os.sep, '/')
+
+
+@dataclass
 class EmbeddingPlan:
     '''The derivations a generated model embeds (``plan_embedding``).'''
     embedded: list                                  # EmbeddedDerivation, in evaluation order
@@ -87,6 +140,8 @@ class EmbeddingPlan:
     required: dict = field(default_factory=dict)    # model name -> const_type, parameters read
     file_names: dict = field(default_factory=dict)  # model name -> name in the parameters file
     accepted: dict = field(default_factory=dict)    # vessel -> {variable: kind}, extra names
+    own: dict = field(default_factory=dict)         # model name -> derivation of its own parameter
+    python: list = field(default_factory=list)      # PythonDerivation, in evaluation order
 
     def units(self):
         '''``{name: libCellML Units}`` the derivation models define. DerivationModelError when
@@ -103,31 +158,32 @@ class EmbeddingPlan:
         return found
 
     def write_generated(self, output_dir, prefix):
-        '''Write ``<prefix>_derivations.json`` into ``output_dir`` with the embedded derivations
-        of the host's file (none: no file),
-        each reading a copy of its CellML files (with the files they import, at the same relative
-        paths) from ``derivations/<name>/`` there, so the generated parameters file regenerates
-        the same model.'''
+        '''Write into ``output_dir`` ``<prefix>_derivations.json`` with the embedded and python
+        derivations of the host's file, each reading a copy of its files (a CellML model with
+        the files it imports, at the same relative paths; a Python file) from
+        ``derivations/<name>/`` there, so the generated parameters file regenerates the same
+        model; and ``<prefix>_python_derivations.json`` with every python derivation, a
+        library's too, for the simulation helper (:mod:`.runtime`). A file with nothing to list
+        is not written (and an old one removed).'''
         copies = os.path.join(output_dir, GENERATED_DIR)
         entries = []
         # a library's derivations are read from the library again
         for e in (e for e in self.embedded if e.entry is not None):
-            files = e.derivation.files()
-            root = os.path.commonpath([os.path.dirname(f) for f in files])
-            for file in files:
-                target = os.path.join(copies, e.derivation.name, os.path.relpath(file, root))
-                os.makedirs(os.path.dirname(target), exist_ok=True)
-                if not (os.path.exists(target) and os.path.samefile(file, target)):
-                    shutil.copyfile(file, target)
-            relative = os.path.relpath(files[0], root).replace(os.sep, '/')
+            relative = _copy_files(e.derivation.files(), os.path.join(copies, e.derivation.name))
             entries.append(dict(e.entry, cellml=f'{GENERATED_DIR}/{e.derivation.name}/{relative}'))
-        if not entries:
-            remove_generated(output_dir, prefix)
-            return
-        path = os.path.join(output_dir, f'{prefix}{DERIVATIONS_SUFFIX}')
-        with open(path, 'w', encoding='utf-8') as f:
-            json.dump({'derivations': entries}, f, indent=2)
-            f.write('\n')
+        for p in self.python:
+            files = p.derivation.files()
+            if files:
+                _copy_files(files, os.path.join(copies, p.folder))
+            if p.entry is not None:
+                entries.append(dict(p.entry, python=p.runtime_entry()['python']))
+        remove_generated(output_dir, prefix)
+        for suffix, listed in ((DERIVATIONS_SUFFIX, entries),
+                               (RUNTIME_SUFFIX, [p.runtime_entry() for p in self.python])):
+            if listed:
+                with open(os.path.join(output_dir, prefix + suffix), 'w', encoding='utf-8') as f:
+                    json.dump({'derivations': listed}, f, indent=2)
+                    f.write('\n')
 
 
 def _kind(name):
@@ -143,10 +199,11 @@ def _accept(accepted, name, component):
 
 
 def remove_generated(output_dir, prefix):
-    '''Remove a generated model's derivations file (a model with nothing to embed has none).'''
-    path = os.path.join(output_dir, f'{prefix}{DERIVATIONS_SUFFIX}')
-    if os.path.isfile(path):
-        os.remove(path)
+    '''Remove a generated model's derivations files (a model with no derivations has none).'''
+    for suffix in (DERIVATIONS_SUFFIX, RUNTIME_SUFFIX):
+        path = os.path.join(output_dir, prefix + suffix)
+        if os.path.isfile(path):
+            os.remove(path)
 
 
 @dataclass
@@ -213,12 +270,37 @@ def library_sources(records, vessels, supermodule_registry, component_registry, 
     return found
 
 
-def plan_embedding(parameters_path, obs_data_path=None, library=()):
+def derived_outputs(parameters_path, library=()):
+    '''``{model name: derivation name}`` of every parameter a derivation sets in the model
+    generated from ``parameters_path``: those of the derivations file beside it and of the
+    ``library`` derivations (:func:`library_sources`), ``cellml`` and ``python`` alike, a library
+    one named as its instance's (``heart/la_E_A``). An output the parameters file gives a kept
+    value (``is_kept``) is not derived. CAInputError for a derivations file that cannot be read.'''
+    host = derivations_file_for(parameters_path)
+    sources = ([DerivationsSource(host)] if os.path.isfile(host) else []) + list(library)
+    if not sources:
+        return {}
+    doc = read_parameters(parameters_path)
+    found = {}
+    for source in sources:
+        try:
+            loaded = load_derivations(source.path)
+        except ValueError as e:
+            raise CAInputError(f'{source.path}: {e}') from None
+        for d in map(source.host_form, loaded):
+            for name in d.outputs.values():
+                if not is_kept(pf.get_leaf(doc, list(parameter_path(doc, name)))):
+                    found[model_name(name)] = d.name
+    return found
+
+
+def plan_embedding(parameters_path, obs_data_path=None, library=(), require_obs=True):
     '''The :class:`EmbeddingPlan` of the derivations file beside ``parameters_path`` and of the
     ``library`` derivations (:func:`library_sources`), or None when there are none (a plan may
     embed nothing and only name parameters the file holds for its python derivations).
     ``obs_data_path`` gives the values of obs_data inputs whose parameter the parameters file
-    does not hold yet. CAInputError for a derivation that cannot be embedded.
+    does not hold yet; with ``require_obs`` False and no ``obs_data_path``, such a row has the
+    value None (a listing, not a model). CAInputError for a derivation that cannot be embedded.
 
     A library derivation ``n`` of the instance ``heart`` is the component
     ``heart__derivation_n``, with its own parameters ``heart/derivation_n/<symbol>``: the model's
@@ -229,7 +311,7 @@ def plan_embedding(parameters_path, obs_data_path=None, library=()):
     if not sources:
         return None
     doc = read_parameters(parameters_path)
-    derivations, info = [], {}
+    derivations, info, local_form = [], {}, {}
     for source in sources:
         try:
             loaded = load_derivations(source.path)
@@ -240,6 +322,7 @@ def plan_embedding(parameters_path, obs_data_path=None, library=()):
         for d in loaded:
             qualified = source.host_form(d)
             derivations.append(qualified)
+            local_form[qualified.name] = d
             info[qualified.name] = (source, d.name, None if source.instance else entries[d.name])
     try:
         ordered = order_derivations(derivations, doc)
@@ -260,27 +343,108 @@ def plan_embedding(parameters_path, obs_data_path=None, library=()):
         for ref in d.outputs.values():
             _accept(plan.accepted, ref, component_of(d))
 
+    def own_parameter(d, source, symbol, kind, ref, what, units, fixed_value):
+        """The model name of the derivation's own parameter ``symbol`` (an obs_data input or a
+        fixed constant), adding it to the plan and, unless the parameters file has it, its row:
+        the parameterisation's value, else ``fixed_value()`` for a fixed constant, else the
+        obs_data item's, converted by ``units`` (``(units, factor of the item's units)``) or,
+        None, in its own units."""
+        nonlocal obs_items
+        local = info[d.name][1]
+        level = COMPONENT_PREFIX + local
+        own_path = list(source.instance) + [level, symbol]
+        file_name = '/'.join(own_path)
+        name = model_name(file_name)
+        plan.required[name] = 'constant'
+        plan.file_names[name] = file_name
+        plan.accepted.setdefault(component_of(d), {})[symbol] = 'constant'
+        plan.own[name] = d.name
+        if pf.get_leaf(doc, own_path) is not None:
+            return name  # the parameters file's value
+        row = {'variable_name': name}
+        given = pf.get_leaf(source.parameterisation, [level, symbol]) \
+            if source.parameterisation else None
+        if given is not None:
+            # the parameterisation's value
+            row.update(value=str(given['value']),
+                       units=given.get('units') or (units[0] if units else ''),
+                       origin=given.get('origin', ''), reason=given.get('reason', ''),
+                       data_reference=given.get('data_reference')
+                       or f'{source.path}: {level}/{symbol}')
+        elif kind == 'fixed':
+            value, row['units'] = fixed_value()
+            info_ = d.fixed_info.get(symbol, {})
+            row.update(value=repr(value), origin=info_.get('origin', ''),
+                       reason=info_.get('reason', ''),
+                       data_reference=info_.get('data_reference')
+                       or f'{local} derivation: fixed constant')
+        elif obs_data_path is None and not require_obs:
+            row.update(value=None, units=units[0] if units else '', origin=pf.MEASURED,
+                       data_reference=f'obs_data {kind} {ref}')
+        else:
+            if obs_data_path is None:
+                raise CAInputError(
+                    f"{what}: input '{symbol}' reads {kind} '{ref}', and the parameters "
+                    f"file has no {file_name} yet. Give param_id_obs_path in the user "
+                    f"inputs (its obs_data has the item), or add {file_name} to "
+                    f"{parameters_path}.")
+            if obs_items is None:
+                obs_items = load_obs_items(obs_data_path)
+            one = Derivation(d.name, {symbol: (kind, ref)}, {}, d.method, d.spec, d.base_dir)
+            try:
+                item = resolve_inputs(one, doc, obs_items)[symbol]
+                factor = units[1](item['units']) if units else 1.0
+            except ValueError as e:
+                raise CAInputError(f'{what}: input {symbol!r}: {e}') from None
+            row.update(value=repr(item['value'] * factor),
+                       units=units[0] if units else item['units'], origin=pf.MEASURED,
+                       data_reference=item['data_reference'] or f'obs_data {kind} {ref}')
+        if not row['units'] and row['value'] is not None:
+            raise CAInputError(f"{what}: {file_name} needs units; give them in the parameters "
+                               f"file.")
+        plan.rows.append(row)
+        return name
+
+    def series_input(d, symbol, kind, ref, what):
+        """The ``{'t', 'value'}`` of the obs_data input ``symbol`` of ``d`` when its item is a
+        series, else None (and None without ``obs_data_path``: the input is then taken for a
+        number)."""
+        nonlocal obs_items
+        if obs_data_path is None:
+            return None
+        if obs_items is None:
+            obs_items = load_obs_items(obs_data_path)
+        item = obs_items[kind].get(ref)
+        if item is None or not is_series(item):
+            return None
+        one = Derivation(d.name, {symbol: (kind, ref)}, {}, d.method, d.spec, d.base_dir)
+        try:
+            return resolve_inputs(one, doc, obs_items)[symbol]
+        except ValueError as e:
+            raise CAInputError(f'{what}: input {symbol!r}: {e}') from None
+
     for d in ordered:
-        if d.method != 'cellml':
-            continue
         source, local, entry = info[d.name]
         level = COMPONENT_PREFIX + local
         component = component_of(d)
         what = f"{source.path}: derivation '{local}'" + (
             f" of {'/'.join(source.instance)}" if source.instance else '')
-        if not _IDENTIFIER.match(component):
-            raise CAInputError(f'{what}: an embedded derivation is a component of the model, '
-                               f'{component}, so its name is letters, digits and "_".')
         try:
             check_instance_name(level, what)
         except ValueError as e:
             raise CAInputError(str(e)) from None
-        kept = (pf.CALIBRATED, pf.SET_BY_HAND) if source.instance else (pf.CALIBRATED,)
         outputs = {s: model_name(name) for s, name in d.outputs.items()
-                   if (pf.get_leaf(doc, list(parameter_path(doc, name))) or {}).get('origin')
-                   not in kept}
+                   if not is_kept(pf.get_leaf(doc, list(parameter_path(doc, name))))}
         if not outputs:
             continue
+        if d.method == 'python':
+            plan.python.append(_plan_python(plan, d, local_form[d.name], source, entry,
+                                            component, outputs, what, doc, own_parameter,
+                                            series_input))
+            continue
+        if not _IDENTIFIER.match(component):
+            raise CAInputError(f'{what}: an embedded derivation is a component of the model, '
+                               f'{component}, so its name is letters, digits and "_".')
         try:
             model, analysed = load_derivation_model(d.files()[0])
         except DerivationModelError as e:
@@ -325,59 +489,81 @@ def plan_embedding(parameters_path, obs_data_path=None, library=()):
                 sources[symbol] = ('parameters' if const_type == 'constant'
                                    else 'parameters_global', name)
                 continue
-            # an obs_data input or a fixed constant: a parameter of the derivation's own
-            own_path = list(source.instance) + [level, symbol]
-            file_name = '/'.join(own_path)
-            name = model_name(file_name)
-            plan.required[name] = 'constant'
-            plan.file_names[name] = file_name
-            plan.accepted.setdefault(component, {})[symbol] = 'constant'
-            sources[symbol] = ('parameters', name)
-            if pf.get_leaf(doc, own_path) is not None:
-                continue  # the parameters file's value
-            row = {'variable_name': name, 'units': units[symbol]}
-            given = pf.get_leaf(source.parameterisation, [level, symbol]) \
-                if source.parameterisation else None
-            if given is not None:
-                # the parameterisation's value
-                row.update(value=str(given['value']), units=given.get('units') or units[symbol],
-                           origin=given.get('origin', ''), reason=given.get('reason', ''),
-                           data_reference=given.get('data_reference')
-                           or f'{source.path}: {level}/{symbol}')
-            elif kind == 'fixed':
-                info_ = d.fixed_info.get(symbol, {})
+
+            def initial_value(symbol=symbol):
                 try:
-                    value = float(cellml.variable(symbol).initialValue())
+                    return float(cellml.variable(symbol).initialValue()), units[symbol]
                 except ValueError:
                     raise CAInputError(f"{what}: fixed constant '{symbol}' has no number as its "
                                        f"initial value.") from None
-                row.update(value=repr(value), origin=info_.get('origin', ''),
-                           reason=info_.get('reason', ''),
-                           data_reference=info_.get('data_reference')
-                           or f'{local} derivation model: fixed constant')
-            else:
-                if obs_data_path is None:
-                    raise CAInputError(
-                        f"{what}: input '{symbol}' reads {kind} '{ref}', and the parameters "
-                        f"file has no {file_name} yet. Give param_id_obs_path in the user "
-                        f"inputs (its obs_data has the item), or add {file_name} to "
-                        f"{parameters_path}.")
-                if obs_items is None:
-                    obs_items = load_obs_items(obs_data_path)
-                one = Derivation(d.name, {symbol: (kind, ref)}, {}, d.method, d.spec, d.base_dir)
-                try:
-                    item = resolve_inputs(one, doc, obs_items)[symbol]
-                    factor = units_factor(model, units[symbol], item['units'])
-                except ValueError as e:
-                    raise CAInputError(f'{what}: input {symbol!r}: {e}') from None
-                row.update(value=repr(item['value'] * factor), origin=pf.MEASURED,
-                           data_reference=item['data_reference'] or f'obs_data {kind} {ref}')
-            plan.rows.append(row)
+
+            # an obs_data input or a fixed constant: a parameter of the derivation's own
+            name = own_parameter(
+                d, source, symbol, kind, ref, what,
+                (units[symbol], lambda item_units, symbol=symbol:
+                 units_factor(model, units[symbol], item_units)), initial_value)
+            sources[symbol] = ('parameters', name)
         embedded = EmbeddedDerivation(d, entry, component, model, units, sources, outputs)
         plan.embedded.append(embedded)
         for symbol, name in outputs.items():
             plan.derived[name] = (component, symbol)
     return plan
+
+
+def _plan_python(plan, d, local, source, entry, component, outputs, what, doc, own_parameter,
+                 series_input):
+    """The :class:`PythonDerivation` of the python derivation ``d`` (host form; ``local`` as
+    its file writes it), adding the parameters it reads and its own to ``plan``. A series
+    input is not a parameter: its data goes in the derivation's runtime entry."""
+    try:
+        derivation_function(d.spec, d.base_dir)
+    except ValueError as e:
+        raise CAInputError(f'{what}: {e}') from None
+    inputs, units, series = {}, {}, {}
+
+    def leaf_units(ref, local_ref):
+        leaf = pf.get_leaf(doc, list(parameter_path(doc, ref)))
+        if leaf is None and source.parameterisation is not None:
+            # a library derivation's parameter the model's file leaves to the parameterisation
+            leaf = pf.get_leaf(source.parameterisation,
+                               list(parameter_path(source.parameterisation, local_ref)))
+        return str((leaf or {}).get('units') or '').strip()
+
+    for symbol, (kind, ref) in d.inputs.items():
+        if kind == 'parameter':
+            name = model_name(ref)
+            if name in plan.derived:
+                raise CAInputError(
+                    f"{what}: input '{symbol}' reads {ref}, which the embedded cellml "
+                    f"derivation {plan.derived[name][0]} sets in the simulation, so it is not a "
+                    f"parameter; a python derivation reads parameters. Make that derivation "
+                    f"python too, or read its inputs.")
+            plan.required[name] = _kind(ref)
+            plan.file_names[name] = ref
+            inputs[symbol], units[symbol] = name, leaf_units(ref, local.inputs[symbol][1])
+        elif (found := series_input(d, symbol, kind, ref, what)) is not None:
+            series[symbol], units[symbol] = found['value'], found['units']
+        else:
+            inputs[symbol] = own_parameter(d, source, symbol, kind, ref, what, None, None)
+            units[symbol] = ''
+    for symbol, info in d.fixed_info.items():
+        inputs[symbol] = own_parameter(d, source, symbol, 'fixed', symbol, what,
+                                       (info['units'], None),
+                                       lambda info=info: (float(info['value']), info['units']))
+        units[symbol] = info['units']
+    for symbol, ref in d.outputs.items():
+        units[symbol] = leaf_units(ref, local.outputs[symbol])
+    # an obs_data input's units are its row's (the parameters file's, else the item's)
+    rows = {row['variable_name']: row for row in plan.rows}
+    for symbol, name in inputs.items():
+        if not units[symbol]:
+            leaf = pf.get_leaf(doc, plan.file_names[name].split('/'))
+            units[symbol] = str((leaf or rows.get(name) or {}).get('units') or '')
+    # the helpers set parameters by the names the parameters file gives them
+    return PythonDerivation(d, entry, d.name if entry is not None else component,
+                            {s: plan.file_names[name] for s, name in inputs.items()},
+                            {s: d.outputs[s] for s in outputs}, units, series,
+                            tuple(sorted(set(d.outputs) - set(outputs))))
 
 
 def units_blocks(plan, existing):

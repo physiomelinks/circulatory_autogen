@@ -173,6 +173,23 @@ def prune_flattened_cellml_cache(cache_dir, max_files=None, keep=None):
 _MATHML_NS = '{http://www.w3.org/1998/Math/MathML}'
 
 
+def initial_value_dependencies(state):
+    """The qnames of every variable a Myokit state's initial value depends on: those its
+    expression references and, through each referenced variable that is not a state but has an
+    equation, the ones that equation references in turn. Empty for a literal initial value."""
+    initial = state.initial_value()
+    pending = list(initial.references()) if initial is not None else []
+    found = set()
+    while pending:
+        var = pending.pop().var()
+        if var.qname() in found:
+            continue
+        found.add(var.qname())
+        if not var.is_state() and var.rhs() is not None:
+            pending.extend(var.rhs().references())
+    return found
+
+
 def _all_components(parent):
     for i in range(parent.componentCount()):
         component = parent.component(i)
@@ -890,8 +907,15 @@ class SimulationHelper(ExperimentTimeMixin):
                 log_times=log_times,
             )
             if self._fsa_enabled:
-                # With sensitivities enabled, run() returns (log, sensitivities).
-                self.last_log, self._last_sensitivities = run_out
+                if self._fsa_independent_specs:
+                    # With sensitivities enabled, run() returns (log, sensitivities).
+                    self.last_log, self._last_sensitivities = run_out
+                else:
+                    # No parameter is a CVODES independent (all go to finite differences), so
+                    # Myokit ran without sensitivities: an empty [time][dep][indep] array.
+                    self.last_log = run_out
+                    self._last_sensitivities = np.zeros(
+                        (len(log_times), len(self._fsa_dependent_qnames), 0))
                 # Retain this sub-experiment's sensitivities; reset_states() (experiment start)
                 # clears the list, so it holds exactly the current experiment's per-sub dy/dp in
                 # sub order for get_jac_cost_fsa.
@@ -992,6 +1016,14 @@ class SimulationHelper(ExperimentTimeMixin):
         # two paths cannot drift (offline warm-up precedence, state overrides, default_state).
         self._refresh_initial_states_from_model()
         self.last_log = None
+
+    def get_state_names(self):
+        """State names ('component/variable'), in the order of get_state_values()."""
+        return [s.qname().replace('.', '/') for s in self._get_simulation_model().states()]
+
+    def get_state_values(self):
+        """The current state: the end of the last run, or the start of the next one."""
+        return np.asarray(self.simulation.state(), dtype=float)
 
     def get_all_variable_names(self):
         # Return variables that are actually logged (Myokit restrictions apply)
@@ -1163,26 +1195,17 @@ class SimulationHelper(ExperimentTimeMixin):
         self.default_states = state
 
     def _states_initialised_by(self, changed_qnames):
-        """States whose CellML initial value references any of ``changed_qnames``.
+        """States whose CellML initial value depends on any of ``changed_qnames``, directly or
+        through computed variables (``x(0) = x_init``, ``x_init = a * b``).
 
         Only these can be affected by the constants just written, so only these are refreshed --
         re-deriving *every* state would reset the whole vector and destroy the state a running
         multi-sub-experiment protocol has evolved into.
         """
-        affected = []
         if not changed_qnames:
-            return affected
-        for s in self._get_simulation_model().states():
-            initial = s.initial_value()
-            if initial is None:
-                continue
-            try:
-                refs = {n.var().qname() for n in initial.references()}
-            except Exception:
-                continue  # a literal initial value has nothing to depend on
-            if refs & changed_qnames:
-                affected.append(s)
-        return affected
+            return []
+        return [s for s in self._get_simulation_model().states()
+                if initial_value_dependencies(s) & changed_qnames]
 
     def _refresh_initial_states_for(self, changed_qnames):
         """Re-evaluate and apply the initial values driven by ``changed_qnames``.

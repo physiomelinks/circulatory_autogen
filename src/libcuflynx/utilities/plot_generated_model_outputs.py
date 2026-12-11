@@ -33,7 +33,8 @@ def main():
     param_vals_list_of_lists = [[1e-3, 1e-6], [1.5e-3, 1e-6], [1e-3, 2e-6], [1.5e-3, 2e-6]] # create a list of lists of parameter values to test. 
                                                                             # This could be done automatically from individual parameter ranges
 
-    sim_object = SimulationHelper(file_path, 0.01, sim_time, solver_info={'MaximumStep':0.001, 'MaximumNumberOfSteps':500000}, pre_time=pre_time)
+    from libcuflynx.derivations.runtime import attach_python_derivations
+    sim_object = attach_python_derivations(SimulationHelper(file_path, 0.01, sim_time, solver_info={'MaximumStep':0.001, 'MaximumNumberOfSteps':500000}, pre_time=pre_time), file_path)
 
     for II in range(len(param_vals_list_of_lists)):
         param_vals = param_vals_list_of_lists[II]

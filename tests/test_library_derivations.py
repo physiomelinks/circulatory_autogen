@@ -254,3 +254,24 @@ def test_a_component_parameterisation_cannot_name_another_instance():
 def test_a_supermodule_parameterisation_names_its_submodules(ref, expected):
     source = DerivationsSource('x_derivations.json', ('p1',), supermodule=True)
     assert source.host_ref(ref, 'here') == expected
+
+
+@pytest.mark.unit
+def test_derived_outputs_names_each_instances_derivation_unless_its_value_is_kept(tmp_path,
+                                                                                 library):
+    from libcuflynx.derivations.embed import derived_outputs
+    from libcuflynx.utilities.parameter_names import model_name
+    path = str(tmp_path / f'{PREFIX}_parameters.json')
+    doc = parameters_file.new_document()
+    parameters_file.set_leaf(doc, ['p1', 'g', 'omega'], {
+        'value': 9.0, 'units': 'per_s', 'origin': 'set_by_hand', 'reason': 'for the test'})
+    parameters_file.write_parameters_file(path, doc)
+    pair = os.path.join(library, 'parameterisations', 'pair', 'pair_derivations.json')
+    src = os.path.join(library, 'parameterisations', 'src', 'src_derivations.json')
+    sources = [DerivationsSource(pair, ('p1',), supermodule=True),
+               DerivationsSource(pair, ('p2',), supermodule=True),
+               DerivationsSource(src, ('src_a',))]
+    assert derived_outputs(path, sources) == {
+        model_name('p2/g/omega'): 'p2/omega', model_name('src_a/mean'): 'src_a/mean',
+        model_name('src_a/omega'): 'src_a/omega'}
+    assert derived_outputs(path) == {}

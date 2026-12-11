@@ -2238,7 +2238,16 @@ def _target_values(target, steps, library_inputs=None):
     ``component/variable``). ``origin`` is the one the file that sets the value records
     (``parameters_file.ORIGINS``), None where it records none; ``source`` names the library
     parameterisation a value comes from, '' for the target's own. ``calibrated_by`` lists the
-    calibration steps (``steps``, the plan's entries) whose values land on it.'''
+    calibration steps (``steps``, the plan's entries) whose values land on it. ``derivation``
+    names the derivation whose output the value is in the generated model (the target's own,
+    or a library one as its instance's, ``heart/la_E_A``; :func:`derived_outputs`), None where
+    no derivation sets it or the value is kept (calibrated or set by hand). A derivation's own
+    parameters (``derivation_<name>/<symbol>``: an obs_data input or a fixed constant of an
+    embedded derivation) are listed too, after the rest when the file does not hold them;
+    ``constant_of`` names their derivation, None for every other row. One the file does not
+    hold has its derivation model's value (origin from its ``fixed_constants`` entry) or, read
+    from obs_data, the value None (each step's obs_data gives its own) and origin measured.'''
+    from libcuflynx.derivations.embed import derived_outputs, plan_embedding
     from libcuflynx.utilities import parameters_file as pf
     from libcuflynx.utilities.parameter_names import model_name
     from libcuflynx.utilities.parameterisations import SOURCE_ROW_KEY
@@ -2256,10 +2265,25 @@ def _target_values(target, steps, library_inputs=None):
     named = {row['variable_name'] for row in rows}
     rows += [{'variable_name': name, 'value': c.get('value'), 'units': c.get('units', '')}
              for name, c in constants.items() if name not in named]
+    library = []
     if target.kind == 'array':
         named = {model_name(row['variable_name']) for row in rows}
-        rows += [row for row in _library_rows(target, library_inputs)
-                 if model_name(row['variable_name']) not in named]
+        library_rows, library = _library_rows(target, library_inputs)
+        rows += [row for row in library_rows if model_name(row['variable_name']) not in named]
+    derived, own = {}, {}
+    if path and os.path.isfile(path):
+        try:
+            derived = derived_outputs(path, library)
+            plan = plan_embedding(path, library=library, require_obs=False)
+        except (OSError, ValueError) as exc:
+            warnings.warn(f'the derivations of {path} are not listed: {exc}', UserWarning,
+                          stacklevel=2)
+            plan = None
+        if plan is not None:
+            own = plan.own
+            named = {model_name(row['variable_name']) for row in rows}
+            rows += [dict(row, variable_name=plan.file_names[row['variable_name']])
+                     for row in plan.rows if row['variable_name'] not in named]
     values = []
     for row in rows:
         try:
@@ -2273,7 +2297,9 @@ def _target_values(target, steps, library_inputs=None):
                        'data_reference': row.get('data_reference') or '',
                        'reason': row.get('reason') or '',
                        'source': row.get(SOURCE_ROW_KEY) or '',
-                       'calibrated_by': calibrated_by.get(model_name(row['variable_name']), [])})
+                       'calibrated_by': calibrated_by.get(model_name(row['variable_name']), []),
+                       'derivation': derived.get(model_name(row['variable_name'])),
+                       'constant_of': own.get(model_name(row['variable_name']))})
     return values
 
 
@@ -2283,19 +2309,27 @@ def _library_rows(target, library_inputs):
     ``variable_name`` as the target's parameters file would write it: ``<vessel>/<variable>``,
     a supermodule instance's ``<instance>/<sub>/<variable>``, a global by its name. A module
     name ends with its vessel (``{var}_{vessel}``); the longest vessel of the array that the
-    name ends with is taken. A library that cannot be read gives none, with a warning.'''
-    from libcuflynx.utilities.config_schemas import load_expanded_vessel_records
+    name ends with is taken. Returns ``(rows, sources)``, ``sources`` the library's derivations
+    (:func:`~libcuflynx.derivations.embed.library_sources`). A library that cannot be read gives
+    none, with a warning.'''
+    from libcuflynx.derivations.embed import library_sources
+    from libcuflynx.utilities.config_schemas import (load_expanded_vessel_records,
+                                                     read_module_array_records)
     from libcuflynx.utilities.module_library import ModuleSources
     from libcuflynx.utilities.parameter_names import LEVEL_SEPARATOR, SEPARATOR
     sources = ModuleSources(dict(library_inputs or {}))
     try:
+        array = target.model.module_array
         records, rows = load_expanded_vessel_records(
-            target.model.module_array, sources.supermodule_registry(),
-            sources.component_registry(), target.parameters_path)
+            array, sources.supermodule_registry(), sources.component_registry(),
+            target.parameters_path)
+        library = library_sources(read_module_array_records(array), records,
+                                  sources.supermodule_registry(), sources.component_registry(),
+                                  array)
     except (OSError, ValueError) as exc:
         warnings.warn(f'the values {target.model.module_array} takes from its module library '
                       f'are not listed: {exc}', UserWarning, stacklevel=2)
-        return []
+        return [], []
     vessels = sorted((r['name'] for r in records), key=len, reverse=True)
     out = []
     for row in rows:
@@ -2306,7 +2340,7 @@ def _library_rows(target, library_inputs):
             name = (vessel.replace(LEVEL_SEPARATOR, SEPARATOR) + SEPARATOR
                     + name[:-len(vessel) - 1])
         out.append(dict(row, variable_name=name))
-    return out
+    return out, library
 
 
 def run_calibration_workflow(source, *, output_dir=None, module_library_dirs=None,

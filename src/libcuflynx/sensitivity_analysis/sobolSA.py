@@ -260,12 +260,8 @@ class sobol_SA():
             # set temporary pre time, just to initialise the sim_helper
             self.pre_time = 0.001
 
-        # The simulation helper is built lazily (see the sim_helper property). Constructing it
-        # compiles the model, and SensitivityAnalysis builds a sobol_SA unconditionally --
-        # including for `method: local`, which runs through its own CVS0DParamID engine and
-        # never touches the Sobol machinery. That cost two model compiles for one local SA
-        # (CUFLynx #216). Nothing else in __init__ needs the helper, so deferring it makes the
-        # unused half free while leaving the Sobol path byte-identical.
+        # The simulation helper is built lazily (see the sim_helper property): constructing it
+        # compiles the model, and nothing else in __init__ needs it.
         self._sim_helper = None
         self._protocol_executor_obj = None
         if self.sim_time is not None and self.pre_time is not None:

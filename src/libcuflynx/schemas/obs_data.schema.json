@@ -299,7 +299,7 @@
         },
         "unit": {
           "type": "string",
-          "description": "Required. The unit of the observable (a CellML unit name)."
+          "description": "Required. The unit of the observable (a CellML unit name). An item that reads one model variable directly (no operation) may be in any unit of the variable's dimension: its value and std are converted to the variable's units for scoring, and plots draw it in this unit. A unit of another dimension is refused. An item with an operation is in the operation's result unit and is not converted."
         },
         "operands": {
           "type": "array",
@@ -777,7 +777,7 @@
         },
         "unit": {
           "type": "string",
-          "description": "Required. The unit of the prediction."
+          "description": "Required. The unit of the prediction. An item that reads one model variable directly (no operation) may be in any unit of the variable's dimension: the model output is converted to this unit for validation. A unit of another dimension is refused. An item with an operation is in the operation's result unit and is not converted."
         },
         "operation": {
           "type": [
@@ -1007,11 +1007,10 @@
     },
     "inputItem": {
       "type": "object",
-      "description": "One measured or assumed number a parameter derivation reads (libcuflynx.derivations). Unknown keys are refused. Its data_item_name is unique across data_items, prediction_items and input_items.",
+      "description": "One measured or assumed number, or series, a parameter derivation reads (libcuflynx.derivations); never scored. Unknown keys are refused. Its data_item_name is unique across data_items, prediction_items and input_items.",
       "additionalProperties": false,
       "required": [
         "data_item_name",
-        "value",
         "unit"
       ],
       "properties": {
@@ -1021,8 +1020,34 @@
           "description": "Required. The name a derivation refers to it by: unique across every data_item, prediction_item and input_item of the file."
         },
         "value": {
+          "type": [
+            "number",
+            "array"
+          ],
+          "items": {
+            "type": "number"
+          },
+          "description": "The number, in unit; for a series (data_type series) the list of its samples, obs_dt apart. A constant requires it; a series has it or value_path."
+        },
+        "data_type": {
+          "enum": [
+            "constant",
+            "series"
+          ],
+          "description": "constant: value is one number. series: value is a list of samples, obs_dt apart from the start of the sub-experiment (only a python derivation reads one). Default: constant."
+        },
+        "obs_dt": {
           "type": "number",
-          "description": "Required. The number, in unit."
+          "exclusiveMinimum": 0,
+          "description": "The spacing of a series' samples, in seconds. A series needs it, or t_path to take it from."
+        },
+        "t_path": {
+          "type": "string",
+          "description": "A series' sample times as a .npy file (absolute, or relative to the working directory), with value_path instead of value; obs_dt defaults to their mean spacing."
+        },
+        "value_path": {
+          "type": "string",
+          "description": "A series' values as a .npy file, with t_path, instead of value (not both)."
         },
         "std": {
           "type": [
@@ -1075,7 +1100,91 @@
           ],
           "description": "Where in the body it was measured. Not read."
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "data_type": {
+                "const": "series"
+              }
+            },
+            "required": [
+              "data_type"
+            ]
+          },
+          "then": {
+            "properties": {
+              "value": {
+                "type": "array"
+              }
+            },
+            "oneOf": [
+              {
+                "required": [
+                  "value",
+                  "obs_dt"
+                ],
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "t_path"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "value_path"
+                      ]
+                    }
+                  ]
+                }
+              },
+              {
+                "required": [
+                  "t_path",
+                  "value_path"
+                ],
+                "not": {
+                  "required": [
+                    "value"
+                  ]
+                }
+              }
+            ]
+          },
+          "else": {
+            "properties": {
+              "value": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "value"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "obs_dt"
+                  ]
+                },
+                {
+                  "required": [
+                    "t_path"
+                  ]
+                },
+                {
+                  "required": [
+                    "value_path"
+                  ]
+                }
+              ]
+            }
+          },
+          "description": "A constant's value is one number. A series' value is a list with obs_dt, or is loaded from t_path and value_path (not both)."
+        }
+      ]
     },
     "protocolInfo": {
       "type": "object",
@@ -1215,6 +1324,42 @@
             "$ref": "#/$defs/shape"
           },
           "description": "{name: shape}: the same inputs written as Myokit-style events or a ramp, expanded into protocol_traces on read. A name is defined in one of the two. Default: {}."
+        },
+        "subexperiment_types": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "array",
+            "items": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "description": "One list per experiment of a type label per sub-experiment (same shape as sim_times), e.g. \"exercise\". A chained emulator learns one emulator per type and uses it for every sub-experiment with that label. null leaves a sub-experiment untyped. Not read by a calibration with the model. Default: none."
+        },
+        "emulator_ranges": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "$ref": "#/$defs/emulatorTypeRanges"
+          },
+          "description": "{type: ranges}: what emulator training varies for each sub-experiment type in subexperiment_types. A calibration with the model ignores it and uses the exact sim_times and params_to_change. Needs subexperiment_types. Default: none."
+        },
+        "emulator_types": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "$ref": "#/$defs/emulatorTypeSettings"
+          },
+          "description": "{type: settings}: how a chained emulator's type emulator uses the model states. Needs subexperiment_types. Not read by a calibration with the model. Default: none (every type takes its start states and emulates its end states)."
         }
       },
       "required": [
@@ -1357,6 +1502,114 @@
           ]
         }
       ]
+    },
+    "range": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "min",
+        "max"
+      ],
+      "properties": {
+        "min": {
+          "type": "number",
+          "description": "Lower bound."
+        },
+        "max": {
+          "type": "number",
+          "description": "Upper bound; greater than min."
+        }
+      },
+      "description": "A {min, max} range sampled by emulator training."
+    },
+    "emulatorTypeRanges": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "sim_times": {
+          "$ref": "#/$defs/range"
+        },
+        "pre_times": {
+          "$ref": "#/$defs/range"
+        },
+        "inputs": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/range"
+          },
+          "description": "{name: range}: values drawn once per sub-experiment and shared by the shape fields that name them (e.g. one pulse length for several inputs). Each is an emulator input."
+        },
+        "params_to_change": {
+          "type": "object",
+          "additionalProperties": {
+            "oneOf": [
+              {
+                "$ref": "#/$defs/range"
+              },
+              {
+                "$ref": "#/$defs/shapeRange"
+              }
+            ]
+          },
+          "description": "{params_to_change qname: range}. A {min, max} range is for a name holding numbers in every sub-experiment of the type; a shape range for one naming a protocol_shapes entry there."
+        }
+      },
+      "description": "Ranges for one sub-experiment type. sim_times is the range of its sim_times values (its sub-experiments' durations); pre_times, only on a type that starts experiments, the range of pre_times training draws from, so the type sees the start states they give. A value with no range keeps the protocol's value."
+    },
+    "shapeRange": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "shape"
+      ],
+      "properties": {
+        "shape": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {
+            "enum": [
+              "level",
+              "start",
+              "length",
+              "period",
+              "baseline",
+              "from",
+              "to"
+            ]
+          },
+          "additionalProperties": {
+            "oneOf": [
+              {
+                "$ref": "#/$defs/range"
+              },
+              {
+                "type": "string",
+                "description": "The name of an entry of inputs."
+              }
+            ]
+          },
+          "description": "{field: range or input name}: the fields of the shape training draws (a one-event shape's level, start, length, period, baseline; a ramp's from, to). Fields not named keep the protocol's values, which must be the same in every sub-experiment of the type."
+        }
+      },
+      "description": "A range for a params_to_change name that follows a protocol_shapes entry."
+    },
+    "emulatorTypeSettings": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "start_states": {
+          "type": "boolean",
+          "description": "Whether the type's emulator takes the states it starts from. false for a type that only starts experiments, whose start states follow from the parameters and its settings. Default: true."
+        },
+        "end_states": {
+          "enum": [
+            "emulated",
+            "start"
+          ],
+          "description": "\"emulated\" to emulate the states it ends at, \"start\" to pass its start states on unchanged (a type that stays at steady state; training checks it does). Default: \"emulated\"."
+        }
+      },
+      "description": "How one type's emulator uses the model states."
     }
   }
 }

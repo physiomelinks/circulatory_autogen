@@ -36,6 +36,7 @@ import re
 
 from libcuflynx.errors import CAInputError
 from libcuflynx.utilities.config_schemas import module_array_csv_to_records
+from libcuflynx.utilities.module_library import as_dir_list
 
 BY = 'cuflynx-upgrade junctions'
 RENAMES_FILE = 'renames.json'
@@ -320,7 +321,7 @@ def upgrade_junctions(path, module_library_dirs, external_modules_dir=None, dry_
     from libcuflynx.utilities.parameters_file import read_parameters_file, write_parameters_file
     entries = entries if entries is not None else library_entries(module_library_dirs)
     if configs is None:
-        configs = config_index(list(module_library_dirs) + ([external_modules_dir] if external_modules_dir else []))
+        configs = config_index(list(module_library_dirs) + as_dir_list(external_modules_dir))
     records = _read_records(path)
     if not any((r.get('module_type'), r.get('module_subtype')) in entries for r in records):
         return []

@@ -642,6 +642,7 @@ def test_the_simulation_gives_the_features_drawn(finished):
     loaded = figures.load_inputs(out, {'run': {'kind': 'sweep', 'step': 'run'}})['run']
     np.testing.assert_allclose(loaded['feature_values'][0], [Y_A + 1.0, Y_A + 4.0], rtol=1e-6)
     assert loaded['manifest']['plot_groups'] == []
+    assert os.path.isfile(loaded['model_path'])
 
 
 @pytest.mark.integration
@@ -707,6 +708,36 @@ def test_a_time_course_output_the_step_did_not_record_is_named(tmp_path):
     with pytest.raises(ValueError, match='reads one simulation .* has 2 points'):
         standard_figures.prediction_plots(dict(simulation, points=np.zeros((2, 0))), obs,
                                           str(tmp_path / 'out'))
+
+
+@pytest.mark.unit
+def test_a_time_course_is_drawn_in_its_data_items_unit(tmp_path, monkeypatch):
+    """The model's z is in mV, its data in V: the simulation's z is drawn in V beside it."""
+    import matplotlib.pyplot as plt
+    from libcuflynx.calibration_workflow import standard_figures
+    model = tmp_path / 'mv.cellml'
+    model.write_text('''<?xml version="1.0" encoding="UTF-8"?>
+<model xmlns="http://www.cellml.org/cellml/2.0#" name="mv">
+  <units name="mV"><unit prefix="milli" units="volt"/></units>
+  <component name="mod__C"><variable name="z" units="mV" initial_value="0"/></component>
+</model>''')
+    obs = _read_json(_features_obs(str(tmp_path / 'obs.json'), plots=[
+        {'name': 'q and z', 'kind': 'input_and_output',
+         'input': {'params_to_change': 'mod__C/q'}, 'output': 'mod__C/z', 'experiments': [0]}]))
+    obs['data_items'] = [{'data_item_name': 'z_data', 'operands': ['mod__C/z'], 'unit': 'V',
+                          'data_type': 'series', 'experiment_idx': 0, 'obs_dt': 0.5,
+                          'value': [0.002, 0.003], 'std': 0.0001}]
+    simulation = {'points': np.zeros((1, 0)), 'failed': np.array([False]),
+                  'outputs': np.array(['mod__C/z']), 'features': np.array([], dtype=str),
+                  'feature_values': np.zeros((1, 0)), 'time_0': np.array([0.0, 0.5, 1.0]),
+                  'trace_0': np.array([[[2.0, 3.0, 4.0]]]), 'model_path': str(model)}
+    kept = []
+    monkeypatch.setattr(plt, 'close', kept.append)
+    standard_figures.prediction_plots(simulation, obs, str(tmp_path / 'out'))
+    ax_out = kept[0].axes[1]
+    assert ax_out.get_ylabel() == 'mod__C/z [V]'
+    np.testing.assert_allclose(ax_out.lines[0].get_ydata(), [0.002, 0.003, 0.004])
+    np.testing.assert_allclose(ax_out.lines[-1].get_ydata(), [0.002, 0.003])
 
 
 @pytest.mark.unit

@@ -226,6 +226,10 @@ class EmulatorTrainer:
         # The parsed config, when built through init_from_dict, so a trained emulator can be
         # declared in the study manifest. A trainer built directly has no study to record in.
         self.study_inp = None
+        # Set by init_from_dict: the folder a chained emulator checks the obs_data of before
+        # training (check_obs_data_coverage), and the training obs_data, which it skips.
+        self.obs_data_dir = None
+        self.training_obs_path = None
         self.comm = comm if comm is not None else _discover_comm()
         self.rank = self.comm.Get_rank() if self.comm is not None else 0
         self.num_procs = self.comm.Get_size() if self.comm is not None else 1
@@ -260,6 +264,10 @@ class EmulatorTrainer:
         trainer = cls(engine.param_id, inp_data_dict.get('emulator_settings') or {}, comm=comm)
         trainer.output_dir = resolve_emulator_dir(inp_data_dict)
         trainer.study_inp = dict(inp_data_dict)
+        # where a chained emulator's training looks for the obs_data it must cover
+        trainer.obs_data_dir = engine.resources_dir
+        trainer.training_obs_path = (None if inp_data_dict.get('obs_data_dict') is not None
+                                     else inp_data_dict.get('param_id_obs_path'))
         return trainer
 
     def _check_observables_are_scalar(self):
@@ -558,8 +566,13 @@ class EmulatorTrainer:
             return x, y
         return np.vstack([x, new_x]), np.vstack([y, new_y])
 
-    def fit(self, x, y, space_filling=None):
+    def fit(self, x, y, space_filling=None, test_rows=None, cost_tuning=True):
         """Fit and compare emulators; returns ``(model, r2, rmse, name, x_scale, y_scale)``.
+
+        ``test_rows`` (a boolean mask) holds out exactly those rows instead of a random
+        split: a chained emulator holds out whole realizations. ``cost_tuning`` False
+        selects on R2 whatever tuning_metric says (a chained emulator's features are not
+        the obs_data's, so the cost metric does not describe them).
 
         Both x and y are mapped onto a well-conditioned range first. CA parameters routinely
         span a compliance near 1e-9 and a resistance near 1e8, and autoemulate works in float32
@@ -577,9 +590,14 @@ class EmulatorTrainer:
         y_scaled = (y - np.asarray(y_scale['shift'])) / np.asarray(y_scale['span'])
 
         seed = int(self._setting('random_seed', 0))
-        x_train, y_train, x_test, y_test = _train_test_split(
-            x_scaled, y_scaled, float(self._setting('test_fraction', 0.2)), seed,
-            test_candidates=space_filling)
+        if test_rows is not None:
+            test_rows = np.asarray(test_rows, dtype=bool)
+            x_train, y_train = x_scaled[~test_rows], y_scaled[~test_rows]
+            x_test, y_test = x_scaled[test_rows], y_scaled[test_rows]
+        else:
+            x_train, y_train, x_test, y_test = _train_test_split(
+                x_scaled, y_scaled, float(self._setting('test_fraction', 0.2)), seed,
+                test_candidates=space_filling)
 
         kwargs = dict(n_iter=int(self._setting('n_iter', 10)),
                       n_splits=int(self._setting('n_splits', 5)),
@@ -588,7 +606,7 @@ class EmulatorTrainer:
         if models is not None:
             kwargs['models'] = models
 
-        tuning = self._tuning_metric(y_scale, y_train)
+        tuning = self._tuning_metric(y_scale, y_train) if cost_tuning else None
         if tuning is not None:
             # Both the hyperparameter search and the choice between model families read
             # this. evaluation_metrics keeps r2 alongside it so the familiar number is
@@ -858,6 +876,15 @@ class EmulatorTrainer:
 
     def _train(self):
         require_autoemulate()
+        from libcuflynx.emulators.chained_emulator import is_chained_protocol, train_chained
+        if is_chained_protocol(self.pid.protocol_info):
+            # the obs_data labels its sub-experiment types: one emulator per type
+            return train_chained(self)
+        from libcuflynx.emulators.chained_emulator import CHAINED_FILE, is_chained_dir
+        if is_chained_dir(self.output_directory()) and not self.reuse_samples:
+            raise ValueError(f'{self.output_directory()} holds a chained emulator '
+                             f'({CHAINED_FILE}); give this whole-protocol emulator its own '
+                             f'emulator_dir')
         if self.reuse_samples:
             x, y, design_meta = self.load_previous_samples()
             # Reuse fits a saved design and the saved metadata does not record which

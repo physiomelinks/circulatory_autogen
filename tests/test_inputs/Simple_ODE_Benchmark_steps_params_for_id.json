@@ -1,0 +1,14 @@
+{
+ "version": 1,
+ "params": [
+  {
+   "targets": [
+    "benchmark/p"
+   ],
+   "min": 0.5,
+   "max": 6.0,
+   "param_type": "const",
+   "name_for_plotting": "p"
+  }
+ ]
+}
