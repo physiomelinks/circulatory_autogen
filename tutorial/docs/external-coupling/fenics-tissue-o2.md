@@ -107,8 +107,8 @@ resources_dir: physiome-modules/system_models/coupled/microvasc_O2_FEniCS
 module_library_dirs: [physiome-modules/modules]
 use_builtin_modules: false
 model_type: cpp
-pre_time: 0.0
-sim_time: 10.0
+param_id_obs_path: microvasc_O2_FEniCS_obs_data.json   # its protocol_info gives the times:
+                                       # pre_times: [0.0], sim_times: [[10.0]]
 dt: 0.1
 solver_info: {solver: CVODE, dt_solver: 0.1, rtol: 1.0e-8, atol: 1.0e-12}
 ```

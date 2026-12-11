@@ -181,8 +181,9 @@ solver: external
 # lives elsewhere. Absolute, or relative to the yaml.
 external_model_path: /path/to/my_model.py
 
-pre_time: 0.0
-sim_time: 2.0
+# The run window comes from the obs_data's protocol_info, e.g. pre_times: [0.0],
+# sim_times: [[2.0]].
+param_id_obs_path: /path/to/my_model_obs_data.json
 dt: 0.02
 
 # Anything under user_config reaches init_solver untouched, as
@@ -363,8 +364,8 @@ external_model_path: <CA_dir>/funcs_user/heat_fenics/heat_fenics_model.py
 resources_dir: <CA_dir>/funcs_user/heat_fenics
 param_id_obs_path: <CA_dir>/funcs_user/heat_fenics/heat_fenics_obs_data.json
 
-# No pre_time/sim_time: the run window comes from the obs_data's protocol_info
-# (pre_times: [0.0], sim_times: [[2.0]]). dt is still a yaml setting.
+# The run window comes from the obs_data's protocol_info (pre_times: [0.0],
+# sim_times: [[2.0]]). dt is a yaml setting.
 dt: 0.02
 
 param_id_method: genetic_algorithm
