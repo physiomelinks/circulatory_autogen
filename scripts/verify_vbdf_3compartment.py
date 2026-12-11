@@ -11,13 +11,13 @@ the reference cannot certify agreement tighter than its spread. TOL defaults to 
 docs/VALIDATION_vbdf_4models.md states. There is no "meaningful component" filter: every
 component is reported and judged.
 
-The harness and its references live outside this repository (benchmarks/fair of the internal
-fair-comparison checkout); the self-contained check of the same property is
+The harness and its references are a separate fair-comparison harness, not part of this
+repository (FAIR_DIR points at it); the self-contained check of the same property is
 tests/test_vbdf_driver.py::test_vbdf_grad_matches_converged_reference_3compartment.
 
     FAIR_DIR=<checkout>/benchmarks/fair WP_WORK=/tmp/wp_fair \\
         python scripts/verify_vbdf_3compartment.py 3compartment [--rtol 1e-8] [--tol 1e-3] \\
-        [--controller auto|classic|cvode] [--switch-stops auto|off]
+        [--controller cvode|auto|classic] [--switch-stops auto|off]
 
 Exit status 0 when every component passes, 1 otherwise. Produces the rows of
 docs/VALIDATION_vbdf_4models.md.
