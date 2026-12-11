@@ -48,8 +48,9 @@ next release; add to that section as you land a change.
   label (`item_name_for_plotting`), in any experiment or subexperiment, the data (+-1 std) beside
   the best fit, against the `params_to_change` value that varies across them
   (`pooled_<prefix>_<obs>_<n>`, and the workflow's `best_fit_<item>_pooled`). The data_item key
-  `plot_vs` names that key; a second varying key colours the points; a null value is the model's
-  (the best fit's when calibrated), marked "model value"; with nothing varying it is drawn
+  `plot_vs` names that key; a second varying key colours the points, its legend in order of value;
+  points that share an x (other colours, or a repeated experiment) are drawn side by side; a null
+  value is the model's (the best fit's when calibrated), marked "model value"; with nothing varying it is drawn
   against the experiment. `plot_type: pooled_vs_exp_name` draws the same figure against each
   item's experiment label. A constant with no `plot_type` is drawn `horizontal`, plus `pooled`
   when another constant shares its label, and only `pooled` when its unit is not its trace's;
