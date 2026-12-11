@@ -1027,8 +1027,14 @@ def _cost_and_grad_bdf_kernel(pid, param_vals):
             "gradient_strategy 'kernel' needs the model's compute_variables to put an "
             "algebraic-variable observable on the tape, and this model has none.")
 
-    # ---- Record compute_rates as Kernel (once, cached) ----
-    if not hasattr(pid, '_aadc_ode_kernel'):
+    # ---- Record compute_rates as Kernel: once, and again when what it bakes in changed ----
+    # Every variable but the AD parameters is a float constant on the kernel, so a kernel kept
+    # across a change of one (a params_to_change value, another parameter subset) would replay
+    # the old values (#265).
+    from libcuflynx.solver_wrappers.aadc_python_solver_helper import recording_key
+    kernel_key = recording_key(variables_all, ad_indices, n)
+    if getattr(pid, '_aadc_ode_kernel', None) is None or \
+            getattr(pid, '_aadc_ode_kernel_key', None) != kernel_key:
         kernel = aadc_ode.Kernel()
         k_states, k_params = kernel.begin(n_states=n, n_params=n_p)
         vars_k = list(variables_all)
@@ -1038,6 +1044,7 @@ def _cost_and_grad_bdf_kernel(pid, param_vals):
         model.compute_rates(0.0, list(k_states), rates_k, vars_k)
         kernel.end(rates_k)
         pid._aadc_ode_kernel = kernel
+        pid._aadc_ode_kernel_key = kernel_key
     kernel = pid._aadc_ode_kernel
 
     # ---- Record tape: bdf_solve pre-steps + call_kernel sim-steps ----
