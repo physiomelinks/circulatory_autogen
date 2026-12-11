@@ -66,6 +66,56 @@ def _emit_third_party_notice():
         _notice_emitted = True
 
 
+def rates_depend_on_time(model, states, variables):
+    """True if the model's rates depend on the variable of integration (#359).
+
+    Models CA generates drive time through a clock state, so their compute_rates never reads
+    ``voi``; a genuinely non-autonomous model (a forcing term in t) does. Two checks: the
+    generated source of compute_rates reading ``voi`` in its body, and -- for a model without
+    source -- the rates at the same state differing between three times. (compute_variables
+    is not checked: a model that only reports the time as a variable is still autonomous.)
+    """
+    import inspect
+    import re
+    try:
+        body = inspect.getsource(model.compute_rates).split('\n', 1)[1]
+        if re.search(r'\bvoi\b', body):
+            return True
+    except (OSError, TypeError, IndexError, AttributeError):
+        pass
+    n = len(states)
+    rates = []
+    for t in (0.0, 0.731, 17.3):
+        r = [0.0] * n
+        try:
+            model.compute_rates(t, [float(x) for x in states], r, list(variables))
+        except Exception:
+            return False
+        rates.append(np.array(r, dtype=float))
+    return not (np.array_equal(rates[0], rates[1], equal_nan=True)
+                and np.array_equal(rates[0], rates[2], equal_nan=True))
+
+
+def refuse_time_dependent_rates(helper, variables_all, what):
+    """Raise for a non-autonomous model on a path that records the rates at a fixed time.
+
+    bdf_newton's Jacobian kernel and the aadc-ode kernel of gradient_strategy 'kernel' record
+    compute_rates once, at t = 0, and have no time input, so on a model whose rates depend on t
+    they would integrate the system frozen at t = 0 (#359). Checked once per helper."""
+    cached = getattr(helper, '_rates_depend_on_time', None)
+    if cached is None:
+        cached = rates_depend_on_time(helper.model, list(helper.states[:helper.STATE_COUNT]),
+                                      [float(v) if v == v else 0.0 for v in variables_all])
+        helper._rates_depend_on_time = cached
+    if cached:
+        raise NotImplementedError(
+            f"{what} records the model's rates once at t = 0 and has no time input, but this "
+            f"model's rates depend on the variable of integration, so it would integrate the "
+            f"system frozen at t = 0. Use method 'semi_implicit_signed' with gradient_strategy "
+            f"'tape', or a tape-consistent method ('rk4', 'semi_implicit', 'implicit_newton'), "
+            f"which pass the time to the model.")
+
+
 class SimulationHelper(ExperimentTimeMixin):
     """
     AADC-based solver for libCellML-generated Python modules.
@@ -586,6 +636,8 @@ class SimulationHelper(ExperimentTimeMixin):
         idt = dt / n_sub
         max_newton = 4
         newton_tol = 1e-10
+
+        refuse_time_dependent_rates(self, vars_all, "method 'bdf_newton'")
 
         # Build VFJ kernel if not already done
         if not hasattr(self, '_bdf_vfj') or self._bdf_vfj is None:
