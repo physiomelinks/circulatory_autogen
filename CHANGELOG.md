@@ -44,14 +44,16 @@ next release; add to that section as you land a change.
   `<instance>/derivation_<name>/<symbol>` (default: the parameterisation's
   `derivation_<name>/<symbol>`). An output the model file gives a `calibrated` or `set_by_hand`
   value stays a parameter.
-- `plot_type: separate_vs_subexp` for a constant data_item whose units are not its trace's
-  (a period, a ratio): it is drawn on a figure of its own, the data (+-1 std) and the best fit
-  at each subexperiment index (`subexp_features_<prefix>_<obs>_<n>`, and the workflow's
-  `best_fit` standard figure), and no longer on its trace's page.
-- `plot_type: separate_vs_params_to_change`: the same figure, against the value a
-  `params_to_change` entry sets in each subexperiment (the first that is a number in every
-  subexperiment of the experiment and not the same in all; `subexp_input`), labelled by its
-  name. With no such entry it is drawn against the subexperiment index.
+- `plot_type: pooled` for a constant data_item: drawn on one figure with every constant of its
+  label (`item_name_for_plotting`), in any experiment or subexperiment, the data (+-1 std) beside
+  the best fit, against the `params_to_change` value that varies across them
+  (`pooled_<prefix>_<obs>_<n>`, and the workflow's `best_fit_<item>_pooled`). The data_item key
+  `plot_vs` names that key; a second varying key colours the points; a null value is the model's
+  (the best fit's when calibrated), marked "model value"; with nothing varying it is drawn
+  against the experiment. `plot_type: pooled_vs_exp_name` draws the same figure against each
+  item's experiment label. A constant with no `plot_type` is drawn `horizontal`, plus `pooled`
+  when another constant shares its label, and only `pooled` when its unit is not its trace's;
+  such a constant is no longer drawn on its trace's page.
 - Module libraries as downloaded releases: a `module_library_dirs` entry can be
   `{url, sha256}`, a library archive downloaded on first use, sha256-checked and kept in the
   user cache (`$CUFLYNX_CACHE_DIR`, else the platform's). libcuflynx pins one physiome-modules

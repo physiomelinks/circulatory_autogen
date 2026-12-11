@@ -4312,6 +4312,8 @@ class ObsAndParamDataParser(object):
                 "subexperiment_idx": 0,
                 # Missing: the default is set below from the protocol (resolved_plot_types).
                 "plot_type": None,
+                # The params_to_change key a pooled figure draws the item against (#804).
+                "plot_vs": None,
                 "plot_color": None,
                 "comment": None,
                 "cost_type": DEFAULT_COST_TYPE,
@@ -4469,13 +4471,16 @@ class ObsAndParamDataParser(object):
                                         for II in range(N)]
         
         # --- Plot types: each item's list of them (parse_obs_data_json fills a missing one
-        # from the protocol; a gt_df built without one gets the one-subexperiment default);
-        # [] draws no marker ---
+        # from the protocol; a gt_df built without one gets the default of a constant no
+        # other shares a label with); [] draws no marker. plot_vs: a pooled figure's x key ---
         plot_types = gt_df["plot_type"] if "plot_type" in gt_df.columns else [None] * N
         obs_info["plot_type"] = [
-            default_plot_types(data_type, 1, None, 0, True)
+            default_plot_types(data_type, False, True)
             if _is_missing_plot_type(plot_type) else plot_type_list(plot_type)
             for plot_type, data_type in zip(plot_types, gt_df["data_type"])]
+        obs_info["plot_vs"] = [
+            None if _is_missing_plot_type(v) else str(v)
+            for v in (gt_df["plot_vs"] if "plot_vs" in gt_df.columns else [None] * N)]
 
         # --- Operations ---
         obs_info["operations"] = []

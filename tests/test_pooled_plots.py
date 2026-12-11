@@ -1,0 +1,122 @@
+"""utilities.pooled_plots: which points a pooled figure holds and where they go (Q-0383)."""
+import matplotlib
+import pytest
+
+from libcuflynx.utilities.obs_data_helpers import VALID_PLOT_TYPES
+from libcuflynx.utilities.pooled_plots import draw_pooled, pooled_groups, pooled_layout
+
+matplotlib.use("Agg")
+pytestmark = pytest.mark.unit
+
+
+def _points(*exp_subs):
+    return [{"exp": e, "sub": s, "value": 1.0 + n, "std": 0.1, "model": 1.1 + n}
+            for n, (e, s) in enumerate(exp_subs)]
+
+
+def _no_model(key, exp):
+    raise AssertionError(f"the model's value of {key} was read")
+
+
+def test_the_pooled_types_are_valid_and_the_separate_ones_are_gone():
+    assert {"pooled", "pooled_vs_exp_name"} <= set(VALID_PLOT_TYPES)
+    assert not any(t.startswith("separate_vs") for t in VALID_PLOT_TYPES)
+
+
+def test_groups_are_per_label_and_kind_across_experiments():
+    groups = pooled_groups(["a", "b", "a", "a"],
+                           [["horizontal", "pooled"], ["horizontal"],
+                            ["pooled", "pooled_vs_exp_name"], []])
+    assert groups == {("a", "pooled"): [0, 2], ("a", "pooled_vs_exp_name"): [2]}
+
+
+def test_dose_response_a_null_dose_is_the_models_value_marked():
+    """Example 1: one dose per experiment; the control leaves it null."""
+    ptc = {"drug/dose": [[None], [1.0], [3.0]]}
+    layout = pooled_layout("pooled", _points((0, 0), (1, 0), (2, 0)), ptc,
+                           lambda key, e: 0.0)
+    assert layout["xs"] == [0.0, 1.0, 3.0]
+    assert layout["xlabel"] == "drug/dose"
+    assert layout["from_model"] == [True, False, False]
+    assert layout["series"] is None and layout["ticks"] is None
+    assert layout["step"] == 1.0
+
+
+def test_factorial_the_second_varying_key_is_the_series():
+    """Example 2: E_max varies within each experiment, V0 between them."""
+    ptc = {"heart/lv/E_max": [[2.5, 3.0, 3.5]] * 2,
+           "heart/lv/V0": [[1.0e-5] * 3, [1.3e-5] * 3]}
+    points = _points(*[(e, s) for e in range(2) for s in range(3)])
+    layout = pooled_layout("pooled", points, ptc, _no_model)
+    assert layout["xlabel"] == "heart/lv/E_max"
+    assert layout["xs"] == [2.5, 3.0, 3.5] * 2
+    assert layout["series"] == ["heart/lv/V0 = 1e-05"] * 3 + ["heart/lv/V0 = 1.3e-05"] * 3
+    assert layout["step"] == 0.5
+
+
+def test_plot_vs_overrides_the_first_varying_key():
+    ptc = {"heart/HR": [[60.0, 80.0]] * 2, "systemic/R_scale": [[1.0] * 2, [0.6] * 2]}
+    layout = pooled_layout("pooled", _points((0, 0), (0, 1), (1, 0), (1, 1)), ptc, _no_model,
+                           plot_vs="systemic/R_scale")
+    assert layout["xlabel"] == "systemic/R_scale"
+    assert layout["xs"] == [1.0, 1.0, 0.6, 0.6]
+    assert layout["series"] == ["heart/HR = 60", "heart/HR = 80"] * 2
+
+
+def test_a_key_fixed_by_x_makes_no_series_and_a_constant_key_none():
+    ptc = {"a/k": [[1.0, 2.0]], "a/twice_k": [[2.0, 4.0]], "a/same": [[5.0, 5.0]]}
+    layout = pooled_layout("pooled", _points((0, 0), (0, 1)), ptc, _no_model)
+    assert layout["xlabel"] == "a/k" and layout["series"] is None
+
+
+def test_a_key_that_is_a_trace_at_any_point_is_not_an_x():
+    ptc = {"a/input": [["pulse", 1.0]], "a/k": [[1.0, 2.0]]}
+    layout = pooled_layout("pooled", _points((0, 0), (0, 1)), ptc, _no_model)
+    assert layout["xlabel"] == "a/k"
+
+
+def test_nothing_varies_falls_back_to_the_experiment_names():
+    ptc = {"a/k": [[1.0], [1.0]]}
+    layout = pooled_layout("pooled", _points((0, 0), (1, 0)), ptc, _no_model, ["rest", None])
+    assert layout["xlabel"] == "experiment"
+    assert layout["ticks"] == ([0.0, 1.0], ["rest", "experiment 1"])
+
+
+def test_an_unreadable_model_value_leaves_the_point_out_with_a_warning():
+    ptc = {"drug/dose": [[None], [1.0], [3.0]]}
+    with pytest.warns(UserWarning, match="left out"):
+        layout = pooled_layout("pooled", _points((0, 0), (1, 0), (2, 0)), ptc,
+                               lambda key, e: None)
+    assert layout["xs"] == [None, 1.0, 3.0]
+
+
+def test_vs_exp_name_ticks_one_per_experiment_or_per_subexperiment():
+    layout = pooled_layout("pooled_vs_exp_name", _points((1, 0), (0, 0), (0, 1)), {},
+                           _no_model, ["rest", "exercise"])
+    assert layout["ticks"] == ([0.0, 1.0, 2.0], ["rest / sub 0", "rest / sub 1", "exercise"])
+    assert layout["xs"] == [2.0, 0.0, 1.0]
+
+
+def test_draw_pooled_marks_model_values_and_offsets_data_and_model():
+    import matplotlib.pyplot as plt
+    points = _points((0, 0), (1, 0))
+    layout = pooled_layout("pooled", points, {"d": [[None], [2.0]]}, lambda key, e: 0.0)
+    fig, ax = plt.subplots()
+    assert draw_pooled(ax, points, layout, "b")
+    assert [t.get_text() for t in ax.texts] == ["model value"]
+    assert [line.get_xdata()[0] for line in ax.lines if line.get_marker() == "o"] == [
+        pytest.approx(0.2), pytest.approx(2.2)]
+    assert [t.get_text() for t in ax.get_legend().get_texts()] == ["data", "model"]
+    plt.close(fig)
+
+
+def test_draw_pooled_with_series_has_a_legend_entry_per_series():
+    import matplotlib.pyplot as plt
+    ptc = {"x": [[1.0, 2.0], [1.0, 2.0]], "s": [[0.0, 0.0], [1.0, 1.0]]}
+    points = _points((0, 0), (0, 1), (1, 0), (1, 1))
+    layout = pooled_layout("pooled", points, ptc, _no_model)
+    fig, ax = plt.subplots()
+    assert draw_pooled(ax, points, layout, "b")
+    assert [t.get_text() for t in ax.get_legend().get_texts()] == [
+        "s = 0", "s = 1", "data", "model"]
+    plt.close(fig)

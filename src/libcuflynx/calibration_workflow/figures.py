@@ -224,8 +224,10 @@ def _resolve_output(name, outputs):
             'times), value, std, data_reference, t and model (its first operand over its '
             'subexperiment, in the item\'s unit; None when the solver did not log it), obs_t (a series: '
             'the times of its values) and fit (a constant: the calibrated model\'s value, '
-            'from the best fit\'s std_error; None without one); "experiment_labels"; '
-            '"params_to_change" (protocol_info\'s, which separate_vs_params_to_change reads)')
+            'from the best fit\'s std_error; None without one) and plot_vs; '
+            '"experiment_labels"; "params_to_change" (protocol_info\'s, which pooled figures '
+            'read); "model_params", per experiment fitted, each params_to_change key\'s value '
+            'in its best-fit outputs (pooled figures place a null entry there)')
 def _load_best_fit(run_dir, step_id, result):
     from libcuflynx.param_id.plot_outputs import ERROR_VEC_FILES, UNIT_FACTORS_FILE
     from libcuflynx.parsers.PrimitiveParsers import default_item_name_for_plotting
@@ -298,11 +300,19 @@ def _load_best_fit(run_dir, step_id, result):
             'experiment_idx': e, 'subexperiment_idx': k, 'window': (start, end),
             'value': value, 'std': std,
             'data_reference': entry.get('data_reference'), 't': t, 'model': model,
-            'obs_t': obs_t, 'fit': fit})
+            'obs_t': obs_t, 'fit': fit, 'plot_vs': entry.get('plot_vs')})
     if not items:
         raise WorkflowError(f'step "{step_id}" fitted no data_item: its obs_data has none.')
+    params_to_change = dict(protocol.get('params_to_change') or {})
+    model_params = {}
+    for e, arrays in outputs.items():
+        model_params[e] = {}
+        for name in params_to_change:
+            key = _resolve_output(name, arrays)
+            if key is not None and arrays[key].size:
+                model_params[e][name] = float(arrays[key].ravel()[0])
     return {'items': items, 'experiment_labels': list(protocol.get('experiment_labels') or []),
-            'params_to_change': dict(protocol.get('params_to_change') or {})}
+            'params_to_change': params_to_change, 'model_params': model_params}
 
 
 @input_kind('mcmc_chain', ('calibration',),
