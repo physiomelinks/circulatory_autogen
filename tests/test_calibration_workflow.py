@@ -21,6 +21,7 @@ import copy
 import glob
 import json
 import os
+import re
 import shutil
 
 import numpy as np
@@ -874,8 +875,25 @@ def test_a_module_array_steps_derivations_read_the_steps_obs_data(library, tmp_p
     path = os.path.join(arrays, 'chain_k.json')
     _write_json(path, raw)
 
-    merged = _merged(run_calibration_workflow(path, output_dir=str(tmp_path / 'run')))
+    result = run_calibration_workflow(path, output_dir=str(tmp_path / 'run'))
+    merged = _merged(result)
     assert merged['C/q'] == pytest.approx(2.0, rel=1e-4)
+    # the value the derivation gave at the fit goes to the target, which has no obs_data
+    (row,) = [r for r in result['merged_parameters'] if r['parameterisation_name'] == 'C/k']
+    assert row['value'] == pytest.approx(k) and row['origin'] == 'derived'
+    from libcuflynx.utilities.parameters_file import read_parameter_rows
+    target = {r['variable_name']: r for r in
+              read_parameter_rows(result['target_model']['parameters_path'])}
+    assert float(target[row['host_name']]['value']) == pytest.approx(k)
+    # and is in the step's calibrated model
+    (step_id,) = result['steps']
+    step = _read_json(os.path.join(str(tmp_path / 'run'), result['steps'][step_id]['result']))
+    (derived,) = step['derived']
+    assert derived['model_name'] == row['model_name'] and derived['value'] == pytest.approx(k)
+    with open(step['calibrated_model']) as f:
+        values = re.findall(rf'<variable[^>]*name="{derived["model_name"]}"[^>]*initial_value="([^"]+)"',
+                            f.read())
+    assert [float(v) for v in values] == [pytest.approx(k)]
 
 
 @pytest.mark.unit

@@ -9,6 +9,8 @@ as numpy arrays, on every call. Generation lists them in ``<prefix>_python_deriv
 beside the model (:mod:`.embed`), and ``get_simulation_helper`` attaches them to the model's
 simulation helper (:func:`attach_python_derivations`): each runs once then, and again after a
 ``set_param_vals`` that changes the value of a parameter it reads, and its outputs are set too.
+A calibration of a parameter a derivation sets starts from the value that first run gave it
+(:meth:`PythonDerivations.start_value`), not the model's.
 So a calibration may vary the inputs and constants of a python derivation, by any method, and a
 derivation none of whose parameters a calibration changes runs once per helper.
 
@@ -18,6 +20,7 @@ derivation reads by central finite differences on the cost (:func:`fd_entries`),
 gradient for the rest.
 '''
 
+import copy
 import json
 import math
 import os
@@ -71,7 +74,12 @@ class PythonDerivations:
         self.inputs = {name for e in self.entries for name in e['inputs'].values()}
         #: every model parameter (model name) a derivation sets
         self.outputs = {name for e in self.entries for name in e['outputs'].values()}
+        #: model name -> units, of every parameter a derivation sets
+        self.output_units = {name: e['units'].get(s, '') for e in self.entries
+                             for s, name in e['outputs'].items()}
         self.values = {}
+        #: model name -> the value the first run gave it, of every parameter a derivation sets
+        self.start = {}
 
     def _key(self, file_name):
         key = model_name(file_name)
@@ -130,6 +138,21 @@ class PythonDerivations:
                 values.append(value)
         return names, values
 
+    def start_value(self, name, value):
+        '''The value parameter ``name`` starts at: a derivation's output, the value the first run
+        gave it; another parameter, ``value`` (its value in the model).'''
+        return self.start.get(self.key(name), value)
+
+    def evaluate(self, param_names, param_vals):
+        '''``{helper name: value}`` of every parameter a derivation sets, with every derivation
+        run at the values last set, ``param_names`` set to ``param_vals`` over them (names and
+        values as ``set_param_vals`` takes them). The values kept here, and so the helper, are
+        not changed.'''
+        other = copy.copy(self)
+        other.values = dict(self.values)
+        other.update(param_names, param_vals, run_all=True)
+        return {self.helper_names[name]: other.values[name] for name in sorted(self.outputs)}
+
 
 def attach_python_derivations(helper, model_path):
     '''Give ``helper`` (a SimulationHelper of the generated model ``model_path``) the model's
@@ -151,6 +174,7 @@ def attach_python_derivations(helper, model_path):
     outputs, values = runtime.update([], [], run_all=True)
     if outputs:
         set_param_vals(outputs, values)
+    runtime.start = {name: runtime.values[name] for name in runtime.outputs}
 
     def set_with_derivations(param_names, param_vals, change_states=True):
         set_param_vals(param_names, param_vals, change_states=change_states)

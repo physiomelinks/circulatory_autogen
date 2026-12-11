@@ -262,3 +262,50 @@ def test_a_kept_output_may_be_returned_and_nothing_else(tmp_path, returned, refu
             runtime.update(['v/a'], [2.0])
     else:
         assert runtime.update(['v/a'], [2.0]) == (['v/b'], [1.0])
+
+
+@pytest.mark.unit
+def test_evaluate_gives_every_output_at_a_point_and_changes_nothing(tmp_path):
+    def entry(name, x, y):
+        return {'name': name, 'python': 'f.py:double', 'inputs': {'x': x}, 'outputs': {'y': y},
+                'units': {'x': 'm', 'y': 'm3'}}
+    runtime = _runtime(tmp_path, [entry('one', 'v/a', 'v/b'), entry('two', 'v/b', 'c')])
+    assert runtime.evaluate(['v/a'], [3.0]) == {'v/b': 6.0, 'global/c': 12.0}
+    # every derivation runs, from the values last set when none is given
+    assert runtime.evaluate([], []) == {'v/b': 2.0, 'global/c': 4.0}
+    assert runtime.values == {'a_v': 1.0, 'b_v': 1.0, 'c': 1.0}
+    assert runtime.output_units == {'b_v': 'm3', 'c': 'm3'}
+
+
+@pytest.mark.integration
+def test_a_calibration_of_a_derived_parameter_starts_at_the_derived_value(generated):
+    '''The helper starts with the derivation's C_T, so a calibration of C_T starts there, not
+    at the parameters file's 1e-7; a start outside the entry's bounds is clipped to them.'''
+    from libcuflynx.param_id.paramID import ParamID
+    from libcuflynx.solver_wrappers import get_simulation_helper
+    helper = get_simulation_helper(os.path.join(generated, PREFIX + '.cellml'), 'CVODE_myokit',
+                                   model_type='cellml_only', dt=0.01, sim_time=0.5)
+    assert helper.python_derivations.start['C_T_systemic_T'] == pytest.approx(_c_t())
+
+    def start(low, high):
+        engine = SimpleNamespace(sim_helper=helper, param_id_info={
+            'param_names': [['systemic_T/C_T'], 'systemic_T/R_T'],
+            'param_mins': [low, 1e7], 'param_maxs': [high, 1e9]})
+        return ParamID._derived_start(engine, np.array([1e-7, 1.1e8]))
+
+    assert start(0.0, 1.0) == pytest.approx([_c_t(), 1.1e8])
+    assert start(2 * _c_t(), 1.0)[0] == pytest.approx(2 * _c_t())
+
+
+@pytest.mark.unit
+def test_derived_values_leave_the_prediction_best_fit_alone(tmp_path):
+    '''The best fit the predictions and plots read (``CVS0DParamID._best_fit``) still loads the
+    run's ``best_param_vals.npy`` from ``output_dir``; ``derived_values`` reads its own.'''
+    from libcuflynx.param_id.paramID import CVS0DParamID
+    np.save(tmp_path / 'best_param_vals.npy', np.array([2.0, 3.0]))
+    param_id = CVS0DParamID.__new__(CVS0DParamID)
+    param_id.mcmc_instead = False
+    param_id.param_id = SimpleNamespace(best_param_vals=None)
+    param_id.output_dir = str(tmp_path)
+    param_id.calibration_output_dir = str(tmp_path / 'elsewhere')
+    assert param_id._best_fit() == pytest.approx([2.0, 3.0])

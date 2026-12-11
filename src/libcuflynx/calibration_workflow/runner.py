@@ -80,7 +80,7 @@ from libcuflynx.calibration_workflow.spec import (INHERITED_BASE, PATH_SETTINGS,
                                                   load_workflow, refuse_older_step_keys,
                                                   uq_method, uq_options as _uq_options,
                                                   uses_log_posterior)
-from libcuflynx.utilities.parameters_file import ORIGINS, is_leaf
+from libcuflynx.utilities.parameters_file import DERIVED as DERIVED_ORIGIN, ORIGINS, is_leaf
 from libcuflynx.utilities.mpi_utils import run_on_root
 from libcuflynx.utilities.paths import git_state, repo_root
 
@@ -503,6 +503,20 @@ def target_values(step, result):
     '''The records of what a step's result gives the target: none for a point step, whose values
     are only for ``start_from``, ``result_from`` or ``fixed_from``.'''
     return [] if step.point else given_values(result)
+
+
+def _value_row(resolved, qname, value):
+    '''The row of a step's result giving parameter ``qname`` (``vessel/param``) ``value``: the
+    parameter as the step's model names it (a CellML's constant) and as the target does.'''
+    vessel, _, param = str(qname).partition('/')
+    parameter = resolved.in_model(CalibratedParameter(vessel=vessel, param=param))
+    return {'module': parameter.vessel, 'param': parameter.param,
+            'model_name': parameter.model_name,
+            'target_model_name': resolved.target_model_name(parameter),
+            'target_host_name': naming.host_row_name(resolved.to_target(parameter.vessel),
+                                                     parameter.param),
+            'target_parameterisation_name': resolved.target_parameterisation_name(parameter),
+            'value': float(value)}
 
 
 def _how_set(record):
@@ -1069,18 +1083,8 @@ class _Run:
                 rows = calibrated if kept is None or label in kept else held
                 names = qnames if isinstance(qnames, (list, tuple)) else [qnames]
                 for qname, value in zip(names, entry_values):
-                    vessel, _, param = str(qname).partition('/')
-                    # as the step's model names it (a CellML's constant)
-                    parameter = resolved.in_model(CalibratedParameter(vessel=vessel, param=param))
-                    vessel, param = parameter.vessel, parameter.param
-                    rows.append({
-                        'module': vessel, 'param': param, 'model_name': parameter.model_name,
-                        'target_model_name': resolved.target_model_name(parameter),
-                        'target_host_name': naming.host_row_name(resolved.to_target(vessel),
-                                                                 param),
-                        'target_parameterisation_name':
-                            resolved.target_parameterisation_name(parameter),
-                        'value': float(value), 'units': units.get(parameter.model_name, '')})
+                    row = _value_row(resolved, qname, value)
+                    rows.append(dict(row, units=units.get(row['model_name'], '')))
             return {
                 'method': settings.get('param_id_method'), 'best_cost': best_cost,
                 'point_estimate': point_estimate,
@@ -1130,6 +1134,14 @@ class _Run:
                          f'{known}).')
         return trained_on, kept
 
+    def _derived(self, step, param_id):
+        '''Rank 0: the rows (as a calibrated one's) of the values the step model's python
+        derivations give at the best fit, of the parameters the step does not calibrate
+        (``CVS0DParamID.derived_values``).'''
+        resolved = self.resolved.steps[step.id]
+        return [dict(_value_row(resolved, name, value), units=units)
+                for name, (value, units) in sorted(param_id.derived_values().items())]
+
     def _calibration_outputs(self, step, outcome, generated):
         '''Rank 0: what a calibration step writes after its fit, with CA's own writers -- the
         observables at the best fit and their error vectors (``plot_outputs``, in the run
@@ -1140,9 +1152,14 @@ class _Run:
         warning: the fit stands without them.'''
         param_id = outcome.get('param_id')
         out = {'percent_error_vec': None, 'error_vec_names': None, 'calibrated_model': None,
-               'validation_results': None, 'validation': []}
+               'validation_results': None, 'validation': [], 'derived': []}
         if param_id is None:
             return out
+        try:
+            out['derived'] = self._derived(step, param_id)
+        except Exception as exc:
+            warnings.warn(f'step "{step.id}": the values its python derivations give at the '
+                          f'best fit were not taken: {exc}', UserWarning, stacklevel=2)
         case_dir = outcome['output_dir']
         try:
             param_id.simulate_with_best_param_vals()
@@ -1811,6 +1828,20 @@ class _Run:
                     'value': record['value'], 'units': record.get('units', ''),
                     'from_step': step.id, **_how_set(record)}
         check_merged_once(self.workflow, claimed, on_clash=self.target_overlap)
+        # what a calibration's python derivations gave at its fit, under every value a step
+        # calibrated or set: the target, generated without obs_data, has the fitted model's
+        for step in order:
+            result = results.get(step.id)
+            if step.point or not result or result.get('status') != 'done':
+                continue
+            for record in result.get('derived', []):
+                name = record['target_model_name']
+                if name not in claimed:
+                    merged[name] = {
+                        'model_name': name, 'host_name': record['target_host_name'],
+                        'parameterisation_name': record['target_parameterisation_name'],
+                        'value': record['value'], 'units': record.get('units', ''),
+                        'from_step': step.id, 'origin': DERIVED_ORIGIN}
         complete = all(r and r.get('status') == 'done' for r in results.values())
         # a figure passes no value on, so the calibrated parameters do not wait for one
         values_complete = all(r and r.get('status') == 'done' for sid, r in results.items()
@@ -1855,6 +1886,10 @@ class _Run:
                 model_type=self.workflow.settings.get('model_type', STEP_DEFAULTS['model_type']),
                 solver=self.workflow.settings.get('solver'))
             names = {r['variable_name'] for r in read_parameter_rows(generated['parameters_path'])}
+            # a step model's derived value of a parameter the target does not have is not its
+            workflow_result['merged_parameters'] = [
+                r for r in workflow_result['merged_parameters']
+                if r['model_name'] in names or r.get('origin') != DERIVED_ORIGIN]
             missing = sorted(r['model_name'] for r in workflow_result['merged_parameters']
                              if r['model_name'] not in names)
             if missing:
@@ -2084,7 +2119,8 @@ def write_calibrated_parameters(target, merged_parameters, workflow_name, path=N
 
     A merged value's leaf loses ``derivation`` and ``reason`` and gets origin ``calibrated``
     (``parameters_file.calibrated_leaf``), or ``set_by_hand`` with the set step's reason, so
-    ``cuflynx-derive --write`` never overwrites it. The derived value is not lost: the target's
+    ``cuflynx-derive --write`` never overwrites it; a value a step's python derivations gave
+    at its fit keeps its leaf's ``derivation``, with origin ``derived``. The derived value is not lost: the target's
     parameters file still holds it, its derivations file still calculates it
     (``cuflynx-derive``), and the step's generated parameters file (``generated.parameters_path``
     in its result) holds it as the value the step started from.'''
@@ -2101,13 +2137,19 @@ def write_calibrated_parameters(target, merged_parameters, workflow_name, path=N
     for record in merged_parameters:
         name = record['host_name'] if as_model else record['parameterisation_name']
         place = pf.name_path(name, kind)
-        how = 'set by hand in' if record.get('origin') else 'calibrated by'
-        leaf = pf.calibrated_leaf(pf.get_leaf(doc, place) or {'units': record.get('units', '')},
-                                  repr(float(record['value'])),
-                                  f'{how} workflow {workflow_name}, step '
-                                  f'{record["from_step"]} ({today})')
-        # a set step's value: origin set_by_hand, with its reason
-        leaf.update(_how_set(record))
+        leaf = pf.get_leaf(doc, place) or {'units': record.get('units', '')}
+        if record.get('origin') == DERIVED_ORIGIN:
+            # what the step's python derivations gave at its fit: still its derivation's value
+            leaf = dict(leaf, value=repr(float(record['value'])), origin=DERIVED_ORIGIN,
+                        data_reference=f'derived at the fit of workflow {workflow_name}, step '
+                                       f'{record["from_step"]} ({today})')
+        else:
+            how = 'set by hand in' if record.get('origin') else 'calibrated by'
+            leaf = pf.calibrated_leaf(leaf, repr(float(record['value'])),
+                                      f'{how} workflow {workflow_name}, step '
+                                      f'{record["from_step"]} ({today})')
+            # a set step's value: origin set_by_hand, with its reason
+            leaf.update(_how_set(record))
         if 'sourced' in leaf:
             leaf['sourced'] = 'no'
         pf.set_leaf(doc, place, leaf)
