@@ -406,7 +406,7 @@ A supermodule instance's values are in the model's parameters file, under its na
   cuflynx-upgrade supermodule-instances resources/3compartment_module_array.json --module-library-dir [library]
   ```
 
-  (with `--external-modules-dir` and `--no-builtin-modules` as the model is generated with, and `--parameters [file]` for a parameters file that is not `[prefix]_parameters.json` beside the array). It writes the values of each supermodule instance the file has no entry for, and leaves the others; `--instance [name]` picks instances and `--replace` writes theirs again from the version, over the model's values.
+  (with `--external-modules-dir` (repeatable) and `--no-builtin-modules` as the model is generated with, and `--parameters [file]` for a parameters file that is not `[prefix]_parameters.json` beside the array). It writes the values of each supermodule instance the file has no entry for, and leaves the others; `--instance [name]` picks instances and `--replace` writes theirs again from the version, over the model's values.
 - A named supermodule parameterisation replaces the default, so it sets every instance value the default sets; an instance made from one that lacks some is refused, naming them. (Its globals are read from it at generation; a global it lacks comes from the submodule version's default.)
 - After that the model's file holds the instance's values, so editing or calibrating one model changes no other. Generation refuses a supermodule instance the file has no entry for, naming that command.
 - Of the supermodule's parameterisation, generation reads only the globals. A value the model's file does not set comes from the submodule version's `default_parameterisation`.

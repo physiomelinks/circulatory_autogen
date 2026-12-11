@@ -186,7 +186,7 @@ def upgrade_module_config(path, dry_run=False, module_library_dirs=(), builtin_m
     if changes:
         _write(path, text, dry_run, changes)
         if not dry_run:
-            upgrade_parameters(path)
+            _convert_config(path, dry_run)
     return changes
 
 
@@ -618,6 +618,16 @@ def _is_parameters_csv(path):
     return all(c in [str(x).strip() for x in columns] for c in _PARAMETERS_CSV_COLUMNS)
 
 
+def _is_module_config(path):
+    '''Whether ``path`` is a module config, whatever its name: a JSON list, in a file the module
+    sources read as a config (not a module array or parameters file).'''
+    from libcuflynx.utilities.module_library import _is_any_json
+    if not (os.path.isfile(path) and _is_any_json(os.path.basename(path))):
+        return False
+    with open(path, encoding='utf-8-sig') as f:
+        return isinstance(json.load(f), list)
+
+
 def _parameterisation_config(path):
     '''``(config path, entries)`` of the module version a parameterisation file at
     ``<version>/parameterisations/<name>/<file>`` belongs to; ``(None, [])`` for a file that is
@@ -627,10 +637,11 @@ def _parameterisation_config(path):
     if os.path.basename(os.path.dirname(directory)) != PARAMETERISATIONS_DIR:
         return None, []
     version_dir = os.path.dirname(os.path.dirname(directory))
-    configs = sorted(n for n in os.listdir(version_dir) if n.endswith('_modules_config.json'))
+    configs = sorted(n for n in os.listdir(version_dir)
+                     if _is_module_config(os.path.join(version_dir, n)))
     if not configs:
-        raise CAInputError(f'{path}: a parameterisation, but {version_dir} has no '
-                         f'*_modules_config.json, which says which of its rows are globals.')
+        raise CAInputError(f'{path}: a parameterisation, but {version_dir} has no module config, '
+                         f'which says which of its rows are globals.')
     config = os.path.join(version_dir, configs[0])
     entries = json.load(open(config, encoding='utf-8-sig'))
     return config, [e for e in entries if isinstance(e, dict)] if isinstance(entries, list) else []
@@ -793,7 +804,8 @@ def _convert_config(path, dry_run):
 
 def upgrade_parameters(path, dry_run=False):
     '''Convert the parameters of ``path`` -- a parameters CSV, a model's parameters JSON with the
-    older instance directory beside it, a ``*_modules_config.json``, or a directory of them --
+    older instance directory beside it, a module config (``*_modules_config.json`` or a JSON list
+    under another name), or a directory of them --
     to nested JSON (see the module docstring). Returns the changes made.'''
     changes = []
     if os.path.isdir(path):
@@ -802,7 +814,7 @@ def upgrade_parameters(path, dry_run=False):
             dirs[:] = sorted(d for d in dirs if not d.startswith('.'))
             for name in sorted(files):
                 full = os.path.join(root, name)
-                if name.endswith('_modules_config.json'):
+                if name.endswith('_modules_config.json') or _is_module_config(full):
                     configs.append(full)
                 else:
                     others.append(full)
@@ -817,7 +829,7 @@ def upgrade_parameters(path, dry_run=False):
                     other[:-len('_parameters.json')] + '_supermodule_parameters'):
                 changes += _fold_model_json(other, dry_run)
         return changes
-    if path.endswith('_modules_config.json'):
+    if path.endswith('_modules_config.json') or _is_module_config(path):
         return _convert_config(path, dry_run)
     if path.lower().endswith('.json'):
         return _fold_model_json(path, dry_run)
@@ -1025,8 +1037,9 @@ def main(argv=None):
                                   f'renames.json says what replaces each {replaced}; default: '
                                   '$CUFLYNX_MODULE_LIBRARY')
         if name in ('junctions', 'heart'):
-            sub.add_argument('--external-modules-dir', metavar='DIR',
-                             help="the model's external_modules_dir")
+            sub.add_argument('--external-modules-dir', dest='external_modules_dirs',
+                             action='append', metavar='DIR',
+                             help="the model's external_modules_dir (repeatable)")
         if name in ('module-config', 'supermodule-instances'):
             sub.add_argument('--module-library-dir', dest='module_library_dirs', action='append',
                              default=[], metavar='DIR',
@@ -1038,8 +1051,9 @@ def main(argv=None):
             sub.add_argument('--no-builtin-modules', action='store_true',
                              help="leave libcuflynx's built-in modules out")
         if name == 'supermodule-instances':
-            sub.add_argument('--external-modules-dir', metavar='DIR',
-                             help="the model's external_modules_dir")
+            sub.add_argument('--external-modules-dir', dest='external_modules_dirs',
+                             action='append', metavar='DIR',
+                             help="the model's external_modules_dir (repeatable)")
             sub.add_argument('--instance', dest='instances', action='append', metavar='NAME',
                              help='only this supermodule instance (repeatable)')
             sub.add_argument('--replace', action='store_true',
@@ -1073,7 +1087,7 @@ def _upgrade_one(args, path):
     if args.command == 'supermodule-instances':
         return bool(upgrade_supermodule_instances(
             path, args.dry_run, args.module_library_dirs, not args.no_builtin_modules,
-            args.external_modules_dir, args.instances, args.replace, args.parameters))
+            args.external_modules_dirs, args.instances, args.replace, args.parameters))
     if args.command == 'parameters':
         return bool(upgrade_parameters(path, args.dry_run))
     if args.command == 'params-for-id':
@@ -1087,7 +1101,7 @@ def _upgrade_one(args, path):
         if args.command == 'module-names':
             return bool(upgrade_module_names(path, dirs, args.dry_run))
         upgrade = upgrade_junctions if args.command == 'junctions' else upgrade_heart
-        return bool(upgrade(path, dirs, args.external_modules_dir, args.dry_run))
+        return bool(upgrade(path, dirs, args.external_modules_dirs, args.dry_run))
     if args.command == 'workflow':
         return bool(upgrade_workflow(path, args.dry_run))
     return bool(upgrade_obs_data(path, *_times(args), dry_run=args.dry_run))

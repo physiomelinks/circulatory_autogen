@@ -34,8 +34,10 @@ def _write(path, obj):
     return str(path)
 
 
-def test_a_module_config_is_converted(tmp_path):
-    path = _write(tmp_path / 'm_modules_config.json', [OLD_COMPONENT, OLD_SUPERMODULE])
+@pytest.mark.parametrize('name', ['m_modules_config.json', 'heart_wCont_2port.json'])
+def test_a_module_config_is_converted(tmp_path, name):
+    """A module config is converted whatever its file is called."""
+    path = _write(tmp_path / name, [OLD_COMPONENT, OLD_SUPERMODULE])
     (tmp_path / 'pair_defaults.csv').write_text('variable_name,units,value,data_reference\n'
                                                 'a/v,m3_per_s,1,r\n')
     with pytest.raises(ValueError, match='cuflynx-upgrade module-config'):

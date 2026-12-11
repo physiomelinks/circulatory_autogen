@@ -149,6 +149,13 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- `cuflynx-upgrade module-config` and `parameters` convert a module config whatever its file is
+  called (a JSON list such as `heart_wCont_2port.json`, as an external modules directory may
+  hold). Before, `module-config` renamed its keys and then stopped with an AttributeError.
+- `--external-modules-dir` of `cuflynx-upgrade parameter-names`, `junctions`, `heart` and
+  `supermodule-instances` is repeatable, as `external_modules_dir` may list several directories.
+  Before, only the last one given was read, and the parameters of modules in the others kept
+  their older names without a message.
 - `prediction_plots` draw a data_item that reads a model variable directly in its own unit
   (#243), as the calibration plots do: a time course's model output is converted to the unit
   of the output's series data_item and the axis names it, and a feature point's model value

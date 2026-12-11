@@ -306,3 +306,19 @@ def test_a_parameterisation_names_its_variables_without_a_vessel(tmp_path):
     record = {'name': 's1', 'module_type': 'pulse_src', 'module_subtype': 'v1', 'parameterisation': 'x'}
     with pytest.raises(ValueError, match="the module's own variables, at the top of its file"):
         component_parameterisation_rows([record], {('pulse_src', 'v1'): entry})
+
+
+def test_every_external_modules_dir_is_a_source(tmp_path):
+    """--external-modules-dir is repeatable, and each directory given is read."""
+    from libcuflynx.scripts.migrate_parameter_names import _sources, build_parser
+    dirs = []
+    for name in ('first', 'second'):
+        directory = tmp_path / name
+        directory.mkdir()
+        (directory / f'{name}_modules_config.json').write_text('[]')
+        dirs.append(str(directory))
+    args = build_parser().parse_args(['--module-array', 'a.json', '--no-builtin-modules',
+                                      '--external-modules-dir', dirs[0],
+                                      '--external-modules-dir', dirs[1]])
+    read = {os.path.dirname(path) for path in _sources(args)}
+    assert set(dirs) <= read
