@@ -1,8 +1,8 @@
 """Tests for the aadc-ode >= 0.15 `vbdf` gradient strategy (aadc_backend).
 
 Two layers:
-  * `test_resolve_vbdf_controller_*` — pure unit, always run: the auto controller
-    choice (switching -> cvode+switch_stops, smooth -> classic) and the overrides.
+  * `test_resolve_vbdf_controller_*` — pure unit, always run: the default controller
+    ('cvode', stepping through switches), the 'auto' rule and the overrides.
   * `test_vbdf_*_3compartment` — integration, gated on a licensed `aadc` AND an
     aadc-ode >= 0.15 (`_vbdf_available()`). Builds the 3compartment aadc_python
     model through the pipeline and checks the driver's cost and gradient. Skipped
@@ -30,10 +30,15 @@ def test_resolve_vbdf_controller_auto_switching():
     assert ctrl == 'cvode' and ss == 'auto'
 
 
-def test_resolve_vbdf_controller_auto_smooth():
-    # a smooth stiff rhs (no branches) -> plain classic controller, stops off
+def test_resolve_vbdf_controller_smooth():
+    # the default is 'cvode' for a smooth rhs (no branches) too; 'auto' keeps the
+    # branch-count rule (smooth -> classic), stops off either way
     ctrl, ss = AB._resolve_vbdf_controller({}, branch_count=0)
+    assert ctrl == 'cvode' and ss == 'off'
+    ctrl, ss = AB._resolve_vbdf_controller({'vbdf_controller': 'auto'}, branch_count=0)
     assert ctrl == 'classic' and ss == 'off'
+    ctrl, ss = AB._resolve_vbdf_controller({'vbdf_controller': 'auto'}, branch_count=34)
+    assert ctrl == 'cvode' and ss == 'off'
 
 
 def test_resolve_vbdf_controller_explicit_overrides():
@@ -487,6 +492,36 @@ def test_vbdf_passes_the_scale_floor_to_nominal_scale(aadc_licensed, tmp_path, m
     pid.sim_helper.solver_info['vbdf_scale_floor'] = 1e-6   # a changed floor re-scales
     AB.cost_and_grad(pid, _PROBE_P0)
     assert seen == [1e-9, 1e-6]
+
+
+def test_resolve_vbdf_gradient():
+    assert AB._resolve_vbdf_gradient({}) == AB.DEFAULT_VBDF_GRADIENT
+    assert AB._resolve_vbdf_gradient({'vbdf_gradient': 'tangent'}) == 'tangent'
+    assert AB._resolve_vbdf_gradient({'vbdf_gradient': 'adjoint'}) == 'adjoint'
+    with pytest.raises(ValueError):
+        AB._resolve_vbdf_gradient({'vbdf_gradient': 'fd'})
+
+
+@pytest.mark.integration
+def test_vbdf_tangent_and_adjoint_give_the_same_gradient(aadc_licensed, tmp_path):
+    """vbdf_gradient 'tangent' (forward sensitivities) and 'adjoint' differentiate the same
+    discrete solution: on the mixed observables, with a grouped row, an *_init parameter and a
+    computed-constant parameter, the two gradients agree to round-off and the costs are equal."""
+    pytest.importorskip("aadc_ode")
+    if not AB._vbdf_available():
+        pytest.skip("aadc-ode >= 0.15 not installed")
+    out = {}
+    for mode in ("adjoint", "tangent"):
+        si = {"solver": "aadc_semi_implicit", "method": "semi_implicit_signed",
+              "gradient_strategy": "vbdf", "vbdf_rtol": 1e-8, "vbdf_gradient": mode}
+        (tmp_path / mode).mkdir()
+        pid = _probe_pid(tmp_path / mode, _PROBE_OBS["mixed"], solver_info=si)
+        out[mode] = _vbdf_cost_and_grad(pid, _PROBE_P0)
+    (c_a, g_a), (c_t, g_t) = out["adjoint"], out["tangent"]
+    assert c_t == pytest.approx(c_a, rel=1e-12)
+    scale = np.abs(np.asarray(g_a) * _PROBE_P0).max()
+    np.testing.assert_allclose(np.asarray(g_t) * _PROBE_P0, np.asarray(g_a) * _PROBE_P0,
+                               rtol=0, atol=1e-9 * scale)
 
 
 @pytest.mark.integration

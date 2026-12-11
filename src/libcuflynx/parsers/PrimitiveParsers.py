@@ -515,13 +515,14 @@ SOLVER_INFO_FIELDS = {
         # (aadc_backend._cost_and_grad_vbdf / _resolve_vbdf_controller). Registered here per the
         # repo rule that every user-configurable solver_info setting is discoverable, so CUFLynx
         # can expose vbdf and its knobs (review finding I2).
-        {'name': 'vbdf_controller', 'type': 'enum', 'default': 'auto', 'required': False,
-         'choices': ['auto', 'classic', 'cvode'],
-         'description': "vbdf step/order controller. 'auto' (default): a switching rhs (valves, "
-                        "a heart clock -- at least one branch in the recorded Jacobian) gets the "
-                        "CVODES-style 'cvode' controller, a smooth stiff rhs "
-                        "gets 'classic'. Set 'classic'/'cvode' to force it. "
-                        "Only read when gradient_strategy=='vbdf'."},
+        {'name': 'vbdf_controller', 'type': 'enum', 'default': 'cvode', 'required': False,
+         'choices': ['cvode', 'auto', 'classic'],
+         'description': "vbdf step/order controller. 'cvode' (default): the CVODES-style "
+                        "controller with a Newton convergence test, for every model. 'auto': "
+                        "'cvode' for a switching rhs (valves, a heart clock -- at least one "
+                        "branch in the recorded Jacobian), 'classic' for a smooth one. "
+                        "'classic' was no faster on a smooth model and much slower on the "
+                        "switching ones. Only read when gradient_strategy=='vbdf'."},
         {'name': 'vbdf_switch_stops', 'type': 'enum', 'default': 'off', 'required': False,
          'choices': ['auto', 'off'],
          'description': "Whether the vbdf solve steps through switch crossings ('off', the "
@@ -542,6 +543,13 @@ SOLVER_INFO_FIELDS = {
                         "default 1e-8 every gradient component of the four benchmark models is "
                         "within 1e-4 of converged CVODES (1e-6 is ~1.5x faster on 3compartment "
                         "but up to 3e-3 off). Only read when gradient_strategy=='vbdf'."},
+        {'name': 'vbdf_gradient', 'type': 'enum', 'default': 'adjoint', 'required': False,
+         'choices': ['adjoint', 'tangent'],
+         'description': "How the vbdf driver differentiates the computed solution: 'adjoint' "
+                        "(one reverse pass; its cost does not grow with the number of "
+                        "calibrated parameters) or 'tangent' (forward sensitivities, one "
+                        "direction per calibrated parameter). Both give the same gradient to "
+                        "round-off. Only read when gradient_strategy=='vbdf'."},
         # No 'gradient_method' here: nothing reads it. AD vs FD is chosen by the `do_ad` flag
         # (see SciPyMinimizeOptimiser.run, which falls back to finite differences when it is off),
         # and which AD backend runs follows from model_type/solver in

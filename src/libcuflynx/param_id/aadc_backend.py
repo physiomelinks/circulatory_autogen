@@ -1337,8 +1337,8 @@ def _cost_and_grad_bdf_kernel(pid, param_vals):
 # controller with a Newton convergence test, which keeps the adaptive step from
 # chattering at a valve -- stepping THROUGH the switches (``switch_stops='off'``).
 # Located switch stops (``vbdf_switch_stops: auto``) freeze the crossing times in
-# the adjoint and measured worse. Smooth stiff models use 'classic'.
-# ``solver_info['vbdf_controller']`` ('auto'|'classic'|'cvode') overrides the choice.
+# the adjoint and measured worse. Smooth models use 'cvode' too: 'classic' measured no
+# faster there. ``solver_info['vbdf_controller']`` ('cvode'|'auto'|'classic') overrides it.
 #
 # Computed constants are recomputed on the kernel tape from the calibrated
 # parameters (``compute_computed_constants``), so a parameter that feeds a
@@ -1348,12 +1348,22 @@ def _cost_and_grad_bdf_kernel(pid, param_vals):
 # through the initial-state seed of the adjoint.
 # ---------------------------------------------------------------------------
 
+# 'cvode' for every model, switching or smooth: see _resolve_vbdf_controller.
+DEFAULT_VBDF_CONTROLLER = 'cvode'
+
+
 def _resolve_vbdf_controller(solver_info, branch_count):
     """(controller, switch_stops) for the vbdf solve.
 
-    'auto' (the default): a switching rhs -- one with at least one branch in its
-    recorded Jacobian -- gets the CVODES-style controller; a smooth stiff rhs gets the
-    plain 'classic' controller. An explicit ``vbdf_controller`` in solver_info wins.
+    'cvode' (the default): the CVODES-style step/order controller with a Newton convergence
+    test, for every model. 'auto' picks 'cvode' for a switching rhs (at least one branch in
+    the recorded Jacobian) and 'classic' for a smooth one; 'classic' forces the plain one.
+    Measured time to a given cost / gradient accuracy against CVODES on four models
+    (docs/aadc-ode-0.15-vbdf-driver.md, "Defaults"): on the smooth model (Teusink) the two
+    are within about +-20 % cell by cell with no systematic winner; on the switching ones
+    'classic' takes 0.9-1.8x (3compartment), 1.2-2x (control_parasymp) and up to ~40x the
+    time of 'cvode' (simple_physiological, where it misses the tighter gradient targets), so
+    'cvode' is the default everywhere.
 
     switch_stops defaults to 'off' for both: the solve steps THROUGH the switches. With
     'auto' the located crossing times enter the adjoint as frozen grid nodes, so the
@@ -1362,7 +1372,7 @@ def _resolve_vbdf_controller(solver_info, branch_count):
     E_lv_A 3.4e-3 vs 4.6e-5 at rtol 1e-8 -- and the stops bought no speed on the
     circulation models. ``vbdf_switch_stops: auto`` opts back in.
     """
-    choice = (solver_info or {}).get('vbdf_controller', 'auto')
+    choice = (solver_info or {}).get('vbdf_controller') or DEFAULT_VBDF_CONTROLLER
     if choice not in ('auto', 'classic', 'cvode'):
         raise ValueError(
             f"solver_info['vbdf_controller'] must be 'auto', 'classic' or 'cvode', "
@@ -1399,6 +1409,28 @@ DEFAULT_VBDF_SCALE_FLOOR = 1e-9
 
 def _resolve_vbdf_scale_floor(solver_info):
     return float((solver_info or {}).get('vbdf_scale_floor', DEFAULT_VBDF_SCALE_FLOOR))
+
+
+# How the vbdf driver differentiates the computed solution: 'adjoint' (one reverse walk,
+# adjoint_multi; cost independent of the number of calibrated values) or 'tangent' (forward
+# sensitivities, VbdfIntegrator.tangent; one direction per calibrated value). Both give the
+# derivative of the same discrete solution, equal to round-off.
+# Default 'adjoint'. Measured with aadc-ode 0.15.0 (controller 'cvode', stops off; time to a
+# given cost / gradient accuracy against converged references, docs/aadc-ode-0.15-vbdf-driver.md
+# "Defaults"): the tangent is ~10 % faster on the smallest model (Teusink, 14 states) but
+# 1.0-1.4x the adjoint's time on 3compartment and 2-6x on simple_physiological and
+# control_parasymp, where it loses to CVODES -- with only 4-5 parameters; the adjoint's cost
+# does not grow with the parameter count.
+VBDF_GRADIENTS = ('adjoint', 'tangent')
+DEFAULT_VBDF_GRADIENT = 'adjoint'
+
+
+def _resolve_vbdf_gradient(solver_info):
+    mode = (solver_info or {}).get('vbdf_gradient') or DEFAULT_VBDF_GRADIENT
+    if mode not in VBDF_GRADIENTS:
+        raise ValueError(
+            f"solver_info['vbdf_gradient'] must be one of {list(VBDF_GRADIENTS)}, got {mode!r}.")
+    return mode
 
 
 def _resolve_vbdf_rtol(solver_info):
@@ -1782,6 +1814,17 @@ def _cost_and_grad_vbdf(pid, param_vals):
             seed[lower, col] += factor * (1.0 - frac)
             if frac != 0.0:
                 seed[lower + 1, col] += factor * frac
+
+    if _resolve_vbdf_gradient(sim_helper.solver_info) == 'tangent':
+        # Forward sensitivities along one direction per calibrated value: d(y0, p)/d theta_k
+        # is e_k in p plus the states it initialises (*_init). dcost/dtheta = seed . dS/dtheta.
+        seeds = np.zeros((n_p, n + n_p))
+        for k in range(n_p):
+            seeds[k, n + k] = 1.0
+            for si in init_state.get(k, []):
+                seeds[k, si] = 1.0
+        J = np.asarray(it.tangent(np.ascontiguousarray(seeds)), float)   # [samples, operands, k]
+        return float(cost), np.einsum('so,sok->k', seed, J)
 
     # One multi-seed reverse walk: dcost/dy0 and dcost/dp of the discrete map.
     dy0, dp = it.adjoint_multi(seed[None])

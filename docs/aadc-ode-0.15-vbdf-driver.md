@@ -1,7 +1,5 @@
 # AADC backend: the `vbdf` gradient strategy (aadc-ode ≥ 0.15)
 
-Internal draft — not submitted upstream.
-
 This adds a `gradient_strategy` to the `semi_implicit_signed` AADC method, `'vbdf'`,
 that computes cost and gradient through aadc-ode's **variable-order (1–5),
 variable-step BDF** (`VbdfIntegrator`) instead of the fixed-step, frozen-diagonal
@@ -11,6 +9,7 @@ kernel loop of the `'kernel'` strategy.
 > release-candidate wheel, aadc core 2.29.0). On an older aadc-ode the guard
 > (`_vbdf_available()`) sends `gradient_strategy='vbdf'` back to `'kernel'` with a
 > loud warning; with a grouped parameter row it refuses instead (see "Known limits").
+> Install it with the `aadc` extra and `aadc-ode>=0.15.0`.
 
 ## What it computes
 
@@ -28,7 +27,8 @@ kernel loop of the `'kernel'` strategy.
 - Every target of a **grouped** params_for_id row (one value driving several
   vessels) is differentiated; `dJ/dθ` is the sum over the row's targets.
 - **`*_init` parameters** get their gradient through the adjoint's initial-state
-  seed, using the same `<state>_init` link the forward's `set_param_vals` applies
+  seed, using the same initial-value link the forward's `set_param_vals` applies (read from the model's
+  `initialise_variables`)
   (`SimulationHelper.init_state_index`).
 - **Computed constants** (e.g. 3compartment `R_v = 0.01 / C`) are recomputed on the
   kernel tape from the calibrated parameters, so a parameter acting only through
@@ -44,17 +44,59 @@ solver_info:
   method: semi_implicit_signed
   gradient_strategy: vbdf
   vbdf_rtol: 1.0e-8              # error-control tolerance (default 1e-8)
-  vbdf_controller: auto          # auto | classic | cvode   (default auto)
+  vbdf_controller: cvode         # cvode | auto | classic   (default cvode)
   vbdf_switch_stops: off         # off | auto               (default off)
+  vbdf_gradient: adjoint         # adjoint | tangent        (default adjoint)
   vbdf_scale_floor: 1.0e-9       # error-scale floor, see below (default 1e-9)
 ```
 
-`vbdf_controller: auto` inspects the recorded right-hand side: a **switching** rhs
-(`kernel.jacobian_branch_count > 0`: valves, a heart clock) gets the CVODES-style
-`'cvode'` controller (conservative step growth and a CVODES Newton test, which stops
-the controller chattering at the valves); a **smooth** rhs gets `'classic'`. In both
-cases the solve **steps through** the switches; `vbdf_switch_stops: auto` makes it
-land its steps on located crossings instead (see below for why that is not the default).
+Only `gradient_strategy: vbdf` is needed; every other key has a measured default.
+`vbdf_controller: cvode` is the CVODES-style controller (conservative step growth and a
+CVODES Newton test, which stops the controller chattering at the valves); `auto` uses it
+for a switching rhs (`kernel.jacobian_branch_count > 0`: valves, a heart clock) and the
+plain `'classic'` controller for a smooth one. The solve **steps through** the switches;
+`vbdf_switch_stops: auto` makes it land its steps on located crossings instead.
+`vbdf_gradient: tangent` computes the gradient by forward sensitivities (one direction per
+calibrated value) instead of the discrete adjoint; the two agree to round-off.
+
+## Defaults: what was measured
+
+Time to reach a given accuracy, against CasADi CVODES / IDAS (forward and adjoint
+sensitivities, scaled and unscaled, the fastest of them per cell), on four models:
+Teusink (14 states, smooth), 3compartment (25 states), simple_physiological (107) and
+control_parasymp (295), all with 4–5 calibrated parameters. Each solver is swept over
+rtol; a cell is the cheapest median time (over 3–11 interleaved rounds on one pinned core)
+at which a configuration *reliably* reaches the target — that rtol and every tighter one
+meet it — for the relative cost error (1e-3 … 1e-6), the parameter-scaled gradient error
+(1e-2 … 1e-6) and the strict per-component gradient error (1e-2 … 1e-4), against converged
+references. Cells below 10× the reference's own uncertainty are dropped: 41 remain.
+aadc-ode 0.15.0 release candidate, aadc core 2.29.0. Ratio = aadc-ode time / best
+CVODES / IDAS time (below 1 is faster; WIN < 1/1.15, MATCH within 1.15× either way).
+
+| configuration | Teusink | 3compartment | simple_physiological | control_parasymp | WIN / MATCH / LOSS |
+|---|---|---|---|---|---|
+| **cvode, stops off, adjoint (default)** | 0.39–0.61 | 0.30–0.59 | 0.16–1.01 | 0.26–0.62 | **39 / 2 / 0** |
+| cvode, stops off, tangent | 0.35–0.53 | 0.29–0.71 | 0.33–4.2 | 0.91–3.3 | 26 / 4 / 11 |
+| cvode, stops auto, adjoint | 0.39–0.60 | 0.34–0.59 (4 targets missed) | 0.24–1.83 (2 missed) | 0.28–0.53 (1 missed) | 31 / 0 / 3, 7 missed |
+| classic, stops off, adjoint | 0.38–0.61 | 0.35–0.84 | 0.24–25 (3 missed) | 0.34–1.12 | 31 / 1 / 6, 3 missed |
+
+- **Gradient: adjoint.** With 0.15.0 the forward tangent costs 2–6× the adjoint (same rtol) on the
+  two larger models (simple_physiological, control_parasymp), where it loses to CVODES; it
+  is ~10 % faster only on Teusink. The adjoint's cost also does not grow with the number of
+  calibrated parameters. (A cheaper fused tangent with sensitivity error control is on
+  aadc-ode's development line, not in 0.15.0; re-measure when it ships.)
+- **Controller: cvode, for every model.** On the smooth model the two controllers are
+  within about ±20 % cell by cell with no systematic winner; on the switching models
+  `'classic'` takes 0.9–1.8× (3compartment), 1.2–2× (control_parasymp) and up to ~40× the
+  time of `'cvode'` (simple_physiological, where it misses the tighter gradient targets).
+- **Switch stops: off.** With stops 7 of the 41 targets are not reached at all, all of them
+  tight gradient targets on the three switching models (the frozen crossing times drop the
+  switch-time term, below), and it is slower on simple_physiological.
+- **The two MATCH cells** are simple_physiological at gradient error 1e-5 (parameter-scaled
+  and per-component): 3.55 s against CVODES's 3.53 s, both at their tightest settings.
+- The machine was shared during the runs (load 1–50 on 40 cores, the four models on
+  separate pinned cores); ratios are comparable because the solvers were timed interleaved
+  in each round, absolute times are not.
 
 ### Observables
 
@@ -196,8 +238,11 @@ phase. Same cost to 1e-5, different numerics, so the two timings are not directl
 ## Known limits
 
 - The AADC `'tape'` / `'kernel'` / `bdf_newton` paths differentiate one variable
-  per params_for_id row; they now **refuse** a grouped row instead of returning the
-  derivative with respect to its first target only.
+  per params_for_id row, so devel's guard (`refuse_grouped_entries`, #391) refuses a
+  grouped row for them; it lets a grouped row through to `'vbdf'` only. Modifier
+  entries (`modifies`) are refused on every AADC path, `'vbdf'` included.
+- One experiment with one sub-experiment; frequency features and cost types other than
+  `gaussian_MLE` / `MSE` are refused with `NotImplementedError`.
 - The kernel is recorded at `t = 0`; the generated circulation models are
   autonomous (time enters through a state), a model whose rates read `voi`
   directly would be integrated with time frozen.
@@ -208,8 +253,8 @@ phase. Same cost to 1e-5, different numerics, so the two timings are not directl
 - Found while testing this and fixed in their own commits: the AADC `'tape'`, `'kernel'`
   and `bdf_newton` cost paths read weights by a per-type counter (now by data_item row; the
   constant-only ones refuse a series instead of dropping it), the AADC rk4 forward and tape
-  scored x(0) as the first sample when `pre_time > 0`, and the AADC/CasADi helpers linked an
-  initial-value constant to its state by name (`x_init_<module>` never matched).
-- Not fixed: the AADC `'tape'` / `'kernel'` / `bdf_newton` paths give a zero gradient for an
-  `*_init` parameter and for a parameter acting only through a computed constant (the vbdf
-  driver handles both).
+  scored x(0) as the first sample when `pre_time > 0`, the AADC helper linked an
+  initial-value constant to its state by name (`x_init_<module>` never matched; the CasADi
+  helper reads the link from the model on devel, #362), and the AADC `'tape'` / `'kernel'` /
+  `bdf_newton` paths gave a zero gradient for an `*_init` parameter and for a parameter acting
+  only through a computed constant.
