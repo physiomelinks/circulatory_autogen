@@ -7,6 +7,12 @@ next release; add to that section as you land a change.
 
 ### Added
 
+- An obs_data item that reads one model variable directly (no `operation`) may be in any unit
+  of the variable's dimension (#243). Its value and std are converted to the variable's units
+  for the cost (from the model's CellML units, else pint); calibration plots and the posterior
+  predictive draw it in its own unit, and validation of a prediction item compares in its
+  unit. A unit of another dimension, or a distribution item in other units, raises
+  `CAInputError`. Items with an operation, and external_python models, are not converted.
 - A calibration workflow plan's `target_values` lists every embedded derivation's own
   parameters (`derivation_<name>/<symbol>`, an obs_data input or a fixed constant), with
   `constant_of` naming the derivation (None for every other row), so a front-end can offer them
