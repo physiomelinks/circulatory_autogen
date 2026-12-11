@@ -5,7 +5,8 @@ Generation reads ``<prefix>_derivations.json`` beside the model's parameters fil
 ``cellml`` derivation into the model as a component ``derivation_<name>``: its equations run in
 the simulation, so a derived parameter follows its inputs when they change (in a calibration
 too). Each output parameter the derivation sets is connected from that component and is no
-longer a parameter of the model; a calibrated output (origin ``calibrated``) stays a parameter.
+longer a parameter of the model; an output calibrated or set by hand (origin ``calibrated`` or
+``set_by_hand``) stays a parameter.
 
 Every constant of the derivation model gets a source:
 
@@ -37,7 +38,7 @@ import libcellml as lc
 from libcuflynx.derivations.cellml_method import (DerivationModelError, load_derivation_model,
                                                   units_factor)
 from libcuflynx.derivations.core import (DERIVATIONS_SUFFIX, Derivation, derivations_file_for,
-                                         load_derivations, load_obs_items,
+                                         is_kept, load_derivations, load_obs_items,
                                          order_derivations, parameter_path, read_parameters,
                                          resolve_inputs)
 from libcuflynx.errors import CAInputError
@@ -213,6 +214,30 @@ def library_sources(records, vessels, supermodule_registry, component_registry, 
     return found
 
 
+def derived_outputs(parameters_path, library=()):
+    '''``{model name: derivation name}`` of every parameter a derivation sets in the model
+    generated from ``parameters_path``: those of the derivations file beside it and of the
+    ``library`` derivations (:func:`library_sources`), ``cellml`` and ``python`` alike, a library
+    one named as its instance's (``heart/la_E_A``). An output the parameters file gives a kept
+    value (``is_kept``) is not derived. CAInputError for a derivations file that cannot be read.'''
+    host = derivations_file_for(parameters_path)
+    sources = ([DerivationsSource(host)] if os.path.isfile(host) else []) + list(library)
+    if not sources:
+        return {}
+    doc = read_parameters(parameters_path)
+    found = {}
+    for source in sources:
+        try:
+            loaded = load_derivations(source.path)
+        except ValueError as e:
+            raise CAInputError(f'{source.path}: {e}') from None
+        for d in map(source.host_form, loaded):
+            for name in d.outputs.values():
+                if not is_kept(pf.get_leaf(doc, list(parameter_path(doc, name)))):
+                    found[model_name(name)] = d.name
+    return found
+
+
 def plan_embedding(parameters_path, obs_data_path=None, library=()):
     '''The :class:`EmbeddingPlan` of the derivations file beside ``parameters_path`` and of the
     ``library`` derivations (:func:`library_sources`), or None when there are none (a plan may
@@ -275,10 +300,8 @@ def plan_embedding(parameters_path, obs_data_path=None, library=()):
             check_instance_name(level, what)
         except ValueError as e:
             raise CAInputError(str(e)) from None
-        kept = (pf.CALIBRATED, pf.SET_BY_HAND) if source.instance else (pf.CALIBRATED,)
         outputs = {s: model_name(name) for s, name in d.outputs.items()
-                   if (pf.get_leaf(doc, list(parameter_path(doc, name))) or {}).get('origin')
-                   not in kept}
+                   if not is_kept(pf.get_leaf(doc, list(parameter_path(doc, name))))}
         if not outputs:
             continue
         try:

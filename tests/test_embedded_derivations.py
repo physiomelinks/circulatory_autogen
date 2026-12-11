@@ -154,17 +154,18 @@ def test_an_edited_derivation_parameter_changes_the_derived_one(tmp_path):
 
 
 @pytest.mark.integration
-def test_a_calibrated_output_stays_a_parameter(tmp_path):
+@pytest.mark.parametrize('origin', ['calibrated', 'set_by_hand'])
+def test_a_calibrated_or_set_by_hand_output_stays_a_parameter(tmp_path, origin):
     resources, obs_path = _resources(tmp_path)
     path = resources / f'{PREFIX}_parameters.json'
     doc = json.loads(path.read_text())
-    doc['systemic_T']['R_T'].update(value=2e8, origin='calibrated')
+    doc['systemic_T']['R_T'].update(value=2e8, origin=origin, reason='for the test')
     path.write_text(json.dumps(doc))
     model_dir = _generate(_config(resources, obs_path, tmp_path / 'generated'))
     assert _values(model_dir, ['parameters.R_T_systemic_T'])['parameters.R_T_systemic_T'] == 2e8
     assert 'derivation_R_T' not in open(os.path.join(model_dir, PREFIX + '.cellml')).read()
     generated = _parameters(model_dir)
-    assert generated['systemic_T']['R_T']['origin'] == 'calibrated'
+    assert generated['systemic_T']['R_T']['origin'] == origin
     assert 'derivation_R_T' not in generated
     with open(os.path.join(model_dir, f'{PREFIX}_derivations.json')) as f:
         assert [d['name'] for d in json.load(f)['derivations']] == ['Q_T0', 'T']
