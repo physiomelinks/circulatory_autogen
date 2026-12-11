@@ -24,7 +24,8 @@ and fixed constants (``{name, value, units}``) are parameters of the model as a 
 derivation's are, ``derivation_<name>/<symbol>``, valued by the parameters file, else the
 obs_data item (in its own units) or the constant's ``value``. It may not read the output of an
 embedded CellML derivation, which is not a parameter. Generation writes the generated model's
-python derivations, in its parameter names, to ``<prefix>_python_derivations.json``
+python derivations, with the names its parameters file gives their parameters, to
+``<prefix>_python_derivations.json``
 (:data:`RUNTIME_SUFFIX`) with a copy of each function's file.
 
 The parameterisations a module array's instances use may have derivations too
@@ -59,7 +60,7 @@ from libcuflynx.utilities.parameterisations import GLOBAL_PREFIX
 COMPONENT_PREFIX = OWN_PREFIX
 #: where a generated model keeps the files of its derivations
 GENERATED_DIR = 'derivations'
-#: a generated model's python derivations, in its parameter names (:mod:`.runtime` reads it)
+#: a generated model's python derivations (:mod:`.runtime` reads it)
 RUNTIME_SUFFIX = '_python_derivations.json'
 _CELLML_2_NS = 'http://www.cellml.org/cellml/2.0#'
 _CELLML_1_1_NS = 'http://www.cellml.org/cellml/1.1#'
@@ -92,12 +93,13 @@ class EmbeddedDerivation:
 
 @dataclass
 class PythonDerivation:
-    '''One python derivation of a generated model, in the model's parameter names.'''
+    '''One python derivation of a generated model, its parameters named as the parameters
+    file names them (``systemic_T/C_T``, ``derivation_C_T/k``).'''
     derivation: Derivation
     entry: dict             # its entry in the host's derivations file; None: a library's
     folder: str             # where the generated model keeps a copy of its file
-    inputs: dict            # input or fixed constant symbol -> model name of its parameter
-    outputs: dict           # output symbol -> model name of the parameter it sets
+    inputs: dict            # input or fixed constant symbol -> its parameter (file name)
+    outputs: dict           # output symbol -> the parameter it sets (file name)
     units: dict             # symbol -> units, of inputs, fixed constants and outputs
 
     def runtime_entry(self):
@@ -526,8 +528,10 @@ def _plan_python(plan, d, local, source, entry, component, outputs, what, doc, o
         if not units[symbol]:
             leaf = pf.get_leaf(doc, plan.file_names[name].split('/'))
             units[symbol] = str((leaf or rows.get(name) or {}).get('units') or '')
-    return PythonDerivation(d, entry, d.name if entry is not None else component, inputs,
-                            outputs, units)
+    # the helpers set parameters by the names the parameters file gives them
+    return PythonDerivation(d, entry, d.name if entry is not None else component,
+                            {s: plan.file_names[name] for s, name in inputs.items()},
+                            {s: d.outputs[s] for s in outputs}, units)
 
 
 def units_blocks(plan, existing):

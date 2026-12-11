@@ -26,6 +26,7 @@ from libcuflynx.derivations.python_method import (DerivationFunctionError,
 from libcuflynx.schemas import PYTHON_DERIVATIONS_SCHEMA
 from libcuflynx.schemas.validation import validate
 from libcuflynx.solver_wrappers.param_grouping import pair_names_with_values
+from libcuflynx.utilities.parameter_names import model_name, output_model_name
 
 
 def runtime_file_for(model_path):
@@ -46,20 +47,38 @@ class PythonDerivations:
         base_dir = os.path.dirname(os.path.abspath(path))
         self.entries = [dict(entry, function=derivation_function(entry['python'], base_dir))
                         for entry in doc['derivations']]
-        #: every model parameter a derivation reads
+        #: model name -> the name to give the simulation helper, of every parameter a
+        #: derivation reads or sets (a global's plain name as global/<name>)
+        self.helper_names = {}
+        for e in self.entries:
+            for key in ('inputs', 'outputs'):
+                e[key] = {s: self._key(name) for s, name in e[key].items()}
+        #: every model parameter (model name) a derivation reads
         self.inputs = {name for e in self.entries for name in e['inputs'].values()}
-        #: every model parameter a derivation sets
+        #: every model parameter (model name) a derivation sets
         self.outputs = {name for e in self.entries for name in e['outputs'].values()}
         self.values = {}
+
+    def _key(self, file_name):
+        key = model_name(file_name)
+        self.helper_names[key] = file_name if '/' in file_name else 'global/' + file_name
+        return key
+
+    @staticmethod
+    def key(name):
+        '''The model name of a parameter as ``set_param_vals`` takes it (``systemic_T/C_T`` or
+        ``C_T_systemic_T``).'''
+        return model_name(output_model_name(name))
 
     def update(self, param_names, param_vals):
         '''Take the values ``set_param_vals`` was given (names and values as it takes them) and
         evaluate every derivation that reads one, or reads an output of one evaluated here.
-        Returns ``(names, values)`` of the outputs to set; empty when no input was set. A value
-        that is not a number (a symbol) is not taken.'''
+        Returns ``(names, values)`` of the outputs to set, named for the helper; empty when no
+        input was set. A value that is not a number (a symbol) is not taken.'''
         changed = set()
         for name_or_list, value_or_list in zip(param_names, param_vals):
             for name, value in pair_names_with_values(name_or_list, value_or_list):
+                name = self.key(name)
                 if name not in self.values:
                     continue
                 try:
@@ -86,14 +105,15 @@ class PythonDerivations:
                         f"inputs {({s: self.values[n] for s, n in e['inputs'].items()})}.")
                 self.values[name] = value
                 changed.add(name)
-                names.append(name)
+                names.append(self.helper_names[name])
                 values.append(value)
         return names, values
 
 
 def attach_python_derivations(helper, model_path):
     '''Give ``helper`` (a SimulationHelper of the generated model ``model_path``) the model's
-    python derivations, when it has any: its ``set_param_vals`` (and a CasADi or AADC helper's
+    python derivations, when it has any: each runs once now, from the values the helper starts
+    with, and its ``set_param_vals`` (and a CasADi or AADC helper's
     ``_create_param_subset``) then also sets the outputs of every derivation that reads a
     parameter it set. ``helper.python_derivations`` is the :class:`PythonDerivations`, or None.
     Returns ``helper``.'''
@@ -103,9 +123,14 @@ def attach_python_derivations(helper, model_path):
         return helper
     runtime = PythonDerivations(path)
     names = sorted(runtime.inputs | runtime.outputs)
-    runtime.values = {name: float(value)
-                      for name, value in zip(names, helper.get_init_param_vals(names))}
+    runtime.values = {name: float(value) for name, value in zip(
+        names, helper.get_init_param_vals([runtime.helper_names[n] for n in names]))}
     set_param_vals = helper.set_param_vals
+    # every derivation runs once, so its outputs start from its inputs' values
+    outputs, values = runtime.update(sorted(runtime.inputs),
+                                     [runtime.values[n] for n in sorted(runtime.inputs)])
+    if outputs:
+        set_param_vals(outputs, values)
 
     def set_with_derivations(param_names, param_vals, change_states=True):
         set_param_vals(param_names, param_vals, change_states=change_states)
@@ -136,6 +161,6 @@ def fd_entries(param_id_info, runtime):
     found = []
     for j, names in enumerate(param_id_info['param_names']):
         members = names if isinstance(names, (list, tuple)) else [names]
-        if runtime.inputs.intersection(members):
+        if runtime.inputs.intersection(runtime.key(m) for m in members):
             found.append(j)
     return found

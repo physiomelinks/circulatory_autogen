@@ -1,0 +1,171 @@
+'''Python derivations evaluated at run time (libcuflynx.derivations.runtime): generation lists
+them beside the model, the simulation helper runs them whenever a parameter they read is set,
+and the gradient of a parameter they read is taken by finite differences.'''
+
+import json
+import os
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from test_embedded_derivations import MMHG, PREFIX, _config, _generate, _resources
+
+Q_US = 0.00245  # systemic_T/q_us in resources/3compartment_parameters.json
+MAP = 93.0      # the MAP input item of test_embedded_derivations
+# systemic_T/C_T = k q_us / MAP, k a fixed constant of the derivation
+DERIVATIONS = {'derivations': [
+    {'name': 'C_T',
+     'inputs': {'q': {'parameter': 'systemic_T/q_us'}, 'P': {'input_item': 'MAP'}},
+     'fixed_constants': [{'name': 'k', 'value': 0.5, 'units': 'dimensionless',
+                          'origin': 'set_by_hand', 'reason': 'for the test'}],
+     'outputs': {'C': 'systemic_T/C_T'},
+     'python': 'derivations/capacitance.py:capacitance'}]}
+
+
+def _c_t(k=0.5, q=Q_US, p=MAP):
+    return k * q / (p * MMHG)
+
+
+@pytest.fixture(scope='module')
+def generated(tmp_path_factory):
+    tmp_path = tmp_path_factory.mktemp('python_derivations')
+    resources, obs_path = _resources(tmp_path, DERIVATIONS)
+    return _generate(_config(resources, obs_path, tmp_path / 'generated'))
+
+
+@pytest.mark.integration
+def test_generation_lists_the_python_derivations_beside_the_model(generated):
+    with open(os.path.join(generated, f'{PREFIX}_parameters.json')) as f:
+        parameters = json.load(f)
+    own = parameters['derivation_C_T']
+    assert own['k']['value'] == 0.5 and own['k']['units'] == 'dimensionless'
+    assert own['P']['value'] == MAP and own['P']['units'] == 'mmHg'
+    with open(os.path.join(generated, f'{PREFIX}_python_derivations.json')) as f:
+        (entry,) = json.load(f)['derivations']
+    assert entry['inputs'] == {'q': 'systemic_T/q_us', 'P': 'derivation_C_T/P',
+                               'k': 'derivation_C_T/k'}
+    assert entry['outputs'] == {'C': 'systemic_T/C_T'}
+    assert entry['units'] == {'q': 'm3', 'P': 'mmHg', 'k': 'dimensionless', 'C': 'm6_per_J'}
+    file = entry['python'].split(':')[0]
+    assert os.path.isfile(os.path.join(generated, file))
+    # the host's derivations file is regenerated with the copy
+    with open(os.path.join(generated, f'{PREFIX}_derivations.json')) as f:
+        assert json.load(f)['derivations'][0]['python'] == entry['python']
+    # the derivation's own parameters are model constants, its output a parameter
+    cellml = open(os.path.join(generated, PREFIX + '_parameters.cellml')).read()
+    assert 'k_derivation_C_T' in cellml and 'P_derivation_C_T' in cellml
+    assert 'C_T_systemic_T' in cellml
+
+
+@pytest.mark.integration
+def test_the_simulation_helper_runs_the_derivation_when_an_input_is_set(generated):
+    from libcuflynx.solver_wrappers import _simulation_helper, get_simulation_helper
+    path = os.path.join(generated, PREFIX + '.cellml')
+    helper = get_simulation_helper(path, 'CVODE_myokit', model_type='cellml_only', dt=0.01,
+                                   sim_time=0.5)
+    assert helper.python_derivations is not None
+    # the same model without its python derivations, its C_T set by hand
+    plain = _simulation_helper(path, 'CVODE_myokit', 'cellml_only', 0.01, 0.5, None, 0.0,
+                               False, None, None, None)
+
+    def pressure(h):
+        h.reset_and_clear()
+        h.run()
+        return np.asarray(h.get_results([['systemic_T/u']]), dtype=float).ravel()
+
+    def same(c_t):
+        plain.set_param_vals(['systemic_T/C_T'], [c_t])
+        expected = pressure(plain)
+        assert np.allclose(pressure(helper), expected, rtol=1e-8, atol=0)
+        return expected
+
+    # the derivation runs once from the start: C_T is no longer the parameters file's 1e-7
+    first = same(_c_t())
+    plain.set_param_vals(['systemic_T/C_T'], [1e-7])
+    assert not np.allclose(pressure(plain), first, rtol=1e-6, atol=0)
+    helper.set_param_vals(['derivation_C_T/k'], [0.25])
+    plain.set_param_vals(['derivation_C_T/k'], [0.25])
+    same(_c_t(k=0.25))
+    helper.set_param_vals([['systemic_T/q_us']], [[2 * Q_US]])
+    plain.set_param_vals([['systemic_T/q_us']], [[2 * Q_US]])
+    same(_c_t(k=0.25, q=2 * Q_US))
+    # a parameter it does not read leaves C_T as set
+    helper.set_param_vals(['systemic_T/C_T'], [3e-8])
+    helper.set_param_vals(['systemic_T/R_T'], [2e8])
+    plain.set_param_vals(['systemic_T/R_T'], [2e8])
+    same(3e-8)
+
+
+def _runtime(tmp_path, entries):
+    from libcuflynx.derivations.runtime import PythonDerivations
+    (tmp_path / 'f.py').write_text(
+        'def double(inputs, units):\n    return {"y": 2 * inputs["x"]}\n')
+    path = tmp_path / 'm_python_derivations.json'
+    path.write_text(json.dumps({'derivations': entries}))
+    runtime = PythonDerivations(str(path))
+    runtime.values = {name: 1.0 for name in runtime.inputs | runtime.outputs}
+    return runtime
+
+
+@pytest.mark.unit
+def test_an_update_runs_only_the_derivations_downstream_of_what_was_set(tmp_path):
+    def entry(name, x, y):
+        return {'name': name, 'python': 'f.py:double', 'inputs': {'x': x}, 'outputs': {'y': y},
+                'units': {'x': 'm', 'y': 'm'}}
+    # v/a -> v/b -> c (a global), and v/d -> v/e beside them
+    runtime = _runtime(tmp_path, [entry('one', 'v/a', 'v/b'), entry('two', 'v/b', 'c'),
+                                  entry('three', 'v/d', 'v/e')])
+    assert runtime.update(['v/a'], [3.0]) == (['v/b', 'global/c'], [6.0, 12.0])
+    # by the model's name too
+    assert runtime.update(['b_v'], [1.0]) == (['global/c'], [2.0])
+    assert runtime.update([['v/d', 'v/z']], [[5.0, 5.0]]) == (['v/e'], [10.0])
+    assert runtime.update(['v/z'], [1.0]) == ([], [])
+    # a symbol (a CasADi parameter) is not a number: nothing is run
+    assert runtime.update(['v/a'], [object()]) == ([], [])
+
+
+@pytest.mark.unit
+def test_a_derivation_returning_other_outputs_is_refused(tmp_path):
+    from libcuflynx.derivations.python_method import DerivationFunctionError
+    runtime = _runtime(tmp_path, [{'name': 'one', 'python': 'f.py:double',
+                                   'inputs': {'x': 'v/a'}, 'outputs': {'z': 'v/b'},
+                                   'units': {'x': 'm', 'z': 'm'}}])
+    with pytest.raises(DerivationFunctionError, match="its outputs are \\['z'\\]"):
+        runtime.update(['v/a'], [1.0])
+
+
+@pytest.mark.unit
+def test_the_gradient_of_what_a_python_derivation_reads_is_taken_by_finite_differences():
+    from libcuflynx.param_id.paramID import ParamID
+    from libcuflynx.derivations.runtime import PythonDerivations
+    runtime = SimpleNamespace(inputs={'k_derivation_C_T'}, key=PythonDerivations.key)
+    stub = SimpleNamespace(
+        param_id_info={'param_names': [['derivation_C_T/k'], ['systemic_T/R_T']],
+                       'param_mins': [0.0, 0.0], 'param_maxs': [1.0, 1e9]},
+        sim_helper=SimpleNamespace(python_derivations=runtime),
+        _use_time_setting=lambda name, default: default,
+        get_cost=lambda p: 3.0 * p[0] ** 2 + 7.0 * p[1])
+    grad = ParamID._python_derivation_gradient(stub, np.array([0.5, 1e8]),
+                                                      np.array([99.0, 7.0]))
+    assert grad[0] == pytest.approx(3.0, rel=1e-4)
+    assert grad[1] == 7.0  # the backend's
+    stub.sim_helper.python_derivations = None
+    assert list(ParamID._python_derivation_gradient(
+        stub, np.array([0.5, 1e8]), np.array([99.0, 7.0]))) == [99.0, 7.0]
+
+
+@pytest.mark.unit
+def test_a_python_fixed_constant_takes_the_parameters_files_value(tmp_path):
+    from libcuflynx.derivations import evaluate_derivations, load_derivations
+    resources, obs_path = _resources(tmp_path, DERIVATIONS)
+    with open(resources / f'{PREFIX}_parameters.json') as f:
+        doc = json.load(f)
+    derivations = load_derivations(str(resources / f'{PREFIX}_derivations.json'))
+    (result,) = evaluate_derivations(derivations, doc, obs_path)
+    assert result.fixed_constants['k']['value'] == 0.5
+    assert result.outputs['C']['value'] == pytest.approx(_c_t(), rel=1e-12)
+    doc['derivation_C_T'] = {'k': {'value': 0.25, 'units': 'dimensionless'}}
+    (result,) = evaluate_derivations(derivations, doc, obs_path)
+    assert result.fixed_constants['k']['value'] == 0.25
+    assert result.outputs['C']['value'] == pytest.approx(_c_t(k=0.25), rel=1e-12)
