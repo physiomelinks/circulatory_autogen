@@ -13,8 +13,11 @@ one of :data:`STEP_KINDS` (default ``calibration``):
   With ``"method": "manual"`` the choice is made by hand: it keeps the ``parameters`` named,
   for the ``reason`` given, of its own ``params_for_id``, and reads no sensitivity step;
 * ``emulation`` -- trains an emulator (``emulator_settings``) that later calibration and
-  sensitivity steps run on through ``emulator_from``, with the emulation step's model; it may
-  be trained on a reduction's parameters (``params_for_id_from``). A calibration may instead
+  sensitivity steps run on through ``emulator_from``, with the emulation step's model and
+  params_for_id. Their obs_data may differ (another subject's values and weights): the step
+  checks at its start that it has the operations and protocol the emulator was trained on
+  (``EmulatorBundle.check_matches``). The emulator may be trained on a reduction's parameters
+  (``params_for_id_from``). A calibration may instead
   take a reduction's parameters on the emulator of the params_for_id they were reduced from:
   it calibrates those and holds the emulator's other parameters at the model's values
   (``Workflow.holds_entries``);
@@ -856,9 +859,9 @@ def check_workflow(workflow):
                         f'{" or ".join(wanted)} step.')
         if step.emulator_from:
             emulation = workflow.step(step.emulator_from)
-            differ = [k for k in ('model', 'obs_data', 'params_for_id', 'params_for_id_from')
+            differ = [k for k in ('model', 'params_for_id', 'params_for_id_from')
                       if getattr(step, k) != getattr(emulation, k)]
-            if workflow.holds_entries(step) and not set(differ) & {'model', 'obs_data'}:
+            if workflow.holds_entries(step) and 'model' not in differ:
                 # a reduction's parameters, calibrated on the emulator of all of them
                 reduction = workflow.step(step.params_for_id_from)
                 if workflow.reduced_from(reduction) != (emulation.params_for_id,
@@ -879,7 +882,7 @@ def check_workflow(workflow):
                 raise WorkflowError(
                     f'step "{step.id}" uses the emulator of "{emulation.id}" but names a '
                     f'different {" and ".join(differ)}. An emulator answers only for what it '
-                    f'was trained on: give the same model, obs_data and params_for_id (or '
+                    f'was trained on: give the same model and params_for_id (or '
                     f'params_for_id_from).')
         if step.sensitivity_from:
             method = (workflow.step_settings(workflow.step(step.sensitivity_from))

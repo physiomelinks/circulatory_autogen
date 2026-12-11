@@ -1081,8 +1081,8 @@ def _emulated(library):
 @pytest.mark.parametrize('edit, message', [
     (lambda w: w['steps'][2].update(fixed_from=['fit_a']), 'no "fixed_from" or'),
     (lambda w: w['steps'][3].update(result_from='fit_a'), 'no "fixed_from" or "result_from"'),
-    (lambda w: w['steps'][2].update(obs_data=w['steps'][0]['obs_data']),
-     'names a different obs_data'),
+    (lambda w: w['steps'][2].update(model=w['steps'][0]['model']),
+     'names a different model'),
     (lambda w: w['steps'][2].update(emulator_from='fit_a'),
      '"emulator_from" names "fit_a", a calibration step; it takes a emulation step'),
 ])
@@ -1091,6 +1091,16 @@ def test_a_step_on_an_emulator_runs_on_what_it_was_trained_on(library, edit, mes
     edit(raw)
     with pytest.raises(WorkflowError, match=message):
         parse_workflow(raw, path=library['chain_rest'])
+
+
+@pytest.mark.unit
+def test_a_step_on_an_emulator_may_score_another_obs_data(library):
+    """Another subject's obs_data on the emulator plans: whether it has the operations and
+    protocol the emulator was trained on is checked when the step starts (its fingerprint)."""
+    raw = _emulated(library)
+    raw['steps'][2].update(obs_data=raw['steps'][0]['obs_data'])
+    workflow = parse_workflow(raw, path=library['chain_rest'])
+    assert workflow.step(raw['steps'][2]['id']).emulator_from == 'emulate'
 
 
 @pytest.mark.unit
