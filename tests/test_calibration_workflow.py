@@ -850,6 +850,34 @@ def test_a_run_made_step_by_step_writes_its_calibrated_parameters_where_asked(li
         write_calibrated_parameters_to(library['chain_array'], out, path)
 
 
+@pytest.mark.integration
+def test_a_module_array_steps_derivations_read_the_steps_obs_data(library, tmp_path):
+    '''A module array's derivations file, and the files it names, go with it into a step's
+    model, and the step's obs_data gives the series a python derivation reads: here C/k is the
+    mean of the series input item k_trace, so z = 2 + k q^2 = Z_C at q = 2.'''
+    arrays = library['arrays']
+    os.makedirs(os.path.join(arrays, 'derivations'))
+    with open(os.path.join(arrays, 'derivations', 'gain.py'), 'w') as f:
+        f.write("def gain(inputs, units):\n    return {'k': inputs['trace']['value'].mean()}\n")
+    _write_json(os.path.join(arrays, 'chain_derivations.json'), {'derivations': [
+        {'name': 'k_C', 'inputs': {'trace': {'input_item': 'k_trace'}},
+         'outputs': {'k': 'C/k'}, 'python': 'derivations/gain.py:gain'}]})
+    obs_path = os.path.join(arrays, 'data', 'chain_obs.json')
+    obs = _read_json(obs_path)
+    k = (Z_C - 2.0) / 4.0
+    obs['input_items'] = [{'data_item_name': 'k_trace', 'data_type': 'series',
+                           'value': [k - 0.5, k, k + 0.5], 'obs_dt': 0.1,
+                           'unit': 'dimensionless', 'data_reference': 'for the test'}]
+    _write_json(obs_path, obs)
+    raw = _read_json(library['chain_array'])
+    raw['steps'] = [dict(raw['steps'][1], fixed_from=[])]
+    path = os.path.join(arrays, 'chain_k.json')
+    _write_json(path, raw)
+
+    merged = _merged(run_calibration_workflow(path, output_dir=str(tmp_path / 'run')))
+    assert merged['C/q'] == pytest.approx(2.0, rel=1e-4)
+
+
 @pytest.mark.unit
 def test_calibrated_values_replace_their_rows_and_new_ones_are_added(tmp_path):
     from libcuflynx.calibration_workflow.runner import write_calibrated_parameters

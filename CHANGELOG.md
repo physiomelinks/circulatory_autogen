@@ -149,6 +149,11 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- A calibration workflow step whose model is a module array generates it with the array's
+  `<prefix>_derivations.json` (and the files it names), and with the step's obs_data, so its
+  derivations' obs_data inputs and series reach the step's model. Before, a step ignored them.
+  The target model generated at the end of a run, which has no obs_data, still keeps its
+  parameters file's values for what they derive.
 - `cuflynx-upgrade module-config` and `parameters` convert a module config whatever its file is
   called (a JSON list such as `heart_wCont_2port.json`, as an external modules directory may
   hold). Before, `module-config` renamed its keys and then stopped with an AttributeError.

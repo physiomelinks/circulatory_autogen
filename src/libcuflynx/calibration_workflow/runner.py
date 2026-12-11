@@ -1949,7 +1949,7 @@ def generate_step_model(resolved_step, work_dir, prefix, rows, obs_data, library
             resolved_step.model.model, work_dir, prefix, rows, library_inputs=library_inputs,
             model_type=settings.get('model_type', STEP_DEFAULTS['model_type']),
             solver=settings.get('solver'),
-            protocol=protocol_values(obs_data) if obs_data else None,
+            protocol=protocol_values(obs_data) if obs_data else None, obs_data_path=obs_data,
             instance_values=(resolved_step.selection.instance_values
                              if resolved_step.selection else None))
     except UnsetModelParameters as exc:

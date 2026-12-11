@@ -457,3 +457,21 @@ def derivation_files(derivations_path):
     for d in load_derivations(derivations_path):
         files += [f for f in d.files() if f not in files]
     return files
+
+
+def copy_derivations(parameters_source, parameters_dest, copy):
+    '''Copy the derivations file beside ``parameters_source``, if there is one, beside
+    ``parameters_dest`` and named to match it, with the files it reads at their paths relative
+    to it, by calling ``copy(source, destination)``; ``destination`` is relative where
+    ``parameters_dest`` is. ValueError for a file it reads outside its own directory.'''
+    source = derivations_file_for(parameters_source)
+    if not os.path.isfile(source):
+        return
+    copy(source, derivations_file_for(parameters_dest))
+    here, there = os.path.dirname(os.path.abspath(source)), os.path.dirname(parameters_dest)
+    for path in derivation_files(source):
+        relative = os.path.relpath(path, here)
+        if relative.startswith(os.pardir):
+            raise ValueError(f'{source} reads {path}, outside its directory; keep the files '
+                             f'a derivation reads in its directory or below.')
+        copy(path, os.path.join(there, relative))

@@ -9,6 +9,7 @@ import shutil
 
 from libcuflynx.calibration_workflow.naming import STEP_VESSEL, host_model_name
 from libcuflynx.calibration_workflow.spec import WorkflowError
+from libcuflynx.derivations.core import copy_derivations
 from libcuflynx.utilities import parameters_file
 
 # the value generation writes for a parameter nothing gave one
@@ -44,7 +45,7 @@ def with_overrides(doc, overrides, where=''):
 
 def generate_parameterisation(target, work_dir, file_prefix, overrides=(), library_inputs=None,
                               model_type='cellml', solver=None, vessel=STEP_VESSEL,
-                              protocol=None, instance_values=None):
+                              protocol=None, instance_values=None, obs_data_path=None):
     '''Generate the module parameterisation ``target`` (a spec.Target) alone, as a single
     module-array record named ``vessel``, under ``work_dir``. A supermodule's record gets
     ``instance_values`` (``{sub: {var: parameter}}``) as its values in the model's parameters
@@ -54,6 +55,9 @@ def generate_parameterisation(target, work_dir, file_prefix, overrides=(), libra
     ``mod__A/p``, ``units``, ``value``, ``data_reference``) set in the model's parameters file,
     which wins over every parameterisation and supermodule default. ``library_inputs`` are the
     generation keys that locate the modules (``module_library_dirs`` etc.).
+
+    ``obs_data_path`` (a step's obs_data) gives the values of the obs_data inputs of the
+    derivations the model embeds, and the series its python derivations read.
 
     Returns ``{'model_path', 'flat_model_path', 'parameters_path', 'resources_dir',
     'generated_models_dir', 'inp_data_dict'}`` (``flat_model_path``: the CellML with its
@@ -82,7 +86,7 @@ def generate_parameterisation(target, work_dir, file_prefix, overrides=(), libra
         doc[vessel] = values
     parameters_file.write_parameters_file(path, with_overrides(doc, overrides, f'{path}: '))
     return _generate(work_dir, resources_dir, file_prefix, model_type, solver, library_inputs,
-                     target.label(), protocol)
+                     target.label(), protocol, obs_data_path)
 
 
 def _instance_values(record, library_inputs, instance_values=None):
@@ -102,9 +106,11 @@ def _instance_values(record, library_inputs, instance_values=None):
 
 
 def generate_module_array(model, work_dir, file_prefix, overrides=(), library_inputs=None,
-                          model_type='cellml', solver=None, protocol=None):
+                          model_type='cellml', solver=None, protocol=None, obs_data_path=None):
     '''Generate the module array ``model`` (a spec.ModuleArray) under ``work_dir``, from a copy
-    of its module array and its parameters file. ``overrides`` (rows named as a model's parameters
+    of its module array and its parameters file and, given a step's ``obs_data_path``, its
+    derivations file with the files that names (the target, generated without one, keeps its
+    parameters file's values for what they derive). ``overrides`` (rows named as a model's parameters
     file names them) are set over the parameters file's values. A select.SelectedArray is written
     from its records, its parameters file holding the target's entries of its supermodule
     instances with ``overrides`` over them. Returns as :func:`generate_parameterisation`.'''
@@ -125,9 +131,16 @@ def generate_module_array(model, work_dir, file_prefix, overrides=(), library_in
         extension = os.path.splitext(model.module_array)[1].lower() or '.csv'
         array = os.path.join(resources_dir, f'{file_prefix}_module_array{extension}')
         shutil.copyfile(model.module_array, array)
+        if obs_data_path:
+            copy_derivations(model.parameters, path, _copy_file)
     parameters_file.write_parameters_file(path, with_overrides(doc, overrides, f'{path}: '))
     return _generate(work_dir, resources_dir, file_prefix, model_type, solver, library_inputs,
-                     model.label(), protocol)
+                     model.label(), protocol, obs_data_path)
+
+
+def _copy_file(source, destination):
+    os.makedirs(os.path.dirname(destination), exist_ok=True)
+    shutil.copyfile(source, destination)
 
 
 def generate_external(model, work_dir, file_prefix, overrides=()):
@@ -213,7 +226,8 @@ def generate_cellml(model, work_dir, file_prefix, overrides=(), model_type='cell
 
 
 def generate_model(model, work_dir, file_prefix, overrides=(), library_inputs=None,
-                   model_type='cellml', solver=None, protocol=None, instance_values=None):
+                   model_type='cellml', solver=None, protocol=None, instance_values=None,
+                   obs_data_path=None):
     '''Generate a workflow model of any kind: :func:`generate_module_array` for a
     spec.ModuleArray, :func:`generate_parameterisation` for a library module (a supermodule's
     with ``instance_values``, if given, as its instance's values), :func:`generate_external`
@@ -225,10 +239,11 @@ def generate_model(model, work_dir, file_prefix, overrides=(), library_inputs=No
         return generate_cellml(model, work_dir, file_prefix, overrides, model_type)
     if model.kind == 'array':
         return generate_module_array(model, work_dir, file_prefix, overrides, library_inputs,
-                                     model_type, solver, protocol=protocol)
+                                     model_type, solver, protocol=protocol,
+                                     obs_data_path=obs_data_path)
     return generate_parameterisation(model, work_dir, file_prefix, overrides, library_inputs,
                                      model_type, solver, protocol=protocol,
-                                     instance_values=instance_values)
+                                     instance_values=instance_values, obs_data_path=obs_data_path)
 
 
 def _unset(resources_dir, file_prefix):
@@ -243,10 +258,10 @@ def _unset(resources_dir, file_prefix):
 
 
 def _generate(work_dir, resources_dir, file_prefix, model_type, solver, library_inputs, label,
-              protocol=None):
+              protocol=None, obs_data_path=None):
     try:
         return _generate_once(work_dir, resources_dir, file_prefix, model_type, solver,
-                              library_inputs, label)
+                              library_inputs, label, obs_data_path)
     except RuntimeError:
         unset = _unset(resources_dir, file_prefix)
         if not unset:
@@ -264,11 +279,11 @@ def _generate(work_dir, resources_dir, file_prefix, model_type, solver, library_
         path, with_overrides(parameters_file.read_parameters_file(path), filled, f'{path}: '))
     os.remove(os.path.join(resources_dir, f'{file_prefix}_parameters_unfinished.json'))
     return _generate_once(work_dir, resources_dir, file_prefix, model_type, solver,
-                          library_inputs, label)
+                          library_inputs, label, obs_data_path)
 
 
 def _generate_once(work_dir, resources_dir, file_prefix, model_type, solver, library_inputs,
-                   label):
+                   label, obs_data_path=None):
     # imported here: generation pulls in libCellML, which nothing else in the workflow needs
     from libcuflynx.scripts.script_generate_with_new_architecture import \
         generate_with_new_architecture
@@ -281,6 +296,8 @@ def _generate_once(work_dir, resources_dir, file_prefix, model_type, solver, lib
               'write_cuflynx_study': False}
     if solver:
         config['solver'] = solver
+    if obs_data_path:
+        config['param_id_obs_path'] = os.path.abspath(obs_data_path)
     config.update(library_inputs or {})
     if not generate_with_new_architecture(False, config):
         raise RuntimeError(f'generating {label} failed; the generator\'s messages above say '
