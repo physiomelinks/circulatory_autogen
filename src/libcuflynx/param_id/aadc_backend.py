@@ -24,6 +24,7 @@ import numpy as np
 # it, so the advertised menu and the check enforced here cannot drift.
 from libcuflynx.parsers.PrimitiveParsers import AADC_TAPE_CONSISTENT_METHODS as TAPE_CONSISTENT_METHODS
 from libcuflynx.solver_wrappers.param_grouping import as_name_list
+from libcuflynx.solver_wrappers.computed_states import recompute_computed_constants
 BDF_NEWTON_METHOD = 'bdf_newton'
 SEMI_IMPLICIT_SIGNED_METHOD = 'semi_implicit_signed'
 GRADIENT_STRATEGIES = ('tape', 'kernel', 'vbdf')
@@ -595,20 +596,13 @@ def _cost_and_grad_bdf_newton(pid, param_vals):
     x = np.array(sim_helper.states[:n], dtype=float)
     S = np.zeros((n, n_p))  # accumulated dx/dp
 
-    # Initialize S for parameters that set initial state values (*_init pattern)
-    state_name_to_idx = sim_helper.state_name_to_idx
+    # Initialize S for parameters that set a state's initial value: the helper's own link
+    # (init_state_index, read from the model), the one set_param_vals applies to the forward.
     for k in range(n_p):
-        pname = param_names[k]
-        # Strip component prefix, e.g. 'global/q_lv_init' → 'q_lv_init'
-        short = pname.split('/')[-1] if '/' in pname else pname
-        if short.endswith('_init'):
-            state_stem = short[:-5]  # 'q_lv_init' → 'q_lv'
-            # Find matching state
-            for sname, sidx in state_name_to_idx.items():
-                s_short = sname.split('/')[-1] if '/' in sname else sname
-                if s_short == state_stem:
-                    S[sidx, k] = 1.0
-                    break
+        s_idx = sim_helper.init_state_index(ad_indices[k]) \
+            if hasattr(sim_helper, 'init_state_index') else None
+        if s_idx is not None:
+            S[s_idx, k] = 1.0
 
     traj_sim = []
     S_history = []  # sensitivity at each sim trajectory point
@@ -767,6 +761,7 @@ def _cost_and_grad_bdf_newton(pid, param_vals):
                     dp = h_fd * max(abs(p_val), 1e-15)
                     v_pk = list(variables_all)
                     v_pk[ad_indices[k]] = p_val + dp
+                    recompute_computed_constants(sim_helper.model, v_pk)
                     rates_pk = [0.0] * n
                     sim_helper.model.compute_rates(0.0, st, rates_pk, v_pk)
                     try:
@@ -925,6 +920,14 @@ def _cost_and_grad_bdf_tape(pid, param_vals):
         for k in range(n_p):
             id_v[ad_indices[k]] = aadc.idouble(float(param_vals[k]))
             p_args.append(id_v[ad_indices[k]].mark_as_input())
+        # computed constants as functions of the calibrated ones, and every state initialised
+        # from a calibrated constant seeded from its input (else both gradients are zero)
+        recompute_computed_constants(model, id_v)
+        for k in range(n_p):
+            s_idx = sim_helper.init_state_index(ad_indices[k]) \
+                if hasattr(sim_helper, 'init_state_index') else None
+            if s_idx is not None:
+                x[s_idx] = id_v[ad_indices[k]]
 
         h_fd = aadc.idouble(1e-7)
 
@@ -1190,6 +1193,7 @@ def _cost_and_grad_bdf_kernel(pid, param_vals):
         vars_k = list(variables_all)
         for i, idx in enumerate(ad_indices):
             vars_k[idx] = k_params[i]
+        recompute_computed_constants(model, vars_k)   # R_v = 0.01 / C on the kernel
         rates_k = [aadc.idouble(0.0)] * n
         model.compute_rates(0.0, list(k_states), rates_k, vars_k)
         kernel.end(rates_k)
@@ -1206,11 +1210,18 @@ def _cost_and_grad_bdf_kernel(pid, param_vals):
     y0_args = [v.mark_as_input() for v in y0]
     p_tape = [aadc.idouble(param_values[i]) for i in range(n_p)]
     p_args = [v.mark_as_input() for v in p_tape]
+    # a state initialised from a calibrated constant starts from that constant's input
+    for k, idx in enumerate(ad_indices):
+        s_idx = sim_helper.init_state_index(idx) if hasattr(sim_helper, 'init_state_index') \
+            else None
+        if s_idx is not None:
+            y0[s_idx] = p_tape[k]
 
     if needs_variables:
         id_v = [aadc.idouble(float(v) if v == v else 0.0) for v in variables_all]
         for k, idx in enumerate(ad_indices):
             id_v[idx] = p_tape[k]
+        recompute_computed_constants(model, id_v)
 
     def sample(x):
         """Each observable's operand at the current state, as tape values."""

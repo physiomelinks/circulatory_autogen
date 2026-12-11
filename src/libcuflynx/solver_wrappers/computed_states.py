@@ -63,3 +63,21 @@ def initial_value_links(model):
         if isinstance(val, _VarRef):
             links.setdefault(val.var_idx, s_idx)
     return links
+
+
+def recompute_computed_constants(model, variables):
+    """Re-evaluate the model's computed constants into ``variables`` in place.
+
+    For a tape recording: with the calibrated constants already replaced by tape inputs, this
+    puts ``R_v = 0.01 / C`` (and the like) on the tape as a function of them, so a parameter
+    that acts only through a computed constant gets its derivative instead of reading a
+    recorded number. States libCellML computes from constants are written to a scratch array.
+    """
+    fn = getattr(model, "compute_computed_constants", None)
+    if fn is None:
+        return variables
+    if "states" in inspect.signature(fn).parameters:
+        fn(variables, model.create_states_array())
+    else:
+        fn(variables)
+    return variables

@@ -24,7 +24,8 @@ import copy
 import warnings
 import numpy as np
 
-from libcuflynx.solver_wrappers.computed_states import computed_initial_states, initial_value_links
+from libcuflynx.solver_wrappers.computed_states import (computed_initial_states, initial_value_links,
+                                                       recompute_computed_constants)
 from libcuflynx.solver_wrappers.param_grouping import pair_names_with_values
 from libcuflynx.parsers.PrimitiveParsers import AADC_FORWARD_METHODS
 from libcuflynx.solver_wrappers.experiment_time import ExperimentTimeMixin
@@ -781,6 +782,8 @@ class SimulationHelper(ExperimentTimeMixin):
                 for idx in self._ad_param_var_indices:
                     id_v[idx] = aadc.idouble(float(vars_all[idx]))
                     a_p_inner.append(id_v[idx].mark_as_input())
+                # computed constants as functions of the parameter inputs (R_v = 0.01 / C)
+                recompute_computed_constants(self.model, id_v)
             id_r = [aadc.idouble(0.0) for _ in range(n)]
             self.model.compute_rates(aadc.idouble(0.0), id_x, id_r, list(id_v))
             r_r = []
@@ -1397,15 +1400,6 @@ class SimulationHelper(ExperimentTimeMixin):
         self._rhs_r_rates = r_rates
         self._rhs_workers = aadc.ThreadPool(1)
 
-    def _state_set_by_init_param(self, var_idx):
-        """The state a ``<state>_init`` variable sets the initial value of, or None."""
-        var_name = self.var_idx_to_name.get(var_idx, "")
-        var_part = var_name.split("/")[-1]
-        if not var_part.endswith("_init"):
-            return None
-        kind, state_idx = self._resolve_name(var_part[:-5])
-        return state_idx if kind == "state" else None
-
     def _states_off_initial_values(self, variables_all):
         """Indices of the states whose current value is not the one initialise_variables
         gives for ``variables_all`` -- set by an offline warm-up or by a state override."""
@@ -1482,10 +1476,15 @@ class SimulationHelper(ExperimentTimeMixin):
                     for idx in self._ad_param_var_indices]
             a_p = [pi.mark_as_input() for pi in id_p]
 
-            # Build variables with idouble params
+            # Build variables with idouble params, and the computed constants recomputed ON the
+            # tape from them, so a parameter acting only through one (R_v = 0.01 / C) gets its
+            # derivative rather than a recorded number's zero.
             vars_rec = list(variables_all)
             for i, var_idx in enumerate(self._ad_param_var_indices):
                 vars_rec[var_idx] = id_p[i]
+            # computed constants as functions of the calibrated ones (R_v = 0.01 / C), so a
+            # parameter acting only through one gets its derivative
+            recompute_computed_constants(self.model, vars_rec)
 
             # Initial state seeded ON the tape via initialise_variables, so a parameter that
             # sets a state's initial value (e.g. an *_init constant) propagates to the
@@ -1504,15 +1503,16 @@ class SimulationHelper(ExperimentTimeMixin):
             # values while the forward cost started from the warmed state.
             for i, value in zip(*warm_seed):
                 st[i] = aadc.idouble(value)
-            # A calibrated <state>_init parameter seeds its state from the tape input itself.
+            # A calibrated initial-value parameter seeds its state from the tape input itself.
             # initialise_variables does not do it: the generated code assigns the parameter's
             # literal default to the variable before copying it into the state (3compartment:
             # q_lv_init = 0.001; q_lv = q_lv_init), so on the copy of vars_rec it reads its own
             # literal and the state did not depend on the input -- cost and gradient were both
             # blind to the parameter (dJ/dq_lv_init = 0 against a finite difference of the
-            # forward cost of 7.6e6). Same <state>_init convention as set_param_vals.
+            # forward cost of 7.6e6). The link is the one set_param_vals applies
+            # (init_state_index, read from the model), whatever the constant is called.
             for k, var_idx in enumerate(self._ad_param_var_indices):
-                state_idx = self._state_set_by_init_param(var_idx)
+                state_idx = self.init_state_index(var_idx)
                 if state_idx is not None:
                     st[state_idx] = id_p[k]
 

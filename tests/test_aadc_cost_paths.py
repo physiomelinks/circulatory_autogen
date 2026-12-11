@@ -81,3 +81,48 @@ def test_constant_only_paths_match_the_pipeline_on_constants(aadc_licensed, tmp_
     ref = float(pid.get_cost_from_params(_P0))
     assert abs(cost - ref) <= tol * abs(ref), (cost, ref)
     np.testing.assert_allclose(grad, _fd(pid, _P0), rtol=10 * tol)
+
+
+# An *_init parameter (its gradient flows only through the initial state) and a constant that
+# acts only through a computed constant (gamma = k / C). Each of these paths used to return an
+# exact ZERO for both -- the initial state was seeded from numbers and the computed constants
+# were read as recorded numbers -- while the pipeline's cost depends on both.
+_INIT_CC_PARAMS = [{"targets": ["m/alpha"], "min": 0.1, "max": 10.0},
+                   {"targets": ["m/x_init"], "min": 1.0, "max": 40.0},
+                   {"targets": ["m/C"], "min": 1e-3, "max": 1.0}]
+_INIT_CC_P0 = np.array([5.0, 20.0, 0.01])
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("method,strategy,tol", [("rk4", None, 1e-6),
+                                                 ("semi_implicit_signed", "tape", 1e-2),
+                                                 ("semi_implicit_signed", "kernel", 1e-1),
+                                                 ("bdf_newton", None, 1e-2)])
+def test_init_and_computed_constant_parameters_get_their_gradient(aadc_licensed, tmp_path,
+                                                                  method, strategy, tol):
+    """Every component against a central FD of the pipeline's own cost (same method).
+
+    'kernel' is the exception: its cost is its own frozen-diagonal discretisation, ~6 % from
+    the pipeline's forward of the same method (its documented fixed offset), so its gradient is
+    checked against a central FD of ITS cost, to its known few-% frozen-Jacobian bias -- a zero
+    gradient is still 100 % off."""
+    si = {"solver": "aadc_semi_implicit", "method": method}
+    if method != "rk4":
+        si["max_step"] = 0.01
+    if strategy:
+        si["gradient_strategy"] = strategy
+    if strategy == "kernel":
+        pytest.importorskip("aadc_ode")
+    pid = _probe_pid(tmp_path, _CONST, params=_INIT_CC_PARAMS, solver_info=si)
+    _, grad = AB.cost_and_grad(pid, _INIT_CC_P0)
+    if strategy == "kernel":
+        fd = np.zeros(3)
+        for i in range(3):
+            h = 1e-6 * abs(_INIT_CC_P0[i])
+            a = _INIT_CC_P0.copy(); a[i] += h
+            b = _INIT_CC_P0.copy(); b[i] -= h
+            fd[i] = (AB.cost_and_grad(pid, a)[0] - AB.cost_and_grad(pid, b)[0]) / (2 * h)
+    else:
+        fd = _fd(pid, _INIT_CC_P0)
+    assert np.all(np.abs(fd) > 0), fd
+    np.testing.assert_allclose(grad, fd, rtol=tol)
