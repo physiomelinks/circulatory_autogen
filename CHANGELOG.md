@@ -7,6 +7,11 @@ next release; add to that section as you land a change.
 
 ### Added
 
+- A calibration workflow plan's `target_values` lists every embedded derivation's own
+  parameters (`derivation_<name>/<symbol>`, an obs_data input or a fixed constant), with
+  `constant_of` naming the derivation (None for every other row), so a front-end can offer them
+  to calibrate or set by hand. One the parameters file does not hold has its derivation
+  model's value, or None when it is read from obs_data.
 - Each of a calibration workflow plan's `target_values` names the derivation whose output it is
   in the generated model, `derivation` (the target's own derivation, or a library one as its
   instance's, `heart/la_E_A`), None where no derivation sets it or its value is calibrated or
