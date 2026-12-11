@@ -1,0 +1,116 @@
+{
+ "version": 1,
+ "params": [
+  {
+   "targets": [
+    "heart/lv/q_init"
+   ],
+   "min": 5e-05,
+   "max": 0.0002,
+   "name_for_plotting": "q_{sbv}"
+  },
+  {
+   "targets": [
+    "leg_L_T/R_T",
+    "leg_R_T/R_T"
+   ],
+   "min": 10000000.0,
+   "max": 10000000000.0,
+   "name_for_plotting": "R_{LE_T}"
+  },
+  {
+   "targets": [
+    "arm_L_T/R_T",
+    "arm_R_T/R_T"
+   ],
+   "min": 10000000.0,
+   "max": 10000000000.0,
+   "name_for_plotting": "R_{AR_T}"
+  },
+  {
+   "targets": [
+    "head_L_T/R_T",
+    "head_R_T/R_T"
+   ],
+   "min": 10000000.0,
+   "max": 10000000000.0,
+   "name_for_plotting": "R_{HE_T}"
+  },
+  {
+   "targets": [
+    "abdomen_T/R_T"
+   ],
+   "min": 10000000.0,
+   "max": 10000000000.0,
+   "name_for_plotting": "R_{AB_T}"
+  },
+  {
+   "targets": [
+    "pvn/C"
+   ],
+   "min": 1.11e-10,
+   "max": 1.11e-07,
+   "name_for_plotting": "C_{pvn}"
+  },
+  {
+   "targets": [
+    "venous_ivc/C",
+    "venous_svc/C"
+   ],
+   "min": 1e-08,
+   "max": 1e-06,
+   "name_for_plotting": "C_(VE}"
+  },
+  {
+   "targets": [
+    "aortic_root/E"
+   ],
+   "min": 100000.0,
+   "max": 600000.0,
+   "name_for_plotting": "E_{ar}"
+  },
+  {
+   "targets": [
+    "ascending_aorta/E",
+    "brachiocephalic/E",
+    "subclavian_R/E",
+    "common_carotid_R/E",
+    "common_carotid_L/E",
+    "aortic_arch_I/E",
+    "aortic_arch_II/E",
+    "subclavian_L/E",
+    "descending_aorta/E",
+    "abdominal_aorta/E"
+   ],
+   "min": 100000.0,
+   "max": 600000.0,
+   "name_for_plotting": "E_{rest}"
+  },
+  {
+   "name": "E_A_scale",
+   "modifies": [
+    "heart/lv/E_A",
+    "heart/la/E_A",
+    "heart/ra/E_A",
+    "heart/rv/E_A"
+   ],
+   "modifier": "scale",
+   "min": 0.9709,
+   "max": 97.09,
+   "name_for_plotting": "s_{E_A}"
+  },
+  {
+   "name": "E_B_scale",
+   "modifies": [
+    "heart/lv/E_B",
+    "heart/la/E_B",
+    "heart/ra/E_B",
+    "heart/rv/E_B"
+   ],
+   "modifier": "scale",
+   "min": 1.0718,
+   "max": 10.718,
+   "name_for_plotting": "s_{E_B}"
+  }
+ ]
+}

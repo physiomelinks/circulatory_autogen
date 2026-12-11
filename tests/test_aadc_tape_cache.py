@@ -15,7 +15,7 @@ def aadc_model(tmp_path_factory, aadc_licensed):
     from libcuflynx.utilities.utility_funcs import get_default_inp_data_dict
     from libcuflynx.scripts.script_generate_with_new_architecture import generate_with_new_architecture
 
-    resources = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "resources"))
+    resources = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "tests", "test_inputs", "resources"))
     out = str(tmp_path_factory.mktemp("aadc_tape_cache"))
     inp = get_default_inp_data_dict("3compartment", "3compartment_parameters.json", resources)
     inp.update({"model_type": "aadc_python", "generated_models_dir": out,

@@ -66,7 +66,7 @@ from libcuflynx.utilities.supermodules import (instance_values_from_version,
 from _parameters import MODULE, read_parameters, write_parameters
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-RESOURCES_DIR = os.path.join(REPO_ROOT, 'resources')
+RESOURCES_DIR = os.path.join(REPO_ROOT, 'tests', 'test_inputs', 'resources')
 
 # --------------------------------------------------------------------------------------------
 # the real module library
@@ -740,6 +740,23 @@ def test_a_model_with_the_older_instance_directory_is_refused(tmp_path, library)
                                          r'instances\' values in the older form.*cuflynx-upgrade '
                                          r'parameters'):
         _load(tmp_path, library, _pair_host())
+
+
+@pytest.mark.unit
+def test_a_placeholder_value_in_a_parameterisation_is_left_out(tmp_path):
+    """physiome-modules gives a value it has none for (a boundary condition a connected module
+    supplies) as "TODO": that row is not read, so the parameter is unset rather than "TODO"."""
+    from libcuflynx.utilities.parameterisations import parameterisation_rows
+    config_path = tmp_path / 'm_v1_modules_config.json'
+    path = tmp_path / 'parameterisations' / 'default' / 'default_parameters.json'
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({'schema_version': 1, 'global': {}, 'C': {
+        'value': 1e-9, 'units': 'm6_per_J', 'data_reference': 'r'}, 'v_in': {
+        'value': 'TODO', 'units': 'm3_per_s', 'data_reference': 'TODO'}}))
+    entry = {'module_type': 'm', 'module_subtype': 'v1', 'config_path': str(config_path),
+             'default_parameterisation': 'default'}
+    _, rows = parameterisation_rows(entry, None, 'test')
+    assert [row['variable_name'] for row in rows] == ['C']
 
 
 @pytest.mark.unit

@@ -54,10 +54,18 @@ def _parse(doc):
 # ------------------------------------------------------------------ the old keys are refused
 
 @pytest.mark.unit
-@pytest.mark.parametrize('key', ['variable', 'name_for_plotting', 'obs_type', 'vm_path'])
+@pytest.mark.parametrize('key', ['obs_type', 'vm_path'])
 def test_an_old_data_item_key_is_refused_by_the_schema(key):
     item = dict(_item(), **{key: 'x'})
     with pytest.raises(ValueError, match=f"'{key}' was unexpected"):
+        _parse(_doc([item]))
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize('key', ['variable', 'name_for_plotting'])
+def test_an_old_data_item_key_names_the_upgrade(key):
+    item = dict(_item(), **{key: 'x'})
+    with pytest.raises(ValueError, match=f'older keys {key}.*cuflynx-upgrade obs-data obs_data$'):
         _parse(_doc([item]))
 
 
@@ -168,7 +176,7 @@ def test_the_shipped_extra_ops_example_differences_two_distinct_items():
     to the same number and the difference was a constant 0.0 against a ground truth of 4e-4 --
     with every test still passing, because nothing asserted a value.
     """
-    path = os.path.join(_ROOT, 'resources', '3compartment_extra_ops_obs_data.json')
+    path = os.path.join(_ROOT, 'tests', 'test_inputs', 'resources', '3compartment_extra_ops_obs_data.json')
     with open(path, encoding='utf-8-sig') as fh:
         items = json.load(fh)['data_items']
 
@@ -191,7 +199,7 @@ def test_the_shipped_extra_ops_example_differences_two_distinct_items():
 
 # --- the shipped examples ------------------------------------------------------------------
 
-_RESOURCES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'resources')
+_RESOURCES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'tests', 'test_inputs', 'resources')
 
 
 def _shipped_obs_data_files():

@@ -31,7 +31,7 @@ from _solver_metrics import (COST_TOLERANCE, COST_TOLERANCE_DEFAULT, DIVISION_GU
 pytestmark = [pytest.mark.integration, pytest.mark.solver]
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-RESOURCES = os.path.join(REPO, 'resources')
+RESOURCES = os.path.join(REPO, 'tests', 'test_inputs', 'resources')
 GOLDEN = os.path.join(REPO, 'tests', 'data', 'references', 'Lotka_Volterra.npz')
 
 # name: (sim_time, dt, reference atol). Every run starts at the parameter file's initial

@@ -5,6 +5,7 @@ These tests verify that parameter identification works correctly for various mod
 """
 import copy
 import os
+from _emulator_stub import write_bundle
 from _obs_data import retimed_obs_data
 from _params_for_id import write_params_for_id
 import pytest
@@ -330,6 +331,34 @@ def mpi_comm():
     return comm
 
 
+def _calibrate_on_a_stub_emulator(config, temp_output_dir, mpi_comm):
+    """Make ``config`` calibrate on a stub emulator (``_emulator_stub``) instead of the model.
+
+    No model is generated for it, so a calibration that finishes ran on the emulator alone.
+    """
+    config['use_emulator'] = True
+    config['emulator_settings'] = {'emulator_dir': os.path.join(temp_output_dir, 'emulator')}
+    if mpi_comm.Get_rank() == 0:
+        write_bundle(YamlFileParser().parse_user_inputs_file(
+            copy.deepcopy(config), obs_path_needed=True,
+            do_generation_with_fit_parameters=False))
+    mpi_comm.Barrier()
+
+
+def _assert_best_cost_is_the_emulators(config, out_dir):
+    """The saved best cost is the emulator's cost at the saved best parameters.
+
+    Call it on every rank: building the calibration is collective.
+    """
+    parsed = YamlFileParser().parse_user_inputs_file(
+        copy.deepcopy(config), obs_path_needed=True, do_generation_with_fit_parameters=False)
+    engine = CVS0DParamID.init_from_dict(parsed).param_id
+    assert engine.emulates_features
+    best_params = np.load(os.path.join(out_dir, 'best_param_vals.npy'))
+    cost, _, _ = engine.get_cost_obs_and_pred_from_params(best_params)
+    assert float(np.load(os.path.join(out_dir, 'best_cost.npy'))) == pytest.approx(cost)
+
+
 def _ensure_cellml_model_generated(config, mpi_comm):
     """
     Ensure generated CellML exists before run_param_id.
@@ -468,10 +497,13 @@ def test_param_id_3compartment_succeeds(base_user_inputs, resources_dir, temp_ou
 
 @pytest.mark.integration
 @pytest.mark.mpi
+@pytest.mark.parametrize('emulator', [False, True], ids=['model', 'emulator'])
 def test_param_id_3compartment_genetic_algorithm_myokit_fast(
-        base_user_inputs, resources_dir, temp_output_dir, temp_generated_models_dir, mpi_comm):
+        base_user_inputs, resources_dir, temp_output_dir, temp_generated_models_dir, mpi_comm,
+        emulator):
     """Fast smoke: 3compartment parameter identification runs with the genetic algorithm on the
-    Myokit CVODE backend and produces a finite, non-negative best cost.
+    Myokit CVODE backend, or on a stub emulator of it, and produces a finite, non-negative best
+    cost.
 
     Deliberately small -- short pre_time/sim_time, few function calls, no MCMC/IA/plotting/
     regeneration -- so it stays in the fast (`-m "not slow"`) suite. The heavier 3compartment
@@ -502,7 +534,10 @@ def test_param_id_3compartment_genetic_algorithm_myokit_fast(
         'debug_optimiser_options': {'num_calls_to_function': 40, 'max_patience': 500},
     })
 
-    _ensure_cellml_model_generated(config, mpi_comm)
+    if emulator:
+        _calibrate_on_a_stub_emulator(config, temp_output_dir, mpi_comm)
+    else:
+        _ensure_cellml_model_generated(config, mpi_comm)
     run_param_id(config)
 
     if rank == 0:
@@ -512,6 +547,10 @@ def test_param_id_3compartment_genetic_algorithm_myokit_fast(
         assert np.isfinite(best_cost) and best_cost >= 0, \
             f'expected a finite, non-negative best cost, got {best_cost}'
     mpi_comm.Barrier()
+    if emulator:
+        _assert_best_cost_is_the_emulators(
+            config, os.path.join(temp_output_dir,
+                                 'genetic_algorithm_3compartment_3compartment_obs_data'))
 
 
 @pytest.mark.integration
@@ -633,11 +672,14 @@ def test_param_id_3compartment_extra_ops_succeeds(base_user_inputs, resources_di
 
 
 @pytest.mark.integration
-@pytest.mark.slow
 @pytest.mark.mpi
-def test_param_id_3compartment_cmaes_succeeds(base_user_inputs, resources_dir, temp_output_dir, temp_generated_models_dir, mpi_comm):
+@pytest.mark.parametrize('emulator', [
+    pytest.param(False, id='model', marks=pytest.mark.slow),
+    pytest.param(True, id='emulator')])
+def test_param_id_3compartment_cmaes_succeeds(base_user_inputs, resources_dir, temp_output_dir, temp_generated_models_dir, mpi_comm, emulator):
     """
-    Test that parameter identification succeeds for 3compartment model using CMA-ES.
+    Test that parameter identification succeeds for 3compartment model using CMA-ES, on the
+    model or on a stub emulator of it.
     
     Args:
         base_user_inputs: Base user inputs configuration fixture
@@ -671,7 +713,10 @@ def test_param_id_3compartment_cmaes_succeeds(base_user_inputs, resources_dir, t
         'debug_optimiser_options': {'num_calls_to_function': 20, 'max_patience': 20},
     })
 
-    _ensure_cellml_model_generated(config, mpi_comm)
+    if emulator:
+        _calibrate_on_a_stub_emulator(config, temp_output_dir, mpi_comm)
+    else:
+        _ensure_cellml_model_generated(config, mpi_comm)
 
     # Run parameter identification
     run_param_id(config)
@@ -700,6 +745,9 @@ def test_param_id_3compartment_cmaes_succeeds(base_user_inputs, resources_dir, t
         assert params.shape[0] > 0, "Should have at least one parameter"
     
     mpi_comm.Barrier()
+    if emulator:
+        _assert_best_cost_is_the_emulators(
+            config, os.path.join(temp_output_dir, 'CMA-ES_3compartment_3compartment_obs_data'))
 
 
 @pytest.mark.integration
@@ -1742,7 +1790,7 @@ def test_3compartment_nonstiff_casadi_forward_and_gradient(
             'max_num_steps': 50000,
             'method': 'cvodes',
         },
-        'param_id_obs_path': retimed_obs_data(os.path.join(resources_dir, '3compartment_obs_data.json'), 0.0, 0.3, temp_output_dir),
+        'param_id_obs_path': retimed_obs_data(os.path.join(resources_dir, '3compartment_nonstiff_obs_data.json'), 0.0, 0.3, temp_output_dir),
         'param_id_output_dir': temp_output_dir,
         'generated_models_dir': temp_generated_models_dir,
         'resources_dir': resources_dir,
@@ -1758,16 +1806,12 @@ def test_3compartment_nonstiff_casadi_forward_and_gradient(
 
     runner = CVS0DParamID.init_from_dict(parsed)
 
-    with open(retimed_obs_data(os.path.join(resources_dir, '3compartment_obs_data.json'), 0.0, 0.3, temp_output_dir)) as f:
+    with open(retimed_obs_data(os.path.join(resources_dir, '3compartment_nonstiff_obs_data.json'), 0.0, 0.3, temp_output_dir)) as f:
         obs_data = json.load(f)
     runner.set_ground_truth_data(obs_data)
 
-    params_for_id = [
-        {'vessel_name': 'global',       'param_name': 'q_lv_init', 'param_type': 'const', 'min': 200e-6,  'max': 3000e-6},
-        {'vessel_name': 'global',       'param_name': 'E_lv_A',    'param_type': 'const', 'min': 1e8,     'max': 5e8},
-        {'vessel_name': 'global',       'param_name': 'E_lv_B',    'param_type': 'const', 'min': 1e6,     'max': 5e7},
-    ]
-    runner.set_params_for_id(params_for_id)
+    with open(os.path.join(resources_dir, '3compartment_nonstiff_params_for_id.json')) as f:
+        runner.set_params_for_id(json.load(f))   # the heart's lv q_init, E_A and E_B
 
     # Baseline parameter values from the CSV (in param_names order)
     baseline_vals = runner.param_id.sim_helper.get_init_param_vals(
@@ -1806,9 +1850,9 @@ def test_3compartment_nonstiff_casadi_forward_and_gradient(
     assert gradient.shape[0] == 3, f"Gradient should have 3 elements, got {gradient.shape}"
     assert np.all(np.isfinite(gradient)), f"Gradient should be finite, got {gradient}"
     assert not np.all(gradient == 0), "Gradient should not be identically zero"
-    # q_lv_init sets the LV volume IC; AD must see it (not a disconnected state symbol).
+    # the lv q_init sets the LV volume IC; AD must see it (not a disconnected state symbol).
     assert abs(gradient[0]) > 1e-6, (
-        f"q_lv_init AD gradient should be nonzero, got {gradient[0]}"
+        f"lv q_init AD gradient should be nonzero, got {gradient[0]}"
     )
 
     eps_rel = 1e-4
@@ -1977,9 +2021,9 @@ def test_3compartment_stiff_casadi_semi_implicit_forward_and_gradient(
     assert gradient.shape[0] == 4, f"Gradient should have 4 elements, got {gradient.shape}"
     assert np.all(np.isfinite(gradient)), f"Gradient should be finite, got {gradient}"
     assert not np.all(gradient == 0), "Gradient should not be identically zero"
-    # q_lv_init sets the LV volume IC; AD must see it (not a disconnected state symbol).
+    # the lv q_init sets the LV volume IC; AD must see it (not a disconnected state symbol).
     assert abs(gradient[0]) > 1e-6, (
-        f"q_lv_init AD gradient should be nonzero, got {gradient[0]}"
+        f"lv q_init AD gradient should be nonzero, got {gradient[0]}"
     )
 
     # AD gradient must match central finite differences of the same (damped) forward cost.
@@ -2439,15 +2483,9 @@ def test_param_id_3compartment_nonstiff_casadi_succeeds(
 
     # Ground-truth values for identified parameters (from 3compartment_nonstiff_parameters.json)
     GT = {
-        'global/q_lv_init': 0.002,
-        'global/E_lv_A':    366575000.0,
-        'global/E_lv_B':    10664000.0,
-    }
-    # Map identified param_id names to CSV variable_name entries (perturbed before optimisation)
-    GT_CSV_NAMES = {
-        'global/q_lv_init': 'q_lv_init',
-        'global/E_lv_A':    'E_lv_A',
-        'global/E_lv_B':    'E_lv_B',
+        'heart/lv/q_init': 0.002,
+        'heart/lv/E_A':    366575000.0,
+        'heart/lv/E_B':    10664000.0,
     }
     PERTURB_FACTOR = 1.03  # +3 % starting point for the optimiser (small step to avoid local minima)
     param_names_flat = list(GT.keys())
@@ -2511,7 +2549,7 @@ def test_param_id_3compartment_nonstiff_casadi_succeeds(
 
         # --- Step 2: build obs_data from GT simulation ---
         # Replace every item in the template with values from the GT simulation.
-        with open(retimed_obs_data(os.path.join(resources_dir, '3compartment_obs_data.json'), 0.0, 0.3, temp_output_dir)) as f:
+        with open(retimed_obs_data(os.path.join(resources_dir, '3compartment_nonstiff_obs_data.json'), 0.0, 0.3, temp_output_dir)) as f:
             obs_template = json.load(f)
 
         _op_map = {
@@ -2520,13 +2558,15 @@ def test_param_id_3compartment_nonstiff_casadi_succeeds(
             'min':           lambda a: float(a.min()),
             'max_minus_min': lambda a: float(a.max() - a.min()),
         }
+        from libcuflynx.utilities.parameter_names import output_model_name
         for item in obs_template['data_items']:
             op = item.get('operation')
-            operand_name = item.get('operands', [None])[0]
-            if op in _op_map and operand_name in results:
-                val = _op_map[op](_flat(operand_name))
-                item['value'] = val
-                item['std'] = max(abs(val) * 0.05, 1e-8)
+            # results are keyed by the model's names: heart/lv/q is heart__lv/q
+            operand_name = output_model_name(item['operands'][0])
+            assert op in _op_map and operand_name in results, (op, operand_name)
+            val = _op_map[op](_flat(operand_name))
+            item['value'] = val
+            item['std'] = max(abs(val) * 0.05, 1e-8)
 
         obs_data_path = os.path.join(temp_output_dir, '3compartment_nonstiff_gt_obs.json')
         with open(obs_data_path, 'w') as f:
@@ -2539,9 +2579,8 @@ def test_param_id_3compartment_nonstiff_casadi_succeeds(
         src_csv = os.path.join(resources_dir, '3compartment_nonstiff_parameters.json')
         pert_csv = os.path.join(temp_output_dir, '3compartment_nonstiff_parameters_perturbed.json')
         doc = parameters_file.read_parameters_file(src_csv)
-        for pk, csv_name in GT_CSV_NAMES.items():
-            parameters_file.get_leaf(doc, parameters_file.name_path(csv_name))['value'] = \
-                str(perturbed_gt[pk])
+        for name, value in perturbed_gt.items():
+            parameters_file.get_leaf(doc, parameters_file.name_path(name))['value'] = str(value)
         parameters_file.write_parameters_file(pert_csv, doc)
 
         config['input_param_file'] = pert_csv
@@ -2632,7 +2671,7 @@ def test_param_id_3compartment_nonstiff_python_succeeds(
             'atol': 1e-8,
             'max_step': 1e-3,
         },
-        'param_id_obs_path': retimed_obs_data(os.path.join(resources_dir, '3compartment_obs_data.json'), 0.5, 0.3, temp_output_dir),
+        'param_id_obs_path': retimed_obs_data(os.path.join(resources_dir, '3compartment_nonstiff_obs_data.json'), 0.5, 0.3, temp_output_dir),
         'param_id_output_dir': temp_output_dir,
         'generated_models_dir': temp_generated_models_dir,
         'optimiser_options': {'num_calls_to_function': 40, 'max_patience': 10, 'cost_convergence': 1e-3},
@@ -2649,7 +2688,7 @@ def test_param_id_3compartment_nonstiff_python_succeeds(
     if rank == 0:
         output_dir = os.path.join(
             temp_output_dir,
-            f"{config['param_id_method']}_3compartment_nonstiff_3compartment_obs_data"
+            f"{config['param_id_method']}_3compartment_nonstiff_3compartment_nonstiff_obs_data"
         )
         assert os.path.exists(output_dir), f"Output directory should exist: {output_dir}"
 

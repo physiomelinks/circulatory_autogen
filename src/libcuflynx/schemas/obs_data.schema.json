@@ -299,7 +299,7 @@
         },
         "unit": {
           "type": "string",
-          "description": "Required. The unit of the observable (a CellML unit name)."
+          "description": "Required. The unit of the observable (a CellML unit name). An item that reads one model variable directly (no operation) may be in any unit of the variable's dimension: its value and std are converted to the variable's units for scoring, and plots draw it in this unit. A unit of another dimension is refused. An item with an operation is in the operation's result unit and is not converted."
         },
         "operands": {
           "type": "array",
@@ -777,7 +777,7 @@
         },
         "unit": {
           "type": "string",
-          "description": "Required. The unit of the prediction."
+          "description": "Required. The unit of the prediction. An item that reads one model variable directly (no operation) may be in any unit of the variable's dimension: the model output is converted to this unit for validation. A unit of another dimension is refused. An item with an operation is in the operation's result unit and is not converted."
         },
         "operation": {
           "type": [
@@ -1007,11 +1007,10 @@
     },
     "inputItem": {
       "type": "object",
-      "description": "One measured or assumed number a parameter derivation reads (libcuflynx.derivations). Unknown keys are refused. Its data_item_name is unique across data_items, prediction_items and input_items.",
+      "description": "One measured or assumed number, or series, a parameter derivation reads (libcuflynx.derivations); never scored. Unknown keys are refused. Its data_item_name is unique across data_items, prediction_items and input_items.",
       "additionalProperties": false,
       "required": [
         "data_item_name",
-        "value",
         "unit"
       ],
       "properties": {
@@ -1021,8 +1020,34 @@
           "description": "Required. The name a derivation refers to it by: unique across every data_item, prediction_item and input_item of the file."
         },
         "value": {
+          "type": [
+            "number",
+            "array"
+          ],
+          "items": {
+            "type": "number"
+          },
+          "description": "The number, in unit; for a series (data_type series) the list of its samples, obs_dt apart. A constant requires it; a series has it or value_path."
+        },
+        "data_type": {
+          "enum": [
+            "constant",
+            "series"
+          ],
+          "description": "constant: value is one number. series: value is a list of samples, obs_dt apart from the start of the sub-experiment (only a python derivation reads one). Default: constant."
+        },
+        "obs_dt": {
           "type": "number",
-          "description": "Required. The number, in unit."
+          "exclusiveMinimum": 0,
+          "description": "The spacing of a series' samples, in seconds. A series needs it, or t_path to take it from."
+        },
+        "t_path": {
+          "type": "string",
+          "description": "A series' sample times as a .npy file (absolute, or relative to the working directory), with value_path instead of value; obs_dt defaults to their mean spacing."
+        },
+        "value_path": {
+          "type": "string",
+          "description": "A series' values as a .npy file, with t_path, instead of value (not both)."
         },
         "std": {
           "type": [
@@ -1075,7 +1100,91 @@
           ],
           "description": "Where in the body it was measured. Not read."
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "data_type": {
+                "const": "series"
+              }
+            },
+            "required": [
+              "data_type"
+            ]
+          },
+          "then": {
+            "properties": {
+              "value": {
+                "type": "array"
+              }
+            },
+            "oneOf": [
+              {
+                "required": [
+                  "value",
+                  "obs_dt"
+                ],
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "t_path"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "value_path"
+                      ]
+                    }
+                  ]
+                }
+              },
+              {
+                "required": [
+                  "t_path",
+                  "value_path"
+                ],
+                "not": {
+                  "required": [
+                    "value"
+                  ]
+                }
+              }
+            ]
+          },
+          "else": {
+            "properties": {
+              "value": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "value"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "obs_dt"
+                  ]
+                },
+                {
+                  "required": [
+                    "t_path"
+                  ]
+                },
+                {
+                  "required": [
+                    "value_path"
+                  ]
+                }
+              ]
+            }
+          },
+          "description": "A constant's value is one number. A series' value is a list with obs_dt, or is loaded from t_path and value_path (not both)."
+        }
+      ]
     },
     "protocolInfo": {
       "type": "object",

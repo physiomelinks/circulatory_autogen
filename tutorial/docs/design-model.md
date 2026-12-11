@@ -178,7 +178,7 @@ A `module_library_dirs` entry can also be a release: the URL of a library archiv
 
 ```yaml
 module_library_dirs:
-  - url: https://github.com/physiomelinks/physiome-modules/releases/download/v2026.12.0/physiome-modules-v2026.12.0.tar.gz
+  - url: https://github.com/physiomelinks/physiome-modules/releases/download/v2026.12.1/physiome-modules-v2026.12.1.tar.gz
     sha256: <the release's .sha256 file>
 ```
 
@@ -291,8 +291,18 @@ and the others, which then owns the node. A node with several ends on **both** s
 owned by one end and is refused: join those vessels through a `vv` vessel they merge into and
 split from, whose inlet and outlet then each own a node. Nodes with a
 1D (`FV1D_vessel`) end are coupled by the 1D coupler and are not checked. See issue #616.
-`resources/generic_junction_test_open_loop_module_array.csv` follows the rule at every split;
+`tests/test_inputs/resources/generic_junction_test_open_loop_module_array.csv` follows the rule at every split;
 `generic_junction_test2_open_loop` is the same network with four of its splits mixed, and is refused.
+
+**Models made with renamed module versions.** The module library renamed many versions, most of
+them from the placeholder `nn` to the model's published name (`BVC_GI nn` is now `BVC_GI
+ArgusUNPUBLISHED_v01`, `baroreceptor nn` is `baroreceptor Ursino1998_v01`); generation then
+stops with "combination of module_type = ... and module_subtype = ... doesn't exist". The
+equations are the same, so convert the module array once with
+`cuflynx-upgrade module-names [resources_dir]/[file_prefix]_module_array.json --module-library-dir [library]/modules`
+(or with `CUFLYNX_MODULE_LIBRARY` set). It retypes each instance as the library's `renames.json`
+says; instance names, and so the parameters, obs_data and params_for_id, do not change. The
+instances of a junction module type are listed for `cuflynx-upgrade junctions`, below.
 
 **Models made with the junction module types.** The module library had junction module types
 (`Min_junction`, `Nout_junction`, `MinNout_junction`, `split_junction`, `merge_junction`,
@@ -330,9 +340,12 @@ into the submodules (`global/E_lv_A` becomes `heart/lv/E_A`; `T_ac` becomes `hea
 global. The library's `renames.json` (`heart_parameters`) says what each flat name becomes. The
 command refuses, and writes nothing, for a flat heart with no supermodule version (`vp_new_valve`,
 `vp_Ca`), for an output with no single counterpart (`heart/q_heart`, the sum of the chambers:
-sum `heart/ra/q` ... `heart/lv/q` instead), and for a `vp_LVprop` calibration of `E_lv_A`, which
-sets the four chambers' `E_A` at different factors: calibrate that through a `modifies` entry
-with the `scale` modifier.
+sum `heart/ra/q` ... `heart/lv/q` instead), and for a calibration of a flat parameter that now
+sets several parameters at different factors: calibrate that through a `modifies` entry with the
+`scale` modifier. Where `renames.json` names a parameterisation for a flat version, the heart
+takes it: a `vp_LVprop` heart takes `Argus2026_v01`'s `LVprop`, whose derivations set `ra`, `rv`
+and `la`'s elastances from `lv`'s in the model, so a calibration of `E_lv_A` becomes one of
+`heart/lv/E_A` and the other chambers follow it (see [In a module library](parameter-derivations.md#in-a-module-library)).
 
 ### Coupling to other models: the `api` block
 
@@ -401,7 +414,7 @@ A supermodule instance's values are in the model's parameters file, under its na
   cuflynx-upgrade supermodule-instances resources/3compartment_module_array.json --module-library-dir [library]
   ```
 
-  (with `--external-modules-dir` and `--no-builtin-modules` as the model is generated with, and `--parameters [file]` for a parameters file that is not `[prefix]_parameters.json` beside the array). It writes the values of each supermodule instance the file has no entry for, and leaves the others; `--instance [name]` picks instances and `--replace` writes theirs again from the version, over the model's values.
+  (with `--external-modules-dir` (repeatable) and `--no-builtin-modules` as the model is generated with, and `--parameters [file]` for a parameters file that is not `[prefix]_parameters.json` beside the array). It writes the values of each supermodule instance the file has no entry for, and leaves the others; `--instance [name]` picks instances and `--replace` writes theirs again from the version, over the model's values.
 - A named supermodule parameterisation replaces the default, so it sets every instance value the default sets; an instance made from one that lacks some is refused, naming them. (Its globals are read from it at generation; a global it lacks comes from the submodule version's default.)
 - After that the model's file holds the instance's values, so editing or calibrating one model changes no other. Generation refuses a supermodule instance the file has no entry for, naming that command.
 - Of the supermodule's parameterisation, generation reads only the globals. A value the model's file does not set comes from the submodule version's `default_parameterisation`.

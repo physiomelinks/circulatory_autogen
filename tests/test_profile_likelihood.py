@@ -1017,10 +1017,11 @@ def test_the_gradient_backends_see_each_held_value(backend, tmp_path, monkeypatc
 @pytest.mark.integration
 def test_profile_likelihood_runs_on_an_emulator(base_user_inputs, resources_dir, tmp_path):
     """The emulator is given the whole calibrated vector at every point, as in calibration."""
-    from test_emulator_solver_helper import _config, _write_bundle
+    from _emulator_stub import write_bundle
+    from test_emulator_solver_helper import _config
 
     config = _config(base_user_inputs, resources_dir, tmp_path, param_id_method="CMA-ES")
-    _write_bundle(config)
+    write_bundle(config)
     engine = CVS0DParamID.init_from_dict(config).param_id
     assert engine.emulates_features
     thetas = []

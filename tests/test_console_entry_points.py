@@ -203,8 +203,8 @@ _SHELL_SCRIPTS = sorted(p.name for p in only_tracked(_LAUNCHER_DIR.glob("*.sh"))
 
 LAUNCHERS = [name for name in _SHELL_SCRIPTS if name not in _SOURCED_HELPERS]
 
-#: launcher -> command it must invoke, for the pipeline stages CLAUDE.md documents. The
-#: derived sweeps below catch a launcher that invokes *anything* by path; this catches one
+#: launcher -> command it must invoke, for the pipeline stages docs/agents/commands.md documents.
+#: The derived sweeps below catch a launcher that invokes *anything* by path; this catches one
 #: that quietly stops driving the stage it is named after.
 PIPELINE_LAUNCHERS = {
     "run_autogeneration.sh": "cuflynx-generate",

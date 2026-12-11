@@ -34,8 +34,10 @@ def _write(path, obj):
     return str(path)
 
 
-def test_a_module_config_is_converted(tmp_path):
-    path = _write(tmp_path / 'm_modules_config.json', [OLD_COMPONENT, OLD_SUPERMODULE])
+@pytest.mark.parametrize('name', ['m_modules_config.json', 'heart_wCont_2port.json'])
+def test_a_module_config_is_converted(tmp_path, name):
+    """A module config is converted whatever its file is called."""
+    path = _write(tmp_path / name, [OLD_COMPONENT, OLD_SUPERMODULE])
     (tmp_path / 'pair_defaults.csv').write_text('variable_name,units,value,data_reference\n'
                                                 'a/v,m3_per_s,1,r\n')
     with pytest.raises(ValueError, match='cuflynx-upgrade module-config'):
@@ -91,23 +93,22 @@ def test_a_module_array_is_converted_and_renamed(tmp_path):
 
 
 @pytest.mark.integration
-def test_a_one_output_heart_is_not_given_par_and_pvn(tmp_path, capsys):
+def test_a_one_output_heart_is_not_given_par_and_pvn(tmp_path, resources_dir):
     """A heart is a module like any other: neither the converter nor the generator adds a
-    pulmonary artery and vein for a heart with one output. Its pulmonary ports are left
-    unconnected, so generation stops at their boundary conditions and names them."""
+    pulmonary artery and vein for a heart supermodule whose la and puv are not connected.
+    (The library's heart parameterisation gives those ports values, so the model generates.)"""
     from libcuflynx.scripts.script_generate_with_new_architecture import \
         generate_with_new_architecture
-    resources = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                             'resources')
     work = tmp_path / 'resources'
     work.mkdir()
-    for suffix in ('_module_array.csv', '_parameters.json'):
-        shutil.copy(os.path.join(resources, 'cvs_model_0d' + suffix), work)
-    array = work / 'cvs_model_0d_module_array.csv'
-    rows = [r for r in array.read_text().splitlines() if not r.startswith(('par,', 'pvn,'))]
-    rows = [r.replace(' pvn,', ',').replace(' par', '') if r.startswith('heart,') else r
-            for r in rows]
-    array.write_text('\n'.join(rows) + '\n')
+    for suffix in ('_module_array.json', '_parameters.json'):
+        shutil.copy(os.path.join(resources_dir, 'cvs_model_0d' + suffix), work)
+    array = work / 'cvs_model_0d_module_array.json'
+    records = [r for r in json.loads(array.read_text()) if r['name'] not in ('par', 'pvn')]
+    heart = next(r for r in records if r['name'] == 'heart')
+    heart['per_submodule_inputs'].pop('la')
+    heart['per_submodule_outputs'].pop('puv')
+    array.write_text(json.dumps(records, indent=1))
     parameters = work / 'cvs_model_0d_parameters.json'
     document = json.loads(parameters.read_text())
     for instance in ('par', 'pvn'):
@@ -119,11 +120,7 @@ def test_a_one_output_heart_is_not_given_par_and_pvn(tmp_path, capsys):
     config = {'file_prefix': 'cvs_model_0d', 'input_param_file': 'cvs_model_0d_parameters.json',
               'model_type': 'cellml', 'solver': 'CVODE_myokit', 'resources_dir': str(work),
               'generated_models_dir': str(tmp_path / 'generated'), 'DEBUG': False}
-    capsys.readouterr()
-    assert not generate_with_new_architecture(False, config)
-    out = capsys.readouterr().out
-    for variable in ('u_par', 'v_pvn'):
-        assert f'heart/{variable}: a boundary condition of "heart" that no connected module' in out
+    assert generate_with_new_architecture(False, config)
     cellml = (tmp_path / 'generated' / 'cvs_model_0d' / 'cvs_model_0d.cellml').read_text()
     assert 'name="par"' not in cellml and 'name="pvn"' not in cellml
     assert 'zero_flow' not in cellml
@@ -148,6 +145,61 @@ def test_an_obs_data_without_protocol_info_is_converted(tmp_path, doc):
     assert parsed['protocol_info']['pre_times'] == [20.0]
     assert parsed['protocol_info']['sim_times'] == [[2.0]]
     assert len(parsed['gt_df']) == 1
+
+
+def _old_item(variable, exp, sub, **extra):
+    return dict({'variable': variable, 'name_for_plotting': f'a/{variable}', 'data_type': 'constant',
+                 'unit': 'm', 'operands': ['a/x'], 'value': 1.0, 'std': 0.1, 'experiment_idx': exp,
+                 'subexperiment_idx': sub}, **extra)
+
+
+OLD_KEYED_OBS_DATA = {
+    'protocol_info': {'pre_times': [1.0, 1.0], 'sim_times': [[1.0, 1.0], [1.0]],
+                      'params_to_change': {}},
+    'data_items': [_old_item('x', 0, 0), _old_item('x', 0, 1), _old_item('x', 1, 0),
+                   _old_item('x sub0', 1, 0), _old_item('y', 0, 0),
+                   _old_item('s', 0, 0, data_type='series', value=[1.0, 2.0], std=[0.1, 0.1],
+                             dt=0.5)],
+    'prediction_items': [{'variable': 'a/x', 'unit': 'm', 'experiment_idx': 0}],
+}
+
+
+def test_an_obs_data_with_older_item_keys_is_converted(tmp_path, capsys):
+    """variable/name_for_plotting/dt become data_item_name (unique)/trace_name_for_plotting/
+    obs_dt; the file has protocol_info, so no times are needed."""
+    path = _write(tmp_path / 'm_obs_data.json', OLD_KEYED_OBS_DATA)
+    with pytest.raises(ValueError, match=r'older keys name_for_plotting, variable.*'
+                                         r'cuflynx-upgrade obs-data \S+m_obs_data.json$'):
+        ObsAndParamDataParser().parse_obs_data_json(param_id_obs_path=path)
+    assert upgrade(['obs-data', path, '--dry-run']) == 0
+    assert json.load(open(path)) == OLD_KEYED_OBS_DATA
+    assert upgrade(['obs-data', path]) == 0
+    doc = json.load(open(path))
+    items = doc['data_items']
+    assert [i['data_item_name'] for i in items] == [
+        'x exp0 sub0', 'x sub1', 'x exp1 sub0', 'x sub0', 'y', 's']
+    assert [i['trace_name_for_plotting'] for i in items] == [
+        'a/x', 'a/x', 'a/x', 'a/x sub0', 'a/y', 'a/s']
+    assert items[5]['obs_dt'] == 0.5 and 'dt' not in items[5]
+    assert all('variable' not in i and 'name_for_plotting' not in i for i in items)
+    assert doc['prediction_items'] == [{'data_item_name': 'a/x', 'unit': 'm', 'experiment_idx': 0,
+                                        'operands': ['a/x']}]
+    parsed = ObsAndParamDataParser().parse_obs_data_json(param_id_obs_path=path)
+    assert parsed['gt_df']['data_item_name'].tolist() == [i['data_item_name'] for i in items]
+    capsys.readouterr()
+    assert upgrade(['obs-data', path]) == 0
+    assert '0 of 1 file(s) changed' in capsys.readouterr().out
+
+
+def test_an_obs_data_item_with_dt_and_obs_dt_keeps_dt(tmp_path):
+    """dt is metadata where obs_dt is set: a current file is left as it is."""
+    doc = {'protocol_info': {'pre_times': [1.0], 'sim_times': [[1.0]], 'params_to_change': {}},
+           'data_items': [{'data_item_name': 's', 'data_type': 'series', 'unit': 'm',
+                           'operands': ['a/x'], 'value': [1.0], 'std': [0.1], 'obs_dt': 0.5,
+                           'dt': 0.1}]}
+    path = _write(tmp_path / 'm_obs_data.json', doc)
+    assert upgrade(['obs-data', path]) == 0
+    assert json.load(open(path)) == doc
 
 
 def test_obs_data_needs_the_times(tmp_path):

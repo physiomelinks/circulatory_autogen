@@ -416,8 +416,8 @@ def test_cuflynx_generate_with_a_missing_override_exits_1(tmp_path):
         yaml.safe_dump({'user_inputs_path_override': missing}))
     # Under run_pytest.sh's mpiexec the child would inherit the launcher's variables and
     # initialise MPI outside any job; and it must import this checkout, not an installed copy.
-    from libcuflynx.utilities.mpi_utils import LAUNCHER_ENV_VARS
-    env = {key: value for key, value in os.environ.items() if key not in LAUNCHER_ENV_VARS}
+    from libcuflynx.utilities.mpi_utils import launcher_environment
+    env = launcher_environment(os.environ)
     env[paths.CUFLYNX_USER_DIR_ENV_VAR] = str(tmp_path)
     env['PYTHONPATH'] = os.path.dirname(SRC) + (os.pathsep + env['PYTHONPATH']
                                                 if env.get('PYTHONPATH') else '')

@@ -53,6 +53,7 @@ def sa_method_choices():
 import warnings
 warnings.filterwarnings( "ignore", module = "matplotlib/..*" )
 from libcuflynx.sensitivity_analysis.sobolSA import sobol_SA
+from libcuflynx.param_id import prediction_features
 from libcuflynx.sensitivity_analysis.sobol_ranking import rank_sobol_parameters
 
 GREEN = '\033[92m'
@@ -119,16 +120,18 @@ class SensitivityAnalysis():
         self.operation_funcs_external_path = operation_funcs_external_path
         self.cost_funcs_external_path = cost_funcs_external_path
         self.modifier_funcs_external_path = modifier_funcs_external_path
-        sa_output_dir = sa_options['output_dir']
-
-        self.SA_manager = sobol_SA(self.model_path, self.model_out_names, self.solver_info, sa_options, self.dt,
-                            sa_output_dir, param_id_path=self.param_id_obs_path, params_for_id_path=self.params_for_id_path,
-                            verbose=False, use_MPI=True, model_type=self.model_type,
-                            operation_funcs_external_path=operation_funcs_external_path,
-                            cost_funcs_external_path=cost_funcs_external_path,
-                            modifier_funcs_external_path=modifier_funcs_external_path,
-                            use_emulator=use_emulator, emulator_dir=emulator_dir,
-                            emulator_settings=emulator_settings)
+        # The Sobol manager's constructor arguments: SA_manager builds it on first use, so a
+        # local run never parses for it, writes its param-name files or samples a design.
+        self._sobol_kwargs = dict(
+            param_id_path=self.param_id_obs_path, params_for_id_path=self.params_for_id_path,
+            verbose=False, use_MPI=True, model_type=self.model_type,
+            operation_funcs_external_path=operation_funcs_external_path,
+            cost_funcs_external_path=cost_funcs_external_path,
+            modifier_funcs_external_path=modifier_funcs_external_path,
+            use_emulator=use_emulator, emulator_dir=emulator_dir,
+            emulator_settings=emulator_settings)
+        self._sobol_manager = None
+        self._user_operation_funcs = []
 
         # For the local (derivative-based) method, which -- unlike Sobol -- runs through a
         # backend-agnostic param-id engine (mirroring IdentifiabilityAnalysis), not the Sobol
@@ -190,10 +193,36 @@ class SensitivityAnalysis():
         sa._study_inp = {**inp_data_dict, 'emulator_dir': kwargs.get('emulator_dir')}
         return sa
 
+    @property
+    def SA_manager(self):
+        """The Sobol sampling manager (``sobol_SA``), built on first use from the constructor's
+        arguments and whatever the setters were given. Only the Sobol method needs it."""
+        if self._sobol_manager is None:
+            manager = sobol_SA(self.model_path, self.model_out_names, self.solver_info,
+                               self.sa_options, self.dt, self.output_dir, **self._sobol_kwargs)
+            for func in self._user_operation_funcs:
+                manager.add_user_operation_func(func)
+            if self._obs_data_dict is not None:
+                manager.set_ground_truth_data(self._obs_data_dict)
+            if self._params_for_id is not None:
+                manager.set_params_for_id(self._params_for_id)
+            self._sobol_manager = manager
+        return self._sobol_manager
+
+    @SA_manager.setter
+    def SA_manager(self, manager):
+        self._sobol_manager = manager
+
+    @property
+    def output_dir(self):
+        """``sa_options['output_dir']``, made if it does not exist."""
+        os.makedirs(self.sa_options['output_dir'], exist_ok=True)
+        return self.sa_options['output_dir']
+
     def _record_in_study(self, method):
         """Declare this analysis's output directory in the study manifest (rank 0)."""
         cuflynx_study.update_study(self._study_inp, 'sensitivity',
-                                   {'dir': self.SA_manager.output_dir, 'method': method})
+                                   {'dir': self.output_dir, 'method': method})
 
     @classmethod
     def init_from_all_dicts(cls, inp_data_dict, obs_data_dict, params_for_id_dict, sa_options):
@@ -209,7 +238,9 @@ class SensitivityAnalysis():
     def add_user_operation_func(self, func):
         """Register a custom feature-extraction function (see
         [`CVS0DParamID.add_user_operation_func`][param_id.paramID.CVS0DParamID.add_user_operation_func])."""
-        self.SA_manager.add_user_operation_func(func)
+        self._user_operation_funcs.append(func)
+        if self._sobol_manager is not None:
+            self._sobol_manager.add_user_operation_func(func)
 
     def set_sa_options(self, sa_options):
         """Set/update the sensitivity-analysis options dict.
@@ -218,7 +249,9 @@ class SensitivityAnalysis():
             sa_options: e.g. ``method`` (see ``sa_method_choices()`` / the sensitivity_analysis
                 schema), ``sample_type``, ``num_samples``, ``output_dir``.
         """
-        self.SA_manager.set_sa_options(sa_options)
+        self.sa_options = sa_options
+        if self._sobol_manager is not None:
+            self._sobol_manager.set_sa_options(sa_options)
 
     def set_ground_truth_data(self, obs_data_dict):
         """Set the observation data defining the outputs of interest.
@@ -228,7 +261,8 @@ class SensitivityAnalysis():
                 [`ObsDataCreator`][utilities.obs_data_helpers.ObsDataCreator]).
         """
         self._obs_data_dict = obs_data_dict
-        self.SA_manager.set_ground_truth_data(obs_data_dict)
+        if self._sobol_manager is not None:
+            self._sobol_manager.set_ground_truth_data(obs_data_dict)
 
     def set_params_for_id(self, params_for_id_dict):
         """Set which parameters to vary and their bounds.
@@ -238,7 +272,8 @@ class SensitivityAnalysis():
                 [`CVS0DParamID.set_params_for_id`][param_id.paramID.CVS0DParamID.set_params_for_id]).
         """
         self._params_for_id = params_for_id_dict
-        self.SA_manager.set_params_for_id(params_for_id_dict)
+        if self._sobol_manager is not None:
+            self._sobol_manager.set_params_for_id(params_for_id_dict)
 
     def set_model_out_names(self, obs_data_dict):
         """Derive and store the model output variable names from the obs data."""
@@ -412,7 +447,7 @@ class SensitivityAnalysis():
         # sa_options.include_prediction_items: the prediction items with an operation become
         # extra rows, labelled by data_item_name, after the data_item features.
         prediction_rows = []
-        if self.SA_manager.include_prediction_items:
+        if prediction_features.include_prediction_items(self.sa_options):
             psens, pnominal, prediction_rows = self._prediction_feature_sensitivities(
                 engine, nominal, sens)
             sens = dict(sens)
@@ -456,11 +491,11 @@ class SensitivityAnalysis():
             'nominal_feature_vals': [feat_val.get(o, np.nan) for o in output_names],
             'raw': sens,
         }
-        if self.SA_manager.include_prediction_items:
+        if prediction_features.include_prediction_items(self.sa_options):
             # which rows are prediction features, by output name
             self.local_sensitivities['prediction_feature_names'] = prediction_rows
         if rank == 0:
-            out_dir = self.SA_manager.output_dir
+            out_dir = self.output_dir
             print(f"{GREEN}Local sensitivity analysis completed successfully :){RESET}")
             print(f'{CYAN}saving results in {out_dir}{RESET}')
             for key in ('relative', 'absolute'):
@@ -485,8 +520,6 @@ class SensitivityAnalysis():
         include_prediction_items), or when that arm cannot handle the prediction features.
         Returns ``(sensitivities, nominal values, row names)``.
         """
-        from libcuflynx.param_id import prediction_features
-
         info = engine.prediction_info
         indices = prediction_features.prediction_feature_indices(
             info, engine.operation_funcs_dict, context='the local sensitivity analysis')

@@ -154,13 +154,12 @@ def test_module_library_redefines_builtin_when_builtins_off(tmp_path):
 @pytest.mark.integration
 def test_module_library_redefines_builtin_with_a_warning_when_builtins_on(tmp_path):
     """With built-ins on, a library's redefinition of a built-in pair wins over it (the more
-    specific source), with a ModuleShadowWarning: it used to stop generation as a duplicate.
-    See also tests/test_module_source_precedence.py."""
+    specific source), with a ModuleShadowWarning. See also tests/test_module_source_precedence.py."""
     library_dir = str(tmp_path / 'library')
     _write_module(library_dir, 'Lotka_Volterra', 'Lotka_Volterra', 'Lotka_Volterra_lib')
     _write_resources(str(tmp_path / 'resources'), 'lib_lv_dup', 'Lotka_Volterra')
 
-    config = _config(tmp_path, 'lib_lv_dup', library_dir, use_builtin_modules=None)
+    config = _config(tmp_path, 'lib_lv_dup', library_dir, use_builtin_modules=True)
     with pytest.warns(ModuleShadowWarning, match='Lotka_Volterra/nn'):
         assert generate_with_new_architecture(False, config)
     modules_text = (tmp_path / 'generated_models' / 'lib_lv_dup'
@@ -169,9 +168,9 @@ def test_module_library_redefines_builtin_with_a_warning_when_builtins_on(tmp_pa
     assert '<component name="Lotka_Volterra">' not in modules_text
 
 
-def test_module_sources_default_is_builtin_library():
-    """Without the new keys, sources are exactly the built-in (and user) modules."""
-    sources = ModuleSources({'external_modules_dir': None})
+def test_module_sources_builtin_only():
+    """With the built-ins on and no library, sources are the built-in (and user) modules."""
+    sources = ModuleSources({'external_modules_dir': None, 'use_builtin_modules': True})
     builtin = builtin_modules_dir()
     assert os.path.join(builtin, 'units.cellml') in sources.units_files
     assert os.path.join(builtin, 'heart_modules.cellml') in sources.cellml_files

@@ -7,7 +7,8 @@ Created on 29/10/2021
 
 from libcuflynx.parsers.PrimitiveParsers import CSVFileParser, JSONFileParser
 from libcuflynx.utilities.config_schemas import (PORT_TYPES_KEYS, load_expanded_vessel_records,
-                                                 load_module_array,
+                                                 load_module_array, read_module_array_records,
+                                                 string_frame_records, vessel_records_to_frame,
                                                  vessel_records_to_string_frame)
 from libcuflynx.models.LumpedModels import CVS0DModel
 from libcuflynx.utilities.parameter_names import host_model_names
@@ -28,6 +29,7 @@ from libcuflynx.utilities.module_library import ModuleSources
 from libcuflynx.utilities.parameterisations import SOURCE_ROW_KEY, reissue_warnings
 from libcuflynx.errors import CAInputError
 from libcuflynx.utilities.vessel_bc import is_vessel_bc
+from libcuflynx.derivations.embed import library_sources, plan_embedding
 
 # The keys every parameter row has. They are looked up by name, so a parameter may carry other
 # keys (FTU_wCVS_parameters.json has a 'comp_env', for instance) without shifting the ones that
@@ -47,18 +49,22 @@ def _vessel_variables(vessels_df):
     return out
 
 
-def _with_model_names(parameters_array, vessels_df, source):
+def _with_model_names(parameters_array, vessels_df, source, accepted=None):
     '''``parameters_array`` with its ``<vessel>/<variable>`` names turned into model names
     (``parameter_names.host_model_names``, which refuses the older forms). Global names are
     checked only in a model without 1D vessels: the 1D generator reads its own rows (``rho``,
-    ``mu``, vessel geometry) from the parameters file by name.'''
+    ``mu``, vessel geometry) from the parameters file by name. ``accepted``
+    (``{vessel: {variable: kind}}``) names more parameters the file may hold: those its
+    derivations read and set (``EmbeddingPlan.accepted``).'''
     fields = parameters_array.dtype.names or ()
     if 'variable_name' not in fields or not len(parameters_array):
         return parameters_array
     names = parameters_array['variable_name'].tolist()
     has_1d = 'module_type' in vessels_df and (vessels_df['module_type'] == 'FV1D_vessel').any()
-    model_names = host_model_names(names, _vessel_variables(vessels_df), source,
-                                   check_globals=not has_1d)
+    vessels = _vessel_variables(vessels_df)
+    for vessel, variables in (accepted or {}).items():
+        vessels[vessel] = {**variables, **vessels.get(vessel, {})}
+    model_names = host_model_names(names, vessels, source, check_globals=not has_1d)
     width = max(len(n) for n in model_names)
     dtype = [(f, f'<U{max(width, parameters_array.dtype[f].itemsize // 4)}')
              if f == 'variable_name' else (f, parameters_array.dtype[f]) for f in fields]
@@ -123,6 +129,10 @@ class CSV0DModelParser(object):
             self.vessel_filename_1d = inp_data_dict['vessels_1d_csv_abs_path']
             
         self.parameter_filename = inp_data_dict['parameters_csv_abs_path']
+        # the obs_data whose items set the inputs of embedded derivations (derivations/embed.py)
+        self.obs_data_path = inp_data_dict.get('param_id_obs_path')
+        if self.obs_data_path and not os.path.exists(self.obs_data_path):
+            self.obs_data_path = None
         self.external_modules_dir = inp_data_dict['external_modules_dir']
         self.parameter_id_dir = parameter_id_dir
         # Built-in, module_config_user, external_modules_dir and module_library_dirs configs;
@@ -138,8 +148,10 @@ class CSV0DModelParser(object):
         '''
         Writes the 0D and 1D parts of the module array (JSON or CSV, either layout, with its
         supermodule instances expanded) to vessel_filename_0d and vessel_filename_1d, as CSV.
-        Returns the default parameter rows of the supermodules and parameterisations (see
-        config_schemas.load_module_array).
+        Returns the 0D part as the generator's frame (config_schemas.vessel_records_to_frame)
+        and the default parameter rows of the supermodules and parameterisations (see
+        config_schemas.load_module_array). The frame is returned rather than read back from the
+        CSV, whose expanded names (heart__lv) a module array may not contain.
         '''
         records, extra_param_rows = load_expanded_vessel_records(self.vessel_filename,
                                                                  supermodule_registry,
@@ -494,7 +506,7 @@ class CSV0DModelParser(object):
         
         vessels_df_0d.to_csv(self.vessel_filename_0d, index=None, header=True) # or index=False
         vessels_df_1d.to_csv(self.vessel_filename_1d, index=None, header=True)
-        return extra_param_rows
+        return vessel_records_to_frame(string_frame_records(vessels_df_0d)), extra_param_rows
 
 
 
@@ -522,9 +534,8 @@ class CSV0DModelParser(object):
                                                                  component_registry,
                                                                  self.parameter_filename)
             else:
-                extra_param_rows = self.split_0d_1d_module_array(supermodule_registry,
-                                                                 component_registry)
-                vessels_df, _ = load_module_array(self.vessel_filename_0d)
+                vessels_df, extra_param_rows = self.split_0d_1d_module_array(supermodule_registry,
+                                                                             component_registry)
 
 
         # a type several module sources define comes from the most specific one
@@ -557,10 +568,22 @@ class CSV0DModelParser(object):
         # the model's parameters file, nested JSON, as rows named <vessel>/<variable> (globals
         # by their plain names; utilities/parameters_file.py)
         parameters_array_orig = rows_to_parameters_array(read_parameter_rows(self.parameter_filename))
+        # The CellML derivations beside the parameters file become components of the model
+        # (derivations/embed.py): their outputs are no longer parameters, and their obs_data
+        # inputs and fixed constants are parameters of their own. So do those of the
+        # parameterisations the module array's instances use.
+        library = library_sources(read_module_array_records(self.vessel_filename),
+                                  vessels_df.to_dict('records'), supermodule_registry,
+                                  component_registry, self.vessel_filename)
+        embedding = plan_embedding(self.parameter_filename, self.obs_data_path, library)
         # A parameter may be written <vessel>/<variable> (utilities/parameter_names.py); from
         # here on every name is the model's {variable}_{vessel}.
         parameters_array_orig = _with_model_names(parameters_array_orig, vessels_df,
-                                                  self.parameter_filename)
+                                                  self.parameter_filename,
+                                                  embedding and embedding.accepted)
+        if embedding:
+            parameters_array_orig = merge_default_parameters(parameters_array_orig,
+                                                             embedding.rows)
         # a host value settles a conflict between parameterisations (written global/T or T)
         reissue_warnings(held, settled=set(parameters_array_orig['variable_name'].tolist()))
         # Supermodule and parameterisation parameters fill in whatever the parameters file does not set,
@@ -571,7 +594,8 @@ class CSV0DModelParser(object):
         # This will output True if all the required parameters have been defined and
         # False if they have not.
         # TODO change reduce_parameters_array to be automatic with respect to the modules
-        parameters_array = self.__reduce_parameters_array(parameters_array_orig, vessels_df)
+        parameters_array = self.__reduce_parameters_array(parameters_array_orig, vessels_df,
+                                                          embedding)
         # this module_array
         if self.parameter_id_dir:
             param_id_name_and_vals, param_id_date = self.csv_parser.get_param_id_params_as_lists_of_tuples(
@@ -588,6 +612,8 @@ class CSV0DModelParser(object):
         model_0D.all_parameters_array = parameters_array_orig
         # {model name: the name the model's parameters file gives it}
         model_0D.parameter_file_names = self.parameter_file_names
+        model_0D.embedded_derivations = embedding if embedding and (embedding.embedded or embedding.python) \
+            else None
 
         # get the allowable types from the modules_config.json file
         model_0D.possible_module_type_subtypes = list(set(list(zip(module_df["module_type"].to_list(), module_df["module_subtype"].to_list()))))
@@ -602,7 +628,7 @@ class CSV0DModelParser(object):
 
         return model_0D
 
-    def __reduce_parameters_array(self, parameters_array_orig, vessels_df):
+    def __reduce_parameters_array(self, parameters_array_orig, vessels_df, embedding=None):
         self.parameter_file_names = {}
         # TODO get the required params from the BG modules
         #  maybe have a config file for each module that specifies the cellml model and the required constants
@@ -656,6 +682,17 @@ class CSV0DModelParser(object):
         # required_params.append([f'gain_int', 'dimensionless', 'systemic'])
         # num_params += 2
 
+        # an embedded derivation sets its outputs, and reads parameters no module may have
+        derived = embedding.derived if embedding else {}
+        required_params = [entry for entry in required_params if entry[0] not in derived]
+        if embedding:
+            self.parameter_file_names.update(embedding.file_names)
+            names = [entry[0] for entry in required_params]
+            for name, const_type in embedding.required.items():
+                if name not in names:
+                    rows = parameters_array_orig[parameters_array_orig['variable_name'] == name]
+                    required_params.append((name, rows[0]['units'] if len(rows) else '',
+                                            const_type))
         required_params_unique = []
         for entry in required_params:
             if entry not in required_params_unique:

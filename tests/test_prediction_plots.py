@@ -536,3 +536,73 @@ def test_input_and_output_and_output_vs_input_draw(nested_model, tmp_path):
     np.testing.assert_allclose(t, [1.0, 1.1, 1.2])
     np.testing.assert_allclose(std, [0.05] * 3)
     assert prediction_plots.series_data(parsed["gt_df"], _V, 0, parsed["protocol_info"]) == []
+
+
+# --- units: drawn in each data_item's unit (#243, Q-0371) ----------------------------------
+
+# the nested model with I, J and V in millivolts
+_NESTED_MV_CELLML = (_NESTED_CELLML
+                     .replace('<units name="per_second">',
+                              '<units name="mV"><unit prefix="milli" units="volt"/></units>\n'
+                              '  <units name="per_second">')
+                     .replace('units="dimensionless" initial_value="0"', 'units="mV" initial_value="0"')
+                     .replace('name="J" units="dimensionless"', 'name="J" units="mV"'))
+
+
+def _nested_obs_in_volts(plots):
+    """``_nested_obs`` with V's data in volts: 1, 1.3, 1.6 mV."""
+    obs = _nested_obs(plots)
+    obs["data_items"][0].update(unit="V", value=[0.001, 0.0013, 0.0016], std=0.00005)
+    obs["prediction_items"][0]["unit"] = "mV"
+    return obs
+
+
+def _kept_figures(monkeypatch):
+    """The figures drawn, kept open: ``plt.close`` is recorded instead."""
+    import matplotlib.pyplot as plt
+    kept = []
+    monkeypatch.setattr(plt, "close", kept.append)
+    return kept
+
+
+@pytest.mark.integration
+def test_a_time_course_is_drawn_in_its_data_items_unit(tmp_path, monkeypatch):
+    model = tmp_path / "nested_mV.cellml"
+    model.write_text(_NESTED_MV_CELLML)
+    kept = _kept_figures(monkeypatch)
+    result = run_prediction_items(str(model), _nested_obs_in_volts([_NESTED_IO, _NESTED_OVI]),
+                                  0.1, {"MaximumStep": 0.01}, plot_dir=str(tmp_path / "plots"))
+    assert [os.path.basename(p) for p in result.plots] == [
+        "Membrane_exp_0.png", "Membrane_exp_1.png", "V_vs_I.png"]
+
+    # experiment 1: V ends at 4 mV, drawn as 0.004 V beside the data as written
+    ax_out = kept[1].axes[1]
+    assert ax_out.get_ylabel() == f"{_V} [V]"
+    np.testing.assert_allclose(ax_out.lines[0].get_ydata()[[10, 20]], [0.001, 0.004], atol=1e-6)
+    data = [line for line in ax_out.lines if line.get_marker() == "s"]
+    np.testing.assert_allclose(data[0].get_ydata(), [0.001, 0.0013, 0.0016])
+
+    [ax] = kept[2].axes
+    assert ax.get_ylabel() == f"{_V} [V]"
+    assert ax.lines[0].get_ydata().max() == pytest.approx(0.004, abs=1e-6)
+
+
+@pytest.mark.unit
+def test_a_feature_point_is_drawn_in_its_data_items_unit():
+    """A data_item read directly, its data in mL (the gt_df in the model's m3, factor 1e-6):
+    the model's value and the data are both drawn in mL."""
+    import pandas as pd
+    from libcuflynx.utilities.obs_units import UNIT_FACTOR
+    gt_df = pd.DataFrame([{"item_name_for_plotting": "q", "data_item_name": f"q_e{e}",
+                           "experiment_idx": e, "value": v * 1e-6, "std": 0.1e-6,
+                           "data_type": "constant", "data_reference": None,
+                           UNIT_FACTOR: 1e-6}
+                          for e, v in enumerate([5.0, 7.0])])
+    protocol_info = {"sim_times": [[1.0], [1.0]], "params_to_change": {"main/a": [[1.0], [2.0]]}}
+    plot = {"name": "q vs a", "kind": "feature_vs_input", "y": "q",
+            "x": {"params_to_change": "main/a", "subexperiment_idx": 0}}
+    points = prediction_plots.plot_points(plot, 0, prediction_plots.item_groups(gt_df, None),
+                                          protocol_info, {"q_e0": 4e-6, "q_e1": 8e-6})
+    assert [(p["x"], p["y"], p["data"], p["std"]) for p in points] == [
+        (1.0, pytest.approx(4.0), pytest.approx(5.0), pytest.approx(0.1)),
+        (2.0, pytest.approx(8.0), pytest.approx(7.0), pytest.approx(0.1))]

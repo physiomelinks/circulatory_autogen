@@ -13,22 +13,11 @@ import os
 import numpy as np
 import pytest
 
-from libcuflynx.emulators.emulator_bundle import EmulatorBundle, fingerprint
+from _emulator_stub import LinearStub, parse_infos, write_bundle
 from libcuflynx.param_id.paramID import CVS0DParamID, emulated_feature_labels
-from libcuflynx.parsers.PrimitiveParsers import (ObsAndParamDataParser, YamlFileParser,
-                                      param_entry_labels)
+from libcuflynx.parsers.PrimitiveParsers import YamlFileParser
 
 pytestmark = pytest.mark.unit
-
-
-class LinearStub:
-    """features = x @ w, where x is the unit-box theta the bundle hands over."""
-
-    def __init__(self, weights):
-        self.weights = np.asarray(weights, dtype=float)
-
-    def predict(self, x):
-        return np.asarray(x, dtype=float) @ self.weights
 
 
 def _config(base_user_inputs, resources_dir, tmp_path, **overrides):
@@ -53,61 +42,6 @@ def _config(base_user_inputs, resources_dir, tmp_path, **overrides):
         config, obs_path_needed=True, do_generation_with_fit_parameters=False)
 
 
-def _parse_infos(config):
-    """obs_info / protocol_info / param_id_info, via the same parser CVS0DParamID uses."""
-    # process_obs_info writes the ground-truth npys, so it needs somewhere to write them.
-    scratch = os.path.join(config['emulator_settings']['emulator_dir'], '_parsed')
-    os.makedirs(scratch, exist_ok=True)
-    parser = ObsAndParamDataParser()
-    parsed = parser.parse_obs_data_json(
-        param_id_obs_path=config['param_id_obs_path'],
-        model_type=config['model_type'], method=config['solver_info'].get('method'))
-    obs_info = parser.process_obs_info(gt_df=parsed['gt_df'], output_dir=scratch,
-                                       dt=config['dt'])
-    protocol_info = parser.process_protocol_and_weights(
-        gt_df=parsed['gt_df'], protocol_info=parsed['protocol_info'], dt=config['dt'])
-    param_id_info = parser.get_param_id_info(config['params_for_id_path'])
-    return obs_info, protocol_info, param_id_info
-
-
-def _write_bundle(config, weights=None, feature_r2=None, fingerprint_override=None,
-                  param_maxs=None):
-    """Write a stub bundle that matches this config, the way training would."""
-    obs_info, protocol_info, param_id_info = _parse_infos(config)
-    if param_maxs is not None:
-        param_id_info['param_maxs'] = np.asarray(param_maxs, dtype=float)
-    labels = emulated_feature_labels(obs_info)
-    num_params = len(param_id_info['param_names'])
-
-    if weights is None:
-        # Something varying in every parameter, so a finite-difference gradient is non-trivial.
-        weights = np.arange(1, num_params * len(labels) + 1, dtype=float).reshape(
-            num_params, len(labels))
-    digest = fingerprint(param_id_info, obs_info, protocol_info)
-    if fingerprint_override is not None:
-        digest = {'inputs_sha256': fingerprint_override}
-
-    meta = {
-        'param_entry_labels': param_entry_labels(param_id_info),
-        'param_mins': [float(v) for v in param_id_info['param_mins']],
-        'param_maxs': [float(v) for v in param_id_info['param_maxs']],
-        'param_names': [[str(n) for n in entry] for entry in param_id_info['param_names']],
-        'param_defaults': {str(name): 1.0
-                           for entry in param_id_info['param_names'] for name in entry},
-        'feature_labels': labels,
-        'feature_r2': list(feature_r2) if feature_r2 else [0.99] * len(labels),
-        'feature_rmse': [0.01] * len(labels),
-        'x_scale': {'shift': [float(v) for v in param_id_info['param_mins']],
-                    'span': [float(hi - lo) for lo, hi in zip(param_id_info['param_mins'],
-                                                              param_id_info['param_maxs'])]},
-        'y_scale': {'shift': [0.0] * len(labels), 'span': [1.0] * len(labels)},
-        'fingerprint': digest,
-    }
-    bundle = EmulatorBundle(LinearStub(weights), meta)
-    bundle.save(config['emulator_settings']['emulator_dir'])
-    return bundle, obs_info, param_id_info
-
-
 # --------------------------------------------------------------------------- the helper alone
 
 def test_helper_returns_one_predicted_feature_per_data_item(base_user_inputs, resources_dir,
@@ -115,7 +49,7 @@ def test_helper_returns_one_predicted_feature_per_data_item(base_user_inputs, re
     from libcuflynx.solver_wrappers import get_simulation_helper
 
     config = _config(base_user_inputs, resources_dir, tmp_path)
-    bundle, obs_info, param_id_info = _write_bundle(config)
+    bundle, obs_info, param_id_info = write_bundle(config)
 
     helper = get_simulation_helper(
         solver='CVODE_myokit', model_type='cellml', model_path='not/used.cellml',
@@ -146,7 +80,7 @@ def test_helper_keeps_the_time_axis_the_executor_relies_on(base_user_inputs, res
     from libcuflynx.solver_wrappers import get_simulation_helper
 
     config = _config(base_user_inputs, resources_dir, tmp_path)
-    _write_bundle(config)
+    write_bundle(config)
     helper = get_simulation_helper(
         solver='CVODE_myokit', model_type='cellml', model_path='not/used.cellml',
         dt=0.01, sim_time=5.0, use_emulator=True,
@@ -165,7 +99,7 @@ def test_helper_refuses_to_invent_traces(base_user_inputs, resources_dir, tmp_pa
     from libcuflynx.solver_wrappers import get_simulation_helper
 
     config = _config(base_user_inputs, resources_dir, tmp_path)
-    _write_bundle(config)
+    write_bundle(config)
     helper = get_simulation_helper(
         solver='CVODE_myokit', model_type='cellml', model_path='not/used.cellml',
         dt=0.01, sim_time=5.0, use_emulator=True,
@@ -183,7 +117,7 @@ def test_helper_refuses_a_parameter_it_cannot_see(base_user_inputs, resources_di
     from libcuflynx.solver_wrappers import get_simulation_helper
 
     config = _config(base_user_inputs, resources_dir, tmp_path)
-    _write_bundle(config)
+    write_bundle(config)
     helper = get_simulation_helper(
         solver='CVODE_myokit', model_type='cellml', model_path='not/used.cellml',
         dt=0.01, sim_time=5.0, use_emulator=True,
@@ -200,7 +134,7 @@ def test_helper_serves_defaults_recorded_at_training_time(base_user_inputs, reso
     from libcuflynx.solver_wrappers import get_simulation_helper
 
     config = _config(base_user_inputs, resources_dir, tmp_path)
-    _, _, param_id_info = _write_bundle(config)
+    _, _, param_id_info = write_bundle(config)
     helper = get_simulation_helper(
         solver='CVODE_myokit', model_type='cellml', model_path='not/used.cellml',
         dt=0.01, sim_time=5.0, use_emulator=True,
@@ -225,7 +159,7 @@ def test_cost_path_uses_the_predicted_features_and_skips_the_operation(
     get_obs_output_dict returning exactly the emulator's vector is that check.
     """
     config = _config(base_user_inputs, resources_dir, tmp_path)
-    bundle, _, _ = _write_bundle(config)
+    bundle, _, _ = write_bundle(config)
 
     pid = CVS0DParamID.init_from_dict(config)
     engine = pid.param_id
@@ -243,7 +177,7 @@ def test_gradient_over_an_emulator_is_finite_differences(base_user_inputs, resou
                                                          tmp_path):
     """get_gradient must not raise here, because sp_minimize calls it unconditionally."""
     config = _config(base_user_inputs, resources_dir, tmp_path)
-    _write_bundle(config)
+    write_bundle(config)
 
     engine = CVS0DParamID.init_from_dict(config).param_id
     mins = np.asarray(engine.param_id_info['param_mins'], dtype=float)
@@ -268,7 +202,7 @@ def test_simulating_the_best_fit_degrades_instead_of_raising(
     features are the result.
     """
     config = _config(base_user_inputs, resources_dir, tmp_path)
-    _write_bundle(config)
+    write_bundle(config)
     pid = CVS0DParamID.init_from_dict(config)
     pid.param_id.best_param_vals = np.asarray(
         pid.param_id.param_id_info['param_mins'], dtype=float)
@@ -289,7 +223,7 @@ def test_a_calibration_on_an_emulator_still_writes_its_observable_errors(
     vectors are what the outputs directory (and anything reading it) shows.
     """
     config = _config(base_user_inputs, resources_dir, tmp_path)
-    _write_bundle(config)
+    write_bundle(config)
 
     pid = CVS0DParamID.init_from_dict(config)
     engine = pid.param_id
@@ -317,7 +251,7 @@ def test_all_series_degrades_rather_than_raising_on_an_emulator(
     are the emulator's own.
     """
     config = _config(base_user_inputs, resources_dir, tmp_path)
-    bundle, _, _ = _write_bundle(config)
+    bundle, _, _ = write_bundle(config)
     engine = CVS0DParamID.init_from_dict(config).param_id
 
     theta = np.asarray(engine.param_id_info['param_mins'], dtype=float) * 1.1
@@ -337,7 +271,7 @@ def test_gradient_at_a_bound_stays_inside_the_training_box(base_user_inputs, res
     there instead, so the gradient stays exact for the function being minimised.
     """
     config = _config(base_user_inputs, resources_dir, tmp_path)
-    _write_bundle(config)
+    write_bundle(config)
     engine = CVS0DParamID.init_from_dict(config).param_id
 
     at_max = np.asarray(engine.param_id_info['param_maxs'], dtype=float)
@@ -350,7 +284,7 @@ def test_gradient_at_a_bound_stays_inside_the_training_box(base_user_inputs, res
 
 def test_do_ad_is_turned_off_for_an_emulator(base_user_inputs, resources_dir, tmp_path):
     config = _config(base_user_inputs, resources_dir, tmp_path, do_ad=True)
-    _write_bundle(config)
+    write_bundle(config)
     engine = CVS0DParamID.init_from_dict(config).param_id
     # Left on, get_cost_from_operands would push emulator scalars through the CasADi-mode
     # operation funcs, and reset would be suppressed across experiments.
@@ -362,7 +296,7 @@ def test_a_stale_emulator_is_refused_at_setup(base_user_inputs, resources_dir, t
     from libcuflynx.emulators.emulator_bundle import EmulatorQualityError
 
     config = _config(base_user_inputs, resources_dir, tmp_path)
-    _write_bundle(config, fingerprint_override='not-this-model')
+    write_bundle(config, fingerprint_override='not-this-model')
     with pytest.raises(EmulatorQualityError, match='stale'):
         CVS0DParamID.init_from_dict(config)
 
@@ -372,7 +306,7 @@ def test_a_poor_emulator_is_refused_at_setup(base_user_inputs, resources_dir, tm
 
     config = _config(base_user_inputs, resources_dir, tmp_path)
     config['emulator_settings']['min_r2'] = 0.95
-    _write_bundle(config, feature_r2=[0.99, 0.30])
+    write_bundle(config, feature_r2=[0.99, 0.30])
     with pytest.raises(EmulatorQualityError, match='below the configured min_r2'):
         CVS0DParamID.init_from_dict(config)
 
@@ -381,7 +315,7 @@ def test_series_observables_are_refused_with_a_clear_message(base_user_inputs, r
                                                              tmp_path):
     """Series emulation is the deferred follow-up, so it must say so rather than mis-answer."""
     config = _config(base_user_inputs, resources_dir, tmp_path)
-    _write_bundle(config)
+    write_bundle(config)
 
     engine_config = dict(config)
     pid = CVS0DParamID.init_from_dict(engine_config)
@@ -402,7 +336,7 @@ def test_sobol_sensitivity_runs_on_the_emulator(base_user_inputs, resources_dir,
     from libcuflynx.sensitivity_analysis.sensitivityAnalysis import SensitivityAnalysis
 
     config = _config(base_user_inputs, resources_dir, tmp_path)
-    bundle, obs_info, param_id_info = _write_bundle(config)
+    bundle, obs_info, param_id_info = write_bundle(config)
     config['sa_options'] = {
         'method': 'sobol', 'num_samples': 8, 'sample_type': 'saltelli',
         'output_dir': str(tmp_path / 'sa_out'),
@@ -470,7 +404,7 @@ class CountingStub(LinearStub):
 def _ensemble_paramid(base_user_inputs, resources_dir, tmp_path, per_call_seconds=0.0):
     """A CVS0DParamID on a counting stub, plus the stub and an ensemble to evaluate."""
     config = _config(base_user_inputs, resources_dir, tmp_path)
-    _, obs_info, param_id_info = _write_bundle(config)
+    _, obs_info, param_id_info = write_bundle(config)
 
     num_params = len(param_id_info['param_names'])
     labels = emulated_feature_labels(obs_info)
@@ -589,6 +523,78 @@ def test_the_speedup_is_close_to_the_ensemble_size(base_user_inputs, resources_d
         f'them one at a time; the surrogate is evidently still being called per walker')
 
 
+# ------------------------------------------- population optimisers batch through the emulator
+# The genetic algorithm and CMA-ES evaluate a population per generation; on an emulator each
+# generation is one predict_ensemble call on rank 0 (#493). Checked by call count against the
+# same seeded run evaluated one vector at a time.
+
+def test_costs_from_ensemble_match_one_at_a_time(base_user_inputs, resources_dir, tmp_path):
+    inner, stub, ensemble = _ensemble_paramid(base_user_inputs, resources_dir, tmp_path)
+
+    stub.calls = 0
+    batched = inner.get_costs_from_ensemble(ensemble)
+    assert stub.calls == 1
+    one_by_one = np.array([inner.get_cost_from_params(theta) for theta in ensemble])
+    assert np.allclose(batched, one_by_one, rtol=1e-12, atol=0)
+
+
+def _run_optimiser(inner, stub, monkeypatch, out_dir, optimiser_cls, batch, options):
+    """Run one seeded optimiser, batched or not; return it, the stub's calls and rows, and
+    the number of generations it wrote to its history."""
+    monkeypatch.setattr(inner, 'can_batch_costs', lambda: batch)
+    out_dir.mkdir()
+    stub.calls = stub.rows = 0
+    optimiser = optimiser_cls(inner, inner.param_id_info, inner.param_norm_obj,
+                              inner.num_params, str(out_dir),
+                              optimiser_options=dict(options), DEBUG=True)
+    optimiser.run()
+    generations = len((out_dir / 'best_cost_history.csv').read_text().splitlines())
+    return optimiser, stub.calls, stub.rows, generations
+
+
+@pytest.mark.parametrize('objective_function', ['cost', 'likelihood'])
+def test_genetic_algorithm_predicts_each_generation_once(base_user_inputs, resources_dir,
+                                                         tmp_path, monkeypatch,
+                                                         objective_function):
+    from libcuflynx.param_id.optimisers import GeneticAlgorithmOptimiser
+
+    inner, stub, _ = _ensemble_paramid(base_user_inputs, resources_dir, tmp_path)
+    # DEBUG population: 6 survivors + 12 mutations + 10 cross-breeds = 28; four generations.
+    options = {'num_calls_to_function': 4 * 28, 'seed': 3, 'cost_convergence': 0.0,
+               'objective_function': objective_function}
+    serial, serial_calls, serial_rows, _ = _run_optimiser(
+        inner, stub, monkeypatch, tmp_path / 'serial', GeneticAlgorithmOptimiser, False,
+        options)
+    batched, calls, rows, generations = _run_optimiser(
+        inner, stub, monkeypatch, tmp_path / 'batched', GeneticAlgorithmOptimiser, True,
+        options)
+
+    assert serial_calls == serial_rows > generations
+    assert calls == generations, f'{generations} generations took {calls} emulator calls'
+    assert rows == serial_rows, 'batching changed which points were evaluated'
+    assert np.isclose(batched.best_cost, serial.best_cost, rtol=1e-12)
+    assert np.allclose(batched.best_param_vals, serial.best_param_vals, rtol=1e-12)
+
+
+def test_cmaes_predicts_each_generation_once(base_user_inputs, resources_dir, tmp_path,
+                                             monkeypatch):
+    from libcuflynx.param_id.optimisers import CMAESOptimiser
+
+    inner, stub, _ = _ensemble_paramid(base_user_inputs, resources_dir, tmp_path)
+    options = {'num_calls_to_function': 40, 'seed': 3, 'cost_convergence': 0.0}
+    serial, serial_calls, serial_rows, _ = _run_optimiser(
+        inner, stub, monkeypatch, tmp_path / 'serial', CMAESOptimiser, False, options)
+    batched, calls, rows, generations = _run_optimiser(
+        inner, stub, monkeypatch, tmp_path / 'batched', CMAESOptimiser, True, options)
+
+    assert serial_calls == serial_rows > generations + 2
+    # One call each for the start point and the final recommendation, one per generation.
+    assert calls == generations + 2, f'{generations} generations took {calls} emulator calls'
+    assert rows == serial_rows, 'batching changed which points were evaluated'
+    assert np.isclose(batched.best_cost, serial.best_cost, rtol=1e-12)
+    assert np.allclose(batched.best_param_vals, serial.best_param_vals, rtol=1e-12)
+
+
 # ------------------------------------------------- the prediction survives a protocol reset
 
 class PredictCounter(LinearStub):
@@ -619,7 +625,7 @@ def test_reset_and_clear_keeps_the_prediction(base_user_inputs, resources_dir, t
     that the vectorised MCMC path had just computed for the whole walker population.
     """
     config = _config(base_user_inputs, resources_dir, tmp_path)
-    bundle, _, _ = _write_bundle(config)
+    bundle, _, _ = write_bundle(config)
     counting = PredictCounter(bundle.model.weights)
     bundle.model = counting
     helper = _helper_over(bundle)
@@ -641,7 +647,7 @@ def test_a_changed_theta_still_invalidates_the_prediction(base_user_inputs, reso
                                                           tmp_path):
     """The one thing that *must* still drop the cache is theta actually moving."""
     config = _config(base_user_inputs, resources_dir, tmp_path)
-    bundle, _, _ = _write_bundle(config)
+    bundle, _, _ = write_bundle(config)
     counting = PredictCounter(bundle.model.weights)
     bundle.model = counting
     helper = _helper_over(bundle)
@@ -668,7 +674,7 @@ def test_a_finite_difference_descent_to_a_bound_stays_inside_the_emulators_box(
     bounds and the gradient there is taken backward."""
     config = _config(base_user_inputs, resources_dir, tmp_path, param_id_method=method,
                      do_ad=False, optimiser_options={'num_starts': 2, 'max_iter': 5})
-    _write_bundle(config, weights=np.full((2, 2), 1e-3))
+    write_bundle(config, weights=np.full((2, 2), 1e-3))
 
     pid = CVS0DParamID.init_from_dict(config)
     pid.run()

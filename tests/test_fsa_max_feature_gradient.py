@@ -21,7 +21,7 @@ import pytest
 pytestmark = pytest.mark.integration
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-RESOURCES = os.path.join(REPO, 'resources')
+RESOURCES = os.path.join(REPO, 'tests', 'test_inputs', 'resources')
 
 
 @pytest.fixture(scope='module')

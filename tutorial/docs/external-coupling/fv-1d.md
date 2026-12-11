@@ -26,14 +26,14 @@ The api roles in brief:
 
 ## Workflow
 
-**1. Start from a 0D model** whose vessels you want in 1D. For example, `resources/aortic_bif_0d`
+**1. Start from a 0D model** whose vessels you want in 1D. For example, `tests/test_inputs/resources/aortic_bif_0d`
 is an aortic bifurcation of `split_junction` and `arterial` vessels with nonlinear tube laws.
 
 **2. Convert vessels to 1D.**
 
 ```python
 from libcuflynx.scripts.convert_0d_to_1d import convert_0d_to_1d
-convert_0d_to_1d('aortic_bif', 'resources', 'aortic_bif_0d_parameters.json', 'resources',
+convert_0d_to_1d('aortic_bif', 'tests/test_inputs/resources', 'aortic_bif_0d_parameters.json', 'resources',
                  ['parent', 'daughter_1', 'daughter_2'])
 ```
 

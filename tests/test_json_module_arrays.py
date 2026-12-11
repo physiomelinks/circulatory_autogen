@@ -39,9 +39,10 @@ from libcuflynx.utilities.supermodules import (expand_supermodules, instance_val
                                                write_instance_parameters)
 from libcuflynx.utilities import parameters_file
 from _parameters import MODULE, read_parameters, write_parameters
+from libcuflynx.utilities.mpi_utils import launcher_environment
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-RESOURCES_DIR = os.path.join(REPO_ROOT, 'resources')
+RESOURCES_DIR = os.path.join(REPO_ROOT, 'tests', 'test_inputs', 'resources')
 
 
 # --------------------------------------------------------------------------------------------
@@ -367,7 +368,7 @@ def test_to_json_command_line(tmp_path):
     assert 'module_type' in json.loads((tmp_path / 'b_module_array.json').read_text())[0]
     result = subprocess.run([sys.executable, '-m', 'libcuflynx.utilities.config_schemas',
                              'to-json', csv_a], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                            universal_newlines=True)
+                            universal_newlines=True, env=launcher_environment(os.environ))
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == str(tmp_path / 'a_module_array.json')
 
@@ -1064,7 +1065,7 @@ def test_the_schema_rejects_a_name_with_whitespace():
 def test_extra_keys_in_a_json_array_do_not_change_the_model(tmp_path):
     """Extra keys become extra columns of the generator's frame, and the model generated from
     a JSON array with an extra key is the one generated from the CSV."""
-    prefix = 'simple_physiological'
+    prefix = '3compartment'
     ok, reference = _generate_resource(tmp_path / 'csv', prefix, 'csv')
     assert ok
     resources = tmp_path / 'json' / 'resources'

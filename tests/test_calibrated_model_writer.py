@@ -80,6 +80,65 @@ def test_direct_qname_model_substitutes_too(tmp_path):
     assert len(old) == len(new) and sum(a != b for a, b in zip(old, new)) == 1
 
 
+#: PhLynx's export of a model with modeller's own components called instance_parameters and
+#: global_parameters: PhLynx's are instance_parameters_1 and global_parameters_1, known by their
+#: ids (PhLynx #1189, CUFLynx #307).
+PHLYNX_CLASH = """<?xml version="1.0" encoding="UTF-8"?>
+<model xmlns="http://www.cellml.org/cellml/2.0#" name="clash">
+  <component name="instance_parameters" id="modellers_own">
+    <variable name="C_aortic_root" units="dimensionless" initial_value="1"/>
+    <variable name="C" units="dimensionless" initial_value="10"/>
+  </component>
+  <component name="instance_parameters_1" id="phlynx_autogen_instance_parameters_0001">
+    <variable name="C_aortic_root" units="dimensionless" initial_value="2"/>
+    <variable name="C" units="dimensionless" initial_value="20"/>
+  </component>
+  <component name="global_parameters_1" id="phlynx_autogen_global_parameters_0001">
+    <variable name="R" units="dimensionless" initial_value="8.3"/>
+  </component>
+  <component name="global_parameters">
+    <variable name="R" units="dimensionless" initial_value="1"/>
+  </component>
+</model>
+"""
+
+
+def _component(text, marker):
+    return text.split(marker, 1)[1].split('</component>', 1)[0]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize('dropped', [None, 'C', 'C_aortic_root'])
+def test_phlynx_parameter_components_are_found_by_their_id(dropped):
+    """The values go into PhLynx's components (by id), never the modeller's of the same name,
+    with both C_aortic_root and C in the instance components or one of them."""
+    text = '\n'.join(line for line in PHLYNX_CLASH.splitlines()
+                     if dropped is None or f'name="{dropped}"' not in line)
+    new_text, report = substitute_parameter_values(text, {'aortic_root/C': 5.0, 'global/R': 9.0})
+    assert report['unresolved'] == []
+    assert report['resolved']['aortic_root/C'].startswith('instance_parameters_1/')
+    assert report['resolved']['global/R'] == 'global_parameters_1/R'
+    assert 'initial_value="5.0"' in _component(new_text, 'instance_parameters_1"')
+    assert 'initial_value="9.0"' in _component(new_text, 'global_parameters_1"')
+    for own in ('id="modellers_own"', 'name="global_parameters">'):
+        assert _component(new_text, own) == _component(text, own)
+
+
+@pytest.mark.unit
+def test_without_phlynx_ids_components_are_found_by_name():
+    text = PHLYNX_CLASH.replace(' id="phlynx_autogen_instance_parameters_0001"', '').replace(
+        ' id="phlynx_autogen_global_parameters_0001"', '')
+    _, report = substitute_parameter_values(text, {'aortic_root/C': 5.0, 'global/R': 9.0})
+    assert report['resolved'] == {'aortic_root/C': 'instance_parameters/C',
+                                  'global/R': 'global_parameters/R'}
+
+
+@pytest.mark.unit
+def test_a_name_given_as_component_and_variable_is_that_component():
+    _, report = substitute_parameter_values(PHLYNX_CLASH, {'instance_parameters/C': 5.0})
+    assert report['resolved'] == {'instance_parameters/C': 'instance_parameters/C'}
+
+
 @pytest.mark.unit
 def test_unresolved_params_are_reported_not_dropped(flat_text):
     new_text, report = substitute_parameter_values(flat_text, {'nonexistent_vessel/nope': 1.0})
