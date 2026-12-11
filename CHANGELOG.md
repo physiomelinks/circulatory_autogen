@@ -7,6 +7,14 @@ next release; add to that section as you land a change.
 
 ### Added
 
+- A generated model's `python` derivations run at run time: the simulation helper calls each
+  at the start and whenever a parameter it reads is set, and sets its outputs, so a calibration
+  may vary their inputs (`derivations.runtime`). Their obs_data inputs and fixed constants are
+  parameters `derivation_<name>/<symbol>`, as an embedded derivation's are, listed in a workflow
+  plan's `target_values` with `constant_of`. A python derivation's `fixed_constants` give a
+  `value` and `units`. Generation writes `<prefix>_python_derivations.json` beside the model.
+  The gradient for a calibrated parameter a python derivation reads is taken by central finite
+  differences on the cost.
 - An obs_data item that reads one model variable directly (no `operation`) may be in any unit
   of the variable's dimension (#243). Its value and std are converted to the variable's units
   for the cost (from the model's CellML units, else pint); calibration plots and the posterior

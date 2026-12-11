@@ -23,6 +23,9 @@ PR and then a new pin, written by ``python -m libcuflynx.schemas.pin_physiome_sc
 * ``derivations.schema.json`` -- ``<name>_derivations.json``: how parameters are calculated from
   obs_data input items, data items and other parameters, by a CellML model or a Python function
   (``libcuflynx.derivations``).
+* ``python_derivations.schema.json`` -- ``<prefix>_python_derivations.json``, an output of
+  generation: a generated model's python derivations in its parameter names, which its
+  simulation helper evaluates at run time (``libcuflynx.derivations.runtime``).
 * ``params_for_id.schema.json`` -- ``<prefix>_params_for_id.json``: the parameters a
   calibration identifies, a flat list of entries (version 1; ``utilities/params_for_id_file.py``).
   A params_for_id CSV is refused; ``cuflynx-upgrade params-for-id`` converts it.
@@ -71,6 +74,7 @@ CALIBRATION_WORKFLOW_SCHEMA = 'calibration_workflow.schema.json'
 VARIABLE_MAPPING_SCHEMA = 'variable_mapping.schema.json'
 PARAMETERS_SCHEMA = 'parameters.schema.json'
 DERIVATIONS_SCHEMA = 'derivations.schema.json'
+PYTHON_DERIVATIONS_SCHEMA = 'python_derivations.schema.json'
 PROVENANCE_GRAPH_SCHEMA = 'provenance_graph.schema.json'
 PROGRESS_SCHEMA = 'progress.schema.json'
 

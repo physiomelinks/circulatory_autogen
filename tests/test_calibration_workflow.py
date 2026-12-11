@@ -322,6 +322,31 @@ def test_the_plan_lists_an_embedded_derivations_own_parameters_with_their_deriva
 
 
 @pytest.mark.unit
+def test_the_plan_lists_a_python_derivations_own_parameters_with_their_derivation(library):
+    # k = c * p * G: G an obs_data input, c a fixed constant with its value
+    arrays = library['arrays']
+    with open(os.path.join(arrays, 'k.py'), 'w') as f:
+        f.write('def scale(inputs, units):\n'
+                '    return {"k": inputs["c"] * inputs["p"] * inputs["G"]}\n')
+    _write_json(os.path.join(arrays, 'chain_derivations.json'), {'derivations': [
+        {'name': 'scale', 'inputs': {'p': {'parameter': 'A/p'}, 'G': {'input_item': 'G'}},
+         'fixed_constants': [{'name': 'c', 'value': 3.0, 'units': 'dimensionless',
+                              'origin': 'set_by_hand', 'reason': 'a factor'}],
+         'outputs': {'k': 'C/k'}, 'python': 'k.py:scale'}]})
+
+    values = {v['name']: v for v in plan_workflow(library['chain_array'])['target_values']}
+    assert list(values) == ['A/p', 'C/q', 'C/k', 'derivation_scale/G', 'derivation_scale/c']
+    assert {n: v['constant_of'] for n, v in values.items()} == {
+        'A/p': None, 'C/q': None, 'C/k': None,
+        'derivation_scale/G': 'scale', 'derivation_scale/c': 'scale'}
+    assert values['C/k']['derivation'] == 'scale'
+    assert values['derivation_scale/G']['value'] is None
+    assert {k: values['derivation_scale/c'][k] for k in ('value', 'units', 'origin', 'reason')} \
+        == {'value': 3.0, 'units': 'dimensionless', 'origin': 'set_by_hand',
+            'reason': 'a factor'}
+
+
+@pytest.mark.unit
 def test_every_step_needs_its_own_params_for_id(library):
     os.remove(os.path.join(library['lin_b/fit_b'], 'fit_b_params_for_id.json'))
     with pytest.raises(WorkflowError, match='params_for_id file .* does not exist'):

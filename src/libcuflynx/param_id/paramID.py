@@ -68,6 +68,7 @@ import csv
 import shutil
 from datetime import date, datetime
 # from skopt import gp_minimize, Optimizer
+from libcuflynx.derivations.runtime import fd_entries
 from libcuflynx.parsers.PrimitiveParsers import (CSVFileParser, ObsAndParamDataParser, PARAM_ID_METHODS,
                                       PARAM_PRIOR_TYPES, prior_param_default,
                                       check_dt_solver_and_max_step)
@@ -4061,7 +4062,28 @@ A caller that steps through the segments in order does so inside
         return float(self.get_cost_from_params(param_vals))
 
     def get_gradient(self, param_vals):
-        """Compute gradient ∇J(p), dispatching to the emulator, CasADi, AADC, or Myokit FSA."""
+        """Compute gradient ∇J(p), dispatching to the emulator, CasADi, AADC, or Myokit FSA.
+        An entry a python derivation reads takes finite differences instead
+        (``_python_derivation_gradient``)."""
+        return self._python_derivation_gradient(param_vals, self._backend_gradient(param_vals))
+
+    def _python_derivation_gradient(self, param_vals, gradient):
+        """``gradient`` with the entries a python derivation of the model reads (one of their
+        parameters is its input or constant; ``derivations.runtime.fd_entries``) replaced by
+        central finite differences on ``get_cost``: the derivation runs outside the model's
+        equations, so no backend differentiates through it."""
+        entries = fd_entries(self.param_id_info,
+                             getattr(self.sim_helper, 'python_derivations', None))
+        if not entries:
+            return gradient
+        gradient = np.array(gradient, dtype=float).reshape(-1)
+        fd = fd_backend.cost_gradient(self, param_vals,
+                                      h=float(self._use_time_setting('fd_rel_step', 1e-3)),
+                                      entries=entries, cost=self.get_cost)
+        gradient[entries] = fd[entries]
+        return gradient
+
+    def _backend_gradient(self, param_vals):
         if self.emulates_features:
             # Finite differences on the emulator's own cost -- the same function get_cost
             # returns, which the analytic arms (all of which differentiate the real model)
@@ -4230,7 +4252,8 @@ A caller that steps through the segments in order does so inside
         """
         if self.model_type not in ('casadi_python', 'aadc_python') \
                 and self.fsa_gradient_available():
-            return self.get_cost_and_jac_fsa(param_vals)
+            cost, gradient = self.get_cost_and_jac_fsa(param_vals)
+            return cost, self._python_derivation_gradient(param_vals, gradient)
         return float(self.get_cost(param_vals)), self.get_gradient(param_vals)
 
     # ---- AADC tape backend (param_id/aadc_backend.py) ----
