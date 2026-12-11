@@ -135,6 +135,13 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- `prediction_plots` draw a data_item that reads a model variable directly in its own unit
+  (#243), as the calibration plots do: a time course's model output is converted to the unit
+  of the output's series data_item and the axis names it, and a feature point's model value
+  and data are both in the item's unit. Before, `cuflynx-run-predictions` and the workflow's
+  `prediction_plots` figure drew the data in its unit beside the model output in the model's,
+  and a calibration drew both in the model's under the item's unit. A nested vessel's variable
+  (`SN/soma/membrane/V`) now has its units found, so its items are converted too.
 - A console command whose MCMC ran emcee or zeus on several ranks (`cuflynx-param-id`,
   `cuflynx-calibration-workflow`) exited 1 after writing every result: the sampler's worker pool
   sent its stop message again at exit, after `MPI.Finalize`, and Open MPI aborted the job. It now

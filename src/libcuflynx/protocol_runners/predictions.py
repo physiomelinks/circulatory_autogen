@@ -163,12 +163,14 @@ def run_prediction_items(model, obs, dt, solver_info=None, solver='CVODE_myokit'
                         model_path=model)
     if plot_dir is not None and parsed['prediction_plots']:
         from libcuflynx.param_id import prediction_plots
+        from libcuflynx.utilities.obs_units import to_model_units
         time_courses = prediction_plots.record_time_courses(
             runner._executor, protocol_info, parsed['prediction_plots'],
             id_param_names=param_names, id_param_vals=param_vals)
+        gt_df = to_model_units(parsed['gt_df'], model)
         result.plots = prediction_plots.plot_prediction_plots(
-            parsed['prediction_plots'], parsed['gt_df'], prediction_info, protocol_info,
+            parsed['prediction_plots'], gt_df, prediction_info, protocol_info,
             result.features, plot_dir, funcs=funcs,
-            units=prediction_plots.group_units(parsed['gt_df'], prediction_info),
+            units=prediction_plots.group_units(gt_df, prediction_info),
             time_courses=time_courses)
     return result
