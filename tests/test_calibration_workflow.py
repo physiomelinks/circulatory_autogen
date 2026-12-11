@@ -223,7 +223,8 @@ def test_the_plan_lists_every_value_of_the_target_and_what_calibrates_it(library
     assert [values[n]['calibrated_by'] for n in values] == [[fit_p], [fit_q], []]
     assert values['C/k'] == {'name': 'C/k', 'value': 1.0, 'units': 'dimensionless',
                              'origin': None, 'reason': '', 'calibrated_by': [], 'source': '',
-                             'data_reference': 'doe2020gain; Table 1: the gain of C'}
+                             'data_reference': 'doe2020gain; Table 1: the gain of C',
+                             'derivation': None}
 
 
 @pytest.mark.unit
@@ -245,9 +246,29 @@ def test_the_plan_lists_a_module_arrays_library_values_by_their_libraries_origin
     assert values['C/k'] == {'name': 'C/k', 'value': 1.0, 'units': 'dimensionless',
                              'origin': 'measured', 'reason': '', 'calibrated_by': [],
                              'source': 'lin_c/v1 parameterisation default',
-                             'data_reference': 'smith2024; Fig. 2'}
+                             'data_reference': 'smith2024; Fig. 2', 'derivation': None}
     # what the target's own file sets is its own, though the library sets it too
     assert values['C/q']['source'] == '' and values['C/q']['calibrated_by'] == ['chain']
+
+
+@pytest.mark.unit
+def test_the_plan_names_the_derivation_that_sets_a_target_value_unless_it_is_set_by_hand(
+        library):
+    arrays = library['arrays']
+    with open(os.path.join(arrays, 'k.py'), 'w') as f:
+        f.write('def from_p(inputs, units):\n'
+                '    return {"k": 2 * inputs["p"], "q": inputs["p"]}\n')
+    _write_json(os.path.join(arrays, 'chain_derivations.json'), {'derivations': [
+        {'name': 'from_p', 'inputs': {'p': {'parameter': 'A/p'}},
+         'outputs': {'k': 'C/k', 'q': 'C/q'}, 'python': 'k.py:from_p'}]})
+    target_path = os.path.join(arrays, 'chain_parameters.json')
+    target = _read_json(target_path)
+    target['C']['q'].update(origin='set_by_hand', reason='for the test')
+    _write_json(target_path, target)
+
+    values = {v['name']: v for v in plan_workflow(library['chain_array'])['target_values']}
+    assert {n: v['derivation'] for n, v in values.items()} == {
+        'A/p': None, 'C/q': None, 'C/k': 'from_p'}
 
 
 @pytest.mark.unit

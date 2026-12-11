@@ -7,14 +7,24 @@ next release; add to that section as you land a change.
 
 ### Added
 
+- Each of a calibration workflow plan's `target_values` names the derivation whose output it is
+  in the generated model, `derivation` (the target's own derivation, or a library one as its
+  instance's, `heart/la_E_A`), None where no derivation sets it or its value is calibrated or
+  set by hand (`derivations.embed.derived_outputs`).
+- `cuflynx-upgrade heart` gives a flat heart the parameterisation its `renames.json`
+  `heart_versions` entry names (`"parameterisation": "LVprop"` for `vp_LVprop`, once the module
+  library says so). The heart then starts from that parameterisation's values, and its
+  derivations set the parameters the flat version computed (`la`, `ra`, `rv` elastances from
+  `lv`'s) in the model, so a calibration of `E_lv_A` becomes one of `heart/lv/E_A` instead of
+  being refused.
 - A calibration workflow's plan says where a value is replaced or used differently along one
   serial path: each step's `overwritten_by` (the parameters it gives that a later step gives
   again) and the plan's `value_differences` (a parameter two steps on one path run with
   different values of), with a warning (`calibration_workflow.overwrites`).
 - Generation embeds a model's CellML derivations (`<prefix>_derivations.json` beside its
   parameters file): each is a component `derivation_<name>` of the generated model, the
-  parameters it sets are connected from it and leave the parameters file (a calibrated one
-  stays), and its obs_data inputs and fixed constants become parameters
+  parameters it sets are connected from it and leave the parameters file (one calibrated or
+  set by hand stays), and its obs_data inputs and fixed constants become parameters
   `derivation_<name>/<symbol>` that can be edited and calibrated. Python derivations are
   unchanged.
 - A module library's parameterisation may have derivations (`<name>_derivations.json` beside
@@ -68,6 +78,10 @@ next release; add to that section as you land a change.
   `cuflynx-upgrade user-inputs <user_inputs.yaml>` moves them into that obs_data's
   `protocol_info` when it has none, warns when it has different times, and removes them from
   the file. A configuration dict built in code may still set them. (#597)
+- A derivation leaves a parameter set by hand as it is, as it does a calibrated one: the
+  host's derivations too, not only a library's (`cuflynx-derive` neither checks nor writes it,
+  and generation keeps it a parameter). `derivations.is_calibrated` and `calibrated_outputs`
+  are now `is_kept` and `kept_outputs`, with the origins in `KEPT_ORIGINS`.
 - libcuflynx pins physiome-modules v2026.12.1, so a model whose user inputs leave
   `use_builtin_modules` unset generates from that release; `use_builtin_modules: true` still
   gives the built-in modules. Every model shipped with libcuflynx (`resources/`, the test
@@ -117,6 +131,15 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- `CVODE_myokit`: setting a constant moves a state whose initial value depends on it through
+  computed variables (`x(0) = x_init`, `x_init = a * b`), not only one whose initial value
+  names it. Before, such a state kept its old initial value, so calibrating the constant
+  changed nothing. With FSA on and every parameter left to finite differences, a run no longer
+  fails.
+- `substitute_parameter_values` (the calibrated-model writer) finds PhLynx's
+  `instance_parameters` and `global_parameters` by their component ids. In a model where a
+  modeller's own component has the name, PhLynx calls its own `instance_parameters_1`; the
+  value went into the modeller's component, or was left unresolved (CUFLynx #307).
 - A model coupled to 1D (`couple_to_1d`) with a supermodule, such as a heart supermodule, now
   generates: the 0D part of the 1D split no longer stops on its expanded names (`heart__lv`).
 - A parameterisation value of `TODO` (the module library's placeholder for a value the model

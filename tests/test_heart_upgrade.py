@@ -38,7 +38,9 @@ SPEC = {
         {'from': ['heart', 'flat_a'], 'to': ['heart', 'split_a'],
          'add_instances': [{'name': 'shunt', 'module_type': 'res', 'module_subtype': 'pp',
                             'from_submodule': 'a', 'to_submodule': 'b'}]},
-        {'from': ['heart', 'flat_lvprop'], 'to': ['heart', 'split_a']}],
+        {'from': ['heart', 'flat_lvprop'], 'to': ['heart', 'split_a']},
+        {'from': ['heart', 'flat_linked'], 'to': ['heart', 'split_a'],
+         'parameterisation': 'linked'}],
     'parameters': [
         {'old': 'E_a', 'new': [{'submodule': 'a', 'param': 'E', 'factor': 1.0}]},
         {'old': 'T_x', 'new': [{'submodule': 'a', 'param': 'T', 'factor': 1.0},
@@ -46,7 +48,8 @@ SPEC = {
         {'old': 'K_v', 'new': [{'submodule': 'v', 'param': 'K', 'factor': 2.0}]},
         {'old': 'R_S', 'new': [{'instance': 'shunt', 'param': 'R', 'factor': 1.0}]}],
     'derived': [{'old': 'E_a', 'new': [{'submodule': 'b', 'param': 'E', 'factor': 0.5}],
-                 'heart_versions': [['heart', 'flat_lvprop']], 'formula': 'E_b = 0.5 * E_a'}],
+                 'heart_versions': [['heart', 'flat_lvprop'], ['heart', 'flat_linked']],
+                 'formula': 'E_b = 0.5 * E_a'}],
     'outputs': [{'old': 'u_a', 'new': {'submodule': 'a', 'variable': 'u'}},
                 {'old': 'u_b', 'new': {'submodule': 'b', 'variable': 'u'}},
                 {'old': 'v_v', 'new': {'submodule': 'v', 'variable': 'v'}},
@@ -66,6 +69,7 @@ CHAMBER = _config('chamber', 'c1', [_vessel(['v_in', 'u']), {'port_type': 'delta
 CONFIGS = {
     'heart_flat_a': _config('heart', 'flat_a', **FLAT_PORTS),
     'heart_flat_lvprop': _config('heart', 'flat_lvprop', **FLAT_PORTS),
+    'heart_flat_linked': _config('heart', 'flat_linked', **FLAT_PORTS),
     'heart_flat_b': _config('heart', 'flat_b', **FLAT_PORTS),
     'chamber_c1': CHAMBER,
     'valve_v1': _config('valve', 'v1', [_vessel(['v', 'u_in'])], [_vessel(['v', 'u_out'])], ['K']),
@@ -95,6 +99,28 @@ SPLIT_DEFAULT = {'schema_version': 1,
                  'b': {'E': {'value': 2, 'units': 'u', 'data_reference': 'template'}},
                  'v': {'K': {'value': 3, 'units': 'u', 'data_reference': 'template'}}}
 
+# the parameterisation whose derivations set b/E from a/E in the model
+SPLIT_LINKED = {'schema_version': 1,
+                'a': {'E': {'value': 1, 'units': 'u', 'data_reference': 'linked'}},
+                'b': {'E': {'value': 0.5, 'units': 'u', 'data_reference': 'derived from a/E',
+                            'origin': 'derived', 'derivation': 'b_E'}},
+                'v': {'K': {'value': 3, 'units': 'u', 'data_reference': 'linked'}},
+                'derivation_b_E': {'ratio': {'value': 0.5, 'units': 'dimensionless',
+                                             'data_reference': 'linked'}}}
+
+RATIO_CELLML = """<?xml version="1.0" encoding="UTF-8"?>
+<model xmlns="http://www.cellml.org/cellml/2.0#" name="ratio">
+  <component name="derivation">
+    <variable name="E_in" units="dimensionless" initial_value="1"/>
+    <variable name="ratio" units="dimensionless" initial_value="1"/>
+    <variable name="E" units="dimensionless"/>
+    <math xmlns="http://www.w3.org/1998/Math/MathML">
+      <apply><eq/><ci>E</ci><apply><times/><ci>ratio</ci><ci>E_in</ci></apply></apply>
+    </math>
+  </component>
+</model>
+"""
+
 
 def _leaf(value):
     return {'value': value, 'units': 'u', 'data_reference': 'flat'}
@@ -116,6 +142,14 @@ def library(tmp_path):
     (split / 'heart_split_a_module_array.json').write_text(json.dumps(SPLIT_ARRAY))
     (split / 'parameterisations' / 'default' / 'default_parameters.json').write_text(
         json.dumps(SPLIT_DEFAULT))
+    (split / 'parameterisations' / 'linked').mkdir()
+    (split / 'parameterisations' / 'linked' / 'linked_parameters.json').write_text(
+        json.dumps(SPLIT_LINKED))
+    (split / 'parameterisations' / 'linked' / 'linked_derivations.json').write_text(json.dumps(
+        {'derivations': [{'name': 'b_E', 'inputs': {'E_in': {'parameter': 'a/E'}},
+                          'fixed_constants': ['ratio'], 'outputs': {'E': 'b/E'},
+                          'cellml': 'ratio.cellml'}]}))
+    (split / 'parameterisations' / 'linked' / 'ratio.cellml').write_text(RATIO_CELLML)
     return str(lib)
 
 
@@ -237,6 +271,22 @@ def test_derived_values_are_set_for_their_flat_version(library, tmp_path):
 
 
 @pytest.mark.unit
+def test_a_flat_version_with_a_parameterisation_takes_its_derivations(library, tmp_path):
+    # flat_linked's entry names the parameterisation "linked", whose derivation sets b/E from
+    # a/E in the model: the upgrade names it and moves E_a to a/E only, so E_a's calibration
+    # is kept, not refused for taking two factors
+    d = _model(tmp_path, heart=('heart', 'flat_linked'))
+    upgrade_heart(str(d / 'm_module_array.json'), [library])
+    assert _heart(d)['parameterisation'] == 'linked'
+    heart = _load(d / 'm_parameters.json')['heart']
+    assert heart['a']['E']['value'] == 10
+    assert heart['b']['E'] == SPLIT_LINKED['b']['E']           # the derivation's, not 0.5 * 10
+    assert heart['v']['K']['value'] == 8.0
+    assert 'derivation_b_E' not in heart
+    assert _load(d / 'm_params_for_id.json')['params'][0]['targets'] == ['heart/a/E']
+
+
+@pytest.mark.unit
 def test_obs_data_and_params_for_id_names_move(library, tmp_path):
     d = _model(tmp_path)
     upgrade_heart(str(d / 'm_module_array.json'), [library])
@@ -333,20 +383,52 @@ def _simulate(resources, library_dir, out_dir, names):
     return np.asarray(helper.get_results(names, flatten=True), dtype=float)
 
 
+# vp_LVprop has no control inputs and computes ra, rv and la's elastances from lv's
+NOT_IN_LVPROP = {'global': ['T_min', 'E_ra_A', 'E_ra_B', 'E_rv_A', 'E_rv_B', 'E_la_A', 'E_la_B',
+                            'v_ref_trv', 'v_ref_puv', 'v_ref_miv', 'v_ref_aov'],
+                 'heart': ['Delta_T', 'Delta_E_rv', 'Delta_E_lv', 'u_intraThor']}
+
+
+def _as_lvprop(model):
+    """The fixture model with a vp_LVprop heart."""
+    records = _load(model / 'flat_heart_module_array.json')
+    next(r for r in records if r['name'] == 'heart')['module_subtype'] = 'vp_LVprop'
+    (model / 'flat_heart_module_array.json').write_text(json.dumps(records))
+    doc = _load(model / 'flat_heart_parameters.json')
+    for entry, names in NOT_IN_LVPROP.items():
+        for name in names:
+            doc[entry].pop(name)
+    (model / 'flat_heart_parameters.json').write_text(json.dumps(doc))
+
+
 @pytest.mark.integration
 @pytest.mark.filterwarnings('ignore::UserWarning')
-def test_upgraded_model_is_the_same_model(tmp_path):
+@pytest.mark.parametrize('version', ['vp_wCont_nonstiff', 'vp_LVprop'])
+def test_upgraded_model_is_the_same_model(tmp_path, version):
     from _module_library import modules_dir_or_skip
     library_dir = str(modules_dir_or_skip())
     renames = os.path.join(library_dir, 'renames.json')
     if not os.path.exists(renames) or KEY not in _load(renames):
         pytest.skip(f'the module library has no "{KEY}" in renames.json yet')
+    entry = next(v for v in _load(renames)[KEY]['heart_versions']
+                 if v['from'] == ['heart', version])
+    if version == 'vp_LVprop' and 'parameterisation' not in entry:
+        pytest.skip('the module library\'s vp_LVprop entry names no parameterisation yet')
     model = tmp_path / 'flat_heart'
     shutil.copytree(FIXTURES, model)
+    if version == 'vp_LVprop':
+        _as_lvprop(model)
     flat = ['heart/u_lv', 'heart/q_lv', 'heart/u_la', 'heart/q_ra', 'heart/v_aov']
     split = ['heart/lv/u', 'heart/lv/q', 'heart/la/u', 'heart/ra/q', 'heart/aov/v']
     original = _simulate(model, library_dir, tmp_path / 'original', flat)
     upgrade_heart(str(model / 'flat_heart_module_array.json'), [library_dir])
+    if 'parameterisation' in entry:
+        # lv's elastances are calibrated alone: the parameterisation's derivations move the others
+        heart = next(r for r in _load(model / 'flat_heart_module_array.json')
+                     if r['name'] == 'heart')
+        assert heart['parameterisation'] == entry['parameterisation']
+        targets = [p['targets'] for p in _load(model / 'flat_heart_params_for_id.json')['params']]
+        assert ['heart/lv/E_A'] in targets and ['heart/lv/E_B'] in targets
     assert _load(model / 'flat_heart_obs_data.json')['data_items'][0]['operands'] == ['heart/lv/q']
     upgraded = _simulate(model, library_dir, tmp_path / 'upgraded', split)
     for name, a, b in zip(split, original, upgraded):
