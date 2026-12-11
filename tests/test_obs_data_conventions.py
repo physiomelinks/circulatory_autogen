@@ -1,6 +1,6 @@
 """``name_for_plotting`` names the output *before* the operation, not the feature after it.
 
-The canonical example is ``resources/3compartment_obs_data.json``, where the ``mean`` and the
+The canonical example is ``tests/test_inputs/resources/3compartment_obs_data.json``, where the ``mean`` and the
 ``max`` of ``aortic_root/v`` carry the *same* label, ``v_{AR}``::
 
     mean          of aortic_root/v  ->  'v_{AR}'
@@ -83,7 +83,7 @@ def test_the_sweep_actually_finds_the_examples():
 def test_the_canonical_example_still_shows_the_convention():
     """If 3compartment ever stops sharing one label across two operations, the convention has
     changed and the rest of this file is enforcing a rule nobody follows any more."""
-    path = os.path.join(_ROOT, 'resources', '3compartment_obs_data.json')
+    path = os.path.join(_ROOT, 'tests', 'test_inputs', 'resources', '3compartment_obs_data.json')
     labels_by_operand = {}
     for item in _data_items(path):
         operand = (item.get('operands') or [None])[0]
@@ -116,7 +116,7 @@ def test_no_label_restates_its_own_operation(path):
     ]
     assert not offenders, (
         f'{os.path.relpath(path, _ROOT)}: item_name_for_plotting names the output *before* the '
-        f'operation (see resources/3compartment_obs_data.json, where mean and max of '
+        f'operation (see tests/test_inputs/resources/3compartment_obs_data.json, where mean and max of '
         f'aortic_root/v are both "v_{{AR}}"). These restate their own operation: '
         + '; '.join(f'{label!r} (operation {op!r} on {operand})'
                     for label, op, operand in offenders))

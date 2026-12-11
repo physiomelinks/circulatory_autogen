@@ -31,7 +31,7 @@ def _study(tmp_path, *suffixes):
     resources = tmp_path / 'resources'
     resources.mkdir(exist_ok=True)
     for suffix in suffixes or ('_module_array.csv', '_parameters.json'):
-        shutil.copy(os.path.join(REPO, 'resources', '3compartment' + suffix), resources)
+        shutil.copy(os.path.join(REPO, 'tests', 'test_inputs', 'resources', '3compartment' + suffix), resources)
     return {'file_prefix': '3compartment', 'input_param_file': '3compartment_parameters.json',
             'model_type': 'cellml', 'resources_dir': str(resources),
             'generated_models_dir': str(tmp_path / 'generated'),
@@ -81,7 +81,8 @@ def test_the_shipped_user_inputs_yaml_names_no_path_of_one_machine():
     assert '/home/' not in text and '/hpc/' not in text
     config = yaml.safe_load(text)
     assert not os.path.isabs(config['param_id_obs_path'])
-    assert os.path.isfile(os.path.join(REPO, config['param_id_obs_path']))
+    # the file `cuflynx-modules system-model 3compartment` writes
+    assert config['param_id_obs_path'] == f"resources/{config['file_prefix']}_obs_data.json"
     for key in ('cpp_generated_models_dir', 'cpp_1d_model_config_path'):
         assert key not in config
 
@@ -286,7 +287,8 @@ def test_parameters_path_sets_input_param_file(tmp_path, monkeypatch):
     del config['input_param_file']
     elsewhere = tmp_path / 'params'
     elsewhere.mkdir()
-    shutil.copy(os.path.join(REPO, 'resources', '3compartment_parameters.json'), elsewhere)
+    shutil.copy(os.path.join(REPO, 'tests', 'test_inputs', 'resources', '3compartment_parameters.json'),
+                elsewhere)
     config['parameters_path'] = os.path.join('params', '3compartment_parameters.json')
     monkeypatch.chdir(tmp_path)
     parsed = YamlFileParser().parse_user_inputs_file(config)

@@ -9,7 +9,7 @@ without the module library.
 
 The supermodule model is the module library's 3compartment system model (its heart a
 supermodule instance), run against the library CI pins (``tests/MODULE_LIBRARY_REF``; skipped
-without it). The host-only model is ``resources/3compartment`` on the built-in modules.
+without it). The host-only model is ``tests/test_inputs/resources/3compartment`` on the built-in modules.
 """
 import json
 import os

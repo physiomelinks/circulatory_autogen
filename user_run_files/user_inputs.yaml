@@ -5,7 +5,10 @@ DEBUG: false # TODO change back
 # commented out unless you are pointing at your own config; a committed value here would send
 # every fresh clone to a file that only exists on one machine. Example:
 # user_inputs_path_override: /abs/path/to/my_study/user_inputs.yaml
-file_prefix: 3compartment 
+# file_prefix names the model: resources/<file_prefix>_module_array.json and its parameters. The
+# 3compartment model comes from the module library; copy it into resources/ with
+#   cuflynx-modules system-model 3compartment
+file_prefix: 3compartment
 # input_param_file (nested JSON, in resources) holds the model's parameter values. When values are
 # missing, generation writes <file_prefix>_parameters_unfinished.json in resources with
 # EMPTY_MUST_BE_FILLED where a value is needed. A parameters CSV is refused; convert it with

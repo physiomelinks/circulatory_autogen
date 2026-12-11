@@ -96,6 +96,14 @@ next release; add to that section as you land a change.
 
 ### Changed
 
+- The 3compartment starter model comes from the module library: `cuflynx-init` copies the
+  pinned release's `3compartment` system model (module array JSON, parameters, obs_data,
+  params_for_id) into `resources/`, and `cuflynx-modules system-model NAME [--into DIR]
+  [--library-dir DIR] [--force]` copies any system model of a library
+  (`utilities.system_models.copy_system_model`). The repository's `resources/3compartment_*`
+  files are removed; the tests keep theirs in `tests/test_inputs/resources/`. The
+  `workflow_quickstart` notebook copies the model the same way and names the library to its
+  `WorkflowBuilder`.
 - A derivation leaves a parameter set by hand as it is, as it does a calibrated one: the
   host's derivations too, not only a library's (`cuflynx-derive` neither checks nor writes it,
   and generation keeps it a parameter). `derivations.is_calibrated` and `calibrated_outputs`

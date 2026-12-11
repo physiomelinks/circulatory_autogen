@@ -55,8 +55,9 @@ cuflynx-generate False
 ```
 
 The package ships no `user_inputs.yaml` of its own. `cuflynx-init` writes a starter study to
-begin from: `user_run_files/user_inputs.yaml` and the 3compartment model's resources (module
-array, parameters, params_for_id and obs_data), then prints what to run next. It never
+begin from: `user_run_files/user_inputs.yaml` and, in `resources/`, the 3compartment model of the
+module library release libcuflynx pins (module array, parameters, params_for_id and obs_data),
+then prints what to run next. It never
 overwrites a file unless given `--force`.
 
 ```

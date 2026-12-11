@@ -46,8 +46,11 @@ The following are the steps for model autogeneration.
 !!! info
     If the name of your model is *3compartment*, the user files needed for generation are:
 
-    - `3compartment_module_array.csv`
+    - `3compartment_module_array.json`
     - `3compartment_parameters.json`
+
+    The 3compartment model is a system model of the module library; copy it into your resources
+    directory with `cuflynx-modules system-model 3compartment`.
 
 !!! Note
     You can refer to the section [Designing a new model](design-model.md) for more details on creating module_array and parameters files.
