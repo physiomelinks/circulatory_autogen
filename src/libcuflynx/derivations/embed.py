@@ -47,9 +47,9 @@ import libcellml as lc
 from libcuflynx.derivations.cellml_method import (DerivationModelError, load_derivation_model,
                                                   units_factor)
 from libcuflynx.derivations.core import (DERIVATIONS_SUFFIX, OWN_PREFIX, Derivation,
-                                         derivations_file_for, is_kept, load_derivations,
-                                         load_obs_items, order_derivations, parameter_path,
-                                         read_parameters, resolve_inputs)
+                                         derivations_file_for, is_kept, is_series,
+                                         load_derivations, load_obs_items, order_derivations,
+                                         parameter_path, read_parameters, resolve_inputs)
 from libcuflynx.derivations.python_method import derivation_function, split_python_spec
 from libcuflynx.errors import CAInputError
 from libcuflynx.utilities import parameters_file as pf
@@ -100,15 +100,23 @@ class PythonDerivation:
     folder: str             # where the generated model keeps a copy of its file
     inputs: dict            # input or fixed constant symbol -> its parameter (file name)
     outputs: dict           # output symbol -> the parameter it sets (file name)
-    units: dict             # symbol -> units, of inputs, fixed constants and outputs
+    units: dict             # symbol -> units, of inputs, series, fixed constants and outputs
+    series: dict = field(default_factory=dict)  # series input symbol -> {'t', 'value'} arrays
+    kept: tuple = ()        # output symbols whose parameter is kept (calibrated, set by hand)
 
     def runtime_entry(self):
         '''Its entry in ``<prefix>_python_derivations.json``.'''
         file, function = split_python_spec(self.derivation.spec, self.derivation.base_dir)
         python = function if file is None else \
             f'{GENERATED_DIR}/{self.folder}/{os.path.basename(file)}:{function}'
-        return {'name': self.derivation.name, 'python': python, 'inputs': self.inputs,
-                'outputs': self.outputs, 'units': self.units}
+        entry = {'name': self.derivation.name, 'python': python, 'inputs': self.inputs,
+                 'outputs': self.outputs, 'units': self.units}
+        if self.kept:
+            entry['kept_outputs'] = list(self.kept)
+        if self.series:
+            entry['series'] = {s: {k: v.tolist() for k, v in data.items()}
+                               for s, data in self.series.items()}
+        return entry
 
 
 def _copy_files(files, target_dir):
@@ -397,6 +405,24 @@ def plan_embedding(parameters_path, obs_data_path=None, library=(), require_obs=
         plan.rows.append(row)
         return name
 
+    def series_input(d, symbol, kind, ref, what):
+        """The ``{'t', 'value'}`` of the obs_data input ``symbol`` of ``d`` when its item is a
+        series, else None (and None without ``obs_data_path``: the input is then taken for a
+        number)."""
+        nonlocal obs_items
+        if obs_data_path is None:
+            return None
+        if obs_items is None:
+            obs_items = load_obs_items(obs_data_path)
+        item = obs_items[kind].get(ref)
+        if item is None or not is_series(item):
+            return None
+        one = Derivation(d.name, {symbol: (kind, ref)}, {}, d.method, d.spec, d.base_dir)
+        try:
+            return resolve_inputs(one, doc, obs_items)[symbol]
+        except ValueError as e:
+            raise CAInputError(f'{what}: input {symbol!r}: {e}') from None
+
     for d in ordered:
         source, local, entry = info[d.name]
         level = COMPONENT_PREFIX + local
@@ -413,7 +439,8 @@ def plan_embedding(parameters_path, obs_data_path=None, library=(), require_obs=
             continue
         if d.method == 'python':
             plan.python.append(_plan_python(plan, d, local_form[d.name], source, entry,
-                                            component, outputs, what, doc, own_parameter))
+                                            component, outputs, what, doc, own_parameter,
+                                            series_input))
             continue
         if not _IDENTIFIER.match(component):
             raise CAInputError(f'{what}: an embedded derivation is a component of the model, '
@@ -483,14 +510,16 @@ def plan_embedding(parameters_path, obs_data_path=None, library=(), require_obs=
     return plan
 
 
-def _plan_python(plan, d, local, source, entry, component, outputs, what, doc, own_parameter):
+def _plan_python(plan, d, local, source, entry, component, outputs, what, doc, own_parameter,
+                 series_input):
     """The :class:`PythonDerivation` of the python derivation ``d`` (host form; ``local`` as
-    its file writes it), adding the parameters it reads and its own to ``plan``."""
+    its file writes it), adding the parameters it reads and its own to ``plan``. A series
+    input is not a parameter: its data goes in the derivation's runtime entry."""
     try:
         derivation_function(d.spec, d.base_dir)
     except ValueError as e:
         raise CAInputError(f'{what}: {e}') from None
-    inputs, units = {}, {}
+    inputs, units, series = {}, {}, {}
 
     def leaf_units(ref, local_ref):
         leaf = pf.get_leaf(doc, list(parameter_path(doc, ref)))
@@ -512,6 +541,8 @@ def _plan_python(plan, d, local, source, entry, component, outputs, what, doc, o
             plan.required[name] = _kind(ref)
             plan.file_names[name] = ref
             inputs[symbol], units[symbol] = name, leaf_units(ref, local.inputs[symbol][1])
+        elif (found := series_input(d, symbol, kind, ref, what)) is not None:
+            series[symbol], units[symbol] = found['value'], found['units']
         else:
             inputs[symbol] = own_parameter(d, source, symbol, kind, ref, what, None, None)
             units[symbol] = ''
@@ -531,7 +562,8 @@ def _plan_python(plan, d, local, source, entry, component, outputs, what, doc, o
     # the helpers set parameters by the names the parameters file gives them
     return PythonDerivation(d, entry, d.name if entry is not None else component,
                             {s: plan.file_names[name] for s, name in inputs.items()},
-                            {s: d.outputs[s] for s in outputs}, units)
+                            {s: d.outputs[s] for s in outputs}, units, series,
+                            tuple(sorted(set(d.outputs) - set(outputs))))
 
 
 def units_blocks(plan, existing):
