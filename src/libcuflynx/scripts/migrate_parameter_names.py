@@ -126,7 +126,7 @@ def _rewrite_rows(path, places, variables_of, kind=None):
 
 def _sources(args):
     return ModuleSources({'module_library_dirs': args.module_library_dirs or None,
-                          'external_modules_dir': args.external_modules_dir,
+                          'external_modules_dir': args.external_modules_dirs,
                           'use_builtin_modules': False if args.no_builtin_modules else None}).config_files
 
 
@@ -206,7 +206,8 @@ def build_parser():
                                              'or the older .csv when there is no .json)')
     parser.add_argument('--module-library-dir', dest='module_library_dirs', action='append',
                         default=[], metavar='DIR', help='a module library (repeatable)')
-    parser.add_argument('--external-modules-dir', default=None, metavar='DIR')
+    parser.add_argument('--external-modules-dir', dest='external_modules_dirs', action='append',
+                        metavar='DIR', help="the model's external_modules_dir (repeatable)")
     parser.add_argument('--no-builtin-modules', action='store_true',
                         help='leave libcuflynx\'s built-in modules out (as a module library '
                              'with its own copies of them does)')
@@ -222,7 +223,7 @@ def run(args):
         files = [args.parameters or _host_parameters(args.module_array)]
         kind = MODEL
     else:
-        if not args.module_library_dirs and not args.external_modules_dir:
+        if not args.module_library_dirs and not args.external_modules_dirs:
             raise SystemExit('--supermodule-config needs --module-library-dir (the library its '
                              'submodules come from), to check each name against them.')
         entry, files = supermodule_files(args.supermodule_config)
