@@ -487,3 +487,48 @@ def test_vbdf_passes_the_scale_floor_to_nominal_scale(aadc_licensed, tmp_path, m
     pid.sim_helper.solver_info['vbdf_scale_floor'] = 1e-6   # a changed floor re-scales
     AB.cost_and_grad(pid, _PROBE_P0)
     assert seen == [1e-9, 1e-6]
+
+
+@pytest.mark.integration
+def test_vbdf_follows_a_change_of_a_constant_it_does_not_calibrate(aadc_licensed, tmp_path):
+    """The vbdf kernels bake every non-calibrated variable in as a float. Kept across a change
+    of one (here k, which feeds the computed constant gamma = k / C) they integrated the old
+    model and returned the old cost (#265). The driver re-records when such a value changes:
+    the cost after the change equals a fresh driver's at the new value."""
+    pytest.importorskip("aadc_ode")
+    if not AB._vbdf_available():
+        pytest.skip("aadc-ode >= 0.15 not installed")
+    obs = _PROBE_OBS["mixed"]
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    pid = _probe_pid(tmp_path / "a", obs)
+    c_before, _ = _vbdf_cost_and_grad(pid, _PROBE_P0)
+    pid.sim_helper.set_param_vals(["m/k"], [0.09])
+    c_after, g_after = _vbdf_cost_and_grad(pid, _PROBE_P0)
+
+    fresh = _probe_pid(tmp_path / "b", obs)
+    fresh.sim_helper.set_param_vals(["m/k"], [0.09])
+    c_fresh, g_fresh = _vbdf_cost_and_grad(fresh, _PROBE_P0)
+    assert abs(c_after - c_before) > 1e-3 * abs(c_before), "k does not move the cost"
+    assert c_after == pytest.approx(c_fresh, rel=1e-10)
+    np.testing.assert_allclose(g_after, g_fresh, rtol=1e-8)
+
+
+@pytest.mark.integration
+def test_vbdf_refuses_rates_that_depend_on_time(aadc_licensed, tmp_path, monkeypatch):
+    """The vbdf kernels are recorded at t = 0 and have no time input, so on a model whose
+    rates read the time they would integrate the system frozen at t = 0 (#359). Refused,
+    naming the strategy, until aadc-ode's Kernel takes the time."""
+    pytest.importorskip("aadc_ode")
+    if not AB._vbdf_available():
+        pytest.skip("aadc-ode >= 0.15 not installed")
+    import sys
+    rate_x = '<apply><minus/><apply><times/><ci>alpha</ci><ci>x</ci></apply><ci>P</ci></apply>'
+    forced = ('<apply><minus/><apply><times/><ci>alpha</ci><ci>x</ci>'
+              '<apply><cos/><ci>t</ci></apply></apply><ci>P</ci></apply>')
+    assert rate_x in _PROBE_CELLML
+    monkeypatch.setattr(sys.modules[__name__], "_PROBE_CELLML",
+                        _PROBE_CELLML.replace(rate_x, forced))
+    pid = _probe_pid(tmp_path, _PROBE_OBS["mean"])
+    with pytest.raises(NotImplementedError, match="gradient_strategy 'vbdf'.*depend on the variable"):
+        AB.cost_and_grad(pid, _PROBE_P0)

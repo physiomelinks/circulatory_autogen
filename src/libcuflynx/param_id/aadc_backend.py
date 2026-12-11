@@ -1614,13 +1614,22 @@ def _cost_and_grad_vbdf(pid, param_vals):
         return 0.0, np.zeros(n_p)
     needs_vars = any(kind == 'var' for kind, _, _ in operand_spec)
 
-    # ---- Record rates kernel f and operand kernel g once, cached on pid. The
-    # calibrated parameters enter as kernel params, and the computed constants
-    # are recomputed on the tape from them, so param -> computed-constant ->
-    # rhs derivatives flow (fixes the stale-constant gradient bug).
+    # The kernels are recorded at t = 0 and have no time input (#359).
+    from libcuflynx.solver_wrappers.aadc_python_solver_helper import (
+        recording_key, refuse_time_dependent_rates)
+    refuse_time_dependent_rates(sim_helper, variables_all, "gradient_strategy 'vbdf'")
+
+    # ---- Record rates kernel f and operand kernel g once, cached on pid, and again when what
+    # they bake in changed. The calibrated parameters enter as kernel params, and the computed
+    # constants are recomputed on the tape from them, so param -> computed-constant -> rhs
+    # derivatives flow. Every other variable (a params_to_change value, a constant moved by
+    # set_param_vals, a parameter not calibrated in this run) is a float on the kernels, so a
+    # kernel kept across a change of one would integrate the old model (#265): the key is
+    # those values, the AD set and the operands.
+    kernel_key = recording_key(variables_all, [i for g in ad_groups for i in g], n,
+                               [list(map(str, spec)) for spec in operand_spec])
     cache = getattr(pid, '_aadc_vbdf', None)
-    if cache is None or cache.get('ad_groups') != ad_groups \
-            or cache.get('operand_spec') != operand_spec:
+    if cache is None or cache.get('key') != kernel_key:
         def _vars_tape(k_params):
             v = list(variables_all)
             for i, idxs in enumerate(ad_groups):
@@ -1664,7 +1673,7 @@ def _cost_and_grad_vbdf(pid, param_vals):
 
         controller, switch_stops = _resolve_vbdf_controller(
             sim_helper.solver_info, int(f_kernel.jacobian_branch_count))
-        cache = dict(n_p=n_p, ad_groups=[list(g) for g in ad_groups],
+        cache = dict(n_p=n_p, ad_groups=[list(g) for g in ad_groups], key=kernel_key,
                      operand_spec=list(operand_spec), f=f_kernel, g=g_kernel,
                      controller=controller, switch_stops=switch_stops, scale=None)
         pid._aadc_vbdf = cache
