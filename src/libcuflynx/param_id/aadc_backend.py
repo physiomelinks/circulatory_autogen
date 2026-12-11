@@ -71,6 +71,33 @@ def refuse_grouped_entries(param_id_info):
         f"CVODE_myokit, whose gradients support them, or set do_ad: false.")
 
 
+def prepare_first_segment(sim_helper, protocol_info):
+    """Put the helper at the start of the segment the AADC gradient integrates (#267).
+
+    Every AADC gradient path reads the horizon (``pre_steps``/``n_steps``), the initial state
+    (``states``) and the constants straight off the helper, so they have to be the ones the
+    forward cost uses. The forward path sets them per experiment (ProtocolExecutor: reset_states,
+    update_times, then the first sub-experiment's params_to_change); the gradient used whatever
+    the helper last held -- after an offline warm-up that was the warm-up's horizon (130 steps
+    instead of 500 on Lotka-Volterra with offline_pre_time 1.3 s and sim_time 5 s), and after a
+    forward run the defaults without params_to_change. Same steps as ProtocolExecutor, for the
+    one cost experiment's first segment; a protocol without times (hand-built) is left alone.
+    """
+    if not protocol_info or not protocol_info.get('sim_times') or \
+            protocol_info.get('pre_times') is None:
+        return
+    from libcuflynx.parsers.PrimitiveParsers import cost_experiment_idxs
+    exp_idx = (cost_experiment_idxs(protocol_info) or [0])[0]
+    sim_helper.reset_states()
+    sim_helper.update_times(sim_helper.dt, 0.0, float(protocol_info['sim_times'][exp_idx][0]),
+                            float(protocol_info['pre_times'][exp_idx]))
+    params_to_change = protocol_info.get('params_to_change') or {}
+    if params_to_change:
+        sim_helper.set_param_vals(list(params_to_change.keys()),
+                                  [params_to_change[k][exp_idx][0] for k in params_to_change],
+                                  change_states=True)
+
+
 def cost_and_grad(pid, param_vals):
     """Compute J(p) and ∇J(p) via AADC.
 
@@ -92,6 +119,7 @@ def cost_and_grad(pid, param_vals):
             param_names.append(pn)
 
     pid.sim_helper.set_param_vals(param_names_raw, param_vals)
+    prepare_first_segment(pid.sim_helper, getattr(pid, 'protocol_info', None))
     pid.sim_helper._ad_param_names = list(param_names)
 
     ad_indices = []
