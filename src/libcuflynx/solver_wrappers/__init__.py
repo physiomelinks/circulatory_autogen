@@ -175,12 +175,27 @@ def get_simulation_helper(model_path: str = None, solver: str = None,
             None (the default) takes what the emulator was trained with, else 'error'.
 
     Returns:
-        SimulationHelper: The backend instance for the requested solver.
+        SimulationHelper: The backend instance for the requested solver. When the generated
+        model has python derivations (``<prefix>_python_derivations.json`` beside it), its
+        ``set_param_vals`` also sets the outputs of those that read a parameter it set
+        (`libcuflynx.derivations.runtime`), and ``python_derivations`` holds them.
 
     Raises:
         ValueError: If the solver is unknown or incompatible with ``model_type``.
         RuntimeError: If the requested backend is not installed.
     """
+    helper = _simulation_helper(model_path, solver, model_type, dt, sim_time, solver_info,
+                                pre_time, use_emulator, emulator_dir, emulator_bundle,
+                                out_of_bounds)
+    if use_emulator:
+        return helper
+    # the model's python derivations run whenever a parameter they read is set
+    from libcuflynx.derivations.runtime import attach_python_derivations
+    return attach_python_derivations(helper, model_path)
+
+
+def _simulation_helper(model_path, solver, model_type, dt, sim_time, solver_info, pre_time,
+                       use_emulator, emulator_dir, emulator_bundle, out_of_bounds):
     if use_emulator:
         if EmulatorSimulationHelper is None:
             # Same reason-carrying message as every other backend (#410): "not

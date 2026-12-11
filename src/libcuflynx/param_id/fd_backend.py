@@ -128,11 +128,13 @@ def features_from_operands(pid, operands_list):
 _features = observable_features
 
 
-def cost_gradient(pid, param_vals, h=1e-3):
+def cost_gradient(pid, param_vals, h=1e-3, entries=None, cost=None):
     """dJ/dtheta by central differences on the cost -- the backend-agnostic gradient.
 
-    Deliberately differentiates ``get_cost_from_params``, the same function the optimiser
-    minimises, so the jacobian and the objective cannot describe different functions. The step
+    Deliberately differentiates ``get_cost_from_params`` (or ``cost``, whichever function the
+    optimiser minimises), so the jacobian and the objective cannot describe different
+    functions. Only the ``entries`` given (indices; default all) are differenced; the others
+    are 0. The step
     is ``_step``'s per-parameter relative one, for the same reason it is there: CA parameters
     span many orders of magnitude and one absolute step cannot suit them all.
 
@@ -144,8 +146,9 @@ def cost_gradient(pid, param_vals, h=1e-3):
     mins = np.asarray(pid.param_id_info["param_mins"], dtype=float)
     maxs = np.asarray(pid.param_id_info["param_maxs"], dtype=float)
 
+    cost = cost or pid.get_cost_from_params
     grad = np.zeros_like(param_vals)
-    for j in range(param_vals.size):
+    for j in (range(param_vals.size) if entries is None else entries):
         step = _step(float(param_vals[j]), mins[j], maxs[j], h)
         # Kept inside [min, max], and the denominator is the span actually used. At a bound
         # the difference simply becomes one-sided. This matters for an emulator, which is only
@@ -161,7 +164,7 @@ def cost_gradient(pid, param_vals, h=1e-3):
         p_plus[j] = upper
         p_minus = param_vals.copy()
         p_minus[j] = lower
-        grad[j] = (pid.get_cost_from_params(p_plus) - pid.get_cost_from_params(p_minus)) / span
+        grad[j] = (float(cost(p_plus)) - float(cost(p_minus))) / span
     return grad
 
 

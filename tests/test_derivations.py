@@ -186,8 +186,13 @@ def test_the_files_beside_each_other_are_named_from_one_another():
      'has too many properties'),
     (lambda d: d['derivations'][0]['inputs']['MAP'].update(model='x'), "'model' was unexpected"),
     (lambda d: d['derivations'][0].update(outputs={}), 'should be non-empty'),
-    (lambda d: d['derivations'][1].update(fixed_constants=['k']),
-     "'cellml' is a dependency of 'fixed_constants'"),
+    # a python derivation's constant has a value and units; a cellml one's does not
+    (lambda d: d['derivations'][1].update(fixed_constants=['k']), "'k' is not of type 'object'"),
+    (lambda d: d['derivations'][1].update(fixed_constants=[{'name': 'k', 'value': 1.0}]),
+     "'units' is a required property"),
+    (lambda d: d['derivations'][0].update(
+        fixed_constants=[{'name': 'k', 'value': 1.0, 'units': 'dimensionless'}]),
+     'should not be valid under'),
     (lambda d: d['derivations'][0].update(fixed_constants=['k', 'k']), 'has non-unique elements'),
 ])
 def test_a_derivations_file_the_schema_refuses(toy, change, message):

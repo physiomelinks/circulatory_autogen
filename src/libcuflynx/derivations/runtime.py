@@ -1,0 +1,141 @@
+'''
+Python derivations at run time.
+
+A generated model's python derivations stay outside the model: their outputs are parameters of
+it, and their inputs parameters too (a model parameter, or the derivation's own
+``derivation_<name>/<symbol>`` for an obs_data input or a fixed constant). Generation lists them
+in ``<prefix>_python_derivations.json`` beside the model (:mod:`.embed`), and
+``get_simulation_helper`` attaches them to the model's simulation helper
+(:func:`attach_python_derivations`): after every ``set_param_vals`` that sets a parameter a
+derivation reads, the derivation runs again and its outputs are set too. So a calibration may
+vary the inputs and constants of a python derivation, by any method.
+
+The function is not part of the model's equations, so a gradient method cannot differentiate
+through it: ``ParamID.get_gradient`` takes the gradient for a calibrated parameter a python
+derivation reads by central finite differences on the cost (:func:`fd_entries`), and the exact
+gradient for the rest.
+'''
+
+import json
+import math
+import os
+
+from libcuflynx.derivations.embed import RUNTIME_SUFFIX
+from libcuflynx.derivations.python_method import (DerivationFunctionError,
+                                                  derivation_function)
+from libcuflynx.schemas import PYTHON_DERIVATIONS_SCHEMA
+from libcuflynx.schemas.validation import validate
+from libcuflynx.solver_wrappers.param_grouping import pair_names_with_values
+
+
+def runtime_file_for(model_path):
+    '''``<prefix>_python_derivations.json`` beside the generated model ``model_path``
+    (``<prefix>.cellml``, ``<prefix>.py``, ...).'''
+    directory, base = os.path.split(str(model_path))
+    return os.path.join(directory, os.path.splitext(base)[0] + RUNTIME_SUFFIX)
+
+
+class PythonDerivations:
+    '''The python derivations of a generated model (:func:`runtime_file_for`), with the values
+    of the parameters they read and set, as last set.'''
+
+    def __init__(self, path):
+        with open(path, encoding='utf-8') as f:
+            doc = json.load(f)
+        validate(PYTHON_DERIVATIONS_SCHEMA, doc, source=str(path), what='python derivations file')
+        base_dir = os.path.dirname(os.path.abspath(path))
+        self.entries = [dict(entry, function=derivation_function(entry['python'], base_dir))
+                        for entry in doc['derivations']]
+        #: every model parameter a derivation reads
+        self.inputs = {name for e in self.entries for name in e['inputs'].values()}
+        #: every model parameter a derivation sets
+        self.outputs = {name for e in self.entries for name in e['outputs'].values()}
+        self.values = {}
+
+    def update(self, param_names, param_vals):
+        '''Take the values ``set_param_vals`` was given (names and values as it takes them) and
+        evaluate every derivation that reads one, or reads an output of one evaluated here.
+        Returns ``(names, values)`` of the outputs to set; empty when no input was set. A value
+        that is not a number (a symbol) is not taken.'''
+        changed = set()
+        for name_or_list, value_or_list in zip(param_names, param_vals):
+            for name, value in pair_names_with_values(name_or_list, value_or_list):
+                if name not in self.values:
+                    continue
+                try:
+                    self.values[name] = float(value)
+                except (TypeError, ValueError, RuntimeError):  # RuntimeError: a CasADi symbol
+                    continue
+                changed.add(name)
+        names, values = [], []
+        for e in self.entries:
+            if not changed.intersection(e['inputs'].values()):
+                continue
+            result = e['function']({s: self.values[n] for s, n in e['inputs'].items()},
+                                   dict(e['units']))
+            if not isinstance(result, dict) or set(result) != set(e['outputs']):
+                raise DerivationFunctionError(
+                    f"python derivation '{e['name']}' ({e['python']}) returned "
+                    f"{sorted(result) if isinstance(result, dict) else type(result).__name__}; "
+                    f"its outputs are {sorted(e['outputs'])}.")
+            for symbol, name in e['outputs'].items():
+                value = float(result[symbol])
+                if not math.isfinite(value):
+                    raise DerivationFunctionError(
+                        f"python derivation '{e['name']}': output '{symbol}' is {value} with "
+                        f"inputs {({s: self.values[n] for s, n in e['inputs'].items()})}.")
+                self.values[name] = value
+                changed.add(name)
+                names.append(name)
+                values.append(value)
+        return names, values
+
+
+def attach_python_derivations(helper, model_path):
+    '''Give ``helper`` (a SimulationHelper of the generated model ``model_path``) the model's
+    python derivations, when it has any: its ``set_param_vals`` (and a CasADi or AADC helper's
+    ``_create_param_subset``) then also sets the outputs of every derivation that reads a
+    parameter it set. ``helper.python_derivations`` is the :class:`PythonDerivations`, or None.
+    Returns ``helper``.'''
+    path = runtime_file_for(model_path) if model_path else None
+    if path is None or not os.path.isfile(path):
+        helper.python_derivations = None
+        return helper
+    runtime = PythonDerivations(path)
+    names = sorted(runtime.inputs | runtime.outputs)
+    runtime.values = {name: float(value)
+                      for name, value in zip(names, helper.get_init_param_vals(names))}
+    set_param_vals = helper.set_param_vals
+
+    def set_with_derivations(param_names, param_vals, change_states=True):
+        set_param_vals(param_names, param_vals, change_states=change_states)
+        outputs, values = runtime.update(param_names, param_vals)
+        if outputs:
+            set_param_vals(outputs, values, change_states=change_states)
+
+    helper.set_param_vals = set_with_derivations
+    create_param_subset = getattr(helper, '_create_param_subset', None)
+    if create_param_subset is not None:
+        def create_with_derivations(param_names, param_vals=None):
+            create_param_subset(param_names, param_vals)
+            if param_vals is not None:
+                outputs, values = runtime.update(param_names, param_vals)
+                if outputs:
+                    set_param_vals(outputs, values)
+
+        helper._create_param_subset = create_with_derivations
+    helper.python_derivations = runtime
+    return helper
+
+
+def fd_entries(param_id_info, runtime):
+    '''The indices of the params_for_id entries one of whose parameters a python derivation of
+    ``runtime`` reads: their gradient is taken by finite differences.'''
+    if runtime is None:
+        return []
+    found = []
+    for j, names in enumerate(param_id_info['param_names']):
+        members = names if isinstance(names, (list, tuple)) else [names]
+        if runtime.inputs.intersection(members):
+            found.append(j)
+    return found
