@@ -120,3 +120,58 @@ def test_draw_pooled_with_series_has_a_legend_entry_per_series():
     assert [t.get_text() for t in ax.get_legend().get_texts()] == [
         "s = 0", "s = 1", "data", "model"]
     plt.close(fig)
+
+
+def _six_experiments(pairs):
+    """One point per experiment, experiment e at params_to_change (u, v) = pairs[e]."""
+    ptc = {"drug/u": [[float(u)] for u, _ in pairs], "load/v": [[float(v)] for _, v in pairs]}
+    return _points(*[(e, 0) for e in range(len(pairs))]), ptc
+
+
+def _drawn(points, layout):
+    """(data xs, model xs, legend labels) of the drawn figure."""
+    import matplotlib.pyplot as plt
+    fig, ax = plt.subplots()
+    assert draw_pooled(ax, points, layout, "b")
+    marks = {m: [line.get_xdata()[0] for line in ax.lines if line.get_marker() == m]
+             for m in ("s", "o")}
+    legend = [t.get_text() for t in ax.get_legend().get_texts()]
+    plt.close(fig)
+    return marks["s"], marks["o"], legend
+
+
+def _assert_side_by_side(data, model, xs):
+    """Every point drawn at its own place, within 0.3 of the step (1 here) of its x."""
+    assert len(data) == len(model) == 6 and len(set(data + model)) == 12
+    for d, m in zip(sorted(data), sorted(model)):
+        assert d < m
+    assert all(min(abs(d - x) for x in xs) < 0.3 for d in data + model)
+
+
+def test_a_two_by_three_design_one_output_per_experiment():
+    """Six experiments, (u, v) in [0, 1] x [1, 2, 3]: x is u, v the series, and the three
+    series at each u side by side rather than on one vertical line."""
+    points, ptc = _six_experiments([(0, 1), (0, 2), (0, 3), (1, 1), (1, 2), (1, 3)])
+    layout = pooled_layout("pooled", points, ptc, _no_model)
+    assert layout["xlabel"] == "drug/u" and layout["xs"] == [0.0, 0.0, 0.0, 1.0, 1.0, 1.0]
+    assert layout["series"] == ["load/v = 1", "load/v = 2", "load/v = 3"] * 2
+    data, model, legend = _drawn(points, layout)
+    _assert_side_by_side(data, model, [0.0, 1.0])
+    assert legend == ["load/v = 1", "load/v = 2", "load/v = 3", "data", "model"]
+    names = pooled_layout("pooled_vs_exp_name", points, ptc, _no_model)
+    assert names["xs"] == [0.0, 1.0, 2.0, 3.0, 4.0, 5.0]
+
+
+def test_an_irregular_design_with_a_repeated_experiment():
+    """(u, v) = (0, 1), (1, 2), (2, 3), (0, 0), (1, 2), (1, 4): a repeated (1, 2), a v of 0
+    after larger ones, and gaps. The repeat is drawn beside its twin, not on top of it, and
+    the legend is in order of v."""
+    points, ptc = _six_experiments([(0, 1), (1, 2), (2, 3), (0, 0), (1, 2), (1, 4)])
+    layout = pooled_layout("pooled", points, ptc, _no_model)
+    assert layout["xlabel"] == "drug/u" and layout["xs"] == [0.0, 1.0, 2.0, 0.0, 1.0, 1.0]
+    assert layout["series_order"] == [f"load/v = {v}" for v in range(5)]
+    data, model, legend = _drawn(points, layout)
+    _assert_side_by_side(data, model, [0.0, 1.0, 2.0])
+    assert legend == [f"load/v = {v}" for v in range(5)] + ["data", "model"]
+    names = pooled_layout("pooled_vs_exp_name", points, ptc, _no_model)
+    assert names["xs"] == [0.0, 1.0, 2.0, 3.0, 4.0, 5.0]   # the twins keep a tick each
