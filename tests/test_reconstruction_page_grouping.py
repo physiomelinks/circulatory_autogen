@@ -294,6 +294,17 @@ def test_separate_vs_subexp_items_are_off_the_trace_page_but_scored(tmp_path, mo
     np.testing.assert_allclose(std, [0.0, 0.0, (1.0 - 2.0) / 0.2])
 
 
+def test_a_plot_type_list_draws_each_type(tmp_path, monkeypatch):
+    """[separate_vs_subexp, horizontal]: on the trace page as well as on a page of its own."""
+    items, info, plotter, obs_dicts = _separate_vs_subexp_case(tmp_path)
+    info["plot_type"] = [["horizontal"]] + [["separate_vs_subexp", "horizontal"]] * 2
+    pages, _, _ = _run(tmp_path, items, 2, monkeypatch, obs_info=info)
+    (page,) = pages
+    assert page["labels"].count("max gt") == 3
+    paths = plotter.plot_subexp_feature_pages(obs_dicts)
+    assert [os.path.basename(path) for path in paths] == ["subexp_features_model_obs_0.png"]
+
+
 def test_separate_vs_subexp_items_get_a_page_against_the_subexperiment(tmp_path, monkeypatch):
     """One page per group: the data at each subexperiment index with its std bar, and the
     best fit beside it."""

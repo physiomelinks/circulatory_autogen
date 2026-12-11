@@ -218,8 +218,8 @@ def _resolve_output(name, outputs):
             'the best fit against its data, from the outputs a calibration saves per '
             'experiment it fits (all_outputs_with_best_param_vals_exp_<e>.npz) and its '
             'obs_data: "items", per data_item its data_item_name, trace_name (what its page is '
-            'about), item_name (its item_name_for_plotting), data_type, operation, operation_kwargs, plot_type (a constant without '
-            'one: horizontal, as the calibration\'s plots read it; "None" is None), unit, '
+            'about), item_name (its item_name_for_plotting), data_type, operation, operation_kwargs, plot_type (the list of plot '
+            'types the calibration\'s plots draw, a missing one its default; [] for null), unit, '
             'experiment_idx, subexperiment_idx, window (its subexperiment\'s start and end '
             'times), value, std, data_reference, t and model (its first operand over its '
             'subexperiment, in the item\'s unit; None when the solver did not log it), obs_t (a series: '
@@ -229,6 +229,7 @@ def _resolve_output(name, outputs):
 def _load_best_fit(run_dir, step_id, result):
     from libcuflynx.param_id.plot_outputs import ERROR_VEC_FILES, UNIT_FACTORS_FILE
     from libcuflynx.parsers.PrimitiveParsers import default_item_name_for_plotting
+    from libcuflynx.utilities.obs_data_helpers import resolved_plot_types
     obs = _load_obs_data(run_dir, step_id, result)
     protocol = obs.get('protocol_info') or {}
     sim_times = protocol.get('sim_times') or []
@@ -239,6 +240,10 @@ def _load_best_fit(run_dir, step_id, result):
     std_error = np.load(path) if os.path.isfile(path) else np.array([])
     if len(std_error) != len(data_items):
         std_error = [None] * len(data_items)
+    # as the calibration reads them: an explicit null draws nothing, a missing one the default
+    plot_types = resolved_plot_types(
+        [{**entry, 'plot_type': 'None'} if 'plot_type' in entry and entry['plot_type'] is None
+         else entry for entry in data_items], protocol)
     # the model's outputs are in its units, the data in each item's: drawn in the item's
     path = os.path.join(output_dir, UNIT_FACTORS_FILE)
     factors = np.load(path) if os.path.isfile(path) else np.array([])
@@ -246,7 +251,7 @@ def _load_best_fit(run_dir, step_id, result):
         factors = np.ones(len(data_items))
     outputs = {}
     items = []
-    for entry, error, factor in zip(data_items, std_error, factors):
+    for entry, error, plot_type, factor in zip(data_items, std_error, plot_types, factors):
         e = int(entry.get('experiment_idx', 0))
         k = int(entry.get('subexperiment_idx', 0))
         if e not in outputs:
@@ -274,9 +279,6 @@ def _load_best_fit(run_dir, step_id, result):
         name = str(entry['data_item_name'])
         value, std = entry.get('value'), entry.get('std')
         data_type = entry.get('data_type', 'constant')
-        plot_type = entry.get('plot_type', 'horizontal' if data_type == 'constant' else None)
-        if str(plot_type).lower() in ('none', 'null'):
-            plot_type = None
         obs_t = fit = None
         if data_type == 'series' and value is not None:
             obs_t = np.linspace(start, end, len(value))

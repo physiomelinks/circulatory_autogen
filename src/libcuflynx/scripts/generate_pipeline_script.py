@@ -1552,7 +1552,7 @@ def plot_sample_traces():
                             label=None if drew_recording else "data (recorded trace)")
                     drew_recording = True
                     continue
-                if obs["plot_type"] != "horizontal":
+                if "horizontal" not in obs["plot_type"]:
                     # Nothing sensible to draw for a frequency on a voltage
                     # axis; those observables are reported by the scalar panels.
                     continue
