@@ -421,7 +421,7 @@ class ChainedSimulationHelper(SimulationHelper):
         values = expand_modifier_param_vals(self._param_id_info, np.asarray(theta, float))
         if not run_pre_time(helper, self._param_id_info['param_names'], values,
                             self.plan.ptc_names, first_values, pre_time):
-            raise RuntimeError(f'the model failed in pre_time ({pre_time}) at theta {theta}')
+            raise PreTimeFailure(f'the model failed in pre_time ({pre_time}) at theta {theta}')
         states = np.asarray(helper.get_state_values(), float).copy()
         helper.reset_and_clear()
         return states
@@ -437,10 +437,15 @@ class ChainedSimulationHelper(SimulationHelper):
             raise RuntimeError('no parameters have been set on the emulator helper; call '
                                'set_theta(theta) or set_param_vals(...) before run().')
         if self._features is None:
-            self._features = self._predict(self._theta)
+            try:
+                self._features = self._predict(self._theta)
+            except PreTimeFailure:
+                return False
         return True
 
     def predict_ensemble(self, thetas):
+        '''Predict each member; a member whose pre_time fails gets no features, so its run()
+        fails as a model's would.'''
         thetas = np.atleast_2d(np.asarray(thetas, dtype=float))
         if thetas.shape[1] != self.num_params:
             raise ValueError(
@@ -448,11 +453,21 @@ class ChainedSimulationHelper(SimulationHelper):
                 f'({self.bundle.param_entry_labels}) but was given vectors of '
                 f'{thetas.shape[1]}.')
         self._ensemble_thetas = thetas
-        self._ensemble_features = np.vstack([self._predict(theta) for theta in thetas])
+        self._ensemble_features = []
+        for theta in thetas:
+            try:
+                self._ensemble_features.append(self._predict(theta))
+            except PreTimeFailure:
+                self._ensemble_features.append(None)
         return len(thetas)
 
     def get_all_variable_names(self):
         return []
+
+
+class PreTimeFailure(RuntimeError):
+    """The model failed in a chained emulator's pre_time: run() reports it as a failed
+    simulation, which calibration scores as an infinite cost."""
 
 
 def _single_value(entry_names, value):
