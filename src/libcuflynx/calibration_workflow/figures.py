@@ -119,8 +119,8 @@ def _existing(path, what, step_id):
 
 @input_kind('sweep', ('sweep', 'simulate'),
             'the arrays of sweep_results.npz, as a dict: points, failed, parameters, outputs, '
-            'features, feature_values, and time_<e> / trace_<e> per experiment; and manifest, '
-            'sweep_manifest.json as its JSON document')
+            'features, feature_values, and time_<e> / trace_<e> per experiment; manifest, '
+            'sweep_manifest.json as its JSON document; and model_path, the model it ran')
 def _load_sweep(run_dir, step_id, result):
     from libcuflynx.calibration_workflow.sweep import MANIFEST_FILE, RESULTS_FILE, SWEEP_DIR
     directory = os.path.join(run_dir, step_id, SWEEP_DIR)
@@ -129,6 +129,7 @@ def _load_sweep(run_dir, step_id, result):
         loaded = {name: arrays[name] for name in arrays.files}
     with open(_existing(os.path.join(directory, MANIFEST_FILE), 'sweep manifest', step_id)) as f:
         loaded['manifest'] = json.load(f)
+    loaded['model_path'] = result.get('model_path')
     return loaded
 
 

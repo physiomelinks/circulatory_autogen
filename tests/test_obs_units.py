@@ -133,3 +133,12 @@ def test_a_calibration_scores_an_item_in_other_units_as_in_the_models(config, tm
     np.testing.assert_allclose(obs[1]["std_series_vec"][0], obs[0]["std_series_vec"][0])
     np.testing.assert_allclose(obs[1]["unit_factors"], [0.01, 1.0])
     np.testing.assert_allclose(costs[1], costs[0])
+
+
+@pytest.mark.unit
+def test_a_nested_vessels_variable_is_found_by_its_path(tmp_path):
+    from libcuflynx.utilities.obs_units import ModelUnits
+    model = tmp_path / "nested.cellml"
+    model.write_text(CELLML.replace('<component name="a">', '<component name="SN__soma">'))
+    units = ModelUnits(str(model))
+    assert units.of("SN/soma/q") == units.of("SN__soma/q") == "m3_per_s"

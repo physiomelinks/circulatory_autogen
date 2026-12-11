@@ -685,6 +685,9 @@ top-level `prediction_plots` list draws one figure per entry. There are four kin
   model variable can be drawn. An output the model does not have is refused before anything
   runs.
 - `experiments` (optional) lists the experiments to draw. The default is all of them.
+- The output is drawn in the `unit` of the first data_item that has it as a series, with the
+  model output converted to it, and in the model's unit when none does. In the feature kinds,
+  a data_item that reads a variable directly is drawn in its own unit too.
 
 The structure is checked when the obs_data is read: a `params_to_change` key the protocol does
 not set, a `subexperiment_idx` or experiment out of range, a malformed `reduce`, an `at` after

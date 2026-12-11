@@ -148,10 +148,13 @@ def sweep_features(sweep, out_dir):
 def prediction_plots(simulation, obs_data, out_dir):
     '''The obs_data's ``prediction_plots``, drawn from a simulate step (or a sweep of one point)
     that ran on that obs_data: its features give the feature kinds' model points, its traces
-    the time-course kinds' outputs, which must be among the step's ``outputs``.'''
+    the time-course kinds' outputs, which must be among the step's ``outputs``. A data_item that
+    reads a model variable directly is drawn in its own unit, with the model's output converted
+    to it.'''
     from libcuflynx.param_id import prediction_plots as pp
     from libcuflynx.param_id.operation_funcs import get_operation_funcs_dict_for_mode
     from libcuflynx.parsers.PrimitiveParsers import ObsAndParamDataParser
+    from libcuflynx.utilities.obs_units import to_model_units
 
     if len(simulation['points']) != 1:
         raise ValueError(f'prediction_plots reads one simulation (a simulate step); this step '
@@ -183,9 +186,10 @@ def prediction_plots(simulation, obs_data, out_dir):
                                prediction_info.get('operations') or []):
         if name in features and operation is not None:
             funcs[operation] = _Scalar
-    return pp.plot_prediction_plots(plots, parsed['gt_df'], prediction_info, protocol, features,
+    gt_df = to_model_units(parsed['gt_df'], simulation.get('model_path'))
+    return pp.plot_prediction_plots(plots, gt_df, prediction_info, protocol, features,
                                     out_dir, funcs=funcs,
-                                    units=pp.group_units(parsed['gt_df'], prediction_info),
+                                    units=pp.group_units(gt_df, prediction_info),
                                     time_courses=courses)
 
 
