@@ -124,6 +124,10 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- A console command whose MCMC ran emcee or zeus on several ranks (`cuflynx-param-id`,
+  `cuflynx-calibration-workflow`) exited 1 after writing every result: the sampler's worker pool
+  sent its stop message again at exit, after `MPI.Finalize`, and Open MPI aborted the job. It now
+  exits 0.
 - `CVODE_myokit`: setting a constant moves a state whose initial value depends on it through
   computed variables (`x(0) = x_init`, `x_init = a * b`), not only one whose initial value
   names it. Before, such a state kept its old initial value, so calibrating the constant
