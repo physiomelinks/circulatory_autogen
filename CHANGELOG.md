@@ -149,6 +149,12 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- A calibration of a parameter a python derivation sets starts from the derivation's value
+  (clipped to the entry's bounds), not the model file's, as the simulation helper does. The
+  step's calibrated model holds what its python derivations give at the best fit, and those
+  values go to `merged_parameters` (origin `derived`) under every value a step calibrated or
+  set, so the end-of-run target, generated without obs_data, is the fitted model; a calibrated
+  parameters file keeps their `derivation`.
 - A calibration workflow step whose model is a module array generates it with the array's
   `<prefix>_derivations.json` (and the files it names), and with the step's obs_data, so its
   derivations' obs_data inputs and series reach the step's model. Before, a step ignored them.

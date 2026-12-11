@@ -1875,8 +1875,35 @@ class CVS0DParamID():
         else:
             return self.param_id.best_param_vals
 
+    def _best_fit(self):
+        """The best fit in memory, else the calibration's ``best_param_vals.npy``, else None."""
+        best = self.get_best_param_vals()
+        saved = os.path.join(self.calibration_output_dir, 'best_param_vals.npy')
+        if best is None and os.path.isfile(saved):
+            best = np.load(saved)
+        return best
+
+    def derived_values(self):
+        """``{parameter: (value, units)}`` of every parameter a python derivation of the model
+        sets and the calibration does not, with the derivations run at the best fit
+        (``derivations.runtime.PythonDerivations.evaluate``); a parameter is named as the
+        simulation helper takes it (``lung/k_w``). Empty without python derivations or a best
+        fit."""
+        from libcuflynx.param_id.calibrated_model import calibrated_parameter_values
+        engine = mcmc_object if self.mcmc_instead else self.param_id
+        runtime = getattr(getattr(engine, 'sim_helper', None), 'python_derivations', None)
+        best = self._best_fit()
+        if runtime is None or best is None:
+            return {}
+        names, values = calibrated_parameter_values(engine.param_id_info, best)
+        calibrated = {runtime.key(name) for name in names}
+        return {name: (value, runtime.output_units.get(runtime.key(name), ''))
+                for name, value in runtime.evaluate(names, values).items()
+                if runtime.key(name) not in calibrated}
+
     def write_calibrated_model(self, cellml_path=None, output_dir=None, flatten=None):
-        """Write the model with this calibration's best fit, on rank 0.
+        """Write the model with this calibration's best fit, on rank 0, with the values its
+        python derivations give at that fit (:meth:`derived_values`).
 
         Writes ``<output_dir>/<file_prefix>_calibrated.cellml``, ``output_dir`` defaulting to
         ``param_id_output_dir`` (the study's working dir, where the study manifest finds it as
@@ -1898,10 +1925,7 @@ class CVS0DParamID():
         if not cellml_path or not str(cellml_path).endswith('.cellml'):
             print('[param_id] no CellML model given, so no calibrated model is written')
             return None
-        best = self.get_best_param_vals()
-        saved = os.path.join(self.calibration_output_dir, 'best_param_vals.npy')
-        if best is None and os.path.isfile(saved):
-            best = np.load(saved)
+        best = self._best_fit()
         if best is None:
             print('[param_id] no best fit yet, so no calibrated model is written')
             return None
@@ -1909,7 +1933,8 @@ class CVS0DParamID():
         path = os.path.join(output_dir or self.param_id_output_dir,
                             calibrated_model_name(self.file_name_prefix))
         self.calibrated_model_report = write_calibrated_model(
-            cellml_path, engine.param_id_info, best, path, flatten=flatten, return_report=True)
+            cellml_path, engine.param_id_info, best, path, flatten=flatten, return_report=True,
+            derived={name: value for name, (value, _) in self.derived_values().items()})
         if self._study_inp:
             cuflynx_study.update_study(self._study_inp)
         print(f'calibrated model saved in {path}')
@@ -2775,8 +2800,8 @@ class ParamID():
         # taken as a scale factor.
         self.param_init = apply_modifier_identity_nominals(
             self.param_id_info,
-            np.array([v[0] if isinstance(v, (list, tuple)) else v for v in raw_init],
-                     dtype=float))
+            self._derived_start(np.array([v[0] if isinstance(v, (list, tuple)) else v
+                                          for v in raw_init], dtype=float)))
 
         # The param_modifiers.json written at parse time has baselines: None -- no simulation
         # helper existed yet. Re-save now they are resolved; without baselines the recorded
@@ -4066,6 +4091,21 @@ A caller that steps through the segments in order does so inside
         An entry a python derivation reads takes finite differences instead
         (``_python_derivation_gradient``)."""
         return self._python_derivation_gradient(param_vals, self._backend_gradient(param_vals))
+
+    def _derived_start(self, init):
+        """``init`` (one start value per entry) with each entry whose parameter a python
+        derivation of the model sets starting at the value the derivation gave it
+        (``derivations.runtime.PythonDerivations.start_value``), clipped to the entry's bounds."""
+        runtime = getattr(self.sim_helper, 'python_derivations', None)
+        if runtime is None:
+            return init
+        for j, names in enumerate(self.param_id_info['param_names']):
+            first = names[0] if isinstance(names, (list, tuple)) else names
+            value = runtime.start_value(first, None)
+            if value is not None:
+                init[j] = min(max(value, self.param_id_info['param_mins'][j]),
+                              self.param_id_info['param_maxs'][j])
+        return init
 
     def _python_derivation_gradient(self, param_vals, gradient):
         """``gradient`` with the entries a python derivation of the model reads (one of their
