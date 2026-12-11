@@ -2,7 +2,8 @@
 
 Writes into ``<out>/inputs/``:
 
-* ``3compartment_module_array.csv`` and ``3compartment_parameters.json`` (copied from resources);
+* ``3compartment_module_array.csv`` and ``3compartment_parameters.json`` (copied from
+  tests/test_inputs/resources);
 * ``3compartment_reduction_params_for_id.json`` -- the four parameters of
   ``3compartment_params_for_id.json`` and three more: ``venous_svc/C``, ``aortic_root/R`` and
   ``systemic_T/R_T``;
@@ -21,7 +22,8 @@ import sys
 
 import numpy as np
 
-RESOURCES = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'resources')
+RESOURCES = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'tests',
+                         'test_inputs', 'resources')
 PREFIX = '3compartment'
 OBS_FILE = f'{PREFIX}_reduction_obs_data.json'
 PARAMS_FOR_ID_FILE = f'{PREFIX}_reduction_params_for_id.json'

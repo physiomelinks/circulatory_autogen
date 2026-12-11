@@ -229,7 +229,7 @@ def test_three_compartment_ground_truth_is_inside_the_identification_bounds():
         THREE_COMPARTMENT_TRUE_PARAMS, THREE_COMPARTMENT_PARAM_LABELS,
         THREE_COMPARTMENT_PARAM_NAMES)
 
-    bounds = {  # from resources/3compartment_params_for_id.json
+    bounds = {  # from tests/test_inputs/resources/3compartment_params_for_id.json
         'global/q_lv_init': (200e-6, 1500e-6),
         'aortic_root/C': (1e-9, 5e-8),
         'global/E_lv_A': (1e8, 5e8),
@@ -346,7 +346,7 @@ def test_obs_reducers_cover_the_shipped_operations():
     from benchmarks.benchmark_specs import _OBS_REDUCERS
 
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    with open(os.path.join(root, 'resources', '3compartment_obs_data.json')) as f:
+    with open(os.path.join(root, 'tests', 'test_inputs', 'resources', '3compartment_obs_data.json')) as f:
         items = _json.load(f)['data_items']
     missing = sorted({it['operation'] for it in items} - set(_OBS_REDUCERS))
     assert not missing, f'no reducer for obs operation(s): {missing}'
