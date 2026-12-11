@@ -31,7 +31,7 @@ def _study(tmp_path, *suffixes):
     resources = tmp_path / 'resources'
     resources.mkdir(exist_ok=True)
     for suffix in suffixes or ('_module_array.csv', '_parameters.json'):
-        shutil.copy(os.path.join(REPO, 'resources', '3compartment' + suffix), resources)
+        shutil.copy(os.path.join(REPO, 'tests', 'test_inputs', 'resources', '3compartment' + suffix), resources)
     return {'file_prefix': '3compartment', 'input_param_file': '3compartment_parameters.json',
             'model_type': 'cellml', 'resources_dir': str(resources),
             'generated_models_dir': str(tmp_path / 'generated'),

@@ -9,7 +9,8 @@
 # Every setting is described in the tutorial: https://physiomelinks.github.io/circulatory_autogen/
 
 DEBUG: false
-# The model: resources/<file_prefix>_module_array.csv and resources/<input_param_file>.
+# The model: resources/<file_prefix>_module_array.json and resources/<input_param_file>, the
+# 3compartment system model of the pinned module library (physiome-modules), copied here.
 file_prefix: 3compartment
 input_param_file: 3compartment_parameters.json
 # cellml (default), python, casadi_python, aadc_python, cpp or external_python
