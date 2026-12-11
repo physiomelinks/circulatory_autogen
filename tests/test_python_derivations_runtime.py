@@ -295,3 +295,17 @@ def test_a_calibration_of_a_derived_parameter_starts_at_the_derived_value(genera
 
     assert start(0.0, 1.0) == pytest.approx([_c_t(), 1.1e8])
     assert start(2 * _c_t(), 1.0)[0] == pytest.approx(2 * _c_t())
+
+
+@pytest.mark.unit
+def test_derived_values_leave_the_prediction_best_fit_alone(tmp_path):
+    '''The best fit the predictions and plots read (``CVS0DParamID._best_fit``) still loads the
+    run's ``best_param_vals.npy`` from ``output_dir``; ``derived_values`` reads its own.'''
+    from libcuflynx.param_id.paramID import CVS0DParamID
+    np.save(tmp_path / 'best_param_vals.npy', np.array([2.0, 3.0]))
+    param_id = CVS0DParamID.__new__(CVS0DParamID)
+    param_id.mcmc_instead = False
+    param_id.param_id = SimpleNamespace(best_param_vals=None)
+    param_id.output_dir = str(tmp_path)
+    param_id.calibration_output_dir = str(tmp_path / 'elsewhere')
+    assert param_id._best_fit() == pytest.approx([2.0, 3.0])

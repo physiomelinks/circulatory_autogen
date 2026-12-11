@@ -1875,7 +1875,7 @@ class CVS0DParamID():
         else:
             return self.param_id.best_param_vals
 
-    def _best_fit(self):
+    def _best_fit_or_none(self):
         """The best fit in memory, else the calibration's ``best_param_vals.npy``, else None."""
         best = self.get_best_param_vals()
         saved = os.path.join(self.calibration_output_dir, 'best_param_vals.npy')
@@ -1892,7 +1892,7 @@ class CVS0DParamID():
         from libcuflynx.param_id.calibrated_model import calibrated_parameter_values
         engine = mcmc_object if self.mcmc_instead else self.param_id
         runtime = getattr(getattr(engine, 'sim_helper', None), 'python_derivations', None)
-        best = self._best_fit()
+        best = self._best_fit_or_none()
         if runtime is None or best is None:
             return {}
         names, values = calibrated_parameter_values(engine.param_id_info, best)
@@ -1925,7 +1925,7 @@ class CVS0DParamID():
         if not cellml_path or not str(cellml_path).endswith('.cellml'):
             print('[param_id] no CellML model given, so no calibrated model is written')
             return None
-        best = self._best_fit()
+        best = self._best_fit_or_none()
         if best is None:
             print('[param_id] no best fit yet, so no calibrated model is written')
             return None
