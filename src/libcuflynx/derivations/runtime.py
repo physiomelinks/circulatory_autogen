@@ -3,12 +3,14 @@ Python derivations at run time.
 
 A generated model's python derivations stay outside the model: their outputs are parameters of
 it, and their inputs parameters too (a model parameter, or the derivation's own
-``derivation_<name>/<symbol>`` for an obs_data input or a fixed constant). Generation lists them
-in ``<prefix>_python_derivations.json`` beside the model (:mod:`.embed`), and
-``get_simulation_helper`` attaches them to the model's simulation helper
-(:func:`attach_python_derivations`): after every ``set_param_vals`` that sets a parameter a
-derivation reads, the derivation runs again and its outputs are set too. So a calibration may
-vary the inputs and constants of a python derivation, by any method.
+``derivation_<name>/<symbol>`` for an obs_data number or a fixed constant). An obs_data series
+input is not a parameter: generation copies its data into the file and the function gets it,
+as numpy arrays, on every call. Generation lists them in ``<prefix>_python_derivations.json``
+beside the model (:mod:`.embed`), and ``get_simulation_helper`` attaches them to the model's
+simulation helper (:func:`attach_python_derivations`): each runs once then, and again after a
+``set_param_vals`` that changes the value of a parameter it reads, and its outputs are set too.
+So a calibration may vary the inputs and constants of a python derivation, by any method, and a
+derivation none of whose parameters a calibration changes runs once per helper.
 
 The function is not part of the model's equations, so a gradient method cannot differentiate
 through it: ``ParamID.get_gradient`` takes the gradient for a calibrated parameter a python
@@ -20,6 +22,8 @@ import json
 import math
 import os
 
+import numpy as np
+
 from libcuflynx.derivations.embed import RUNTIME_SUFFIX
 from libcuflynx.derivations.python_method import (DerivationFunctionError,
                                                   derivation_function)
@@ -27,6 +31,13 @@ from libcuflynx.schemas import PYTHON_DERIVATIONS_SCHEMA
 from libcuflynx.schemas.validation import validate
 from libcuflynx.solver_wrappers.param_grouping import pair_names_with_values
 from libcuflynx.utilities.parameter_names import model_name, output_model_name
+
+
+def _read_only(values):
+    '''``values`` as a float array a derivation function cannot change: every call gets it.'''
+    array = np.asarray(values, dtype=np.float64)
+    array.setflags(write=False)
+    return array
 
 
 def runtime_file_for(model_path):
@@ -45,7 +56,10 @@ class PythonDerivations:
             doc = json.load(f)
         validate(PYTHON_DERIVATIONS_SCHEMA, doc, source=str(path), what='python derivations file')
         base_dir = os.path.dirname(os.path.abspath(path))
-        self.entries = [dict(entry, function=derivation_function(entry['python'], base_dir))
+        self.entries = [dict(entry, function=derivation_function(entry['python'], base_dir),
+                             kept=set(entry.get('kept_outputs', ())),
+                             series={s: {k: _read_only(v) for k, v in data.items()}
+                                     for s, data in entry.get('series', {}).items()})
                         for entry in doc['derivations']]
         #: model name -> the name to give the simulation helper, of every parameter a
         #: derivation reads or sets (a global's plain name as global/<name>)
@@ -70,11 +84,13 @@ class PythonDerivations:
         ``C_T_systemic_T``).'''
         return model_name(output_model_name(name))
 
-    def update(self, param_names, param_vals):
+    def update(self, param_names, param_vals, run_all=False):
         '''Take the values ``set_param_vals`` was given (names and values as it takes them) and
-        evaluate every derivation that reads one, or reads an output of one evaluated here.
-        Returns ``(names, values)`` of the outputs to set, named for the helper; empty when no
-        input was set. A value that is not a number (a symbol) is not taken.'''
+        evaluate every derivation (``run_all``) or every one that reads a value that changed, or
+        reads an output of one evaluated here. Returns ``(names, values)`` of the outputs to set,
+        named for the helper; empty when no input changed (setting a value it already has does
+        not run a derivation). A value that is not a number (a
+        symbol) is not taken.'''
         changed = set()
         for name_or_list, value_or_list in zip(param_names, param_vals):
             for name, value in pair_names_with_values(name_or_list, value_or_list):
@@ -82,21 +98,26 @@ class PythonDerivations:
                 if name not in self.values:
                     continue
                 try:
-                    self.values[name] = float(value)
+                    value = float(value)
                 except (TypeError, ValueError, RuntimeError):  # RuntimeError: a CasADi symbol
                     continue
-                changed.add(name)
+                if value != self.values[name]:
+                    self.values[name] = value
+                    changed.add(name)
         names, values = [], []
         for e in self.entries:
-            if not changed.intersection(e['inputs'].values()):
+            if not (run_all or changed.intersection(e['inputs'].values())):
                 continue
-            result = e['function']({s: self.values[n] for s, n in e['inputs'].items()},
+            result = e['function']({**{s: self.values[n] for s, n in e['inputs'].items()},
+                                    **{s: dict(data) for s, data in e['series'].items()}},
                                    dict(e['units']))
-            if not isinstance(result, dict) or set(result) != set(e['outputs']):
+            # an output whose parameter is kept (calibrated, set by hand) is not set
+            if not isinstance(result, dict) or \
+                    not set(e['outputs']) <= set(result) <= set(e['outputs']) | e['kept']:
                 raise DerivationFunctionError(
                     f"python derivation '{e['name']}' ({e['python']}) returned "
                     f"{sorted(result) if isinstance(result, dict) else type(result).__name__}; "
-                    f"its outputs are {sorted(e['outputs'])}.")
+                    f"its outputs are {sorted(set(e['outputs']) | e['kept'])}.")
             for symbol, name in e['outputs'].items():
                 value = float(result[symbol])
                 if not math.isfinite(value):
@@ -127,8 +148,7 @@ def attach_python_derivations(helper, model_path):
         names, helper.get_init_param_vals([runtime.helper_names[n] for n in names]))}
     set_param_vals = helper.set_param_vals
     # every derivation runs once, so its outputs start from its inputs' values
-    outputs, values = runtime.update(sorted(runtime.inputs),
-                                     [runtime.values[n] for n in sorted(runtime.inputs)])
+    outputs, values = runtime.update([], [], run_all=True)
     if outputs:
         set_param_vals(outputs, values)
 

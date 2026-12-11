@@ -110,6 +110,14 @@ def test_input_items_change_nothing_a_calibration_reads(tmp_path):
     (lambda d: d['input_items'][0].pop('unit'), "'unit' is a required property"),
     (lambda d: d['input_items'][0].update(source='Smith 2001'),
      'Not accepted in an input item: name where the number comes from in data_reference'),
+    # a series input item: a list with obs_dt, or t_path and value_path, not both
+    (lambda d: d['input_items'][0].update(value=[1.0, 2.0]), 'A constant'),
+    (lambda d: d['input_items'][0].update(data_type='series'), 'A constant'),
+    (lambda d: d['input_items'][0].update(data_type='series', value=[1.0, 2.0]),
+     "'obs_dt' is a required property"),
+    (lambda d: d['input_items'][0].update(data_type='series', value=[1.0], obs_dt=0.1,
+                                          t_path='t.npy', value_path='v.npy'), 'A constant'),
+    (lambda d: d['input_items'][0].update(obs_dt=0.1), 'A constant'),
 ])
 def test_an_input_item_the_parser_refuses(change, message):
     doc = _read(os.path.join(TOY, 'toy_obs_data.json'))
@@ -838,3 +846,58 @@ def test_a_fixed_constant_named_twice_is_refused(fixed_toy):
     doc['derivations'][0]['fixed_constants'] = ['k', {'name': 'k', 'origin': 'measured'}]
     with pytest.raises(DerivationError, match="'R_T0' names a fixed constant twice"):
         load_derivations(doc, fixed_toy['dir'])
+
+
+# ------------------------------------------------------------------------------- series inputs
+def _series_toy(toy, tmp_path):
+    """The toy's Q_T0 derivation, from a series data_item (its .npy files) and a series
+    input_item: Q = frac * mean(CO trace) * (number of marker samples)."""
+    t = np.array([0.0, 0.5, 1.0, 1.5])
+    np.save(tmp_path / 't.npy', t)
+    np.save(tmp_path / 'co.npy', np.array([0.5e-4, 1e-4, 1.5e-4, 1e-4]))
+    obs = _read(toy['obs'])
+    obs['data_items'].append({'data_item_name': 'CO_trace', 'data_type': 'series',
+                              'operands': ['Systemic_T/u'], 'unit': 'm3_per_s', 'std': 1e-5,
+                              't_path': str(tmp_path / 't.npy'),
+                              'value_path': str(tmp_path / 'co.npy')})
+    obs['input_items'].append({'data_item_name': 'breaths', 'data_type': 'series',
+                               'value': [0, 1, 0], 'obs_dt': 0.25, 'unit': 'dimensionless'})
+    _write(toy['obs'], obs)
+    with open(os.path.join(toy['dir'], 'derivations', 'derivation_funcs.py'), 'a') as f:
+        f.write('\n\ndef from_traces(inputs, units):\n'
+                '    co, marks = inputs["CO"], inputs["marks"]\n'
+                '    assert units["CO"] == "m3_per_s" and units["marks"] == "dimensionless"\n'
+                '    assert list(co["t"]) == [0.0, 0.5, 1.0, 1.5]\n'
+                '    assert list(marks["t"]) == [0.0, 0.25, 0.5]\n'
+                '    return {"Q": inputs["frac"] * co["value"].mean() * marks["value"].size}\n')
+    doc = _read(toy['derivations'])
+    doc['derivations'][1].update(inputs={'CO': {'data_item': 'CO_trace'},
+                                         'marks': {'input_item': 'breaths'},
+                                         'frac': {'parameter': 'Systemic_T/frac'}},
+                                 python='derivations/derivation_funcs.py:from_traces')
+    _write(toy['derivations'], doc)
+    return doc
+
+
+@pytest.mark.unit
+def test_a_python_derivation_reads_series_data_and_input_items(toy, tmp_path):
+    _series_toy(toy, tmp_path)
+    results, _ = _evaluate(toy)
+    q = 0.8 * 1e-4 * 3
+    assert _values(results) == {'Systemic_T/Q_T0': pytest.approx(q, rel=1e-12),
+                                'Systemic_T/R_T0': pytest.approx(R * Q / q, rel=1e-9)}
+    inputs = {r.derivation.name: r.inputs for r in results}['Q_T0']
+    assert inputs['CO']['units'] == 'm3_per_s' and list(inputs['marks']['value']['value']) == \
+        [0, 1, 0]
+    # the obs_data parser takes the series input item, and a calibration never reads it
+    assert _parse_obs(_read(toy['obs']))['input_items']['breaths']['data_type'] == 'series'
+
+
+@pytest.mark.unit
+def test_a_cellml_derivation_naming_a_series_is_refused(toy, tmp_path):
+    doc = _series_toy(toy, tmp_path)
+    doc['derivations'][0]['inputs']['CVP'] = {'input_item': 'breaths'}
+    _write(toy['derivations'], doc)
+    with pytest.raises(DerivationError, match="input 'CVP' \\(input_item 'breaths'\\) is a "
+                                              "series, which a cellml derivation cannot read"):
+        _evaluate(toy)

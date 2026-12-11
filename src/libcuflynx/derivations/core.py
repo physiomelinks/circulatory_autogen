@@ -143,6 +143,34 @@ def _number(value, what):
     return number
 
 
+def series_value(item, what):
+    '''``{'t': ndarray, 'value': ndarray}`` of the series obs_data item ``item``: its samples
+    (``value``, or the .npy file ``value_path``) and their times in seconds from the start of
+    its sub-experiment, ``k * obs_dt`` as a calibration places them (``obs_dt`` defaults to the
+    mean spacing of the .npy file ``t_path``).'''
+    import numpy as np
+    if item.get('value_path'):
+        values = np.load(item['value_path'])
+    elif item.get('value') is not None:
+        values = item['value']
+    else:
+        raise DerivationError(f'{what}: the series has no value.')
+    values = np.asarray(values, dtype=np.float64).ravel()
+    obs_dt = item.get('obs_dt')
+    if obs_dt is None and item.get('t_path'):
+        t = np.load(item['t_path'])
+        obs_dt = float(np.mean(np.diff(t))) if len(t) > 1 else 1.0
+    obs_dt = _number(obs_dt, f'{what}: obs_dt')
+    if not values.size or not np.all(np.isfinite(values)):
+        raise DerivationError(f'{what}: a series input needs finite samples.')
+    return {'t': np.arange(values.size) * obs_dt, 'value': values}
+
+
+def is_series(item):
+    '''Whether the obs_data item ``item`` is a series.'''
+    return item.get('data_type') == 'series'
+
+
 def order_derivations(derivations, doc):
     '''``derivations`` in an order that evaluates each after those whose outputs it reads as
     parameter inputs. DerivationError for a parameter two derivations set, or a loop.'''
@@ -210,7 +238,8 @@ def load_obs_items(obs_data):
 def resolve_inputs(derivation, doc, obs_items, derived=None):
     '''``{symbol: {'kind', 'reference', 'value', 'units', 'std', 'data_reference'}}``
     of ``derivation``'s inputs. A parameter's value is ``derived[path]`` when an earlier
-    derivation set it, otherwise its value in ``doc``.'''
+    derivation set it, otherwise its value in ``doc``. A series item's value is
+    ``series_value``'s ``{'t', 'value'}``; only a python derivation reads one.'''
     derived = derived or {}
     resolved = {}
     for symbol, (kind, ref) in derivation.inputs.items():
@@ -226,14 +255,21 @@ def resolve_inputs(derivation, doc, obs_items, derived=None):
             item = obs_items[kind].get(ref)
             if item is None:
                 raise DerivationError(f'{what}: no obs_data has a {kind} named {ref!r}.')
-            if kind == 'data_item' and item.get('data_type') not in (None, 'constant'):
-                raise DerivationError(f"{what}: a {item.get('data_type')} data_item is not one "
-                                      f"number; an input is a constant item.")
-            value = _number(item.get('value'), what)
+            if is_series(item):
+                if derivation.method != 'python':
+                    raise DerivationError(f"{what} is a series, which a "
+                                          f"{derivation.method} derivation cannot read; a "
+                                          f"python derivation reads series.")
+                value = series_value(item, what)
+            elif item.get('data_type') not in (None, 'constant'):
+                raise DerivationError(f"{what}: a {item.get('data_type')} {kind} is not one "
+                                      f"number; an input is a constant or series item.")
+            else:
+                value = _number(item.get('value'), what)
             units = str(item.get('unit') or '').strip()
             std = item.get('std')
             record = {'value': value, 'units': units,
-                      'std': None if std is None else float(std),
+                      'std': None if std is None or is_series(item) else float(std),
                       'data_reference': item.get('data_reference')}
         if not units:
             raise DerivationError(f'{what} has no units.')
