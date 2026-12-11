@@ -76,16 +76,18 @@ def resolve_gradient_strategy(method, solver_info):
     return SEMI_IMPLICIT_SIGNED_METHOD, strategy
 
 
-def refuse_grouped_entries(param_id_info):
+def refuse_grouped_entries(param_id_info, allow_grouped=False):
     """Raise for a params_for_id entry the AADC gradient cannot differentiate.
 
     The tape marks one input per entry, so a grouped row (one value shared by several
     parameters) or a modifier (``modifies``) would get the gradient of its first member only,
     and a modifier's members would be set to theta itself rather than through its function
-    (#391; support is #372).
+    (#391; support is #372). ``allow_grouped`` is set for gradient_strategy 'vbdf', which
+    differentiates every target of a grouped row; modifiers are refused on every path.
     """
-    grouped = [names for names in param_id_info["param_names"]
-               if isinstance(names, (list, tuple)) and len(names) > 1]
+    grouped = [] if allow_grouped else [
+        names for names in param_id_info["param_names"]
+        if isinstance(names, (list, tuple)) and len(names) > 1]
     modifiers = [mod["name"] for mod in param_id_info.get("modifiers") or []]
     if not grouped and not modifiers:
         return
@@ -94,10 +96,18 @@ def refuse_grouped_entries(param_id_info):
         what.append(f"modifier entries {modifiers}")
     if grouped:
         what.append(f"grouped rows {[list(g) for g in grouped]}")
+    vbdf_hint = ("" if modifiers else
+                 ". For grouped rows, solver_info method 'semi_implicit_signed' with "
+                 "gradient_strategy 'vbdf' (aadc-ode >= 0.15) differentiates every target")
     raise NotImplementedError(
         f"the AADC gradient (model_type aadc_python with do_ad) does not support "
         f"{' or '.join(what)} in params_for_id yet. Use model_type casadi_python or cellml with "
-        f"CVODE_myokit, whose gradients support them, or set do_ad: false.")
+        f"CVODE_myokit, whose gradients support them, or set do_ad: false{vbdf_hint}.")
+
+
+def _has_grouped_rows(param_id_info):
+    return any(isinstance(names, (list, tuple)) and len(names) > 1
+               for names in param_id_info["param_names"])
 
 
 def refuse_multi_segment_protocol(protocol_info):
@@ -163,7 +173,14 @@ def cost_and_grad(pid, param_vals):
     sensitivity. No full tape — just a small kernel for compute_rates, replayed per step.
     This is the AADC analogue of CasADi's symbolic BDF with rootfinder + IFT.
     """
-    refuse_grouped_entries(pid.param_id_info)
+    # gradient_strategy 'vbdf' differentiates every target of a grouped row; every other path
+    # takes one AD input per row. The solver_info is read only when there is a group to allow.
+    allow_grouped = False
+    if _has_grouped_rows(pid.param_id_info):
+        signed = resolve_gradient_strategy(
+            pid.sim_helper.solver_info.get('method', 'adaptive_rk45'), pid.sim_helper.solver_info)
+        allow_grouped = signed is not None and signed[1] == 'vbdf' and _vbdf_available()
+    refuse_grouped_entries(pid.param_id_info, allow_grouped=allow_grouped)
     # Before the method dispatch, so bdf_newton and semi_implicit_signed refuse too: they read
     # only the first segment's observables and weights (#258).
     refuse_multi_segment_protocol(getattr(pid, 'protocol_info', None))
@@ -193,18 +210,6 @@ def cost_and_grad(pid, param_vals):
 
     method = pid.sim_helper.solver_info.get('method', 'adaptive_rk45')
     signed = resolve_gradient_strategy(method, pid.sim_helper.solver_info)
-    grouped = [pn for pn in param_names_raw if len(as_name_list(pn)) > 1]
-    if grouped and not (signed is not None and signed[1] == 'vbdf' and _vbdf_available()):
-        # Every path below differentiates _ad_param_var_indices -- ONE variable per row, the
-        # first target -- while set_param_vals drives every target of the row. The result is
-        # the derivative w.r.t. one member of the group (half of it for a two-member group),
-        # returned without a word. Refuse instead.
-        raise NotImplementedError(
-            f"grouped parameter rows {grouped} (one value driving several targets) are "
-            f"differentiated only by the AADC gradient_strategy='vbdf' (aadc-ode >= 0.15); the "
-            f"other AADC gradient paths would differentiate the first target of each row only. "
-            f"Use solver_info method='semi_implicit_signed' with gradient_strategy='vbdf', or "
-            f"model_type 'casadi_python'.")
     if method == BDF_NEWTON_METHOD:
         return _cost_and_grad_bdf_newton(pid, param_vals)
     # One method, two execution strategies. The legacy names carried the strategy in the method
@@ -417,7 +422,7 @@ def cost_and_grad(pid, param_vals):
                         const_idx += 1
                         continue
 
-                if float(weights_const[const_idx]) == 0.0:
+                if float(weights_const[jj]) == 0.0:
                     const_idx += 1              # not scored; its value may be NaN
                     continue
                 gt_val = _aadc.idouble(float(gt_const[const_idx]))
@@ -715,7 +720,7 @@ def _cost_and_grad_bdf_newton(pid, param_vals):
         operation = operations[jj]
         kind, si = sim_helper._resolve_name(op_name)
 
-        if const_idx >= len(gt_const) or kind is None or float(weights[const_idx]) == 0.0:
+        if const_idx >= len(gt_const) or kind is None or float(weights[jj]) == 0.0:
             const_idx += 1
             continue
 
@@ -879,7 +884,7 @@ def _cost_and_grad_bdf_tape(pid, param_vals):
     for jj in range(len(operand_names)):
         if data_types[jj] != 'constant':
             continue
-        if const_idx >= len(gt_const) or float(weights[const_idx]) == 0.0:
+        if const_idx >= len(gt_const) or float(weights[jj]) == 0.0:
             const_idx += 1
             continue
         op_name = operand_names[jj][0] if isinstance(operand_names[jj], (list, tuple)) else operand_names[jj]
@@ -1151,7 +1156,7 @@ def _cost_and_grad_bdf_kernel(pid, param_vals):
         if data_types[jj] != 'constant':
             unsupported.append(f"{op_name} (data_type={data_types[jj]})")
             continue
-        if const_idx >= len(gt_const) or float(weights[const_idx]) == 0.0:
+        if const_idx >= len(gt_const) or float(weights[jj]) == 0.0:
             const_idx += 1
             continue
         kind, si = sim_helper._resolve_name(op_name)
