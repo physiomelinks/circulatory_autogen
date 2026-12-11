@@ -158,20 +158,9 @@ class _Packer:
 
     def derivations(self, parameters_source, packed_parameters):
         '''Copy the derivations file beside ``parameters_source``, if there is one, beside its
-        packed copy ``packed_parameters`` and named to match it, with the files it reads at
-        their paths relative to it.'''
-        from libcuflynx.derivations import derivation_files, derivations_file_for
-        source = derivations_file_for(parameters_source)
-        if not os.path.isfile(source):
-            return
-        self._copy(source, derivations_file_for(packed_parameters))
-        here, there = os.path.dirname(os.path.abspath(source)), os.path.dirname(packed_parameters)
-        for path in derivation_files(source):
-            relative = os.path.relpath(path, here)
-            if relative.startswith(os.pardir):
-                raise ValueError(f'{source} reads {path}, outside its directory; keep the files '
-                                 f'a derivation reads in its directory or below.')
-            self._copy(path, os.path.join(there, relative))
+        packed copy ``packed_parameters`` (derivations.core.copy_derivations).'''
+        from libcuflynx.derivations.core import copy_derivations
+        copy_derivations(parameters_source, packed_parameters, self._copy)
 
     def _copy(self, source, relative):
         real = os.path.realpath(source)
