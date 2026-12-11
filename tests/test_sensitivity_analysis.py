@@ -494,6 +494,28 @@ def test_init_from_all_dicts_is_a_classmethod(monkeypatch):
     assert received == {'inp': {'file_prefix': 'x'}, 'obs': 'obs', 'params': 'params', 'sa': 'sa'}
 
 
+def test_the_sobol_manager_is_built_only_when_used(resources_dir, tmp_path):
+    """#395: a local run never builds sobol_SA, so writes none of its param-name files; the
+    Sobol method builds it on first use with what the setters were given."""
+    from libcuflynx.sensitivity_analysis.sensitivityAnalysis import SensitivityAnalysis
+
+    out_dir = str(tmp_path / 'sa')
+    sa_options = {'method': 'local', 'sample_type': 'saltelli', 'num_samples': 8,
+                  'output_dir': out_dir}
+    sa = SensitivityAnalysis(
+        os.path.join(resources_dir, '3compartment.cellml'), 'cellml', '3compartment', sa_options,
+        solver_info={'solver': 'CVODE_myokit', 'MaximumStep': 0.001},
+        param_id_obs_path=os.path.join(resources_dir, '3compartment_obs_data.json'),
+        params_for_id_path=os.path.join(resources_dir, '3compartment_params_for_id.json'))
+    sa.set_params_for_id([{'vessel_name': 'aortic_root', 'param_name': 'C',
+                           'param_type': 'const', 'min': 1e-9, 'max': 5e-8}])
+    assert not os.path.exists(os.path.join(out_dir, 'param_names.csv'))
+
+    sa.set_sa_options({**sa_options, 'method': 'sobol'})
+    assert sa.SA_manager.param_id_info['param_names'] == [['aortic_root/C']]
+    assert os.path.exists(os.path.join(out_dir, 'param_names.csv'))
+
+
 @pytest.mark.integration
 @pytest.mark.mpi
 def test_a_failed_sobol_sample_is_filled_from_its_own_outputs(

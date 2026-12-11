@@ -4,8 +4,9 @@ with the value cached in the parameters file; ``--write`` updates the cached val
 
 Exits 0 when every cached value matches its derivation (or after ``--write``), 1 when one does
 not (or, after ``--write``, when a parameter names a derivation that does not set it), and 2 with
-the message when a file or derivation cannot be read or evaluated. A calibrated parameter (origin
-``calibrated``) is printed with its derived value but neither checked nor written.
+the message when a file or derivation cannot be read or evaluated. A parameter calibrated or set by
+hand (origin ``calibrated`` or ``set_by_hand``) is printed with its derived value but neither
+checked nor written.
 '''
 
 import argparse
@@ -38,22 +39,22 @@ def build_parser():
 
 
 def run(args):
-    from libcuflynx.derivations import (CACHE_RTOL, calibrated_outputs, check_derivations,
-                                        evaluate_derivations, load_derivations,
-                                        parameters_file_for, read_parameters,
-                                        write_derived_values)
+    from libcuflynx.derivations import (CACHE_RTOL, check_derivations, evaluate_derivations,
+                                        kept_outputs, load_derivations, parameters_file_for,
+                                        read_parameters, write_derived_values)
+    from libcuflynx.utilities import parameters_file as pf
     parameters = args.parameters or parameters_file_for(args.derivations)
     doc = read_parameters(parameters)
     results = evaluate_derivations(load_derivations(args.derivations), doc, args.obs)
-    calibrated = {id(out) for _, out in calibrated_outputs(results, doc)}
+    kept = {id(out) for _, out in kept_outputs(results, doc)}
     for result in results:
         print(f'{result.derivation.name} ({result.derivation.method})')
         for name, fixed in result.fixed_constants.items():
             print(f"  fixed constant {name} = {fixed['value']!r} {fixed['units']}".rstrip()
                   + ' (from the CellML file)')
         for symbol, out in result.outputs.items():
-            held = 'calibrated' if id(out) in calibrated else 'cached'
-            note = ' (calibrated: neither checked nor written)' if id(out) in calibrated else ''
+            held = pf.get_leaf(doc, list(out['path']))['origin'] if id(out) in kept else 'cached'
+            note = f' ({held}: neither checked nor written)' if id(out) in kept else ''
             print(f"  {out['parameter']}: {held} {out['cached']}, derived {out['value']!r} "
                   f"{out['units'] or ''}".rstrip() + note)
     if args.write:
@@ -79,8 +80,8 @@ def run(args):
               f'rtol {CACHE_RTOL}; rerun with --write to update {parameters} (a parameter '
               f'naming a derivation that does not set it needs its derivation key removed).')
         return 1
-    skipped = (f' ({len(calibrated)} calibrated value{"s" if len(calibrated) > 1 else ""} '
-               f'not checked)' if calibrated else '')
+    skipped = (f' ({len(kept)} value{"s" if len(kept) > 1 else ""} calibrated or set by '
+               f'hand not checked)' if kept else '')
     print(f'every cached value in {parameters} matches its derivation{skipped}.')
     return 0
 

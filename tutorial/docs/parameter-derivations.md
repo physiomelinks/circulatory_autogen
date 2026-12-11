@@ -255,3 +255,42 @@ The generated folder holds the parameters file with the derivations' own paramet
 `<prefix>_derivations.json` with the embedded derivations, and their CellML files under
 `derivations/<name>/`, so generating again from that folder gives the same model. `python`
 derivations are not embedded: their outputs stay parameters with their cached values.
+
+## In a module library
+
+A parameterisation in a module library may have derivations too: `<name>_derivations.json` beside
+its `<name>_parameters.json`, in `parameterisations/<name>/`. The file names parameters as the
+parameterisation does:
+
+- a supermodule's parameterisation names a submodule's variable `lv/E_A` and a global `global/T`
+  (or the plain `T`);
+- a component module's parameterisation names its own variable `C` and a global `global/T` (or a
+  global constant of the module by its plain name); it cannot name another instance (`a/C`).
+
+Its derivations' own parameters (fixed constants and obs_data inputs) are under a top key
+`derivation_<name>` of the parameterisation's parameters file:
+
+```json
+{
+  "derivation_omega": {"ratio": {"value": 4.0, "units": "per_s", "data_reference": "..."}},
+  "g": {"amp": {"value": 0.25, "units": "dimensionless", "data_reference": "..."}}
+}
+```
+
+Generating a model embeds, for every instance that uses the parameterisation, its own copy of each
+`cellml` derivation, as the component `<instance>__derivation_<name>`:
+
+- its parameters are the instance's: `g/amp` of the instance `heart` is `heart/g/amp`, a component
+  module `src`'s `C` is `src/C`;
+- its own parameters are `<instance>/derivation_<name>/<symbol>` in the model's parameters file.
+  Their value is the model file's when it has one, so one instance can be changed alone;
+  otherwise the parameterisation's `derivation_<name>/<symbol>`, the obs_data item's, or the fixed
+  constant's initial value, as above;
+- an output whose leaf in the model's parameters file has origin `calibrated` or `set_by_hand`
+  stays a parameter with that value.
+
+`cuflynx-upgrade supermodule-instances` does not copy the `derivation_<name>` keys into a model's
+parameters file. The generated folder's `<prefix>_derivations.json` holds only the model's own
+derivations: generating again reads the library's from the library. Only the derivations of a
+supermodule instance at the top of the module array are embedded, not those of one nested inside
+another supermodule.

@@ -70,17 +70,20 @@ def _unresolved(sim_helper, names):
 
 
 def predict_on(executor, protocol_info, prediction_info, funcs,
-               id_param_names=None, id_param_vals=None):
+               id_param_names=None, id_param_vals=None, model_path=None):
     """Run the experiments that have prediction items, in one executor pass, and evaluate the
     items: traces, scalar features and validation (see the module docstring).
 
     ``funcs`` is the operation registry. ``id_param_names``/``id_param_vals`` are set at the
     start of each experiment, as a calibration's are. Every operand is checked before anything
-    runs, and the ones the model does not have are reported together.
+    runs, and the ones the model does not have are reported together. ``model_path`` (the
+    model's file) lets validation compare an item that reads a variable directly in the item's
+    own unit (``obs_units``).
     """
     from libcuflynx.param_id import prediction_features as pf
     from libcuflynx.param_id import validation
     from libcuflynx.utilities.obs_data_helpers import obs_operand_lists
+    from libcuflynx.utilities.obs_units import prediction_unit_factors
 
     operand_lists = [[str(op) for op in ops] for ops in obs_operand_lists(prediction_info)]
     n = len(operand_lists)
@@ -122,7 +125,8 @@ def predict_on(executor, protocol_info, prediction_info, funcs,
     per_item = [[result.segments[segments[k]][op] for op in operand_lists[k]] for k in range(n)]
     result.validation = validation.validation_results(
         prediction_info, None, per_item, operation_funcs_dict=funcs,
-        time_per_item=[result.segments[segments[k]]['time'] for k in range(n)])
+        time_per_item=[result.segments[segments[k]]['time'] for k in range(n)],
+        unit_factors=prediction_unit_factors(prediction_info, model_path))
     return result
 
 
@@ -155,7 +159,8 @@ def run_prediction_items(model, obs, dt, solver_info=None, solver='CVODE_myokit'
     runner._apply_protocol_info(protocol_info)
     funcs = get_operation_funcs_dict_for_mode('numpy', operation_funcs_path)
     result = predict_on(runner._executor, protocol_info, prediction_info, funcs,
-                        id_param_names=param_names, id_param_vals=param_vals)
+                        id_param_names=param_names, id_param_vals=param_vals,
+                        model_path=model)
     if plot_dir is not None and parsed['prediction_plots']:
         from libcuflynx.param_id import prediction_plots
         time_courses = prediction_plots.record_time_courses(

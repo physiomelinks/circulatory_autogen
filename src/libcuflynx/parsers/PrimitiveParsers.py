@@ -4457,6 +4457,9 @@ class ObsAndParamDataParser(object):
         obs_info["data_item_names"] = gt_df["data_item_name"].tolist()
         obs_info["data_types"] = gt_df["data_type"].tolist()
         obs_info["units"] = gt_df["unit"].tolist()
+        # value in the model's units = factor * value in the item's unit (utilities.obs_units)
+        from libcuflynx.utilities.obs_units import unit_factors
+        obs_info["unit_factors"] = unit_factors(gt_df)
         obs_info["experiment_idxs"] = [gt_df.iloc[II].get("experiment_idx", 0) for II in range(N)]
         obs_info["subexperiment_idxs"] = [gt_df.iloc[II].get("subexperiment_idx", 0) for II in range(N)]
 

@@ -29,6 +29,9 @@ from libcuflynx.utilities.paperPlotSetup import paper_style
 ERROR_VEC_FILES = {'percent_error': 'percent_error_vec.npy', 'std_error': 'std_error_vec.npy',
                    'names': 'error_vec_names.npy',
                    'data_references': 'error_vec_data_references.npy'}
+#: per data_item, value in the model's units / value in its unit (utilities.obs_units), in
+#: obs_data order; saved with the error vectors, optional for runs older than it
+UNIT_FACTORS_FILE = 'obs_unit_factors.npy'
 
 
 def percent_error(value, reference):
@@ -443,6 +446,9 @@ class ParamIDPlotOutputs:
                 else:
                     conversion = 1.0
                     unit_label = f"[{unit}]"
+                # obs_info holds the data in the model's units: draw it and the model output
+                # in the item's own unit (utilities.obs_units)
+                conversion = conversion / obs_info.get("unit_factors", [1.0] * (II + 1))[II]
 
                 if obs_info["data_types"][II] == "series":
                     axs.set_ylabel(f"${obs_name_for_plot}$ ${unit_label}$", fontsize=18)
@@ -836,10 +842,12 @@ class ParamIDPlotOutputs:
             sub_idx = obs_info["subexperiment_idxs"][II]
             subexp_count = int(np.sum(num_sub_per_exp[:exp_idx]) + sub_idx)
             label = str(labels[II]) if II < len(labels) and labels[II] else str(names[II])
+            # in the item's own unit (utilities.obs_units)
+            f = obs_info.get("unit_factors", [1.0] * obs_info["num_obs"])[II]
             pages.setdefault((label, exp_idx), []).append((
-                II, sub_idx, obs_info["ground_truth_const"][const_idx],
-                obs_info["std_const_vec"][const_idx],
-                list_of_obs_dicts[subexp_count]["const"][const_idx]))
+                II, sub_idx, obs_info["ground_truth_const"][const_idx] / f,
+                obs_info["std_const_vec"][const_idx] / f,
+                list_of_obs_dicts[subexp_count]["const"][const_idx] / f))
         paths = []
         for n, ((label, exp_idx), rows) in enumerate(pages.items()):
             first = rows[0][0]
@@ -951,6 +959,9 @@ class ParamIDPlotOutputs:
         np.save(os.path.join(out, ERROR_VEC_FILES["data_references"]),
                 np.array([str(references[II]) if II < len(references) and references[II]
                           else "" for II in range(self.client.obs_info["num_obs"])]))
+        np.save(os.path.join(out, UNIT_FACTORS_FILE), np.array(
+            self.client.obs_info.get("unit_factors") or [1.0] * self.client.obs_info["num_obs"],
+            dtype=float))
 
     def observable_names(self) -> np.ndarray:
         """The per-observable labels, in the order the error vectors use.
