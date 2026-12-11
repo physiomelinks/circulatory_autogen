@@ -124,12 +124,7 @@ def _oracle(bundle, x_scaled):
 @pytest.mark.integration
 @pytest.mark.slow
 @pytest.mark.one_rank_task
-@pytest.mark.parametrize('offline_pre_time', [
-    None,
-    pytest.param(10.0, marks=pytest.mark.xfail(
-        strict=True, reason='training applies offline_pre_time, calibration with the chained '
-                            'emulator does not (ParamID._chained_model_helper)')),
-])
+@pytest.mark.parametrize('offline_pre_time', [None, 10.0])
 def test_a_chained_protocol_of_three_types_matches_the_model(
         base_user_inputs, resources_dir, temp_output_dir, temp_generated_models_dir,
         monkeypatch, offline_pre_time):

@@ -263,6 +263,37 @@ def test_the_helper_answers_each_data_item_from_the_chain(tmp_path):
         helper.bundle.check_matches({})
 
 
+class _FailingModelHelper(_ModelHelper):
+    """pre_time fails for a >= 8."""
+
+    def run(self):
+        return self.values['a/a'] < 8
+
+
+@pytest.mark.unit
+def test_a_model_failure_in_pre_time_is_a_failed_run_not_an_error(tmp_path):
+    """run() returns False, as a solver's does, so calibration scores the point inf; an
+    ensemble member that fails fails alone."""
+    from libcuflynx.solver_wrappers.emulator_solver_helper import ChainedSimulationHelper
+    obs_info, protocol_info = _infos(_doc(), tmp_path)
+    helper = ChainedSimulationHelper(None, chained=_chain())
+    helper.set_protocol_info(protocol_info)
+    info = {'param_names': [['a/a']], 'param_mins': [0.0], 'param_maxs': [10.0]}
+    helper.configure(obs_info, protocol_info, info, min_r2=0.9,
+                     model_helper=_FailingModelHelper())
+    helper.set_obs_map(obs_info['const_idx_to_obs_idx'], num_obs=obs_info['num_obs'])
+    helper.set_theta([9.0])
+    assert helper.run() is False
+    helper.set_theta([3.0])
+    assert helper.run()
+    assert helper.predict_ensemble([[3.0], [9.0]]) == 2
+    helper.select_from_ensemble(1)
+    assert helper.run() is False
+    helper.select_from_ensemble(0)
+    assert helper.run()
+    np.testing.assert_allclose(helper.get_predicted_features(), [5.0, 3.0, 7.0, 8.0])
+
+
 @pytest.mark.unit
 def test_a_chained_emulator_trained_for_another_box_is_refused(tmp_path):
     from libcuflynx.emulators.chained_emulator import check_chained_matches
