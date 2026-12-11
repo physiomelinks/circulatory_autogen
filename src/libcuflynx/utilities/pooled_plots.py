@@ -1,0 +1,198 @@
+"""Pooled figures of constants: every constant of one label (item_name_for_plotting), in any
+experiment or subexperiment, on one figure, its data with a +-1 std bar beside the model's
+value. ``pooled`` draws them against the params_to_change value that varies across them,
+``pooled_vs_exp_name`` against each item's experiment label.
+
+A point is a dict with ``exp``, ``sub`` (its experiment and subexperiment), ``value``, ``std``
+and ``model`` (its data and the model's value; any may be None). ``pooled_groups`` groups a
+calibration's items, ``pooled_layout`` places a group's points and ``draw_pooled`` draws them;
+``param_id.plot_outputs`` and ``calibration_workflow.standard_figures`` both use them.
+"""
+
+import warnings
+
+import numpy as np
+
+from libcuflynx.utilities.obs_data_helpers import POOLED, POOLED_VS_EXP_NAME, pooled_plot_types
+
+#: a params_to_change value that is a trace or shape name: the key cannot be an x axis
+_TRACE = object()
+
+
+def pooled_groups(labels, plot_types):
+    """``{(label, kind): [index, ...]}``: per pooled kind an item's plot types hold, the items
+    with that label and kind, in order of first appearance."""
+    groups = {}
+    for index, (label, types) in enumerate(zip(labels, plot_types)):
+        for kind in pooled_plot_types(types):
+            groups.setdefault((label, kind), []).append(index)
+    return groups
+
+
+def _is_number(value):
+    return (isinstance(value, (int, float, np.integer, np.floating))
+            and not isinstance(value, (bool, np.bool_)))
+
+
+def _raw(params_to_change, key, exp, sub):
+    """params_to_change[key] at (exp, sub): a float, None (null or absent: the model's value)
+    or ``_TRACE`` (a trace or shape name)."""
+    rows = params_to_change.get(key)
+    row = rows[exp] if isinstance(rows, (list, tuple)) and exp < len(rows) else None
+    if isinstance(row, (list, tuple, np.ndarray)):
+        row = row[sub] if sub < len(row) else None
+    if row is None or (_is_number(row) and not np.isfinite(row)):
+        return None
+    return float(row) if _is_number(row) else _TRACE
+
+
+def _step(xs):
+    distinct = np.unique([x for x in xs if x is not None])
+    return float(np.min(np.diff(distinct))) if len(distinct) > 1 else 1.0
+
+
+def _exp_name_layout(points, experiment_labels):
+    """One tick per experiment, or per (experiment, subexperiment) in an experiment with
+    several points, labelled by the experiment's label (``experiment e`` without one)."""
+    per_exp = {}
+    for p in points:
+        per_exp[p['exp']] = per_exp.get(p['exp'], 0) + 1
+    labels = list(experiment_labels or [])
+
+    def name(e):
+        return labels[e] if e < len(labels) and labels[e] else f'experiment {e}'
+
+    ticks = sorted({(p['exp'], p['sub'] if per_exp[p['exp']] > 1 else None) for p in points},
+                   key=lambda t: (t[0], -1 if t[1] is None else t[1]))
+    position = {tick: float(n) for n, tick in enumerate(ticks)}
+    xs = [position[(p['exp'], p['sub'] if per_exp[p['exp']] > 1 else None)] for p in points]
+    tick_labels = [name(e) if s is None else f'{name(e)} / sub {s}' for e, s in ticks]
+    return {'xs': xs, 'xlabel': 'experiment', 'ticks': (list(position.values()), tick_labels),
+            'series': None, 'from_model': [False] * len(points), 'step': 1.0}
+
+
+def pooled_layout(kind, points, params_to_change, model_value, experiment_labels=None,
+                  plot_vs=None, where=''):
+    """Where each of ``points`` goes: ``{'xs', 'xlabel', 'ticks', 'series', 'from_model',
+    'step'}``. ``xs`` holds each point's x (None: left out), ``ticks`` (positions, labels)
+    for a categorical axis or None, ``series`` each point's series label or None,
+    ``from_model`` whether its x is the model's value, ``step`` the spacing of the xs.
+
+    ``pooled_vs_exp_name``: x is the experiment (``_exp_name_layout``). ``pooled``: the
+    candidate keys are the params_to_change keys that are a number or null (the model's value,
+    ``model_value(key, exp)``) at every point; x is ``plot_vs``, else the first candidate whose
+    values differ across the points, else the layout falls back to the experiment's. The other
+    candidates that vary and are not fixed by x make the series, labelled ``"k = v, ..."``.
+    A point whose x has no value (the model's could not be read) is left out with a warning
+    naming ``where``."""
+    if kind == POOLED_VS_EXP_NAME:
+        return _exp_name_layout(points, experiment_labels)
+    if kind != POOLED:
+        raise ValueError(f'{kind!r} is not a pooled plot type.')
+    params_to_change = params_to_change or {}
+    model_cache = {}
+
+    def resolved(key):
+        raw = [_raw(params_to_change, key, p['exp'], p['sub']) for p in points]
+        if any(v is _TRACE for v in raw):
+            return None
+        values = []
+        for v, p in zip(raw, points):
+            if v is None:
+                if (key, p['exp']) not in model_cache:
+                    model_cache[(key, p['exp'])] = model_value(key, p['exp'])
+                v = model_cache[(key, p['exp'])]
+            values.append(None if v is None else float(v))
+        return values, [v is None for v in raw]
+
+    candidates = {}
+    for key in params_to_change:
+        found = resolved(key)
+        if found is not None:
+            candidates[key] = found
+
+    def varies(key):
+        return len({v for v in candidates[key][0] if v is not None}) > 1
+
+    x_key = plot_vs if plot_vs in candidates else None
+    if plot_vs is not None and x_key is None:
+        warnings.warn(f'{where}: plot_vs {plot_vs!r} is a trace in some of its items; drawn '
+                      'against the experiment instead.')
+    if x_key is None:
+        x_key = next((key for key in candidates if varies(key)), None)
+    if x_key is None:
+        return _exp_name_layout(points, experiment_labels)
+    xs, from_model = candidates[x_key]
+    if any(x is None for x in xs):
+        warnings.warn(f'{where}: the model value of {x_key!r} could not be read, so '
+                      f'{sum(x is None for x in xs)} point(s) are left out.')
+
+    def fixed_by_x(key):
+        seen = {}
+        return all(seen.setdefault(x, v) == v for x, v in zip(xs, candidates[key][0]))
+
+    series_keys = [key for key in candidates
+                   if key != x_key and varies(key) and not fixed_by_x(key)]
+    series = None
+    if series_keys:
+        series = [', '.join(f'{key} = ' + ('?' if candidates[key][0][n] is None
+                                           else f'{candidates[key][0][n]:g}')
+                            for key in series_keys) for n in range(len(points))]
+    return {'xs': xs, 'xlabel': x_key, 'ticks': None, 'series': series,
+            'from_model': list(from_model), 'step': _step(xs)}
+
+
+def draw_pooled(ax, points, layout, colour, fontsize=8):
+    """Draw ``points`` placed by ``layout`` on ``ax``: data as filled squares with +-1 std
+    bars, offset left by a tenth of the step, the model as hollow circles offset right; no
+    lines. With series, both in the series' colour, and a legend of the series and grey data /
+    model markers; without, data black and the model in ``colour``. A point whose x is the
+    model's value is marked "model value". Returns whether anything was drawn."""
+    from matplotlib.lines import Line2D
+    xs, step, series = layout['xs'], layout['step'], layout['series']
+    names = list(dict.fromkeys(series)) if series else [None]
+    drawn = False
+    for n, name in enumerate(names):
+        c_data, c_model = (f'C{n}', f'C{n}') if series else ('k', colour)
+        for i, (p, x) in enumerate(zip(points, xs)):
+            if x is None or (series and series[i] != name):
+                continue
+            value, std, model = p.get('value'), p.get('std'), p.get('model')
+            if value is not None and np.isfinite(value):
+                ax.errorbar(x - 0.1 * step, value, fmt='s', color=c_data, markersize=5,
+                            capsize=3, yerr=None if std is None or not np.isfinite(std)
+                            else abs(std))
+                drawn = True
+            if model is not None and np.isfinite(model):
+                ax.plot(x + 0.1 * step, model, 'o', color=c_model, markerfacecolor='none')
+                drawn = True
+            if layout['from_model'][i]:
+                y = model  # above the data's bar, else at the model
+                if value is not None and np.isfinite(value):
+                    y = value + (abs(std) if std is not None and np.isfinite(std) else 0.0)
+                if y is not None and np.isfinite(y):
+                    ax.annotate('model value', (x, y), textcoords='offset points',
+                                xytext=(0, 8), ha='center', fontsize=0.8 * fontsize,
+                                color='0.35')
+    if not drawn:
+        return False
+    if any(x is not None and m for x, m in zip(xs, layout['from_model'])):
+        ax.margins(y=0.15)  # room for the "model value" labels
+    handles = [Line2D([], [], color=f'C{n}', marker='s', linestyle='', label=name)
+               for n, name in enumerate(names)] if series else []
+    grey = '0.5' if series else None
+    handles += [Line2D([], [], color=grey or 'k', marker='s', linestyle='', label='data'),
+                Line2D([], [], color=grey or colour, marker='o', markerfacecolor='none',
+                       linestyle='', label='model')]
+    ax.legend(handles=handles, fontsize=0.8 * fontsize)
+    if layout['ticks'] is not None:
+        positions, tick_labels = layout['ticks']
+        ax.set_xticks(positions)
+        ax.set_xticklabels(tick_labels, rotation=30 if len(positions) > 3 else 0,
+                           ha='right' if len(positions) > 3 else 'center')
+    else:
+        ax.set_xticks(sorted({x for x in xs if x is not None}))
+    shown = [x for x in xs if x is not None]
+    ax.set_xlim(min(shown) - 0.5 * step, max(shown) + 0.5 * step)
+    ax.set_xlabel(layout['xlabel'], fontsize=fontsize)
+    return True

@@ -814,15 +814,11 @@ def best_fit(fit, out_dir):
     logged a trace; one measured
     from the trace's minimum (horizontal_from_min) is drawn from that minimum; vertical is a
     time; an item draws each type its ``plot_type`` lists. A series is its values with +-1 std
-    bars. Constants whose ``plot_type`` holds separate_vs_subexp or
-    separate_vs_params_to_change are drawn by ``_subexp_features`` too.'''
-    from libcuflynx.utilities.obs_data_helpers import (draws_only_off_trace, plot_type_list,
-                                                       separate_plot_type)
+    bars. Constants whose ``plot_type`` holds a pooled type are drawn by ``_pooled`` too.'''
+    from libcuflynx.utilities.obs_data_helpers import draws_only_off_trace, plot_type_list
     items = [item for item in fit['items'] if item['data_type'] in ('constant', 'series')]
-    pages, separate = {}, {}
+    pages = {}
     for item in items:
-        if separate_plot_type(item['plot_type']):
-            separate.setdefault((item['item_name'], item['experiment_idx']), []).append(item)
         if not draws_only_off_trace(item['plot_type']):
             pages.setdefault((item['trace_name'], item['experiment_idx']), []).append(item)
     labels = fit.get('experiment_labels') or []
@@ -887,52 +883,47 @@ def best_fit(fit, out_dir):
         ax.set_title(title, fontsize=9)
         figure.tight_layout()
         paths.append(_save(figure, out_dir, f'best_fit_{_stem(trace)}_exp_{e}.png'))
-    paths += _subexp_features(separate, labels, fit.get('params_to_change') or {}, out_dir)
+    paths += _pooled(items, fit, out_dir)
     if not paths:
         raise ValueError('no data_item of the calibration has a model trace or a value to '
                          'draw.')
     return paths
 
 
-def _subexp_features(groups, labels, params_to_change, out_dir):
-    '''``best_fit_<item>_exp_<e>.png`` per (item_name, experiment) of ``best_fit``'s constants
-    drawn on a figure of their own: per subexperiment, the data with a +-1 std bar and the
-    calibrated model's value beside it, against the subexperiment index or, for
-    separate_vs_params_to_change, the value its params_to_change entry sets.'''
-    from libcuflynx.utilities.obs_data_helpers import separate_feature_axis, separate_plot_type
+def _pooled(items, fit, out_dir):
+    '''``best_fit_<item>_pooled.png`` (``_pooled_vs_exp_name.png``) per label of ``best_fit``'s
+    constants with a pooled plot type (``utilities.pooled_plots``): each item's data with a
+    +-1 std bar and the calibrated model's value beside it, against the params_to_change value
+    that varies across them or the experiment.'''
+    from libcuflynx.utilities.obs_data_helpers import POOLED_VS_EXP_NAME
+    from libcuflynx.utilities.pooled_plots import draw_pooled, pooled_groups, pooled_layout
+    constants = [item for item in items if item['data_type'] == 'constant']
+    model_params = fit.get('model_params') or {}
     plt = _pyplot()
     paths = []
-    for (name, e), group in groups.items():
-        xs, xlabel, step = separate_feature_axis(
-            separate_plot_type(group[0]['plot_type']), params_to_change, e,
-            [item['subexperiment_idx'] for item in group])
+    groups = pooled_groups([item['item_name'] for item in constants],
+                           [item['plot_type'] for item in constants])
+    for (name, kind), idxs in groups.items():
+        group = [constants[i] for i in idxs]
+        points = [{'exp': item['experiment_idx'], 'sub': item['subexperiment_idx'],
+                   'value': item['value'], 'std': item['std'], 'model': item['fit']}
+                  for item in group]
+        layout = pooled_layout(
+            kind, points, fit.get('params_to_change'),
+            lambda key, e: (model_params.get(e) or {}).get(key),
+            fit.get('experiment_labels'),
+            next((item.get('plot_vs') for item in group if item.get('plot_vs')), None),
+            where=f'pooled figure of {name}')
         figure, ax = plt.subplots(figsize=(6.4, 3.8))
-        drawn = False
-        for x, item in zip(xs, group):
-            value, std, fit = item['value'], item['std'], item['fit']
-            if value is not None:
-                ax.errorbar(x - 0.1 * step, value, fmt='o', color='k', markersize=4, capsize=3,
-                            yerr=None if std is None or not np.isfinite(std) else abs(std),
-                            label='data' if not drawn else '_nolegend_')
-            if fit is not None:
-                ax.plot(x + 0.1 * step, fit, 'o', color=PALETTE[0], markerfacecolor='none',
-                        label='model' if not drawn else '_nolegend_')
-            drawn = drawn or value is not None or fit is not None
-        if not drawn:
+        if not draw_pooled(ax, points, layout, PALETTE[0], 8):
             plt.close(figure)
             continue
-        ticks = sorted(set(xs))
-        ax.set_xticks(ticks)
-        ax.set_xlim(ticks[0] - 0.5 * step, ticks[-1] + 0.5 * step)
-        ax.set_xlabel(xlabel if xlabel != 'subexperiment' else 'sub-experiment', fontsize=8)
         unit = group[0]['unit']
         ax.set_ylabel(f'{name} [{unit}]' if unit else name, fontsize=8)
         ax.tick_params(labelsize=7)
-        ax.legend(fontsize=6)
-        ax.set_title(labels[e] if e < len(labels) and labels[e] else f'experiment {e}',
-                     fontsize=9)
         figure.tight_layout()
-        paths.append(_save(figure, out_dir, f'best_fit_{_stem(name)}_exp_{e}.png'))
+        suffix = 'pooled_vs_exp_name' if kind == POOLED_VS_EXP_NAME else 'pooled'
+        paths.append(_save(figure, out_dir, f'best_fit_{_stem(name)}_{suffix}.png'))
     return paths
 
 

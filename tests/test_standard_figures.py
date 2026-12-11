@@ -724,33 +724,19 @@ def test_every_standard_figure_passes_the_script_check(tmp_path):
                                           'inputs': {n: {} for n in names}, 'files': []}))
 
 
-@pytest.mark.unit
-def test_a_best_fit_separate_vs_subexp_item_is_drawn_against_the_subexperiment(tmp_path):
-    """Constants drawn separate_vs_subexp are not on their trace's page: one page per
-    item_name and experiment, a point per subexperiment."""
-    from libcuflynx.calibration_workflow import standard_figures
+def _period_item(name, e, k, plot_type, value, fit, label='T (period)', plot_vs=None):
+    return {'data_item_name': name, 'trace_name': 'z', 'item_name': label,
+            'data_type': 'constant', 'operation': 'period', 'operation_kwargs': {},
+            'plot_type': plot_type, 'unit': 'second', 'experiment_idx': e,
+            'subexperiment_idx': k, 'window': (k, k + 1.0), 'value': value, 'std': 0.1,
+            'data_reference': None, 't': None, 'model': None, 'obs_t': None, 'fit': fit,
+            'plot_vs': plot_vs}
 
-    def item(name, k, plot_type, value, fit):
-        return {'data_item_name': name, 'trace_name': 'z', 'item_name': f'{name[0]} (period)',
-                'data_type': 'constant', 'operation': 'period', 'operation_kwargs': {},
-                'plot_type': plot_type, 'unit': 'second', 'experiment_idx': 0,
-                'subexperiment_idx': k, 'window': (k, k + 1.0), 'value': value, 'std': 0.1,
-                'data_reference': None, 't': None, 'model': None, 'obs_t': None, 'fit': fit}
 
-    fit = {'items': [item('T_0', 0, 'separate_vs_subexp', 1.0, 1.2),
-                     item('T_1', 1, 'separate_vs_subexp', 2.0, None),
-                     item('z_peak', 0, 'horizontal', 3.0, 3.1)],
-           'experiment_labels': ['rest']}
-    paths = standard_figures.best_fit(fit, str(tmp_path))
-    assert sorted(os.path.basename(path) for path in paths) == [
-        'best_fit_T_period_exp_0.png', 'best_fit_z_exp_0.png']
-    assert all(os.path.isfile(path) for path in paths)
-
-    # a list draws each type: the separate page, and a line on the trace's page
+def _best_fit_axes(fit, tmp_path):
     import matplotlib.figure
     from unittest import mock
-    fit['items'] = [item('T_0', 0, ['separate_vs_subexp', 'horizontal'], 1.0, 1.2),
-                    item('T_1', 1, ['separate_vs_subexp', 'horizontal'], 2.0, None)]
+    from libcuflynx.calibration_workflow import standard_figures
     axes = []
     save = matplotlib.figure.Figure.savefig
 
@@ -760,41 +746,47 @@ def test_a_best_fit_separate_vs_subexp_item_is_drawn_against_the_subexperiment(t
 
     with mock.patch.object(matplotlib.figure.Figure, 'savefig', _capture):
         paths = standard_figures.best_fit(fit, str(tmp_path))
-    assert sorted(os.path.basename(path) for path in paths) == [
-        'best_fit_T_period_exp_0.png', 'best_fit_z_exp_0.png']
+    return sorted(os.path.basename(path) for path in paths), axes
+
+
+@pytest.mark.unit
+def test_best_fit_pooled_items_are_one_figure_per_label_across_experiments(tmp_path):
+    """Constants drawn pooled are not on their trace's page: one figure per item_name, its
+    items in every experiment, against the experiment when no input varies."""
+    fit = {'items': [_period_item('T_0', 0, 0, 'pooled', 1.0, 1.2),
+                     _period_item('T_1', 1, 0, 'pooled', 2.0, None),
+                     _period_item('z_peak', 0, 0, 'horizontal', 3.0, 3.1, 'z (max)')],
+           'experiment_labels': ['rest', 'exercise']}
+    names, axes = _best_fit_axes(fit, tmp_path)
+    assert names == ['best_fit_T_period_pooled.png', 'best_fit_z_exp_0.png']
+    (ax,) = [ax for ax in axes if ax.get_xlabel() == 'experiment']
+    assert [t.get_text() for t in ax.get_xticklabels()] == ['rest', 'exercise']
+
+    # a list draws each type: both pooled figures, and a line on the trace's page
+    fit['items'] = [_period_item('T_0', 0, 0, ['pooled_vs_exp_name', 'pooled', 'horizontal'],
+                                 1.0, 1.2),
+                    _period_item('T_1', 0, 1, ['pooled', 'horizontal'], 2.0, None)]
+    names, axes = _best_fit_axes(fit, tmp_path)
+    assert names == ['best_fit_T_period_pooled.png', 'best_fit_T_period_pooled_vs_exp_name.png',
+                     'best_fit_z_exp_0.png']
     (trace_ax,) = [ax for ax in axes if ax.get_xlabel() == 'time [s]']
     assert [line.get_label() for line in trace_ax.get_lines()].count('period data') == 2
 
 
 @pytest.mark.unit
-def test_a_best_fit_separate_vs_params_to_change_item_is_drawn_against_the_input(tmp_path):
-    """Against the value params_to_change sets in each subexperiment, labelled by its name."""
-    import matplotlib.figure
-    from unittest import mock
-    from libcuflynx.calibration_workflow import standard_figures
-
-    def item(name, k, value, fit):
-        return {'data_item_name': name, 'trace_name': 'z', 'item_name': 'z (period)',
-                'data_type': 'constant', 'operation': 'period', 'operation_kwargs': {},
-                'plot_type': 'separate_vs_params_to_change', 'unit': 'second',
-                'experiment_idx': 0, 'subexperiment_idx': k, 'window': (k, k + 1.0),
-                'value': value, 'std': 0.1, 'data_reference': None, 't': None, 'model': None,
-                'obs_t': None, 'fit': fit}
-
-    fit = {'items': [item('T_0', 0, 1.0, 1.2), item('T_1', 1, 2.0, None)],
-           'experiment_labels': ['rest'], 'params_to_change': {'c/g': [[5.0, 15.0]]}}
-    axes = []
-    save = matplotlib.figure.Figure.savefig
-
-    def _capture(fig, *args, **kwargs):
-        axes.append(fig.axes[0])
-        return save(fig, *args, **kwargs)
-
-    with mock.patch.object(matplotlib.figure.Figure, 'savefig', _capture):
-        paths = standard_figures.best_fit(fit, str(tmp_path))
-    assert [os.path.basename(path) for path in paths] == ['best_fit_z_period_exp_0.png']
+def test_best_fit_pooled_items_are_drawn_against_the_input_that_varies(tmp_path):
+    """x is the value params_to_change sets at each item (plot_vs over the first varying
+    key); a null is the model's value in the experiment's best-fit outputs."""
+    fit = {'items': [_period_item('T_0', 0, 0, 'pooled', 1.0, 1.2),
+                     _period_item('T_1', 1, 0, 'pooled', 2.0, None, plot_vs='c/g')],
+           'experiment_labels': ['rest', 'drug'],
+           'params_to_change': {'c/h': [[1.0], [2.0]], 'c/g': [[None], [15.0]]},
+           'model_params': {0: {'c/g': 5.0, 'c/h': 1.0}, 1: {'c/g': 5.0}}}
+    names, axes = _best_fit_axes(fit, tmp_path)
+    assert names == ['best_fit_T_period_pooled.png']
     ax = axes[-1]
     assert ax.get_xlabel() == 'c/g'
     assert list(ax.get_xticks()) == [5.0, 15.0]
-    (model,) = [line for line in ax.get_lines() if line.get_label() == 'model']
+    (model,) = [line for line in ax.get_lines() if line.get_marker() == 'o']
     np.testing.assert_allclose(model.get_xdata(), [6.0])
+    assert [t.get_text() for t in ax.texts] == ['model value']

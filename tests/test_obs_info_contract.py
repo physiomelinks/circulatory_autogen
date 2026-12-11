@@ -79,6 +79,8 @@ OBS_INFO_CONTRACT = {
     "plot_colors": (ITEM, "C", "per-item plot colour. Currently always None -- see "
                     "test_plot_colors_never_gets_its_default."),
     "plot_type": (ITEM, "C", "how a constant is drawn over a trace."),
+    "plot_vs": (ITEM, "C", "the params_to_change key a pooled figure draws the item "
+                "against, None to choose it from the keys that vary."),
     "ground_truth_prob_dist_params": (ITEM, "C", "distribution parameters for a "
                                       "distribution-costed item."),
     # --- scalar ---
