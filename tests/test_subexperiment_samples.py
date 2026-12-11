@@ -211,6 +211,49 @@ def test_realizations_become_one_table_per_type_and_failures_are_dropped(tmp_pat
     np.testing.assert_allclose(st[3, 1:3], [drawn[(0, 1)][Q], drawn[(0, 1)]['sim_times']])
 
 
+class _RefusingHelper:
+    """A model helper whose run refuses its input, as _classify does a feature."""
+    dt = 0.1
+    protocol_info = {}
+
+    def set_param_vals(self, *args, **kwargs):
+        pass
+
+    def reset_states(self):
+        pass
+
+    def update_times(self, *args):
+        pass
+
+    def run(self):
+        raise CAInputError('feature x changes with the time its sub-experiment starts at')
+
+    def reset_and_clear(self):
+        pass
+
+
+@pytest.mark.unit
+def test_bad_input_while_training_is_an_error_not_a_failed_realization(tmp_path, monkeypatch):
+    """A CAInputError (a ValueError) from a realization's run, or from drawing one, stops
+    training: it is not a failed realization to drop."""
+    from types import SimpleNamespace
+    from libcuflynx.emulators import subexperiment_samples
+    from libcuflynx.emulators.subexperiment_samples import collect_training_set
+    _, protocol_info = _infos(_doc(), tmp_path)
+    sampler = object.__new__(SubexperimentSampler)
+    sampler.helper, sampler.protocol_info = _RefusingHelper(), protocol_info
+    sampler.pid = SimpleNamespace(param_id_info={'param_names': [['benchmark/p']]})
+    real, drawn = draw_realization(protocol_info, realization_rng(0, 0))
+    with pytest.raises(CAInputError, match='changes with the time'):
+        sampler.run([1.0], real, drawn)
+
+    def refuse(*args, **kwargs):
+        raise CAInputError('emulator_ranges: no such parameter')
+    monkeypatch.setattr(subexperiment_samples, 'draw_realization', refuse)
+    with pytest.raises(CAInputError, match='no such parameter'):
+        collect_training_set(_StubSampler(protocol_info), np.ones((2, 1)), seed=7)
+
+
 @pytest.mark.mpi
 def test_realizations_split_over_ranks_gather_in_order(tmp_path):
     from mpi4py import MPI

@@ -370,6 +370,8 @@ class SubexperimentSampler:
                                                   self._features(st),
                                                   protocol_clock_start(row, s)))
                 helper.reset_and_clear()
+        except CAInputError:
+            raise
         except (ArithmeticError, ValueError, RuntimeError) as exc:
             print(f'[emulator] a realization failed: {exc}')
             try:
@@ -467,6 +469,8 @@ def collect_training_set(sampler, design, seed, comm=None):
         try:
             real, drawn = draw_realization(sampler.protocol_info, realization_rng(seed, i),
                                            sampler.types)
+        except CAInputError:
+            raise
         except ValueError as exc:            # a drawn shape that fires nothing, say
             print(f'[emulator] realization {i} cannot be drawn: {exc}')
             continue
