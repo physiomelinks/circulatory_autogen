@@ -54,10 +54,18 @@ def _parse(doc):
 # ------------------------------------------------------------------ the old keys are refused
 
 @pytest.mark.unit
-@pytest.mark.parametrize('key', ['variable', 'name_for_plotting', 'obs_type', 'vm_path'])
+@pytest.mark.parametrize('key', ['obs_type', 'vm_path'])
 def test_an_old_data_item_key_is_refused_by_the_schema(key):
     item = dict(_item(), **{key: 'x'})
     with pytest.raises(ValueError, match=f"'{key}' was unexpected"):
+        _parse(_doc([item]))
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize('key', ['variable', 'name_for_plotting'])
+def test_an_old_data_item_key_names_the_upgrade(key):
+    item = dict(_item(), **{key: 'x'})
+    with pytest.raises(ValueError, match=f'older keys {key}.*cuflynx-upgrade obs-data obs_data$'):
         _parse(_doc([item]))
 
 

@@ -7,6 +7,12 @@ next release; add to that section as you land a change.
 
 ### Added
 
+- `cuflynx-upgrade obs-data` renames an obs_data item's older keys: `variable` to
+  `data_item_name` (a name shared by several items gets the item's ` sub<k>`, then
+  ` exp<e> sub<k>`, so that names are unique; a prediction item's `variable` is also its
+  `operands`), `name_for_plotting` to `trace_name_for_plotting` and `dt` to `obs_dt`. The reader
+  refuses an item with `variable` or `name_for_plotting` naming the command. `--user-inputs` is
+  needed only for a file without `protocol_info`.
 - A generated model's `python` derivations run at run time: the simulation helper calls each
   at the start and whenever a parameter it reads is set, and sets its outputs, so a calibration
   may vary their inputs (`derivations.runtime`). Their obs_data inputs and fixed constants are

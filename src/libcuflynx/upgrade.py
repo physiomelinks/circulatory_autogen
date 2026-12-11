@@ -6,7 +6,7 @@ refuses the file and names the command here that converts it::
 
     cuflynx-upgrade module-config <*_modules_config.json>... [--module-library-dir <dir>]
     cuflynx-upgrade module-array <*_module_array|_vessel_array .json|.csv>...
-    cuflynx-upgrade obs-data <*_obs_data.json>... --user-inputs <user_inputs.yaml>
+    cuflynx-upgrade obs-data <*_obs_data.json>... [--user-inputs <user_inputs.yaml>]
     cuflynx-upgrade parameter-names --module-array <array> --module-library-dir <dir> ...
     cuflynx-upgrade parameters <parameters CSV | *_modules_config.json | directory>...
     cuflynx-upgrade supermodule-instances <*_module_array .json|.csv>... --module-library-dir <dir>
@@ -37,8 +37,12 @@ What each converts:
   ``<prefix>_vessel_array.*`` is renamed ``<prefix>_module_array.*``. No module is added: an
   array lists every module of its model (a heart with one output gets no pulmonary artery and
   vein; add ``par`` and ``pvn`` to the array if the model has them).
-* ``obs-data``: a bare list of data items, or an obs_data with no ``protocol_info``, gets the
-  one-experiment ``protocol_info`` of ``pre_time`` and ``sim_time`` from user_inputs.yaml.
+* ``obs-data``: its items' older keys ``variable``/``name_for_plotting``/``dt`` become
+  ``data_item_name``/``trace_name_for_plotting``/``obs_dt`` (a ``variable`` that names more than
+  one item gets the item's ``sub<k>``, then ``exp<e> sub<k>``, so that names are unique; a
+  prediction item's ``variable`` is also its ``operands``). A bare list of data items, or an
+  obs_data with no ``protocol_info``, gets the one-experiment ``protocol_info`` of ``pre_time``
+  and ``sim_time`` from user_inputs.yaml (``--user-inputs``, needed only then).
 * ``parameters``: a parameters CSV to nested JSON (``utilities/parameters_file.py``), the
   ``.json`` beside it, which replaces it:
 
@@ -485,13 +489,91 @@ def upgrade_module_array(path, dry_run=False):
 
 # ------------------------------------------------------------------------------------ obs_data
 
-def upgrade_obs_data(path, pre_time, sim_time, dry_run=False):
-    '''Give the obs_data at ``path`` a protocol_info (one experiment of ``pre_time`` then
-    ``sim_time``) if it has none; returns the changes made.'''
+#: older obs_data item key -> key (``dt`` is still accepted, as metadata, when ``obs_dt`` is set)
+OBS_ITEM_RENAMES = (('variable', 'data_item_name'), ('name_for_plotting', 'trace_name_for_plotting'),
+                    ('dt', 'obs_dt'))
+#: the older item keys that make a reader refuse an obs_data
+OLDER_OBS_ITEM_KEYS = ('variable', 'name_for_plotting')
+
+
+def _obs_item_lists(doc):
+    '''(key, items) for each item list of an obs_data (a bare list is its data_items).'''
+    if isinstance(doc, list):
+        return [('data_items', doc)]
+    return [(key, doc.get(key) or []) for key in ('data_items', 'prediction_items', 'input_items')]
+
+
+def older_obs_data(doc):
+    '''What makes the obs_data ``doc`` an older one, or None when it is current.'''
+    if not isinstance(doc, dict):
+        return 'a bare list of data items, with no protocol_info'
+    if 'protocol_info' not in doc:
+        return 'no protocol_info (it times its experiment from user_inputs.yaml)'
+    old = sorted({key for _, items in _obs_item_lists(doc) for item in items
+                  if isinstance(item, dict) for key in OLDER_OBS_ITEM_KEYS if key in item})
+    return f'items with the older keys {", ".join(old)}' if old else None
+
+
+def _unique_name(name, item, taken):
+    '''``name``, or ``name`` with the item's subexperiment (and experiment) when it is taken.'''
+    sub, exp = item.get('subexperiment_idx', 0), item.get('experiment_idx', 0)
+    for candidate in (name, f'{name} sub{sub}', f'{name} exp{exp} sub{sub}'):
+        if candidate not in taken:
+            return candidate
+    n = 2
+    while f'{name} exp{exp} sub{sub} ({n})' in taken:
+        n += 1
+    return f'{name} exp{exp} sub{sub} ({n})'
+
+
+def _rename_obs_items(doc, where):
+    '''Rename the older keys of ``doc``'s items in place: ``variable`` (made unique across the
+    file) to ``data_item_name``, ``name_for_plotting`` to ``trace_name_for_plotting``, ``dt`` to
+    ``obs_dt``; a prediction item's ``variable`` is also its operand. Returns the changes.'''
+    lists = _obs_item_lists(doc)
+    items = [item for _, its in lists for item in its if isinstance(item, dict)]
+    variables = [item['variable'] for item in items if 'variable' in item]
+    shared = {v for v in variables if variables.count(v) > 1}
+    taken = {item['data_item_name'] for item in items if 'data_item_name' in item} | set(variables)
+    changes = []
+    for key, its in lists:
+        for i, item in enumerate(its):
+            renames = [(o, n) for o, n in OBS_ITEM_RENAMES if isinstance(item, dict) and o in item
+                       and not (o == 'dt' and 'obs_dt' in item)]
+            if not renames:
+                continue
+            its[i] = new = _renamed(item, renames, f'{where}: {key}[{i}]')
+            said = [f'{o} -> {n}' for o, n in renames]
+            variable = item.get('variable')
+            if variable is not None:
+                name = _unique_name(variable, item,
+                                    taken if variable in shared else taken - {variable})
+                taken.add(name)
+                new['data_item_name'] = name
+                if name != variable:
+                    said[0] += f' "{name}" ("{variable}" names {variables.count(variable)} items)'
+                if key == 'prediction_items' and not new.get('operands'):
+                    new['operands'] = [variable]
+                    said.append('operands from variable')
+            changes.append(f'{key}[{i}]: ' + ', '.join(said))
+    return changes
+
+
+def upgrade_obs_data(path, pre_time=None, sim_time=None, dry_run=False):
+    '''Convert the obs_data at ``path``: its items' older keys are renamed (``_rename_obs_items``)
+    and, when it has no protocol_info, it gets one experiment of ``pre_time`` then ``sim_time``.
+    Returns the changes made.'''
     text = open(path, encoding='utf-8-sig').read()
     doc = json.loads(text)
+    changes = _rename_obs_items(doc, path)
     if isinstance(doc, dict) and 'protocol_info' in doc:
-        return []
+        if changes:
+            _rewrite_json(path, text, doc, OBS_ITEM_RENAMES, changes, dry_run)
+        return changes
+    if pre_time is None or sim_time is None:
+        raise CAInputError(f'{path} has no protocol_info, so obs-data needs pre_time and '
+                           'sim_time: give --user-inputs <user_inputs.yaml> (its pre_time and '
+                           'sim_time), or --pre-time and --sim-time.')
     protocol_info = {'pre_times': [float(pre_time)], 'sim_times': [[float(sim_time)]],
                      'params_to_change': {}}
     if isinstance(doc, list):
@@ -500,13 +582,14 @@ def upgrade_obs_data(path, pre_time, sim_time, dry_run=False):
     else:
         doc = {'protocol_info': protocol_info, **doc}
         change = 'protocol_info added'
-    _write(path, json.dumps(doc, indent=2, ensure_ascii=False) + '\n', dry_run,
-           [f'{change} (pre_time {pre_time}, sim_time {sim_time})'])
-    return [change]
+    changes.append(f'{change} (pre_time {pre_time}, sim_time {sim_time})')
+    _write(path, json.dumps(doc, indent=2, ensure_ascii=False) + '\n', dry_run, changes)
+    return changes
 
 
 def _times(args):
-    '''pre_time and sim_time for obs-data: --pre-time/--sim-time win over --user-inputs.'''
+    '''pre_time and sim_time for obs-data (None when not given): --pre-time/--sim-time win over
+    --user-inputs.'''
     pre, sim = args.pre_time, args.sim_time
     if args.user_inputs:
         import yaml
@@ -514,10 +597,6 @@ def _times(args):
             inputs = yaml.safe_load(f) or {}
         pre = inputs.get('pre_time') if pre is None else pre
         sim = inputs.get('sim_time') if sim is None else sim
-    if pre is None or sim is None:
-        raise CAInputError('obs-data needs pre_time and sim_time: give --user-inputs '
-                         '<user_inputs.yaml> (its pre_time and sim_time), or --pre-time and '
-                         '--sim-time.')
     return pre, sim
 
 
