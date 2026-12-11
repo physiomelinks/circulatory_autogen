@@ -19,6 +19,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from _emulator_stub import LinearStub
+
 from libcuflynx.emulators.emulator_bundle import (EmulatorBundle, EmulatorQualityError,
                                                   fingerprint)
 from libcuflynx.param_id import prediction_features, validation
@@ -440,14 +442,6 @@ def test_an_off_option_is_not_recorded_in_the_bundle_settings():
 
 
 # ============================================================================ stub emulator
-
-class LinearStub:
-    def __init__(self, weights):
-        self.weights = np.asarray(weights, dtype=float)
-
-    def predict(self, x):
-        return np.asarray(x, dtype=float) @ self.weights
-
 
 def _emulator_config(base_user_inputs, resources_dir, tmp_path, obs_path):
     config = base_user_inputs.copy()

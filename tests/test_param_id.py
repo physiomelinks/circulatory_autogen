@@ -5,6 +5,7 @@ These tests verify that parameter identification works correctly for various mod
 """
 import copy
 import os
+from _emulator_stub import write_bundle
 from _obs_data import retimed_obs_data
 from _params_for_id import write_params_for_id
 import pytest
@@ -330,6 +331,34 @@ def mpi_comm():
     return comm
 
 
+def _calibrate_on_a_stub_emulator(config, temp_output_dir, mpi_comm):
+    """Make ``config`` calibrate on a stub emulator (``_emulator_stub``) instead of the model.
+
+    No model is generated for it, so a calibration that finishes ran on the emulator alone.
+    """
+    config['use_emulator'] = True
+    config['emulator_settings'] = {'emulator_dir': os.path.join(temp_output_dir, 'emulator')}
+    if mpi_comm.Get_rank() == 0:
+        write_bundle(YamlFileParser().parse_user_inputs_file(
+            copy.deepcopy(config), obs_path_needed=True,
+            do_generation_with_fit_parameters=False))
+    mpi_comm.Barrier()
+
+
+def _assert_best_cost_is_the_emulators(config, out_dir):
+    """The saved best cost is the emulator's cost at the saved best parameters.
+
+    Call it on every rank: building the calibration is collective.
+    """
+    parsed = YamlFileParser().parse_user_inputs_file(
+        copy.deepcopy(config), obs_path_needed=True, do_generation_with_fit_parameters=False)
+    engine = CVS0DParamID.init_from_dict(parsed).param_id
+    assert engine.emulates_features
+    best_params = np.load(os.path.join(out_dir, 'best_param_vals.npy'))
+    cost, _, _ = engine.get_cost_obs_and_pred_from_params(best_params)
+    assert float(np.load(os.path.join(out_dir, 'best_cost.npy'))) == pytest.approx(cost)
+
+
 def _ensure_cellml_model_generated(config, mpi_comm):
     """
     Ensure generated CellML exists before run_param_id.
@@ -468,10 +497,13 @@ def test_param_id_3compartment_succeeds(base_user_inputs, resources_dir, temp_ou
 
 @pytest.mark.integration
 @pytest.mark.mpi
+@pytest.mark.parametrize('emulator', [False, True], ids=['model', 'emulator'])
 def test_param_id_3compartment_genetic_algorithm_myokit_fast(
-        base_user_inputs, resources_dir, temp_output_dir, temp_generated_models_dir, mpi_comm):
+        base_user_inputs, resources_dir, temp_output_dir, temp_generated_models_dir, mpi_comm,
+        emulator):
     """Fast smoke: 3compartment parameter identification runs with the genetic algorithm on the
-    Myokit CVODE backend and produces a finite, non-negative best cost.
+    Myokit CVODE backend, or on a stub emulator of it, and produces a finite, non-negative best
+    cost.
 
     Deliberately small -- short pre_time/sim_time, few function calls, no MCMC/IA/plotting/
     regeneration -- so it stays in the fast (`-m "not slow"`) suite. The heavier 3compartment
@@ -502,7 +534,10 @@ def test_param_id_3compartment_genetic_algorithm_myokit_fast(
         'debug_optimiser_options': {'num_calls_to_function': 40, 'max_patience': 500},
     })
 
-    _ensure_cellml_model_generated(config, mpi_comm)
+    if emulator:
+        _calibrate_on_a_stub_emulator(config, temp_output_dir, mpi_comm)
+    else:
+        _ensure_cellml_model_generated(config, mpi_comm)
     run_param_id(config)
 
     if rank == 0:
@@ -512,6 +547,10 @@ def test_param_id_3compartment_genetic_algorithm_myokit_fast(
         assert np.isfinite(best_cost) and best_cost >= 0, \
             f'expected a finite, non-negative best cost, got {best_cost}'
     mpi_comm.Barrier()
+    if emulator:
+        _assert_best_cost_is_the_emulators(
+            config, os.path.join(temp_output_dir,
+                                 'genetic_algorithm_3compartment_3compartment_obs_data'))
 
 
 @pytest.mark.integration
@@ -633,11 +672,14 @@ def test_param_id_3compartment_extra_ops_succeeds(base_user_inputs, resources_di
 
 
 @pytest.mark.integration
-@pytest.mark.slow
 @pytest.mark.mpi
-def test_param_id_3compartment_cmaes_succeeds(base_user_inputs, resources_dir, temp_output_dir, temp_generated_models_dir, mpi_comm):
+@pytest.mark.parametrize('emulator', [
+    pytest.param(False, id='model', marks=pytest.mark.slow),
+    pytest.param(True, id='emulator')])
+def test_param_id_3compartment_cmaes_succeeds(base_user_inputs, resources_dir, temp_output_dir, temp_generated_models_dir, mpi_comm, emulator):
     """
-    Test that parameter identification succeeds for 3compartment model using CMA-ES.
+    Test that parameter identification succeeds for 3compartment model using CMA-ES, on the
+    model or on a stub emulator of it.
     
     Args:
         base_user_inputs: Base user inputs configuration fixture
@@ -671,7 +713,10 @@ def test_param_id_3compartment_cmaes_succeeds(base_user_inputs, resources_dir, t
         'debug_optimiser_options': {'num_calls_to_function': 20, 'max_patience': 20},
     })
 
-    _ensure_cellml_model_generated(config, mpi_comm)
+    if emulator:
+        _calibrate_on_a_stub_emulator(config, temp_output_dir, mpi_comm)
+    else:
+        _ensure_cellml_model_generated(config, mpi_comm)
 
     # Run parameter identification
     run_param_id(config)
@@ -700,6 +745,9 @@ def test_param_id_3compartment_cmaes_succeeds(base_user_inputs, resources_dir, t
         assert params.shape[0] > 0, "Should have at least one parameter"
     
     mpi_comm.Barrier()
+    if emulator:
+        _assert_best_cost_is_the_emulators(
+            config, os.path.join(temp_output_dir, 'CMA-ES_3compartment_3compartment_obs_data'))
 
 
 @pytest.mark.integration

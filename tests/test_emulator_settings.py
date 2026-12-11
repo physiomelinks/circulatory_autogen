@@ -12,22 +12,14 @@ import os
 import numpy as np
 import pytest
 
+from _emulator_stub import LinearStub
+
 from libcuflynx.emulators.emulator_bundle import (EmulatorBoundsError, EmulatorBundle,
                                        EmulatorQualityError, USE_TIME_SETTINGS, fingerprint)
 from libcuflynx.param_id.paramID import ParamID
 from libcuflynx.parsers.PrimitiveParsers import ANALYSIS_OPTIONS, YamlFileParser, gradient_sources
 
 pytestmark = pytest.mark.unit
-
-
-class LinearStub:
-    """A trivial emulator: y = x @ w. Enough to exercise every path except the fit."""
-
-    def __init__(self, weights):
-        self.weights = np.asarray(weights, dtype=float)
-
-    def predict(self, x):
-        return np.asarray(x, dtype=float) @ self.weights
 
 
 def make_bundle(tmp_path=None, feature_r2=(0.99, 0.98), mins=(0.0, 0.0), maxs=(1.0, 1.0),
