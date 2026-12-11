@@ -7,6 +7,31 @@ next release; add to that section as you land a change.
 
 ### Added
 
+- `cuflynx-upgrade obs-data` renames an obs_data item's older keys: `variable` to
+  `data_item_name` (a name shared by several items gets the item's ` sub<k>`, then
+  ` exp<e> sub<k>`, so that names are unique; a prediction item's `variable` is also its
+  `operands`), `name_for_plotting` to `trace_name_for_plotting` and `dt` to `obs_dt`. The reader
+  refuses an item with `variable` or `name_for_plotting` naming the command. `--user-inputs` is
+  needed only for a file without `protocol_info`.
+- A generated model's `python` derivations run at run time: the simulation helper calls each
+  at the start and whenever a parameter it reads is set, and sets its outputs, so a calibration
+  may vary their inputs (`derivations.runtime`). Their obs_data inputs and fixed constants are
+  parameters `derivation_<name>/<symbol>`, as an embedded derivation's are, listed in a workflow
+  plan's `target_values` with `constant_of`. A python derivation's `fixed_constants` give a
+  `value` and `units`. Generation writes `<prefix>_python_derivations.json` beside the model.
+  The gradient for a calibrated parameter a python derivation reads is taken by central finite
+  differences on the cost.
+- An obs_data item that reads one model variable directly (no `operation`) may be in any unit
+  of the variable's dimension (#243). Its value and std are converted to the variable's units
+  for the cost (from the model's CellML units, else pint); calibration plots and the posterior
+  predictive draw it in its own unit, and validation of a prediction item compares in its
+  unit. A unit of another dimension, or a distribution item in other units, raises
+  `CAInputError`. Items with an operation, and external_python models, are not converted.
+- A calibration workflow plan's `target_values` lists every embedded derivation's own
+  parameters (`derivation_<name>/<symbol>`, an obs_data input or a fixed constant), with
+  `constant_of` naming the derivation (None for every other row), so a front-end can offer them
+  to calibrate or set by hand. One the parameters file does not hold has its derivation
+  model's value, or None when it is read from obs_data.
 - Each of a calibration workflow plan's `target_values` names the derivation whose output it is
   in the generated model, `derivation` (the target's own derivation, or a library one as its
   instance's, `heart/la_E_A`), None where no derivation sets it or its value is calibrated or
@@ -131,6 +156,17 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- `prediction_plots` draw a data_item that reads a model variable directly in its own unit
+  (#243), as the calibration plots do: a time course's model output is converted to the unit
+  of the output's series data_item and the axis names it, and a feature point's model value
+  and data are both in the item's unit. Before, `cuflynx-run-predictions` and the workflow's
+  `prediction_plots` figure drew the data in its unit beside the model output in the model's,
+  and a calibration drew both in the model's under the item's unit. A nested vessel's variable
+  (`SN/soma/membrane/V`) now has its units found, so its items are converted too.
+- A console command whose MCMC ran emcee or zeus on several ranks (`cuflynx-param-id`,
+  `cuflynx-calibration-workflow`) exited 1 after writing every result: the sampler's worker pool
+  sent its stop message again at exit, after `MPI.Finalize`, and Open MPI aborted the job. It now
+  exits 0.
 - `CVODE_myokit`: setting a constant moves a state whose initial value depends on it through
   computed variables (`x(0) = x_init`, `x_init = a * b`), not only one whose initial value
   names it. Before, such a state kept its old initial value, so calibrating the constant

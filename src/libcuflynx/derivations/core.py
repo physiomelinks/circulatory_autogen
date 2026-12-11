@@ -19,6 +19,9 @@ CACHE_RTOL = 1e-9
 #: where an input's value comes from: one of these keys
 INPUT_KINDS = ('parameter', 'input_item', 'data_item')
 METHODS = ('cellml', 'python')
+#: a derivation ``n``'s own parameters (its obs_data inputs and fixed constants) are
+#: ``derivation_n/<symbol>`` in a parameters file
+OWN_PREFIX = 'derivation_'
 
 
 class DerivationError(ValueError):
@@ -51,8 +54,9 @@ class Derivation:
     spec: str               # the cellml path or python 'file.py:function', as written
     base_dir: str           # the derivations file's directory
     comment: str = ''
-    fixed_constants: tuple = ()  # cellml: constants that keep the CellML file's initial value
-    fixed_info: dict = field(default_factory=dict)  # name -> {origin, data_reference, reason}
+    fixed_constants: tuple = ()  # constants that are not inputs (cellml: the file's value)
+    # name -> {origin, data_reference, reason}, and for python {value, units}
+    fixed_info: dict = field(default_factory=dict)
 
     def files(self):
         '''The files the method reads, absolute: the CellML model with the local CellML files it
@@ -261,9 +265,10 @@ def unresolved_inputs(derivations, doc, obs_data=None):
 class DerivationResult:
     '''One evaluated derivation: its inputs (``resolve_inputs``), outputs
     (``{symbol: {'parameter', 'path', 'value', 'units', 'cached'}}``, ``cached`` the value text in
-    the parameters file) and fixed constants (``{name: {'value', 'units'}}``, the initial values
-    of the CellML model's ``fixed_constants``, with the ``origin``, ``data_reference`` and
-    ``reason`` the derivation declares for it).'''
+    the parameters file) and fixed constants (``{name: {'value', 'units'}}``: a CellML model's
+    initial values, a python derivation's own (the parameters file's
+    ``derivation_<name>/<symbol>``, else its ``value``), with the ``origin``, ``data_reference``
+    and ``reason`` the derivation declares for it).'''
     derivation: Derivation
     inputs: dict
     outputs: dict = field(default_factory=dict)
@@ -297,11 +302,20 @@ def evaluate_derivations(derivations, doc, obs_data=None):
             except DerivationModelError as e:
                 raise DerivationModelError(f"derivation '{d.name}': {e}") from None
         else:
+            # a fixed constant's value is the parameters file's derivation_<name>/<symbol>, else
+            # the derivation's
+            for name, info in d.fixed_info.items():
+                leaf = pf.get_leaf(doc, [OWN_PREFIX + d.name, name])
+                value = info['value'] if leaf is None else _number(
+                    leaf.get('value'), f"{OWN_PREFIX}{d.name}/{name}")
+                fixed[name] = dict(info, value=value)
             units = {s: i['units'] for s, i in inputs.items()}
+            units.update({name: f['units'] for name, f in fixed.items()})
             units.update(output_units)
             values = evaluate_python(d.spec, d.base_dir,
-                                     {s: i['value'] for s, i in inputs.items()}, units,
-                                     list(d.outputs))
+                                     {**{s: i['value'] for s, i in inputs.items()},
+                                      **{name: f['value'] for name, f in fixed.items()}},
+                                     units, list(d.outputs))
         result = DerivationResult(d, inputs, fixed_constants=fixed)
         for symbol, name in d.outputs.items():
             path = parameter_path(doc, name)

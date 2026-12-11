@@ -119,8 +119,8 @@ def _existing(path, what, step_id):
 
 @input_kind('sweep', ('sweep', 'simulate'),
             'the arrays of sweep_results.npz, as a dict: points, failed, parameters, outputs, '
-            'features, feature_values, and time_<e> / trace_<e> per experiment; and manifest, '
-            'sweep_manifest.json as its JSON document')
+            'features, feature_values, and time_<e> / trace_<e> per experiment; manifest, '
+            'sweep_manifest.json as its JSON document; and model_path, the model it ran')
 def _load_sweep(run_dir, step_id, result):
     from libcuflynx.calibration_workflow.sweep import MANIFEST_FILE, RESULTS_FILE, SWEEP_DIR
     directory = os.path.join(run_dir, step_id, SWEEP_DIR)
@@ -129,6 +129,7 @@ def _load_sweep(run_dir, step_id, result):
         loaded = {name: arrays[name] for name in arrays.files}
     with open(_existing(os.path.join(directory, MANIFEST_FILE), 'sweep manifest', step_id)) as f:
         loaded['manifest'] = json.load(f)
+    loaded['model_path'] = result.get('model_path')
     return loaded
 
 
@@ -222,12 +223,12 @@ def _resolve_output(name, outputs):
             'one: horizontal, as the calibration\'s plots read it; "None" is None), unit, '
             'experiment_idx, subexperiment_idx, window (its subexperiment\'s start and end '
             'times), value, std, data_reference, t and model (its first operand over its '
-            'subexperiment; None when the solver did not log it), obs_t (a series: '
+            'subexperiment, in the item\'s unit; None when the solver did not log it), obs_t (a series: '
             'the times of its values) and fit (a constant: the calibrated model\'s value, '
             'from the best fit\'s std_error; None without one); "experiment_labels"; '
             '"params_to_change" (protocol_info\'s, which separate_vs_params_to_change reads)')
 def _load_best_fit(run_dir, step_id, result):
-    from libcuflynx.param_id.plot_outputs import ERROR_VEC_FILES
+    from libcuflynx.param_id.plot_outputs import ERROR_VEC_FILES, UNIT_FACTORS_FILE
     from libcuflynx.parsers.PrimitiveParsers import default_item_name_for_plotting
     obs = _load_obs_data(run_dir, step_id, result)
     protocol = obs.get('protocol_info') or {}
@@ -239,9 +240,14 @@ def _load_best_fit(run_dir, step_id, result):
     std_error = np.load(path) if os.path.isfile(path) else np.array([])
     if len(std_error) != len(data_items):
         std_error = [None] * len(data_items)
+    # the model's outputs are in its units, the data in each item's: drawn in the item's
+    path = os.path.join(output_dir, UNIT_FACTORS_FILE)
+    factors = np.load(path) if os.path.isfile(path) else np.array([])
+    if len(factors) != len(data_items):
+        factors = np.ones(len(data_items))
     outputs = {}
     items = []
-    for entry, error in zip(data_items, std_error):
+    for entry, error, factor in zip(data_items, std_error, factors):
         e = int(entry.get('experiment_idx', 0))
         k = int(entry.get('subexperiment_idx', 0))
         if e not in outputs:
@@ -265,6 +271,7 @@ def _load_best_fit(run_dir, step_id, result):
                 inside = (time >= start - 1e-9 * (end or 1.0)) & (
                     time <= end + 1e-9 * (end or 1.0))
                 t, model = time[inside], trace[inside]
+            model = model / factor
         name = str(entry['data_item_name'])
         value, std = entry.get('value'), entry.get('std')
         data_type = entry.get('data_type', 'constant')

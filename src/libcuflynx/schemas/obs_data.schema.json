@@ -299,7 +299,7 @@
         },
         "unit": {
           "type": "string",
-          "description": "Required. The unit of the observable (a CellML unit name)."
+          "description": "Required. The unit of the observable (a CellML unit name). An item that reads one model variable directly (no operation) may be in any unit of the variable's dimension: its value and std are converted to the variable's units for scoring, and plots draw it in this unit. A unit of another dimension is refused. An item with an operation is in the operation's result unit and is not converted."
         },
         "operands": {
           "type": "array",
@@ -777,7 +777,7 @@
         },
         "unit": {
           "type": "string",
-          "description": "Required. The unit of the prediction."
+          "description": "Required. The unit of the prediction. An item that reads one model variable directly (no operation) may be in any unit of the variable's dimension: the model output is converted to this unit for validation. A unit of another dimension is refused. An item with an operation is in the operation's result unit and is not converted."
         },
         "operation": {
           "type": [

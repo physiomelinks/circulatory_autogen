@@ -10,6 +10,7 @@ import math as math
 import time
 import matplotlib
 from libcuflynx.errors import CAInputError
+from libcuflynx.utilities.obs_units import to_model_units
 from libcuflynx.utilities.mpl_backend import use_agg_unless_interactive
 use_agg_unless_interactive()
 import matplotlib.pyplot as plt
@@ -67,6 +68,7 @@ import csv
 import shutil
 from datetime import date, datetime
 # from skopt import gp_minimize, Optimizer
+from libcuflynx.derivations.runtime import fd_entries
 from libcuflynx.parsers.PrimitiveParsers import (CSVFileParser, ObsAndParamDataParser, PARAM_ID_METHODS,
                                       PARAM_PRIOR_TYPES, prior_param_default,
                                       check_dt_solver_and_max_step)
@@ -414,7 +416,7 @@ class CVS0DParamID():
                 model_type=model_type,
                 method=(solver_info or {}).get('method'),
             )
-            self.gt_df = parsed_data["gt_df"]
+            self.gt_df = to_model_units(parsed_data["gt_df"], self.model_path)
             self.protocol_info = parsed_data["protocol_info"]
             self.prediction_info = parsed_data["prediction_info"]
             self.prediction_plots = parsed_data["prediction_plots"]
@@ -915,7 +917,7 @@ class CVS0DParamID():
             obs_data_dict=obs_data_dict,
             model_type=self.model_type,
         )
-        self.gt_df = parsed_data["gt_df"]
+        self.gt_df = to_model_units(parsed_data["gt_df"], self.model_path)
         self.protocol_info = parsed_data["protocol_info"]
         self.prediction_info = parsed_data["prediction_info"]
         self.prediction_plots = parsed_data["prediction_plots"]
@@ -1504,18 +1506,25 @@ class CVS0DParamID():
         return values
 
     def _predictive_value(self, obs_proc, obs_idx):
-        """One observable's scalar out of a simulated obs dict, by its data_type."""
+        """One observable's scalar out of a simulated obs dict, by its data_type, in the item's
+        own unit (``unit_factors``)."""
         data_type = self.obs_info['data_types'][obs_idx]
+        f = self._unit_factor(obs_idx)
         try:
             if data_type == 'constant':
-                return obs_proc['const'][obs_idx]
+                return obs_proc['const'][obs_idx] / f
             if data_type == 'series':
-                return np.max(obs_proc['series'][obs_idx])
+                return np.max(obs_proc['series'][obs_idx]) / f
             if data_type == 'frequency':
-                return obs_proc['amp'][obs_idx]
+                return obs_proc['amp'][obs_idx] / f
         except (IndexError, KeyError, TypeError):
             return None
         return None
+
+    def _unit_factor(self, obs_idx):
+        """Value in the model's units / value in the item's unit (utilities.obs_units)."""
+        factors = self.obs_info.get('unit_factors')
+        return factors[obs_idx] if factors else 1.0
 
     def _add_measured_values(self, values):
         """Add the measured data each feature is answerable to, under 'exp_data'."""
@@ -1530,8 +1539,9 @@ class CVS0DParamID():
                 if isinstance(params, dict) and 'data_points' in params:
                     measured.extend(np.asarray(params['data_points'], dtype=float))
                 else:
-                    mean = self.obs_info['ground_truth_const'][obs_idx]
-                    std = self.obs_info['std_const_vec'][obs_idx]
+                    f = self._unit_factor(obs_idx)
+                    mean = self.obs_info['ground_truth_const'][obs_idx] / f
+                    std = self.obs_info['std_const_vec'][obs_idx] / f
                     if np.isfinite(mean):           # NaN: an item with no data
                         measured.extend(np.random.normal(mean, std, 20))
 
@@ -1724,7 +1734,8 @@ class CVS0DParamID():
         return predict_on(self.param_id._protocol_executor, self.protocol_info,
                           self.prediction_info, self.param_id.operation_funcs_dict,
                           id_param_names=info['param_names'],
-                          id_param_vals=expand_modifier_param_vals(info, best))
+                          id_param_vals=expand_modifier_param_vals(info, best),
+                          model_path=self.model_path)
 
     def _data_item_feature_values(self, plots):
         """``{data_item_name: value}`` at the best fit for the data_items in ``plots``' groups,
@@ -4051,7 +4062,28 @@ A caller that steps through the segments in order does so inside
         return float(self.get_cost_from_params(param_vals))
 
     def get_gradient(self, param_vals):
-        """Compute gradient ∇J(p), dispatching to the emulator, CasADi, AADC, or Myokit FSA."""
+        """Compute gradient ∇J(p), dispatching to the emulator, CasADi, AADC, or Myokit FSA.
+        An entry a python derivation reads takes finite differences instead
+        (``_python_derivation_gradient``)."""
+        return self._python_derivation_gradient(param_vals, self._backend_gradient(param_vals))
+
+    def _python_derivation_gradient(self, param_vals, gradient):
+        """``gradient`` with the entries a python derivation of the model reads (one of their
+        parameters is its input or constant; ``derivations.runtime.fd_entries``) replaced by
+        central finite differences on ``get_cost``: the derivation runs outside the model's
+        equations, so no backend differentiates through it."""
+        entries = fd_entries(self.param_id_info,
+                             getattr(self.sim_helper, 'python_derivations', None))
+        if not entries:
+            return gradient
+        gradient = np.array(gradient, dtype=float).reshape(-1)
+        fd = fd_backend.cost_gradient(self, param_vals,
+                                      h=float(self._use_time_setting('fd_rel_step', 1e-3)),
+                                      entries=entries, cost=self.get_cost)
+        gradient[entries] = fd[entries]
+        return gradient
+
+    def _backend_gradient(self, param_vals):
         if self.emulates_features:
             # Finite differences on the emulator's own cost -- the same function get_cost
             # returns, which the analytic arms (all of which differentiate the real model)
@@ -4220,7 +4252,8 @@ A caller that steps through the segments in order does so inside
         """
         if self.model_type not in ('casadi_python', 'aadc_python') \
                 and self.fsa_gradient_available():
-            return self.get_cost_and_jac_fsa(param_vals)
+            cost, gradient = self.get_cost_and_jac_fsa(param_vals)
+            return cost, self._python_derivation_gradient(param_vals, gradient)
         return float(self.get_cost(param_vals)), self.get_gradient(param_vals)
 
     # ---- AADC tape backend (param_id/aadc_backend.py) ----
@@ -4724,6 +4757,10 @@ class MCMC(ParamID):
             self._sample(init_param_vals, progress=True, tune=True)
             print(f'mcmc time = {time.time() - start_time}')
             pool.close()
+            # schwimmbad registers pool.close at exit too, which sends to the workers again.
+            # A console command has called MPI.Finalize by then (scripts._cli.run_stage), and
+            # that send aborts the job with exit 1. With no workers left it sends nothing.
+            pool.workers = set()
 
         elif num_procs > 1:
             # Every rank samples its own chains and they are gathered at the end, so no rank is

@@ -224,7 +224,7 @@ def test_the_plan_lists_every_value_of_the_target_and_what_calibrates_it(library
     assert values['C/k'] == {'name': 'C/k', 'value': 1.0, 'units': 'dimensionless',
                              'origin': None, 'reason': '', 'calibrated_by': [], 'source': '',
                              'data_reference': 'doe2020gain; Table 1: the gain of C',
-                             'derivation': None}
+                             'derivation': None, 'constant_of': None}
 
 
 @pytest.mark.unit
@@ -246,7 +246,7 @@ def test_the_plan_lists_a_module_arrays_library_values_by_their_libraries_origin
     assert values['C/k'] == {'name': 'C/k', 'value': 1.0, 'units': 'dimensionless',
                              'origin': 'measured', 'reason': '', 'calibrated_by': [],
                              'source': 'lin_c/v1 parameterisation default',
-                             'data_reference': 'smith2024; Fig. 2', 'derivation': None}
+                             'data_reference': 'smith2024; Fig. 2', 'derivation': None, 'constant_of': None}
     # what the target's own file sets is its own, though the library sets it too
     assert values['C/q']['source'] == '' and values['C/q']['calibrated_by'] == ['chain']
 
@@ -269,6 +269,81 @@ def test_the_plan_names_the_derivation_that_sets_a_target_value_unless_it_is_set
     values = {v['name']: v for v in plan_workflow(library['chain_array'])['target_values']}
     assert {n: v['derivation'] for n, v in values.items()} == {
         'A/p': None, 'C/q': None, 'C/k': 'from_p'}
+
+
+SCALE_CELLML = '''<?xml version="1.0" encoding="UTF-8"?>
+<model xmlns="http://www.cellml.org/cellml/2.0#" name="scale">
+  <component name="derivation">
+    <variable name="p" units="dimensionless" initial_value="0"/>
+    <variable name="G" units="dimensionless" initial_value="0"/>
+    <variable name="frac" units="dimensionless" initial_value="0.8"/>
+    <variable name="k" units="dimensionless"/>
+    <math xmlns="http://www.w3.org/1998/Math/MathML">
+      <apply><eq/><ci>k</ci><apply><times/><ci>frac</ci><ci>p</ci><ci>G</ci></apply></apply>
+    </math>
+  </component>
+</model>
+'''
+
+
+@pytest.mark.unit
+def test_the_plan_lists_an_embedded_derivations_own_parameters_with_their_derivation(library):
+    # k = frac * p * G: p a parameter of the model, G an obs_data input, frac a fixed constant
+    arrays = library['arrays']
+    with open(os.path.join(arrays, 'scale.cellml'), 'w') as f:
+        f.write(SCALE_CELLML)
+    _write_json(os.path.join(arrays, 'chain_derivations.json'), {'derivations': [
+        {'name': 'scale', 'inputs': {'p': {'parameter': 'A/p'}, 'G': {'input_item': 'G'}},
+         'fixed_constants': [{'name': 'frac', 'origin': 'set_by_hand', 'reason': 'a share'}],
+         'outputs': {'k': 'C/k'}, 'cellml': 'scale.cellml'}]})
+
+    values = {v['name']: v for v in plan_workflow(library['chain_array'])['target_values']}
+    assert list(values) == ['A/p', 'C/q', 'C/k', 'derivation_scale/G', 'derivation_scale/frac']
+    assert {n: v['constant_of'] for n, v in values.items()} == {
+        'A/p': None, 'C/q': None, 'C/k': None,
+        'derivation_scale/G': 'scale', 'derivation_scale/frac': 'scale'}
+    assert values['C/k']['derivation'] == 'scale'
+    # each step's obs_data gives G its own value, so the plan gives none
+    assert {k: values['derivation_scale/G'][k] for k in ('value', 'origin', 'data_reference')} \
+        == {'value': None, 'origin': 'measured', 'data_reference': 'obs_data input_item G'}
+    assert {k: values['derivation_scale/frac'][k] for k in ('value', 'origin', 'reason')} \
+        == {'value': 0.8, 'origin': 'set_by_hand', 'reason': 'a share'}
+
+    # a value the parameters file holds is listed once, in its place, as the file gives it
+    target_path = os.path.join(arrays, 'chain_parameters.json')
+    target = _read_json(target_path)
+    target['derivation_scale'] = {'frac': {'value': 0.5, 'units': 'dimensionless',
+                                           'origin': 'measured', 'data_reference': 'x2025'}}
+    _write_json(target_path, target)
+    values = {v['name']: v for v in plan_workflow(library['chain_array'])['target_values']}
+    assert list(values) == ['A/p', 'C/q', 'C/k', 'derivation_scale/frac', 'derivation_scale/G']
+    assert values['derivation_scale/frac']['value'] == 0.5
+    assert values['derivation_scale/frac']['constant_of'] == 'scale'
+
+
+@pytest.mark.unit
+def test_the_plan_lists_a_python_derivations_own_parameters_with_their_derivation(library):
+    # k = c * p * G: G an obs_data input, c a fixed constant with its value
+    arrays = library['arrays']
+    with open(os.path.join(arrays, 'k.py'), 'w') as f:
+        f.write('def scale(inputs, units):\n'
+                '    return {"k": inputs["c"] * inputs["p"] * inputs["G"]}\n')
+    _write_json(os.path.join(arrays, 'chain_derivations.json'), {'derivations': [
+        {'name': 'scale', 'inputs': {'p': {'parameter': 'A/p'}, 'G': {'input_item': 'G'}},
+         'fixed_constants': [{'name': 'c', 'value': 3.0, 'units': 'dimensionless',
+                              'origin': 'set_by_hand', 'reason': 'a factor'}],
+         'outputs': {'k': 'C/k'}, 'python': 'k.py:scale'}]})
+
+    values = {v['name']: v for v in plan_workflow(library['chain_array'])['target_values']}
+    assert list(values) == ['A/p', 'C/q', 'C/k', 'derivation_scale/G', 'derivation_scale/c']
+    assert {n: v['constant_of'] for n, v in values.items()} == {
+        'A/p': None, 'C/q': None, 'C/k': None,
+        'derivation_scale/G': 'scale', 'derivation_scale/c': 'scale'}
+    assert values['C/k']['derivation'] == 'scale'
+    assert values['derivation_scale/G']['value'] is None
+    assert {k: values['derivation_scale/c'][k] for k in ('value', 'units', 'origin', 'reason')} \
+        == {'value': 3.0, 'units': 'dimensionless', 'origin': 'set_by_hand',
+            'reason': 'a factor'}
 
 
 @pytest.mark.unit

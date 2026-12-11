@@ -3979,7 +3979,8 @@ class ObsAndParamDataParser(object):
         Loads the ground truth observation data from the JSON file and returns
         the core data structures: gt_df, protocol_info, and prediction_info.
         An obs_data written without a protocol_info (a bare list of data items, timed by
-        user_inputs.yaml) is refused, naming ``cuflynx-upgrade obs-data``.
+        user_inputs.yaml), or with items' older keys (``variable``, ``name_for_plotting``), is
+        refused, naming ``cuflynx-upgrade obs-data``.
         """
         
         if param_id_obs_path is not None:
@@ -3991,13 +3992,15 @@ class ObsAndParamDataParser(object):
             print("No obs data path or obs data dict provided, exiting")
             return None
 
-        if not isinstance(json_obj, dict) or 'protocol_info' not in json_obj:
-            from libcuflynx.upgrade import hint
+        from libcuflynx.upgrade import hint, older_obs_data
+        older = older_obs_data(json_obj)
+        if older:
             where = param_id_obs_path or 'obs_data'
+            timed = isinstance(json_obj, dict) and 'protocol_info' in json_obj
             raise ValueError(
-                f'{where} has no protocol_info ({"a bare list of data items" if isinstance(json_obj, list) else "it times its experiment from user_inputs.yaml"}), '
-                f'which libcuflynx no longer reads. '
-                + hint('obs-data', where, ' --user-inputs <the user_inputs.yaml it ran with>'))
+                f'{where} has {older}, which libcuflynx no longer reads. '
+                + hint('obs-data', where,
+                       '' if timed else ' --user-inputs <the user_inputs.yaml it ran with>'))
 
         # The schema owns the file's structure (keys, types, enums); what follows reads it,
         # fills defaults, and checks what needs the protocol.
@@ -4485,6 +4488,9 @@ class ObsAndParamDataParser(object):
         obs_info["data_item_names"] = gt_df["data_item_name"].tolist()
         obs_info["data_types"] = gt_df["data_type"].tolist()
         obs_info["units"] = gt_df["unit"].tolist()
+        # value in the model's units = factor * value in the item's unit (utilities.obs_units)
+        from libcuflynx.utilities.obs_units import unit_factors
+        obs_info["unit_factors"] = unit_factors(gt_df)
         obs_info["experiment_idxs"] = [gt_df.iloc[II].get("experiment_idx", 0) for II in range(N)]
         obs_info["subexperiment_idxs"] = [gt_df.iloc[II].get("subexperiment_idx", 0) for II in range(N)]
 

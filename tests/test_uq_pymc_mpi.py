@@ -300,16 +300,23 @@ class Engine(MCMC):
         self.saved = flat_samples.shape
 
 
-engine = Engine()
-paramID.mcmc_object = engine
-engine.run()
-
 from mpi4py import MPI
-if MPI.COMM_WORLD.Get_rank() == 0:
-    chain = np.load(engine.mcmc_chain_path())
-    assert chain.shape == (NUM_STEPS, NUM_WALKERS, 2), chain.shape
-    assert engine.saved is not None, 'rank 0 never reached the end of run()'
-    print('OK', chain.shape)
+from libcuflynx.scripts._cli import run_stage
+
+
+def stage():
+    engine = Engine()
+    paramID.mcmc_object = engine
+    engine.run()
+    if MPI.COMM_WORLD.Get_rank() == 0:
+        chain = np.load(engine.mcmc_chain_path())
+        assert chain.shape == (NUM_STEPS, NUM_WALKERS, 2), chain.shape
+        assert engine.saved is not None, 'rank 0 never reached the end of run()'
+        print('OK', chain.shape, flush=True)
+
+
+# as a console command runs it: MPI.Finalize after the stage, then the exit handlers
+sys.exit(run_stage(stage, MPI))
 '''
 
 
@@ -326,7 +333,9 @@ def test_two_ranks_finish_instead_of_hanging(tmp_path, library, num_walkers):
     ``pymc`` is the regression -- before the fix this hangs, and the deadline below is what turns
     a hang into a failure. ``emcee`` is here because nothing else covers it: the pool branch only
     runs with more than one rank, and every UQ test in CI runs on one, so the branch this change
-    refactors would otherwise be exercised by nothing at all.
+    refactors would otherwise be exercised by nothing at all. The run goes through
+    ``scripts._cli.run_stage`` as the console commands do, so its exit status counts too: emcee's
+    pool used to send to its workers again at exit, after ``MPI.Finalize``, and the job exited 1.
 
     Deliberately not run under the suite's own ranks -- a nested launch inherits the parent job's
     launcher variables and confuses the child. The environment is cleaned the way

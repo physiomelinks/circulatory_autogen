@@ -171,18 +171,6 @@ def test_a_calibrated_or_set_by_hand_output_stays_a_parameter(tmp_path, origin):
         assert [d['name'] for d in json.load(f)['derivations']] == ['Q_T0', 'T']
 
 
-@pytest.mark.integration
-def test_python_derivations_are_not_embedded(tmp_path):
-    derivations = {'derivations': [
-        {'name': 'R_T', 'inputs': {'Q': {'parameter': 'systemic_T/C_T'}},
-         'outputs': {'R': 'systemic_T/R_T'}, 'python': 'derivation_funcs.py:anything'}]}
-    resources, obs_path = _resources(tmp_path, derivations)
-    model_dir = _generate(_config(resources, obs_path, tmp_path / 'generated'))
-    assert 'derivation_' not in open(os.path.join(model_dir, PREFIX + '.cellml')).read()
-    assert _parameters(model_dir)['systemic_T']['R_T']['value'] == 110000000
-    assert not os.path.exists(os.path.join(model_dir, f'{PREFIX}_derivations.json'))
-
-
 @pytest.mark.unit
 def test_an_obs_input_needs_the_obs_data_or_a_parameter(tmp_path):
     from libcuflynx.derivations.embed import plan_embedding

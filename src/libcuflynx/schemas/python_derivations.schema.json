@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/physiomelinks/circulatory_autogen/schemas/python_derivations.schema.json",
+  "title": "libcuflynx generated python derivations (<prefix>_python_derivations.json)",
+  "description": "An output of generation, beside a generated model: the python derivations the model's simulation helper evaluates before a simulation whenever a parameter they read is set, in evaluation order, each parameter named as the parameters file names it. Written by libcuflynx.derivations.embed; read by libcuflynx.derivations.runtime.",
+  "type": "object",
+  "required": [
+    "derivations"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "derivations": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/derivation"
+      },
+      "description": "The derivations, each after those whose outputs it reads."
+    }
+  },
+  "$defs": {
+    "derivation": {
+      "type": "object",
+      "required": [
+        "name",
+        "python",
+        "inputs",
+        "outputs",
+        "units"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^\\S+$",
+          "description": "The derivation's name; a library one's is qualified by its instance (heart/E_fit)."
+        },
+        "python": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "The function: file.py:function with the file relative to this one (a copy beside the model), or the name of a function libcuflynx ships."
+        },
+        "inputs": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/name"
+          },
+          "description": "Input or fixed constant symbol -> the model parameter that holds its value."
+        },
+        "outputs": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+            "$ref": "#/$defs/name"
+          },
+          "description": "Output symbol -> the model parameter it sets."
+        },
+        "units": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Symbol -> units, of the inputs, fixed constants and outputs: the function's units argument."
+        }
+      }
+    },
+    "name": {
+      "type": "string",
+      "pattern": "^\\S+$",
+      "description": "A parameter of the generated model, as its parameters file names it (<vessel>/<variable>, derivation_<name>/<symbol>, or a global's plain name)."
+    }
+  }
+}
