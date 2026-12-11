@@ -2467,11 +2467,16 @@ class ParamID():
 
     def _chained_model_helper(self):
         """A solver helper on the model (not the emulator), which a chained emulator runs
-        through each experiment's pre_time for the start states."""
-        return get_simulation_helper(solver=self.solver_info.get('solver'),
-                                     model_type=self.model_type, model_path=self.model_path,
-                                     dt=self.dt, sim_time=self.sim_time,
-                                     solver_info=self.solver_info, pre_time=self.pre_time)
+        through each experiment's pre_time for the start states. It starts from the
+        protocol's offline_pre_time warm-up, as training's helper did."""
+        helper = get_simulation_helper(solver=self.solver_info.get('solver'),
+                                       model_type=self.model_type, model_path=self.model_path,
+                                       dt=self.dt, sim_time=self.sim_time,
+                                       solver_info=self.solver_info, pre_time=self.pre_time)
+        if self.protocol_info is not None:
+            helper.set_protocol_info(self.protocol_info)
+        apply_offline_pre_time(helper, self.protocol_info, self.param_id_info)
+        return helper
 
     def _use_time_setting(self, name, default, bundle=None):
         """An ``emulator_settings`` value read when the emulator is *used*: this run's own,
