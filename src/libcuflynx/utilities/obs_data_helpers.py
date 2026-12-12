@@ -329,10 +329,13 @@ def get_valid_plot_types():
     return list(VALID_PLOT_TYPES)
 
 
-# The keys of an obs_data ``input_items`` entry: a number a parameter derivation reads
-# (libcuflynx.derivations), never scored. Required keys first; the rest default to None.
-INPUT_ITEM_REQUIRED_KEYS = ('data_item_name', 'value', 'unit')
+# The keys of an obs_data ``input_items`` entry: a number (or, data_type ``series``, a series)
+# a parameter derivation reads (libcuflynx.derivations), never scored. Required keys first; the
+# rest default to None, data_type to ``constant``. A constant also requires ``value``; a series
+# has ``value`` and ``obs_dt``, or ``t_path`` and ``value_path``.
+INPUT_ITEM_REQUIRED_KEYS = ('data_item_name', 'unit')
 INPUT_ITEM_KEYS = INPUT_ITEM_REQUIRED_KEYS + (
+    'value', 'data_type', 'obs_dt', 't_path', 'value_path',
     'std', 'prob_dist_params', 'data_reference', 'comment', 'species', 'location')
 
 
@@ -348,12 +351,15 @@ def parse_input_items(json_obj):
                              f"which an input item does not take: name where the number comes "
                              f"from in 'data_reference'.")
         missing = [k for k in INPUT_ITEM_REQUIRED_KEYS if raw.get(k) is None]
+        if raw.get('data_type', 'constant') == 'constant' and raw.get('value') is None:
+            missing.append('value')
         if missing:
             raise ValueError(f'input_items[{idx}] is missing {missing}.')
         name = str(raw['data_item_name'])
         if name in items:
             raise ValueError(f"input_items: data_item_name {name!r} is given twice.")
         items[name] = {key: raw.get(key) for key in INPUT_ITEM_KEYS}
+        items[name]['data_type'] = raw.get('data_type') or 'constant'
     return items
 
 
@@ -545,9 +551,10 @@ class ObsDataCreator:
         self.obs_data_dict['data_items'].append(entry)
 
     def add_input_item(self, entry):
-        """Add an input item: a number a parameter derivation reads, never scored.
+        """Add an input item: a number (or series) a parameter derivation reads, never scored.
 
-        entry: dict with ``data_item_name``, ``value`` and ``unit``, and optionally ``std``,
+        entry: dict with ``data_item_name``, ``value`` and ``unit`` (a series: ``data_type``
+        ``series`` with ``obs_dt``, or ``t_path`` and ``value_path``), and optionally ``std``,
         ``data_reference``, ``comment``, ``species``, ``location`` and
         ``prob_dist_params``.
         """
