@@ -154,6 +154,27 @@ def test_identical_units_in_several_files_written_once(tmp_path):
     assert [name for name, _ in units] == ['lib_test_per_second']
 
 
+def test_units_written_with_different_number_formats_are_the_same(tmp_path):
+    '''``-1`` and ``-1.0`` are one exponent (the fermenter benchmark's volt_per_sec and the
+    pinned library's), so the unit is written once, not refused.'''
+    library_dir = str(tmp_path / 'library')
+    a = _write_module(library_dir, 'a', 'a', 'a_type', units_exponent='-1')
+    b = _write_module(library_dir, 'b', 'b', 'b_type', units_exponent='-1.0')
+    units = collect_units([os.path.join(a, 'a_units.cellml'), os.path.join(b, 'b_units.cellml')])
+    assert [name for name, _ in units] == ['lib_test_per_second']
+
+
+def test_a_default_exponent_written_or_left_out_is_the_same():
+    from libcuflynx.utilities.module_library import _canonical_units
+    written = '<units name="u"><unit units="volt" exponent="1" multiplier="1.0"/></units>'
+    left_out = '<units name="u"><unit units="volt"/></units>'
+    assert _canonical_units(written) == _canonical_units(left_out)
+    assert _canonical_units('<units name="L"><unit units="meter" prefix="deci" exponent="3"/></units>') \
+        == _canonical_units('<units name="L"><unit units="metre" prefix="deci" exponent="3.0"/></units>')
+    assert _canonical_units(written) != _canonical_units(
+        '<units name="u"><unit units="volt" multiplier="1000"/></units>')
+
+
 def test_conflicting_units_raise(tmp_path):
     library_dir = str(tmp_path / 'library')
     a = _write_module(library_dir, 'a', 'a', 'a_type', units_exponent='-1')

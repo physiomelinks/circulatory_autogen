@@ -172,6 +172,9 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- A unit defined in two module libraries is compared by value: an exponent of `-1` is `-1.0`,
+  an exponent or multiplier of 1 is the same written or left out, and `meter`/`liter` are
+  `metre`/`litre`. Such units are written once, not refused as defined differently.
 - A calibration of a parameter a python derivation sets starts from the derivation's value
   (clipped to the entry's bounds), not the model file's, as the simulation helper does. The
   step's calibrated model holds what its python derivations give at the best fit, and those

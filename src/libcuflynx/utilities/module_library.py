@@ -259,11 +259,34 @@ class ModuleSources(object):
         return load_supermodule_registry(self.config_files, exclude=self.excluded_entries)
 
 
+_UNIT_DEFAULTS = {'exponent': 1.0, 'multiplier': 1.0}
+# CellML 1.1's built-in units with two spellings
+_UNIT_SPELLINGS = {'meter': 'metre', 'liter': 'litre'}
+
+
+def _canonical_unit_attrib(attrib):
+    '''A <unit>'s attributes with numbers compared by value (``-1`` is ``-1.0``) and the
+    defaults (exponent and multiplier 1) the same whether written or left out; ``meter`` is
+    ``metre`` and ``liter`` is ``litre``.'''
+    out = {}
+    for key, value in attrib.items():
+        if key == 'units':
+            value = _UNIT_SPELLINGS.get(value, value)
+        elif key in _UNIT_DEFAULTS or key == 'prefix':
+            try:
+                value = float(value)
+            except ValueError:
+                pass
+        if _UNIT_DEFAULTS.get(key) != value:
+            out[key] = value
+    return tuple(sorted(out.items(), key=lambda kv: kv[0]))
+
+
 def _canonical_units(block):
     '''A comparable form of one <units> definition, independent of formatting.'''
     wrapped = f'<model xmlns="{CELLML_1_1_NS}">{block}</model>'
     units = ET.fromstring(wrapped)[0]
-    children = tuple(sorted(tuple(sorted(child.attrib.items())) for child in units))
+    children = tuple(sorted((_canonical_unit_attrib(child.attrib) for child in units), key=repr))
     return tuple(sorted(units.attrib.items())), children
 
 
