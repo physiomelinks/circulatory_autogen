@@ -83,7 +83,7 @@ ALLOWED_SETTINGS = (
     'param_id_method', 'optimiser_options', 'debug_optimiser_options',
     'model_type', 'solver', 'solver_info', 'dt', 'pre_time', 'sim_time',
     'DEBUG', 'do_ad', 'UQ_options', 'debug_UQ_options',
-    'use_builtin_modules', 'external_modules_dir',
+    'external_modules_dir',
     'operation_funcs_external_path', 'cost_funcs_external_path', 'modifier_funcs_external_path',
     'write_cuflynx_study', 'cuflynx_study_copy_inputs', 'sa_options', 'ia_options',
     'emulator_settings',
@@ -467,6 +467,21 @@ def _refuse_external_figures(raw, where):
             f'"simulate" step runs a model for it); see "Figure steps" in the '
             f'parameter-identification docs.')
 
+def _refuse_use_builtin_modules(raw, where):
+    '''use_builtin_modules is no longer a setting: libcuflynx ships no modules.'''
+    from libcuflynx.utilities.module_library import refuse_use_builtin_modules
+    if not isinstance(raw, dict):
+        return
+    steps = [s for s in raw.get('steps') or [] if isinstance(s, dict)]
+    for settings, at in [(raw.get('settings'), 'settings')] + \
+            [(s.get('settings'), f'step "{s.get("id")}" settings') for s in steps]:
+        try:
+            refuse_use_builtin_modules(settings if isinstance(settings, dict) else {},
+                                       where=f'{where}: {at}')
+        except ValueError as exc:
+            raise WorkflowError(str(exc)) from exc
+
+
 def refuse_older_step_keys(raw, where):
     '''A step that names its place with the older keys ("vessel", "vessel_map") is refused,
     naming the upgrade that renames them.'''
@@ -490,6 +505,7 @@ def parse_workflow(raw, path=None, module_library_dirs=None):
     _refuse_reduction_options_outside_reduction_steps(raw, where)
     _refuse_external_figures(raw, where)
     refuse_older_step_keys(raw, where)
+    _refuse_use_builtin_modules(raw, where)
     try:
         validate(CALIBRATION_WORKFLOW_SCHEMA, raw, source=where, what='calibration workflow')
     except SchemaValidationError as exc:

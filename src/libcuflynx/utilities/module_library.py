@@ -2,10 +2,12 @@
 Locates the CellML module files, module config JSON files and units files that a model is
 generated from.
 
-Modules come from up to four places, in this order:
+Modules come from up to four places:
 
-1. the shipped (built-in) module library, which is package data;
-2. the checkout's ``module_config_user/`` directory;
+1. the physiome-modules release libcuflynx pins (``library_download.pinned_release``),
+   downloaded on first use;
+2. ``module_config_user/`` in the user's folder (``paths.default_module_config_user_dir``);
+   ``cuflynx-generate-modules-files`` writes there;
 3. ``external_modules_dir``: one flat directory (or a list of them) of ``*modules.cellml``,
    ``*.json`` and ``*units.cellml`` files (a ``*_module_array.json`` or ``*_parameters.json``
    there is a supermodule's instances or their values, not a config);
@@ -15,16 +17,13 @@ Modules come from up to four places, in this order:
    ``*_modules_config.json`` / ``*_module_config.json`` are read as configs, so parameter,
    obs_data or other JSON files can live next to a module.
 
-``use_builtin_modules: false`` switches off (1) and (2) so a module library such as
-physiome-modules can be the only source of modules. Left unset, it means the built-in modules
-while libcuflynx pins no physiome-modules release (``library_download.pinned_release``); once
-it pins one, that release (downloaded on first use) takes the place of (1), after any
-``module_library_dirs`` and before ``module_config_user``.
+libcuflynx ships no modules of its own: ``generators/resources`` holds only
+``base_script.cellml``, the skeleton every generated model starts from, and ``units.cellml``.
 
 A (module_type, module_subtype) defined in more than one source is taken from the most specific:
 
     external_modules_dir > module_library_dirs (in the order listed) > the pinned release
-                         > module_config_user > built-in
+                         > module_config_user
 
 The others' config entries for it are left out (``ModuleSources.excluded_entries``; the
 generator writes a component only from the CellML file of a config entry a module uses), and one
@@ -40,7 +39,8 @@ import re
 import warnings
 import xml.etree.ElementTree as ET
 
-from libcuflynx.utilities.package_resources import builtin_modules_dir
+from libcuflynx.errors import CAInputError
+from libcuflynx.utilities.package_resources import generator_resource_path
 from libcuflynx.utilities.paths import default_module_config_user_dir
 
 CELLML_1_1_NS = 'http://www.cellml.org/cellml/1.1#'
@@ -147,10 +147,19 @@ def resolve_duplicate_types(config_files, source_of, precedence):
         warnings.warn(ModuleShadowWarning(
             f'{len(shadowed)} module type(s) are defined in more than one module source; each '
             f'is taken from the most specific (external_modules_dir, then module_library_dirs '
-            f'in order, then module_config_user, then the built-in modules): {listed}. Remove '
-            f'the copies you do not mean to use, or set use_builtin_modules: false if a library '
-            f'replaces the built-in modules.', shadowed), stacklevel=3)
+            f'in order, then the pinned release, then module_config_user): {listed}. Remove '
+            f'the copies you do not mean to use.', shadowed), stacklevel=3)
     return excluded
+
+
+def refuse_use_builtin_modules(inputs, where='user_inputs'):
+    '''Raises CAInputError for ``use_builtin_modules``, a key libcuflynx no longer reads.'''
+    if 'use_builtin_modules' in (inputs or {}):
+        raise CAInputError(
+            f'{where}: use_builtin_modules is not supported: libcuflynx ships no modules of its '
+            f'own. Delete the line; models are generated from the physiome-modules release '
+            f'libcuflynx pins, plus any module_library_dirs, external_modules_dir and '
+            f'module_config_user modules.')
 
 
 def as_dir_list(dirs):
@@ -166,35 +175,25 @@ class ModuleSources(object):
     '''The module, config and units files a model is generated from.'''
 
     def __init__(self, inp_data_dict):
-        use_builtin = inp_data_dict.get('use_builtin_modules')
-        # Unset: the pinned physiome-modules release when libcuflynx pins one (downloaded on
-        # first use), else the built-in modules.
-        pinned_dir = None
-        if use_builtin is None:
-            from libcuflynx.utilities.library_download import pinned_library_dir
-            pinned_dir = pinned_library_dir()
-            use_builtin = pinned_dir is None
+        refuse_use_builtin_modules(inp_data_dict)
+        from libcuflynx.utilities.library_download import pinned_library_dir
+        pinned_dir = pinned_library_dir()
         external_dir = inp_data_dict.get('external_modules_dir')
         library_dirs = as_dir_list(inp_data_dict.get('module_library_dirs'))
+        if pinned_dir is None and not library_dirs and not external_dir:
+            raise CAInputError('No module library: libcuflynx pins no physiome-modules release, '
+                               'so give module_library_dirs (a physiome-modules checkout or '
+                               'release) or external_modules_dir.')
 
-        builtin = builtin_modules_dir()
-        # base_script.cellml is the skeleton every generated model starts from, not a module,
-        # so it is used whether or not the built-in modules are.
-        self.base_script = os.path.join(builtin, 'base_script.cellml')
+        # base_script.cellml is the skeleton every generated model starts from, not a module.
+        self.base_script = generator_resource_path('base_script.cellml')
 
-        # (label, CellML files, config files, units files) per source, in the order they are read
-        sources = []
-        if use_builtin:
-            sources.append(('the built-in modules', _list_flat(builtin, _is_module_cellml),
-                            _list_flat(builtin, _is_any_json),
-                            [os.path.join(builtin, 'units.cellml')]))
-        if use_builtin or pinned_dir:
-            # module_config_user/ is a checkout directory, absent in a pip install
-            # (#431/#432), so a missing one is "no user modules", not an error.
-            user_dir = default_module_config_user_dir()
-            sources.append(('module_config_user', _list_flat(user_dir, _is_module_cellml),
-                            _list_flat(user_dir, _is_any_json),
-                            _list_flat(user_dir, _is_units_cellml)))
+        # (label, CellML files, config files, units files) per source, in the order they are read.
+        # module_config_user/ is absent unless the user made one, so a missing one is "no user
+        # modules", not an error.
+        user_dir = default_module_config_user_dir()
+        sources = [('module_config_user', _list_flat(user_dir, _is_module_cellml),
+                    _list_flat(user_dir, _is_any_json), _list_flat(user_dir, _is_units_cellml))]
 
         external_dirs = as_dir_list(external_dir)
         externals = []
@@ -226,8 +225,7 @@ class ModuleSources(object):
                             _list_recursive(pinned_dir, _is_units_cellml)))
 
         # the most specific source first
-        precedence = (externals + libraries + pinned
-                      + ['module_config_user', 'the built-in modules'])
+        precedence = externals + libraries + pinned + ['module_config_user']
         # A file reached through several sources (a directory listed twice, or one inside
         # another) is one definition: it is read from the most specific of them only.
         seen = set()

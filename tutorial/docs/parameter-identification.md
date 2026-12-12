@@ -1259,8 +1259,8 @@ yamls (in its step folders) and a packed `calibration_workflow.json` are not rew
 workflow from its packed copy.
 
 A generated model's `inputs/system/` holds everything generating it again needs, so the model
-can be regenerated from the working dir alone. Built-in modules are not copied: they come with
-libcuflynx, so the manifest records `use_builtin_modules` and `libcuflynx_version` instead.
+can be regenerated from the working dir alone. The pinned physiome-modules release the model
+used is recorded among its `module_library_dirs`.
 
 ```python
 from libcuflynx.scripts.script_generate_with_new_architecture import generate_with_new_architecture
@@ -2214,7 +2214,7 @@ none of its results, into the new directory `DIR`: `DIR/calibration_workflow.jso
 and gives the same results. `--pack DIR --overwrite` (`pack_workflow(..., overwrite=True)`)
 replaces an earlier pack in `DIR`; a directory holding anything a pack does not write is
 refused. It holds each step's files under `inputs/<step_id>/`, the module
-versions the workflow uses under `modules/` (built-in modules come with libcuflynx), and the
+versions the workflow uses under `modules/`, and the
 files its settings name under `settings/`. Paths in `settings` (`external_modules_dir`,
 `*_funcs_external_path`) are relative to the workflow file, like its other paths.
 

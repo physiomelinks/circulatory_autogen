@@ -59,7 +59,6 @@ sim_time: 2
 # param_id_output_dir: /path/to/my_study/param_id_output
 # external_modules_dir: /path/to/my_study/module_config
 # module_library_dirs: [/path/to/physiome-modules/modules]  # searched recursively
-# use_builtin_modules: false  # only use external modules / module libraries
 
 # Every calibration, UQ, sensitivity analysis and emulator run from this config records itself in
 # <param_id_output_dir>/<study_name>_cuflynx_study.json: the model, obs_data, params_for_id, your

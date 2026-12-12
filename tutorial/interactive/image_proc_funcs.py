@@ -727,8 +727,8 @@ class VesselNetwork():
         """parameter_df for the module array in self.vessel_df: a row (value -1, TO_DO) for each
         constant of each vessel's module, and the global constants with their defaults.
 
-        Modules are looked up the way model generation finds them (ModuleSources): the built-in
-        modules, module_config_user/ in a checkout, and the external_modules_dir /
+        Modules are looked up the way model generation finds them (ModuleSources): the pinned
+        module library, module_config_user/, and the external_modules_dir /
         module_library_dirs of ``inp_data_dict`` when one is given."""
         from libcuflynx.utilities.module_library import ModuleSources
 

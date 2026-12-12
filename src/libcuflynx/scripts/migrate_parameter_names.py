@@ -126,8 +126,7 @@ def _rewrite_rows(path, places, variables_of, kind=None):
 
 def _sources(args):
     return ModuleSources({'module_library_dirs': args.module_library_dirs or None,
-                          'external_modules_dir': args.external_modules_dirs,
-                          'use_builtin_modules': False if args.no_builtin_modules else None}).config_files
+                          'external_modules_dir': args.external_modules_dirs}).config_files
 
 
 def host_places(module_array, config_files):
@@ -208,9 +207,6 @@ def build_parser():
                         default=[], metavar='DIR', help='a module library (repeatable)')
     parser.add_argument('--external-modules-dir', dest='external_modules_dirs', action='append',
                         metavar='DIR', help="the model's external_modules_dir (repeatable)")
-    parser.add_argument('--no-builtin-modules', action='store_true',
-                        help='leave libcuflynx\'s built-in modules out (as a module library '
-                             'with its own copies of them does)')
     parser.add_argument('--dry-run', action='store_true', help='print, do not write')
     return parser
 

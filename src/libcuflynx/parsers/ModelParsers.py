@@ -134,7 +134,7 @@ class CSV0DModelParser(object):
             self.obs_data_path = None
         self.external_modules_dir = inp_data_dict['external_modules_dir']
         self.parameter_id_dir = parameter_id_dir
-        # Built-in, module_config_user, external_modules_dir and module_library_dirs configs;
+        # The pinned release, module_config_user, external_modules_dir and module_library_dirs configs;
         # the CellML generator resolves its module files from the same ModuleSources.
         self.module_sources = ModuleSources(inp_data_dict)
         self.csv_parser = CSVFileParser()

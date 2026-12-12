@@ -238,9 +238,7 @@ SOMA = ('soma', 'sympathetic')
 @pytest.fixture(scope='module')
 def library_files():
     modules = str(module_library.modules_dir_or_skip())
-    from libcuflynx.utilities.module_library import ModuleSources
-    files = ModuleSources({'module_library_dirs': [modules],
-                           'use_builtin_modules': False}).config_files
+    files = module_library.module_sources(module_library_dirs=[modules]).config_files
     return modules, files
 
 
