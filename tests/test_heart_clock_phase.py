@@ -27,7 +27,8 @@ from lxml import etree
 
 HEART_MODULES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'src', 'libcuflynx',
                              'generators', 'resources', 'heart_modules.cellml')
-RESOURCES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'resources')
+RESOURCES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'tests',
+                         'test_inputs', 'resources')
 
 MATHML = 'http://www.w3.org/1998/Math/MathML'
 M = '{%s}' % MATHML

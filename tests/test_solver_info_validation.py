@@ -1873,7 +1873,8 @@ def _cvode_inputs(tmp_path, model_type='cellml', solver_info=None, top_level=Tru
     resources.mkdir(exist_ok=True)
     for suffix in ('_module_array.csv', '_parameters.json'):
         shutil.copy(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                                 'resources', '3compartment' + suffix), resources)
+                                 'tests', 'test_inputs', 'resources',
+                                 '3compartment' + suffix), resources)
     inp = {'file_prefix': '3compartment', 'input_param_file': '3compartment_parameters.json',
            'model_type': model_type, 'resources_dir': str(resources),
            'generated_models_dir': str(tmp_path / 'generated'),

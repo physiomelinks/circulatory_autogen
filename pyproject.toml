@@ -147,9 +147,8 @@ where = ["src"]
 # The Jinja2 templates the C++ generator (model_type: cpp) renders.
 "libcuflynx.generators.cpp" = ["templates/*.j2"]
 # Example input for example_format_obs_data_json_file(), which is itself shipped, and the
-# starter study cuflynx-init writes.
-"libcuflynx.scripts" = ["example_data/*.csv", "starter/*.yaml", "starter/*.csv",
-                       "starter/*.json"]
+# starter user inputs cuflynx-init writes (its model comes from the module library).
+"libcuflynx.scripts" = ["example_data/*.csv", "starter/*.yaml"]
 # JSON Schemas of the input files: every reader validates its file against its schema.
 # physiome_schemas/ holds the pinned physiome_schemas version's schemas and its pin.json.
 # The physiome-modules release libcuflynx downloads its modules from.
