@@ -167,6 +167,8 @@ next release; add to that section as you land a change.
   older `use_builtin_modules` is dropped when it is read. `cuflynx-upgrade module-config` /
   `supermodule-instances` and `cuflynx-upgrade parameter-names` lose `--no-builtin-modules`;
   `package_resources.builtin_module*` become `generator_resource` / `generator_resource_path`.
+  `cuflynx-upgrade parameter-names` reads its registries through `ModuleSources`, so a
+  library that redefines a pinned-release module shadows it instead of failing as defined twice.
 
 ### Fixed
 
