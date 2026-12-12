@@ -158,6 +158,15 @@ def test_use_builtin_modules_is_refused_naming_the_module_library(value):
 
 
 @pytest.mark.unit
+def test_a_user_inputs_file_with_use_builtin_modules_is_told_to_delete_the_line():
+    from libcuflynx.parsers.PrimitiveParsers import refuse_unknown_user_inputs_keys
+    with pytest.raises(CAInputError, match='my_inputs.yaml: use_builtin_modules is not '
+                                           'supported.*Delete the line'):
+        refuse_unknown_user_inputs_keys({'file_prefix': 'm', 'use_builtin_modules': True},
+                                        'my_inputs.yaml')
+
+
+@pytest.mark.unit
 def test_with_no_pinned_release_a_module_library_is_needed(tmp_path):
     with pytest.raises(CAInputError, match='module_library_dirs'):
         module_library.module_sources()

@@ -1,7 +1,7 @@
 """
-Tests for ``module_library_dirs`` / ``use_builtin_modules``: generating models from an
-external, per-module-directory library (e.g. physiome-modules) instead of, or as
-well as, the built-in modules.
+Tests for ``module_library_dirs`` and ``external_modules_dir``: generating models from a
+per-module-directory library (laid out like physiome-modules) or a flat directory of modules,
+beside the pinned physiome-modules release.
 """
 import os
 import textwrap
@@ -11,8 +11,9 @@ import pytest
 
 from libcuflynx.scripts.script_generate_with_new_architecture import generate_with_new_architecture
 from libcuflynx.solver_wrappers import get_simulation_helper
-from libcuflynx.utilities.module_library import ModuleShadowWarning, ModuleSources, collect_units
-from libcuflynx.utilities.package_resources import builtin_modules_dir
+from libcuflynx.utilities.module_library import ModuleSources, collect_units
+
+from _module_library import module_sources
 
 DECAY_CELLML = """\
 <?xml version='1.0' encoding='UTF-8'?>
@@ -94,7 +95,7 @@ def _write_resources(resources_dir, prefix, module_type, k=0.5, x_init=2.0):
                          """))
 
 
-def _config(tmp_path, prefix, library_dir, use_builtin_modules):
+def _config(tmp_path, prefix, library_dir):
     config = {
         'file_prefix': prefix,
         'input_param_file': f'{prefix}_parameters.json',
@@ -105,30 +106,25 @@ def _config(tmp_path, prefix, library_dir, use_builtin_modules):
         'module_library_dirs': [library_dir],
         'DEBUG': False,
     }
-    if use_builtin_modules is not None:
-        config['use_builtin_modules'] = use_builtin_modules
     return config
 
 
 @pytest.mark.integration
-def test_module_library_dir_only(tmp_path):
-    """With built-ins off, a model is generated from the library alone, and its units come
-    from the module's own units file."""
+def test_module_library_dir(tmp_path):
+    """A model is generated from a module in module_library_dirs, and its units come from the
+    module's own units file."""
     library_dir = str(tmp_path / 'library')
     _write_module(library_dir, 'decay', 'decay', 'decay_type')
     _write_resources(str(tmp_path / 'resources'), 'lib_decay', 'decay')
 
-    config = _config(tmp_path, 'lib_decay', library_dir, use_builtin_modules=False)
+    config = _config(tmp_path, 'lib_decay', library_dir)
     assert generate_with_new_architecture(False, config)
 
     generated_dir = tmp_path / 'generated_models' / 'lib_decay'
     modules_text = (generated_dir / 'lib_decay_modules.cellml').read_text()
     assert '<component name="decay_type"' in modules_text
-    # No built-in component made it into the model.
-    assert 'Lotka_Volterra' not in modules_text
     units_text = (generated_dir / 'lib_decay_units.cellml').read_text()
     assert 'lib_test_per_second' in units_text
-    assert 'J_per_m3' not in units_text  # built-in units.cellml was not used
 
     # The library model runs and matches x = x_init * exp(-k t).
     helper = get_simulation_helper(model_path=str(generated_dir / 'lib_decay.cellml'),
@@ -140,49 +136,10 @@ def test_module_library_dir_only(tmp_path):
     np.testing.assert_allclose(x, 2.0 * np.exp(-0.5 * t), rtol=1e-4)
 
 
-@pytest.mark.integration
-def test_module_library_redefines_builtin_when_builtins_off(tmp_path):
-    """A library may redefine a built-in (module_type, module_subtype) once built-ins are off."""
-    library_dir = str(tmp_path / 'library')
-    _write_module(library_dir, 'Lotka_Volterra', 'Lotka_Volterra', 'Lotka_Volterra_lib')
-    _write_resources(str(tmp_path / 'resources'), 'lib_lv', 'Lotka_Volterra')
-
-    config = _config(tmp_path, 'lib_lv', library_dir, use_builtin_modules=False)
-    assert generate_with_new_architecture(False, config)
-
-
-@pytest.mark.integration
-def test_module_library_redefines_builtin_with_a_warning_when_builtins_on(tmp_path):
-    """With built-ins on, a library's redefinition of a built-in pair wins over it (the more
-    specific source), with a ModuleShadowWarning. See also tests/test_module_source_precedence.py."""
-    library_dir = str(tmp_path / 'library')
-    _write_module(library_dir, 'Lotka_Volterra', 'Lotka_Volterra', 'Lotka_Volterra_lib')
-    _write_resources(str(tmp_path / 'resources'), 'lib_lv_dup', 'Lotka_Volterra')
-
-    config = _config(tmp_path, 'lib_lv_dup', library_dir, use_builtin_modules=True)
-    with pytest.warns(ModuleShadowWarning, match='Lotka_Volterra/nn'):
-        assert generate_with_new_architecture(False, config)
-    modules_text = (tmp_path / 'generated_models' / 'lib_lv_dup'
-                    / 'lib_lv_dup_modules.cellml').read_text()
-    assert '<component name="Lotka_Volterra_lib"' in modules_text
-    assert '<component name="Lotka_Volterra">' not in modules_text
-
-
-def test_module_sources_builtin_only():
-    """With the built-ins on and no library, sources are the built-in (and user) modules."""
-    sources = ModuleSources({'external_modules_dir': None, 'use_builtin_modules': True})
-    builtin = builtin_modules_dir()
-    assert os.path.join(builtin, 'units.cellml') in sources.units_files
-    assert os.path.join(builtin, 'heart_modules.cellml') in sources.cellml_files
-    assert any(p.startswith(builtin) and p.endswith('.json') for p in sources.config_files)
-    assert sources.base_script == os.path.join(builtin, 'base_script.cellml')
-
-
-def test_module_sources_library_recursive_and_builtins_off(tmp_path):
+def test_module_sources_library_recursive(tmp_path):
     library_dir = str(tmp_path / 'library')
     _write_module(library_dir, 'decay', 'decay', 'decay_type')
-    sources = ModuleSources({'external_modules_dir': None, 'use_builtin_modules': False,
-                             'module_library_dirs': library_dir})
+    sources = module_sources(external_modules_dir=None, module_library_dirs=library_dir)
     assert [os.path.basename(p) for p in sources.cellml_files] == ['decay_modules.cellml']
     assert [os.path.basename(p) for p in sources.config_files] == ['decay_modules_config.json']
     assert [os.path.basename(p) for p in sources.units_files] == ['decay_units.cellml']
@@ -211,10 +168,9 @@ def test_missing_library_dir_raises(tmp_path):
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize('use_builtin_modules', [True, False])
-def test_user_units_in_external_modules_dir(tmp_path, use_builtin_modules):
+def test_user_units_in_external_modules_dir(tmp_path):
     """A ``user_units.cellml`` in a flat external_modules_dir supplies the units of the
-    modules next to it, with or without the built-in modules (issue #603)."""
+    modules next to it (issue #603)."""
     library_dir = str(tmp_path / 'library')
     module_dir = _write_module(library_dir, 'decay', 'decay', 'decay_type')
     external_dir = tmp_path / 'external_modules'
@@ -224,7 +180,7 @@ def test_user_units_in_external_modules_dir(tmp_path, use_builtin_modules):
     os.replace(os.path.join(module_dir, 'decay_units.cellml'), external_dir / 'user_units.cellml')
     _write_resources(str(tmp_path / 'resources'), 'ext_decay', 'decay')
 
-    config = _config(tmp_path, 'ext_decay', None, use_builtin_modules)
+    config = _config(tmp_path, 'ext_decay', None)
     del config['module_library_dirs']
     config['external_modules_dir'] = str(external_dir)
     assert generate_with_new_architecture(False, config)

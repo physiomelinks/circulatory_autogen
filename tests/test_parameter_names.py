@@ -285,7 +285,7 @@ def test_a_supermodule_parameterisation_in_the_older_form_is_refused_and_convert
     with pytest.raises(ValueError, match='cuflynx-upgrade parameter-names --supermodule-config'):
         _soma_rows(tmp_path / 'old', files_with_copy)
     assert upgrade(['parameter-names', '--supermodule-config', config, '--module-library-dir',
-                    modules, '--no-builtin-modules']) == 0
+                    modules]) == 0
     assert sorted(_read(parameterisation, MODULE), key=lambda r: r['variable_name']) == \
         sorted(current, key=lambda r: r['variable_name'])
     os.makedirs(tmp_path / 'after')
@@ -315,8 +315,8 @@ def test_every_external_modules_dir_is_a_source(tmp_path):
         directory.mkdir()
         (directory / f'{name}_modules_config.json').write_text('[]')
         dirs.append(str(directory))
-    args = build_parser().parse_args(['--module-array', 'a.json', '--no-builtin-modules',
+    args = build_parser().parse_args(['--module-array', 'a.json',
                                       '--external-modules-dir', dirs[0],
                                       '--external-modules-dir', dirs[1]])
-    read = {os.path.dirname(path) for path in _sources(args)}
+    read = {os.path.dirname(path) for path in _sources(args).config_files}
     assert set(dirs) <= read
