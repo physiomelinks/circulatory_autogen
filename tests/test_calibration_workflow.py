@@ -223,7 +223,8 @@ def test_the_plan_lists_every_value_of_the_target_and_what_calibrates_it(library
     assert list(values) == ['A/p', 'C/q', 'C/k']
     assert [values[n]['calibrated_by'] for n in values] == [[fit_p], [fit_q], []]
     assert values['C/k'] == {'name': 'C/k', 'value': 1.0, 'units': 'dimensionless',
-                             'origin': None, 'reason': '', 'calibrated_by': [], 'source': '',
+                             'origin': None, 'reason': '', 'calibrated_by': [],
+                             'estimated_by': [], 'source': '',
                              'data_reference': 'doe2020gain; Table 1: the gain of C',
                              'derivation': None, 'constant_of': None}
 
@@ -246,8 +247,9 @@ def test_the_plan_lists_a_module_arrays_library_values_by_their_libraries_origin
     assert list(values) == ['A/p', 'C/q', 'C/k']
     assert values['C/k'] == {'name': 'C/k', 'value': 1.0, 'units': 'dimensionless',
                              'origin': 'measured', 'reason': '', 'calibrated_by': [],
-                             'source': 'lin_c/v1 parameterisation default',
-                             'data_reference': 'smith2024; Fig. 2', 'derivation': None, 'constant_of': None}
+                             'estimated_by': [], 'source': 'lin_c/v1 parameterisation default',
+                             'data_reference': 'smith2024; Fig. 2', 'derivation': None,
+                             'constant_of': None}
     # what the target's own file sets is its own, though the library sets it too
     assert values['C/q']['source'] == '' and values['C/q']['calibrated_by'] == ['chain']
 
@@ -345,6 +347,36 @@ def test_the_plan_lists_a_python_derivations_own_parameters_with_their_derivatio
     assert {k: values['derivation_scale/c'][k] for k in ('value', 'units', 'origin', 'reason')} \
         == {'value': 3.0, 'units': 'dimensionless', 'origin': 'set_by_hand',
             'reason': 'a factor'}
+
+
+@pytest.mark.unit
+def test_the_plan_lists_a_library_value_only_where_some_model_of_the_workflow_uses_it(library):
+    # lin_c's default parameterisation gives its port's x a value, used when the port is
+    # unconnected; in the chain target A supplies x, so the target does not use it
+    library_path = os.path.join(library['modules'], 'lin_c', 'versions', 'v1',
+                                'parameterisations', 'default', 'default_parameters.json')
+    module = _read_json(library_path)
+    module['x'] = {'value': 0.5, 'units': 'dimensionless'}
+    _write_json(library_path, module)
+    names = [v['name'] for v in plan_workflow(library['chain_array'])['target_values']]
+    assert names == ['A/p', 'C/q', 'C/k']
+
+    # a step that runs C alone leaves the port unconnected, so the workflow uses x
+    arrays = library['arrays']
+    _write_json(os.path.join(arrays, 'c_only_module_array.json'),
+                [{'name': 'C', 'module_type': 'lin_c', 'module_subtype': 'v1',
+                  'parameterisation': 'default', 'inp_instances': [], 'out_instances': []}])
+    write_parameters(os.path.join(arrays, 'c_only_parameters.json'),
+                     [{'variable_name': 'C/q', 'value': '1.0', 'units': 'dimensionless'}])
+    raw = _raw(library, 'chain_array')
+    raw['steps'].append({'id': 'c-alone', 'model': 'c_only_module_array.json',
+                         'obs_data': 'data/chain_obs.json',
+                         'params_for_id': 'data/chain_params.json', 'fixed_from': ['chain']})
+    _write_json(library['chain_array'], raw)
+    values = {v['name']: v for v in plan_workflow(library['chain_array'])['target_values']}
+    assert list(values) == ['A/p', 'C/q', 'C/k', 'C/x']
+    assert values['C/x']['value'] == 0.5
+    assert values['C/x']['source'] == 'lin_c/v1 parameterisation default'
 
 
 @pytest.mark.unit
