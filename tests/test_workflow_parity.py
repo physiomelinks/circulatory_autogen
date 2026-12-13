@@ -172,7 +172,8 @@ def test_the_plan_lists_every_constant_of_the_target_with_its_origin(lv):
     assert values['alpha'] == {'name': 'Lotka_Volterra_module/alpha', 'value': 4.0,
                                'units': 'dimensionless', 'origin': 'measured',
                                'data_reference': 'smith2001; Table 2', 'reason': '',
-                               'source': '', 'calibrated_by': ['fit'], 'estimated_by': [],
+                               'source': '', 'used_by': ['fit'], 'in_target': True,
+                               'calibrated_by': ['fit'], 'estimated_by': [], 'set_by': [],
                                'derivation': None, 'constant_of': None}
     assert (values['beta']['origin'], values['beta']['reason']) == ('set_by_hand',
                                                                     'a round number')
@@ -259,6 +260,13 @@ def test_the_new_keys_are_read(lv):
     estimated = {n for n, v in values.items() if v['estimated_by']}
     assert estimated and all(values[n]['estimated_by'] == ['uq', 'uq-own'] for n in estimated)
     assert all(values[n]['calibrated_by'] == ['fit', 'refit'] for n in estimated)
+    # the set step gives alpha a value by hand and runs no model; every other step uses alpha
+    alpha = values['Lotka_Volterra_module/alpha']
+    assert plan['hand']['sets'] == [{'model_name': 'alpha_Lotka_Volterra_module',
+                                     'target_model_name': 'alpha_Lotka_Volterra_module',
+                                     'target_parameterisation_name': _ALPHA}]
+    assert alpha['set_by'] == ['hand'] and alpha['in_target']
+    assert alpha['used_by'] == [s for s in order if s != 'hand']
 
 
 @pytest.mark.unit
