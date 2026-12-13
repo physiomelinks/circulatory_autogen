@@ -833,6 +833,22 @@ def test_a_tab_shows_each_model_with_the_values_available_so_far(library, tmp_pa
 
 
 @pytest.mark.integration
+def test_the_target_waits_only_for_steps_that_give_it_values(library, tmp_path):
+    """A sweep, or a point step, that has not run gives the target nothing: the target's tab
+    does not list it among the steps it is waiting for."""
+    from libcuflynx.calibration_workflow import workflow_model
+    path = _hand_then_rest(library, ['hand'])
+    raw = _read_json(path)
+    raw['steps'].append({'id': 'dose', 'kind': 'sweep', 'on_target': True,
+                         'settings': {'dt': 1.0, 'sim_time': 2.0},
+                         'sweep': {'outputs': ['mod__C/z'], 'parameters': {}}})
+    _write_json(path, raw)
+    target = workflow_model(path, 'target', output_dir=str(tmp_path / 'run'),
+                            work_dir=str(tmp_path / 'views'), validate=False)
+    assert target['waiting_for'] == ['rest']
+
+
+@pytest.mark.integration
 def test_a_tab_can_skip_the_trial_run_of_the_model_it_generates(library, tmp_path, monkeypatch):
     """validate=False: the same model files, without the Myokit compile generation ends with
     (the caller runs the model itself)."""

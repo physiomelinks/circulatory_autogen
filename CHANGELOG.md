@@ -179,6 +179,10 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- `workflow_model(..., "target")` lists in `waiting_for` only the steps not yet run that give the
+  target values (calibration, set and combine steps that are not point steps). A sweep, simulate,
+  figure, analysis or point step that had not run was listed too, so CUFLynx's Target box said
+  "Not yet calibrated: <sweep>".
 - A unit defined in two module libraries is compared by value: an exponent of `-1` is `-1.0`,
   an exponent or multiplier of 1 is the same written or left out, and `meter`/`liter` are
   `metre`/`litre`. Such units are written once, not refused as defined differently.
