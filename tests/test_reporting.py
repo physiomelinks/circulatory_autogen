@@ -347,7 +347,7 @@ def test_methods_of_a_workflow_with_analyses_describe_each_kind(tmp_path):
     run_calibration_workflow(library['chain_analysed'], output_dir=run_dir)
     text = workflow_methods_latex(library['chain_analysed'], run_dir=run_dir)
     assert 'It kept \\texttt{mod/C/q} (' in text
-    assert 'The standard deviations of the Laplace approximation: mod\\_\\_C/q: ' in text
+    assert 'The standard deviations of the Laplace approximation: mod/C/q: ' in text
     # only the calibrations' values are the target's; q is fit's
     assert r'Calibrated in step \texttt{fit} (Section~\ref{sec:step:fit})' in text
     if shutil.which('pdflatex'):
