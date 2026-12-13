@@ -468,7 +468,8 @@ def _refuse_external_figures(raw, where):
             f'parameter-identification docs.')
 
 def _refuse_use_builtin_modules(raw, where):
-    '''use_builtin_modules is no longer a setting: libcuflynx ships no modules.'''
+    '''use_builtin_modules is no longer needed: models always come from the pinned
+    physiome-modules release plus the user's own module sources.'''
     from libcuflynx.utilities.module_library import refuse_use_builtin_modules
     if not isinstance(raw, dict):
         return

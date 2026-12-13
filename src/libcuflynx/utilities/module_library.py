@@ -153,13 +153,14 @@ def resolve_duplicate_types(config_files, source_of, precedence):
 
 
 def refuse_use_builtin_modules(inputs, where='user_inputs'):
-    '''Raises CAInputError for ``use_builtin_modules``, a key libcuflynx no longer reads.'''
+    '''Raises CAInputError for ``use_builtin_modules``, a key that is no longer needed: the
+    modules it switched between are always available.'''
     if 'use_builtin_modules' in (inputs or {}):
         raise CAInputError(
-            f'{where}: use_builtin_modules is not supported: libcuflynx ships no modules of its '
-            f'own. Delete the line; models are generated from the physiome-modules release '
-            f'libcuflynx pins, plus any module_library_dirs, external_modules_dir and '
-            f'module_config_user modules.')
+            f'{where}: use_builtin_modules is no longer needed: delete the line. Every model is '
+            f'generated from the physiome-modules release libcuflynx pins (downloaded '
+            f'automatically on first use), plus any module_library_dirs, external_modules_dir '
+            f'and module_config_user modules, so there is nothing left for the flag to switch.')
 
 
 def as_dir_list(dirs):

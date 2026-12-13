@@ -79,7 +79,8 @@ parameters file side by side (generation reads both from one ``resources_dir``),
 library version the array uses (``calibration_workflow.pack.module_version_files``, as a packed
 workflow holds them) and the ``external_modules_dir``. The pinned physiome-modules release a
 model used is recorded among its ``module_library_dirs``. An older manifest's
-``use_builtin_modules`` is dropped when it is read: libcuflynx ships no modules.
+``use_builtin_modules`` is dropped when it is read: it is no longer needed, since models always
+come from the pinned physiome-modules release plus the user's own module sources.
 :func:`generation_inputs` gives the generation keys from a :func:`read_study` result.
 
 A study archive CUFLynx sends to PhLynx (an OMEX, its manifest beside the files) uses ``system``

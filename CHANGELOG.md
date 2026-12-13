@@ -162,8 +162,9 @@ next release; add to that section as you land a change.
   are gone. Every model is generated from the physiome-modules release libcuflynx pins, plus any
   `module_library_dirs`, `external_modules_dir` and the user directory's `module_config_user/`
   (read whenever it exists). A user_inputs file, workflow or `ModuleSources` given
-  `use_builtin_modules` (either value) raises `CAInputError`: delete the line. With no pinned
-  release, generation needs `module_library_dirs` or `external_modules_dir`. A study manifest's
+  `use_builtin_modules` (either value) raises `CAInputError` saying the flag is no longer needed
+  and to delete the line: the pinned release is always read, so it has nothing to switch.
+  With no pinned release, generation needs `module_library_dirs` or `external_modules_dir`. A study manifest's
   older `use_builtin_modules` is dropped when it is read. `cuflynx-upgrade module-config` /
   `supermodule-instances` and `cuflynx-upgrade parameter-names` lose `--no-builtin-modules`;
   `package_resources.builtin_module*` become `generator_resource` / `generator_resource_path`.

@@ -111,7 +111,7 @@ def test_use_builtin_modules_in_settings_is_refused(library, at):
     holder = raw if at == 'workflow' else raw['steps'][0]
     holder.setdefault('settings', {})['use_builtin_modules'] = False
     where = 'settings' if at == 'workflow' else f'step "{raw["steps"][0]["id"]}" settings'
-    with pytest.raises(WorkflowError, match=f'{where}: use_builtin_modules is not supported'):
+    with pytest.raises(WorkflowError, match=f'{where}: use_builtin_modules is no longer needed'):
         parse_workflow(raw, path=library['chain_rest'])
 
 
