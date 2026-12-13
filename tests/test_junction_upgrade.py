@@ -180,7 +180,7 @@ def _generate(resources, library_dir, out_dir, external=None):
     config = {'file_prefix': 'junction_net', 'input_param_file': 'junction_net_parameters.json',
               'model_type': 'cellml', 'solver': 'CVODE_myokit', 'resources_dir': str(resources),
               'generated_models_dir': str(out_dir), 'DEBUG': False,
-              'module_library_dirs': [library_dir], 'use_builtin_modules': False}
+              'module_library_dirs': [library_dir]}
     if external:
         config['external_modules_dir'] = external
     assert generate_with_new_architecture(False, config)

@@ -250,7 +250,7 @@ def test_generated_model_with_ms_module_runs_at_model_time(tmp_path):
         'resources_dir': str(resources_dir),
         'generated_models_dir': str(tmp_path / 'generated_models'),
         'external_modules_dir': str(external_dir),
-        'use_builtin_modules': False,
+        
         'DEBUG': False,
     }
     assert generate_with_new_architecture(False, config)

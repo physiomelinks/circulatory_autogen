@@ -22,6 +22,7 @@ that silently went missing must not turn those tests into a green run that teste
 import os
 import pathlib
 import subprocess
+from unittest import mock
 
 import pytest
 
@@ -113,3 +114,22 @@ def library_inputs(file_prefix):
     if file_prefix in TEST_MODULE_MODELS:
         return {'external_modules_dir': str(TEST_MODULES_DIR)}
     return {}
+
+
+def module_sources(**inputs):
+    """``ModuleSources(inputs)`` without the pinned physiome-modules release, for a test about
+    exactly the sources it names (and module_config_user, which a checkout lacks)."""
+    from libcuflynx.utilities.module_library import ModuleSources
+    with mock.patch('libcuflynx.utilities.library_download.pinned_library_dir', return_value=None):
+        return ModuleSources(inputs)
+
+
+def library_config_entries(*subdirs):
+    """Every entry of the library's ``*_modules_config.json`` files under ``modules/<subdirs>``,
+    in path order (skips without the library, as :func:`modules_dir_or_skip` does)."""
+    import json
+    root = modules_dir_or_skip().joinpath(*subdirs)
+    entries = []
+    for path in sorted(root.rglob('*_modules_config.json')):
+        entries += json.loads(path.read_text(encoding='utf-8-sig'))
+    return entries

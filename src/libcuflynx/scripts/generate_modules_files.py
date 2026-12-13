@@ -18,7 +18,7 @@ from libcuflynx.utilities.paths import default_module_config_user_dir, default_u
 user_inputs_dir = default_user_inputs_dir()
 import libcuflynx.utilities.libcellml_helper_funcs as cellml
 import libcuflynx.utilities.libcellml_utilities as libcellml_utils
-from libcuflynx.utilities.package_resources import builtin_module_file
+from libcuflynx.utilities.package_resources import generator_resource
 
 # TODO:
 # - Add support for multiple components in a cellml model
@@ -27,7 +27,7 @@ from libcuflynx.utilities.package_resources import builtin_module_file
 # Define file paths
 user_units_cellml = os.path.join(default_module_config_user_dir(), 'user_units.cellml')
 # Package data, so a Traversable rather than a path -- it is only ever read.
-units_cellml = builtin_module_file('units.cellml')
+units_cellml = generator_resource('units.cellml')
 user_inputs_yaml = os.path.join(user_inputs_dir, 'user_inputs.yaml')
 
 # Define file_prefix, vessel_name and data_reference for the model

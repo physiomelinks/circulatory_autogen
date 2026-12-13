@@ -500,11 +500,10 @@ def upgrade_heart(path, module_library_dirs, external_modules_dir=None, dry_run=
     from libcuflynx.utilities.parameters_file import read_parameters_file, write_parameters_file
     spec, renames = library_spec(module_library_dirs)
     with warnings.catch_warnings():
-        # the built-ins stand in for modules a library lacks; the library's copies win
+        # the pinned release stands in for modules the given libraries lack; theirs win
         warnings.simplefilter('ignore', ModuleShadowWarning)
         sources = ModuleSources({'module_library_dirs': list(module_library_dirs),
-                                 'external_modules_dir': external_modules_dir,
-                                 'use_builtin_modules': True})
+                                 'external_modules_dir': external_modules_dir})
     components, supermodules = sources.component_registry(), sources.supermodule_registry()
     old_records = _read_records(path)
     records, maps, notes = convert_records(old_records, spec, renames, components, supermodules,

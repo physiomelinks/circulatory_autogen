@@ -161,8 +161,27 @@ next release; add to that section as you land a change.
   find a `physiome-modules` checkout beside this repository, or one still in a
   `circulatory-autogen-modules` folder.
 
+### Removed
+
+- libcuflynx ships no modules of its own: `generators/resources` keeps only
+  `base_script.cellml` and `units.cellml`, and the checkout's `module_config_user/` modules
+  are gone. Every model is generated from the physiome-modules release libcuflynx pins, plus any
+  `module_library_dirs`, `external_modules_dir` and the user directory's `module_config_user/`
+  (read whenever it exists). A user_inputs file, workflow or `ModuleSources` given
+  `use_builtin_modules` (either value) raises `CAInputError` saying the flag is no longer needed
+  and to delete the line: the pinned release is always read, so it has nothing to switch.
+  With no pinned release, generation needs `module_library_dirs` or `external_modules_dir`. A study manifest's
+  older `use_builtin_modules` is dropped when it is read. `cuflynx-upgrade module-config` /
+  `supermodule-instances` and `cuflynx-upgrade parameter-names` lose `--no-builtin-modules`;
+  `package_resources.builtin_module*` become `generator_resource` / `generator_resource_path`.
+  `cuflynx-upgrade parameter-names` reads its registries through `ModuleSources`, so a
+  library that redefines a pinned-release module shadows it instead of failing as defined twice.
+
 ### Fixed
 
+- A unit defined in two module libraries is compared by value: an exponent of `-1` is `-1.0`,
+  an exponent or multiplier of 1 is the same written or left out, and `meter`/`liter` are
+  `metre`/`litre`. Such units are written once, not refused as defined differently.
 - A calibration of a parameter a python derivation sets starts from the derivation's value
   (clipped to the entry's bounds), not the model file's, as the simulation helper does. The
   step's calibrated model holds what its python derivations give at the best fit, and those

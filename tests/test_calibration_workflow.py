@@ -105,6 +105,17 @@ def test_the_shipped_schema_accepts_the_fixture_workflows_and_rejects_unknown_ke
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize('at', ['workflow', 'step'])
+def test_use_builtin_modules_in_settings_is_refused(library, at):
+    raw = _raw(library)
+    holder = raw if at == 'workflow' else raw['steps'][0]
+    holder.setdefault('settings', {})['use_builtin_modules'] = False
+    where = 'settings' if at == 'workflow' else f'step "{raw["steps"][0]["id"]}" settings'
+    with pytest.raises(WorkflowError, match=f'{where}: use_builtin_modules is no longer needed'):
+        parse_workflow(raw, path=library['chain_rest'])
+
+
+@pytest.mark.unit
 def test_a_target_names_its_parameterisation_not_an_instance(library):
     jsonschema = pytest.importorskip('jsonschema')
     raw = _raw(library)
