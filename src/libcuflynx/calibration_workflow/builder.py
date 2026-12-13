@@ -1465,7 +1465,8 @@ class WorkflowBuilder:
             ``{'workflow_name', 'target', 'target_parameters', 'module_library_dirs',
             'steps'}``; ``steps`` is in run order, each ``{'id', 'kind', 'model', 'place',
             'depends_on', 'obs_data', 'params_for_id', 'calibrates' (each parameter and where
-            it lands in the target), 'fixed_from', 'priors_from', 'store_distribution',
+            it lands in the target), 'estimates' (a uq step's parameters, the same way),
+            'fixed_from', 'priors_from', 'store_distribution',
             'settings'}``.
         """
         from libcuflynx.calibration_workflow.runner import plan_workflow

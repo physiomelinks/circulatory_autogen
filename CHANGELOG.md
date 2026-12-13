@@ -7,6 +7,12 @@ next release; add to that section as you land a change.
 
 ### Added
 
+- A calibration workflow's plan lists a value the target takes from its module library only
+  if some model of the workflow uses it: the target's or a step's, as generated. A port
+  default that a connection replaces in every model is left out; one a step uses (running a
+  module with the port unconnected) stays. A uq step's entry gives its parameters as
+  `estimates`, and each `target_values` row lists the uq steps that estimate it as
+  `estimated_by`, beside `calibrated_by`.
 - `cuflynx-upgrade obs-data` renames an obs_data item's older keys: `variable` to
   `data_item_name` (a name shared by several items gets the item's ` sub<k>`, then
   ` exp<e> sub<k>`, so that names are unique; a prediction item's `variable` is also its

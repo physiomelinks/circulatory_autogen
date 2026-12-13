@@ -2217,6 +2217,10 @@ def plan_workflow(source, module_library_dirs=None):
                 vessel = vessel_of(p.vessel)
                 fixed.append({'from_step': source_id, 'model_name': p.model_name,
                               'in_step': naming.model_name(vessel, p.param) if vessel else None})
+        gives = [{'model_name': p.model_name,
+                  'target_model_name': rs.target_model_name(p),
+                  'target_parameterisation_name': rs.target_parameterisation_name(p)}
+                 for p in rs.parameters]
         entry = {
             'id': step.id, 'kind': step.kind,
             'model': step.model.as_dict() if step.model is not None else None,
@@ -2224,10 +2228,8 @@ def plan_workflow(source, module_library_dirs=None):
             'depends_on': list(step.depends_on),
             'obs_data': rs.obs_data_path,
             'params_for_id': step.params_for_id,
-            'calibrates': [{'model_name': p.model_name,
-                            'target_model_name': rs.target_model_name(p),
-                            'target_parameterisation_name': rs.target_parameterisation_name(p)}
-                           for p in rs.parameters] if step.kind == 'calibration' else [],
+            'calibrates': gives if step.kind == 'calibration' else [],
+            'estimates': gives if step.kind == 'uq' else [],
             'fixed_from': fixed,
             'priors_from': [p.as_dict() for p in step.priors_from],
             'store_distribution': step.store_distribution,
@@ -2265,22 +2267,24 @@ def plan_workflow(source, module_library_dirs=None):
     return {'workflow_name': workflow.name, 'target': workflow.target.as_dict(),
             'target_parameters': resolved.target.parameters_path,
             'target_values': _target_values(resolved.target, steps,
-                                            resolved.library_inputs),
+                                            resolved.library_inputs, resolved),
             'module_library_dirs': workflow.module_library_dirs, 'steps': steps,
             'target_overlap': resolved.target_overlap, 'value_differences': differences}
 
 
-def _target_values(target, steps, library_inputs=None):
+def _target_values(target, steps, library_inputs=None, resolved=None):
     '''Every parameter of the target (a resolve.Resolved* target) before any step runs, as
     ``plan_workflow`` gives it: ``{name, value, units, origin, data_reference, reason, source,
-    calibrated_by}`` in its parameters file's order, then the values a module array takes from
-    its module library (:func:`_library_rows`), or a CellML or external model's constants, that
-    file does not set. ``name`` is as the parameters file writes it (``aortic_root/C``,
-    ``heart/lv/E``; a library module's ``C``, ``lv/E``, ``global/R``; a CellML model's
+    calibrated_by, estimated_by, derivation, constant_of}`` in its parameters file's order,
+    then the values a module array takes from its module library (:func:`_library_rows`; with
+    ``resolved``, the ResolvedWorkflow, only those some model of the workflow uses,
+    :func:`_used_names`), or a CellML or external model's constants, that file does not set.
+    ``name`` is as the parameters file writes it (``aortic_root/C``, ``heart/lv/E``; a library module's ``C``, ``lv/E``, ``global/R``; a CellML model's
     ``component/variable``). ``origin`` is the one the file that sets the value records
     (``parameters_file.ORIGINS``), None where it records none; ``source`` names the library
     parameterisation a value comes from, '' for the target's own. ``calibrated_by`` lists the
-    calibration steps (``steps``, the plan's entries) whose values land on it. ``derivation``
+    calibration steps (``steps``, the plan's entries) whose values land on it, ``estimated_by``
+    the uq steps that estimate its distribution. ``derivation``
     names the derivation whose output the value is in the generated model (the target's own,
     or a library one as its instance's, ``heart/la_E_A``; :func:`derived_outputs`), None where
     no derivation sets it or the value is kept (calibrated or set by hand). A derivation's own
@@ -2294,11 +2298,12 @@ def _target_values(target, steps, library_inputs=None):
     from libcuflynx.utilities.parameter_names import model_name
     from libcuflynx.utilities.parameterisations import SOURCE_ROW_KEY
 
-    calibrated_by = {}
+    by = {'calibrates': {}, 'estimates': {}}
     for step in steps:
-        for p in step['calibrates']:
-            calibrated_by.setdefault(model_name(p['target_parameterisation_name']), []) \
-                .append(step['id'])
+        for key, names in by.items():
+            for p in step.get(key, []):
+                names.setdefault(model_name(p['target_parameterisation_name']), []) \
+                    .append(step['id'])
     path = target.parameters_path
     rows = (pf.read_parameter_rows(path, kind=pf.MODULE if target.kind == 'library' else pf.MODEL)
             if path and os.path.isfile(path) else [])
@@ -2311,7 +2316,11 @@ def _target_values(target, steps, library_inputs=None):
     if target.kind == 'array':
         named = {model_name(row['variable_name']) for row in rows}
         library_rows, library = _library_rows(target, library_inputs)
-        rows += [row for row in library_rows if model_name(row['variable_name']) not in named]
+        library_rows = [row for row in library_rows
+                        if model_name(row['variable_name']) not in named]
+        used = _used_names(resolved) if library_rows and resolved is not None else None
+        rows += [row for row in library_rows
+                 if used is None or model_name(row['variable_name']) in used]
     derived, own = {}, {}
     if path and os.path.isfile(path):
         try:
@@ -2339,7 +2348,8 @@ def _target_values(target, steps, library_inputs=None):
                        'data_reference': row.get('data_reference') or '',
                        'reason': row.get('reason') or '',
                        'source': row.get(SOURCE_ROW_KEY) or '',
-                       'calibrated_by': calibrated_by.get(model_name(row['variable_name']), []),
+                       'calibrated_by': by['calibrates'].get(model_name(row['variable_name']), []),
+                       'estimated_by': by['estimates'].get(model_name(row['variable_name']), []),
                        'derivation': derived.get(model_name(row['variable_name'])),
                        'constant_of': own.get(model_name(row['variable_name']))})
     return values
@@ -2383,6 +2393,73 @@ def _library_rows(target, library_inputs):
                     + name[:-len(vessel) - 1])
         out.append(dict(row, variable_name=name))
     return out, library
+
+
+#: :func:`_kept_names` by the files that decide them (``_kept_key``)
+_KEPT_NAMES = {}
+
+
+def _used_names(resolved):
+    '''The model names, as the target names them (``q_C``, a global by its name), of every value
+    some model of ``resolved`` (a ResolvedWorkflow) uses: the target's model and each step's,
+    as generated. A boundary condition a port connection supplies is not a parameter of that
+    model, so a module library's value for it is used only where a model leaves the port
+    unconnected. None, with a warning, when a model cannot be generated.'''
+    try:
+        used = set()
+        for rs in resolved.steps.values():
+            if rs.model is None or rs.model.kind not in ('array', 'library'):
+                continue
+            vessels = sorted(rs.model.vessels, key=len, reverse=True)
+            for name in _kept_names(resolved, rs):
+                vessel = next((v for v in vessels
+                               if name.endswith('_' + v) and len(name) > len(v) + 1), None)
+                if vessel is None:
+                    used.add(name)      # a global
+                elif rs.to_target(vessel) is not None:
+                    used.add(naming.model_name(rs.to_target(vessel), name[:-len(vessel) - 1]))
+        return used | _kept_names(resolved, None)
+    except Exception as exc:
+        warnings.warn(f'every value the target takes from its module library is listed, as '
+                      f'which ones the workflow uses is not known: {exc}', UserWarning,
+                      stacklevel=3)
+        return None
+
+
+def _kept_key(resolved, rs):
+    model = resolved.target.model if rs is None else rs.model.model
+    # not the step's protocol: it gives values, never another parameter, so a step running the
+    # target's model shares the target's names
+    files = [getattr(model, key, None) for key in ('module_array', 'parameters')]
+    files += resolved.module_configs()
+    return (json.dumps(model.as_dict(), sort_keys=True, default=str),
+            json.dumps(getattr(model, 'records', None), sort_keys=True, default=str),
+            json.dumps(rs.selection.instance_values if rs is not None and rs.selection else None,
+                       sort_keys=True, default=str),
+            tuple((f, os.path.getmtime(f)) for f in files if f and os.path.isfile(f)))
+
+
+def _kept_names(resolved, rs):
+    '''The model names of the parameters the target's model (``rs`` None) or step ``rs``'s
+    keeps, as its model names them: generated as CellML from its base rows and protocol, not
+    validated, once per state of the files that decide them (the target's, once a step on the
+    same model has given them).'''
+    import contextlib
+    import io
+    from libcuflynx.utilities.parameter_names import model_name
+    key = _kept_key(resolved, rs)
+    if key not in _KEPT_NAMES:
+        inputs = dict(resolved.library_inputs, validate_generated_model=False)
+        with tempfile.TemporaryDirectory() as work_dir, \
+                contextlib.redirect_stdout(io.StringIO()):
+            generated = (generate_model(resolved.target.model, work_dir, TARGET_PREFIX,
+                                        library_inputs=inputs) if rs is None else
+                         generate_step_model(rs, work_dir, rs.step.id, rs.base_rows,
+                                             rs.obs_data_path, inputs, {'model_type': 'cellml'}))
+            _KEPT_NAMES[key] = frozenset(
+                model_name(r['variable_name'])
+                for r in read_parameter_rows(generated['parameters_path']))
+    return _KEPT_NAMES[key]
 
 
 def run_calibration_workflow(source, *, output_dir=None, module_library_dirs=None,
