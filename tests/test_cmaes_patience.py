@@ -10,7 +10,7 @@ import types
 import numpy as np
 import pytest
 
-pytest.importorskip("nevergrad", reason="CMA-ES needs nevergrad")
+ng = pytest.importorskip("nevergrad", reason="CMA-ES needs nevergrad")
 
 from libcuflynx.param_id.optimisers import CMAESOptimiser
 
@@ -29,6 +29,12 @@ def _run(cost, options):
     return opt
 
 
+def _popsize(ranks):
+    """CMA-ES's population for 2 bounded parameters: nevergrad's (4, or ranks + 1 when that is
+    larger) rounded up to a multiple of the rank count."""
+    return -(-max(4, ranks + 1) // ranks) * ranks
+
+
 def _log_misfit(x):
     return float(np.sum(np.log(x / TRUTH) ** 2))
 
@@ -36,10 +42,9 @@ def _log_misfit(x):
 @pytest.mark.unit
 def test_patience_counts_generations_of_the_population():
     """A cost that never improves after the first evaluation stops after max_patience
-    generations, not max_patience candidates. nevergrad's population for 2 bounded parameters
-    is 4, or ranks + 1 when that is larger, and one generation is asked per loop."""
+    generations, not max_patience candidates. One generation is asked per loop."""
     opt = _run(lambda x: 1.0, {"num_calls_to_function": 600, "max_patience": 10, "seed": 1})
-    popsize = max(4, opt.num_procs + 1)
+    popsize = _popsize(opt.num_procs)
     if opt.rank == 0:
         # the start value, then max_patience generations that never beat it
         assert opt.num_cost_evals == 1 + 10 * popsize
@@ -123,12 +128,49 @@ def test_cmaes_records_its_cost_per_generation_beside_its_parameters(tmp_path):
         return
     history = read_run_history(str(tmp_path), info)
     costs, params = history["cost_history"], history["param_history_norm"]
-    popsize = max(4, opt.num_procs + 1)
+    popsize = _popsize(opt.num_procs)
     # the start value is one evaluation, then a generation per popsize evaluations
     assert len(costs) == len(params) == -(-(opt.num_cost_evals - 1) // popsize)
     best = [row[0] for row in costs]
     assert all(later <= earlier for earlier, later in zip(best, best[1:]))  # never rises
-    assert all(len(row) == min(10, 1 + popsize) and row[1:] == sorted(row[1:]) for row in costs)
+    # each generation is popsize candidates, the last one what is left of the budget
+    sizes = [popsize] * (len(costs) - 1) + [opt.num_cost_evals - 1 - popsize * (len(costs) - 1)]
+    assert [len(row) for row in costs] == [min(10, 1 + size) for size in sizes]
+    assert all(row[1:] == sorted(row[1:]) for row in costs)
     assert best[-1] == pytest.approx(float(np.load(tmp_path / "best_cost.npy")), rel=1e-6)
     assert np.allclose(history["param_history"][-1], np.load(tmp_path / "best_param_vals.npy"),
                        rtol=1e-4)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("num_params", [2, 15])
+@pytest.mark.parametrize("ranks", [1, 2, 3, 4, 16])
+def test_the_cmaes_population_is_a_multiple_of_the_rank_count(num_params, ranks):
+    """nevergrad's elitist CMA for a bounded box asks ranks + 1 candidates a generation, so
+    16 ranks evaluated 16 candidates and then 1 while 15 ranks waited (#837). The population is
+    rounded up to a multiple of the ranks, keeping nevergrad's variant."""
+    from libcuflynx.param_id.optimisers import cma_for_ranks
+
+    def box():
+        return ng.p.Array(init=np.full(num_params, 0.5), lower=np.zeros(num_params),
+                          upper=np.ones(num_params))
+
+    picked = ng.optimizers.CMA(parametrization=box(), budget=1000, num_workers=ranks).optim
+    optimizer, popsize = cma_for_ranks(box(), 1000, ranks)
+    assert popsize % ranks == 0
+    assert picked._popsize <= popsize < picked._popsize + ranks
+    assert optimizer._popsize == popsize
+    assert optimizer._config.elitist and optimizer._config.scale == picked._config.scale
+    asked = [optimizer.ask() for _ in range(popsize)]
+    for candidate in asked:
+        optimizer.tell(candidate, float(np.sum(candidate.value ** 2)))
+    assert optimizer._es.countiter == 1  # the popsize candidates were exactly one generation
+
+
+@pytest.mark.unit
+def test_a_one_parameter_cmaes_search_asks_one_candidate_per_rank():
+    """nevergrad picks a (1+1)-ES, which has no population, for one parameter."""
+    from libcuflynx.param_id.optimisers import cma_for_ranks
+
+    optimizer, popsize = cma_for_ranks(ng.p.Array(init=[0.5], lower=[0.0], upper=[1.0]), 100, 4)
+    assert popsize == 4 and not hasattr(optimizer.optim, "_popsize")
