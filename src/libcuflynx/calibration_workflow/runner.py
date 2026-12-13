@@ -350,22 +350,21 @@ def default_output_dir(workflow):
     return os.path.join(base, 'workflow_output', workflow.name)
 
 
-def _profile_record(summary_path):
+def _profile_record(summary_path, names):
     '''What an identifiability step's result keeps of a profile likelihood
     (``ProfileLikelihood._save_results``): its directory, summary and options, and per parameter
-    the profile's file, the value profiled about, its cost and the 95% interval. The sweeps
-    (``param_values``, ``costs``, ``optima``) are in each file.'''
+    (named by ``names``, one per params_for_id entry, as the file's index picks) the profile's
+    file, the value profiled about, its cost and the 95% interval. The sweeps (``param_values``,
+    ``costs``, ``optima``) are in each file.'''
     with open(summary_path, encoding='utf-8') as f:
         summary = json.load(f)
     directory = os.path.dirname(summary_path)
     profiles = []
-    for path in sorted(glob.glob(os.path.join(directory, 'param_*.json')),
-                       key=lambda p: int(os.path.basename(p).split('_')[1])):
+    for index, path in sorted((int(os.path.basename(p).split('_')[1]), p)
+                              for p in glob.glob(os.path.join(directory, 'param_*.json'))):
         with open(path, encoding='utf-8') as f:
             profile = json.load(f)
-        name = profile['param_name']
-        profiles.append({'parameter': '+'.join(name) if isinstance(name, list) else name,
-                         'file': path, 'best_val': profile['best_val'],
+        profiles.append({'parameter': names[index], 'file': path, 'best_val': profile['best_val'],
                          'best_cost': profile['best_cost'], 'ci_95': profile['ci_95']})
     return {'dir': directory, 'summary': summary_path, 'num_points': summary['num_points'],
             'range_factor': summary['range_factor'],
@@ -1295,14 +1294,12 @@ class _Run:
 
     def _run_identifiability(self, step, settings):
         from libcuflynx.scripts.identifiability_run_script import run_identifiability_analysis
-        from libcuflynx.parsers.PrimitiveParsers import ObsAndParamDataParser
 
         generated, params_for_id, units, fixed, _ = self.on_root(
             lambda: self._prepare(step, settings))
-        info = ObsAndParamDataParser().get_param_id_info(params_for_id)
         # the analysis is at the result_from step's values, which the model was generated with,
         # or at the model's own
-        _, best = self.on_root(lambda: self._model_point(step, generated, params_for_id))
+        names, best = self.on_root(lambda: self._model_point(step, generated, params_for_id))
         inp = self._inp(step, settings, generated, params_for_id)
         inp['ia_options'] = settings['ia_options']
         self._run_stage(step, 'identifiability analysis', run_identifiability_analysis, inp,
@@ -1310,7 +1307,7 @@ class _Run:
 
         def finish():
             record = {'method': settings['ia_options'].get('method'),
-                      'parameters': list(info.get('param_labels') or []),
+                      'parameters': names,
                       'at': [float(v) for v in best], 'at_source': step.result_from or 'model',
                       'fixed': [dict(row) for _, row in sorted(fixed.items())],
                       'params_for_id_used': params_for_id, 'settings': settings,
@@ -1328,29 +1325,31 @@ class _Run:
             summaries = glob.glob(os.path.join(inp['param_id_output_dir'], PROFILE_DIR,
                                                'summary.json'))
             if summaries:
-                record['profile_likelihood'] = _profile_record(summaries[0])
+                record['profile_likelihood'] = _profile_record(summaries[0], names)
                 record['profile_likelihood_dir'] = record['profile_likelihood']['dir']
             return record
 
         return self.on_root(finish)
 
     def _model_point(self, step, generated, params_for_id):
-        '''Rank 0: ``(names, values)``: each params_for_id entry (its first member's
-        ``vessel/param``) and its value in the step's generated model, or, for a step on an
+        '''Rank 0: ``(names, values)``: each params_for_id entry, named as written
+        (``written_entry_labels``: ``heart/lv/E``, a grouped entry's members joined by ``+``, a
+        modifier by its name), and its value in the step's generated model, or, for a step on an
         ``emulator_dir``, at its ``result_from`` point (which its model is not given). A
         modifier entry's value is its theta: the entry's ``theta`` (written from the step's
         ``result_from``), else the one that leaves its parameters at the model's values.'''
-        from libcuflynx.parsers.PrimitiveParsers import PARAM_MODIFIERS, ObsAndParamDataParser
+        from libcuflynx.parsers.PrimitiveParsers import (PARAM_MODIFIERS, ObsAndParamDataParser,
+                                                         written_entry_labels)
         info = ObsAndParamDataParser().get_param_id_info(params_for_id)
+        names = list(written_entry_labels(info).values())
         rows = {r['variable_name']: float(r['value'])
                 for r in read_parameter_rows(generated['parameters_path'])}
         rows.update(self.emulator_points.get(step.id, {}))
         modifiers = {mod['index']: mod for mod in info.get('modifiers') or []}
-        names, values = [], []
+        values = []
         for index, qnames in enumerate(info['param_names']):
             first = str(qnames[0] if isinstance(qnames, (list, tuple)) else qnames)
             vessel, _, param = first.partition('/')
-            names.append(first)
             if index not in modifiers:
                 values.append(rows[self.resolved.steps[step.id].in_model(
                     CalibratedParameter(vessel=vessel, param=param)).model_name])
