@@ -13,6 +13,13 @@ next release; add to that section as you land a change.
   module with the port unconnected) stays. A uq step's entry gives its parameters as
   `estimates`, and each `target_values` row lists the uq steps that estimate it as
   `estimated_by`, beside `calibrated_by`.
+- Each `target_values` row of a calibration workflow's plan says where the value is used and
+  what replaces it: `used_by`, the steps whose model uses it, in the run's order; `in_target`,
+  whether the target's model keeps it (False for a value only a step's model uses, as a port
+  default a connection replaces in the target); `set_by`, the set steps that give it a value by
+  hand, beside `calibrated_by` and `estimated_by`. A set step's entry gives its parameters as
+  `sets`. A target whose derivation reads an obs_data input is generated with a step's obs_data
+  to find the names it keeps.
 - `cuflynx-upgrade obs-data` renames an obs_data item's older keys: `variable` to
   `data_item_name` (a name shared by several items gets the item's ` sub<k>`, then
   ` exp<e> sub<k>`, so that names are unique; a prediction item's `variable` is also its

@@ -235,7 +235,8 @@ def test_the_plan_lists_every_value_of_the_target_and_what_calibrates_it(library
     assert [values[n]['calibrated_by'] for n in values] == [[fit_p], [fit_q], []]
     assert values['C/k'] == {'name': 'C/k', 'value': 1.0, 'units': 'dimensionless',
                              'origin': None, 'reason': '', 'calibrated_by': [],
-                             'estimated_by': [], 'source': '',
+                             'estimated_by': [], 'set_by': [], 'used_by': [fit_q],
+                             'in_target': True, 'source': '',
                              'data_reference': 'doe2020gain; Table 1: the gain of C',
                              'derivation': None, 'constant_of': None}
 
@@ -258,7 +259,8 @@ def test_the_plan_lists_a_module_arrays_library_values_by_their_libraries_origin
     assert list(values) == ['A/p', 'C/q', 'C/k']
     assert values['C/k'] == {'name': 'C/k', 'value': 1.0, 'units': 'dimensionless',
                              'origin': 'measured', 'reason': '', 'calibrated_by': [],
-                             'estimated_by': [], 'source': 'lin_c/v1 parameterisation default',
+                             'estimated_by': [], 'set_by': [], 'used_by': ['chain'],
+                             'in_target': True, 'source': 'lin_c/v1 parameterisation default',
                              'data_reference': 'smith2024; Fig. 2', 'derivation': None,
                              'constant_of': None}
     # what the target's own file sets is its own, though the library sets it too
@@ -388,6 +390,10 @@ def test_the_plan_lists_a_library_value_only_where_some_model_of_the_workflow_us
     assert list(values) == ['A/p', 'C/q', 'C/k', 'C/x']
     assert values['C/x']['value'] == 0.5
     assert values['C/x']['source'] == 'lin_c/v1 parameterisation default'
+    # each value names the steps whose model uses it; x only c-alone's, the target replaces it
+    assert {n: (v['used_by'], v['in_target']) for n, v in values.items()} == {
+        'A/p': (['a-alone', 'chain'], True), 'C/q': (['chain', 'c-alone'], True),
+        'C/k': (['chain', 'c-alone'], True), 'C/x': (['c-alone'], False)}
 
 
 @pytest.mark.unit
