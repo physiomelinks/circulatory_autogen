@@ -76,6 +76,7 @@ from libcuflynx.calibration_workflow.select import (UnsetParametersError, protoc
 from libcuflynx.sensitivity_analysis.parameter_reduction import ParamReduction
 from libcuflynx.sensitivity_analysis.parameter_reduction import REPORT_FILE as REDUCTION_REPORT_FILE
 from libcuflynx.calibration_workflow.spec import (INHERITED_BASE, PATH_SETTINGS, SWEEP_KINDS,
+                                                  TARGET_SOURCE_KINDS,
                                                   WORKFLOW_FILE_NAME, WorkflowError,
                                                   load_workflow, refuse_older_step_keys,
                                                   uq_method, uq_options as _uq_options,
@@ -2642,7 +2643,8 @@ def workflow_model(source, view, *, output_dir, work_dir, module_library_dirs=No
     steps, but not ``result_from``'s values of the parameters the step analyses; ``calibrated``
     the view's own (for the target, the merged set: each value from the last step that set it,
     with ``origin`` and ``reason`` when it was set by hand); ``waiting_for``
-    the steps whose results it should have but that have not run; ``stale`` those whose
+    the steps whose results it should have but that have not run (for the target, those that
+    give it values); ``stale`` those whose
     inputs changed since they ran. obs_data / params_for_id are None when the parameterisation has
     none (a target with no step of its own). For the target, ``step_id``, its obs_data,
     params_for_id, ``result`` and ``param_id_output_dir`` are those of the last calibration on the
@@ -2670,7 +2672,10 @@ def workflow_model(source, view, *, output_dir, work_dir, module_library_dirs=No
     if view == TARGET_VIEW:
         kind, model = 'target', workflow.target
         latest = {}
+        # only steps that give the target values: a sweep or a point step not run is not awaited
         for step in workflow.topological_order():
+            if step.kind not in TARGET_SOURCE_KINDS or step.point:
+                continue
             result = available(step.id)
             for record in target_values(step, result) if result else []:
                 latest[record['target_model_name']] = (record, step.id)
