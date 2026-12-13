@@ -40,7 +40,7 @@ from libcuflynx.param_id.modifier_funcs import (BUILTIN_MODIFIER_FUNCS, get_modi
 # answers without opening MPI when nothing launched this process.
 from libcuflynx.utilities import mpi_utils as _mpi_utils
 from libcuflynx.utilities.module_library import as_dir_list
-from libcuflynx.utilities.parameter_names import hoisted_names, output_model_name
+from libcuflynx.utilities.parameter_names import hoisted_names, output_model_name, path_name
 from libcuflynx.utilities.config_schemas import (load_module_config, load_module_array,
                                                  module_array_path)
 from libcuflynx.utilities.paths import (default_generated_models_dir, default_funcs_user_dir,
@@ -1168,6 +1168,15 @@ def param_entry_labels(param_id_info):
         return list(labels)
     return ['+'.join(n) if isinstance(n, (list, tuple)) else str(n)
             for n in param_id_info["param_names"]]
+
+
+def written_entry_labels(param_id_info):
+    """``{label: label as written}`` for each ``param_entry_labels`` label, in order: a nested
+    vessel by its path as the params_for_id writes it (``heart/lv/E`` for the model's
+    ``heart__lv/E``); a modifier's label unchanged."""
+    modifiers = {m["index"] for m in param_id_info.get("modifiers") or []}
+    return {label: label if II in modifiers else '+'.join(path_name(n) for n in label.split('+'))
+            for II, label in enumerate(param_entry_labels(param_id_info))}
 
 
 def apply_modifier_identity_nominals(param_id_info, nominal_vals):

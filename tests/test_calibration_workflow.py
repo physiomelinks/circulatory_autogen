@@ -1396,7 +1396,7 @@ def test_a_pca_reduction_keeps_one_parameter_per_mode_the_data_resolve(library, 
 
     reduce = step('reduce')
     assert reduce['reduction']['method'] == 'pca'
-    assert [(s['parameter'], s['mode']) for s in reduce['selected']] == [('mod__C/q', 1)]
+    assert [(s['parameter'], s['mode']) for s in reduce['selected']] == [('mod/C/q', 1)]
     assert [e['targets'] for e in params_for_id_entries(reduce['params_for_id'])] == [
         ['mod/C/q']]
     report = _read_json(reduce['report'])
@@ -1425,7 +1425,7 @@ def test_a_workflow_screens_reduces_calibrates_and_analyses_the_fit(library, tmp
     # q drives z over its range and p_A barely does: the reduction keeps q alone
     assert os.path.isfile(step('screen')['sobol_indices'])
     reduce = step('reduce')
-    assert [s['parameter'] for s in reduce['selected']] == ['mod__C/q']
+    assert [s['parameter'] for s in reduce['selected']] == ['mod/C/q']
     assert [e['targets'] for e in params_for_id_entries(reduce['params_for_id'])] == [
         ['mod/C/q']]
 
@@ -1812,7 +1812,7 @@ def test_a_whole_study_runs_from_submodule_calibration_to_mcmc_on_an_emulator(li
 
     # q drives z over its range and the gain k barely does: the reduction keeps q
     reduce = step('reduce')
-    assert [s['parameter'] for s in reduce['selected']] == ['mod__C/q']
+    assert [s['parameter'] for s in reduce['selected']] == ['mod/C/q']
     assert [e['targets'] for e in params_for_id_entries(reduce['params_for_id'])] == [
         ['mod/C/q']]
 
