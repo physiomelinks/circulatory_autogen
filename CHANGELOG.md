@@ -201,6 +201,9 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- A test that runs Myokit's CVODE (`CVODE_myokit`) skips where Myokit finds no SUNDIALS, with a
+  reason that names SUNDIALS, instead of failing on the compiler not finding its headers. A job
+  with `sundials` in `CUFLYNX_REQUIRED_BACKENDS` fails it as before (`tests/_myokit_sundials.py`).
 - The AADC gradient (`model_type: aadc_python` with `do_ad`) refuses a protocol with several
   sub-experiments or cost experiments on every method, not only on the standard tape:
   `bdf_newton` and both `semi_implicit_signed` strategies (`tape`, `kernel`) returned the cost
