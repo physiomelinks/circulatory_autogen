@@ -10,7 +10,8 @@ kernel loop of the `'kernel'` strategy.
 > this document were taken on the 0.15.0 release-candidate wheel with aadc core 2.29.0;
 > 0.15.x–0.16.1 ship the same solver code (0.16.x changed only the core pin and the
 > packaging), and the driver's tests and gradient checks pass unchanged on 0.16.1 with
-> core 2.41. Timings on core 2.41 were not re-measured. On an older aadc-ode the guard
+> core 2.41. The comparison table below, re-run on the public 0.16.1 wheel with core 2.41,
+> gives the same verdicts (39 WIN / 2 MATCH / 0 LOSS), with times within a few percent. On an older aadc-ode the guard
 > (`_vbdf_available()`) sends `gradient_strategy='vbdf'` back to `'kernel'` with a
 > loud warning; with a grouped parameter row it refuses instead (see "Known limits").
 > Install it with the `aadc` extra; `pip` resolves the newest aadc-ode (0.15 or later is required for `vbdf`).
