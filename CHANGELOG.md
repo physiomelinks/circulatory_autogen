@@ -196,6 +196,12 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- AADC's `semi_implicit_signed` tape strategy computes the rates at each sub-step's time, as
+  the forward run does. It computed them at t = 0, so for a model whose rates depend on the
+  time its cost and gradient were those of another model. `bdf_newton` and
+  `gradient_strategy: kernel`, which record the rates once with no time input, raise
+  `NotImplementedError` for such a model. Generated models drive time through a clock state and
+  are unaffected (#359).
 - AADC's `implicit_euler_ift` raises, naming the state, when the solve of a step stops before
   the step is solved; each state's residual is checked against its own scale. On a stiff model
   the solve stopped with the small states unsolved and the run returned a smooth, wrong trace

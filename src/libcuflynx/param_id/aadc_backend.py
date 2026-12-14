@@ -845,8 +845,11 @@ def _cost_and_grad_bdf_tape(pid, param_vals):
         sim_step_counter = 0
         for step in range(total_steps):
             for sub in range(n_sub):
+                # the time of this sub-step, as the forward twin _integrate_semi_implicit_signed
+                # passes it (#359); a constant on the tape, like dt
+                t_sub = aadc.idouble(step * dt + sub * idt)
                 rates = [aadc.idouble(0.0)] * n
-                model.compute_rates(aadc.idouble(0.0), x, rates, list(id_v))
+                model.compute_rates(t_sub, x, rates, list(id_v))
 
                 # Diagonal Jacobian via FD (every jac_lag sub-steps)
                 if sub_counter % jac_lag == 0:
@@ -854,7 +857,7 @@ def _cost_and_grad_bdf_tape(pid, param_vals):
                         x_pert = list(x)
                         x_pert[i] = x[i] + h_fd
                         r_pert = [aadc.idouble(0.0)] * n
-                        model.compute_rates(aadc.idouble(0.0), x_pert, r_pert, list(id_v))
+                        model.compute_rates(t_sub, x_pert, r_pert, list(id_v))
                         ri = rates[i] if isinstance(rates[i], aadc.idouble) else aadc.idouble(float(rates[i]))
                         rpi = r_pert[i] if isinstance(r_pert[i], aadc.idouble) else aadc.idouble(float(r_pert[i]))
                         diag_J[i] = (rpi - ri) / h_fd
@@ -869,11 +872,12 @@ def _cost_and_grad_bdf_tape(pid, param_vals):
                 sim_step_counter += 1
                 # Compute algebraic variables if needed
                 if needs_compute_variables:
+                    t_end = aadc.idouble((step + 1) * dt)
                     rates_cv = [aadc.idouble(0.0)] * n
                     id_v_cv = list(id_v)
-                    model.compute_rates(aadc.idouble(0.0), x, rates_cv, id_v_cv)
+                    model.compute_rates(t_end, x, rates_cv, id_v_cv)
                     try:
-                        model.compute_variables(aadc.idouble(0.0), x, rates_cv, id_v_cv)
+                        model.compute_variables(t_end, x, rates_cv, id_v_cv)
                     except AttributeError:
                         pass
 
@@ -1069,6 +1073,9 @@ def _cost_and_grad_bdf_kernel(pid, param_vals):
         raise NotImplementedError(
             "gradient_strategy 'kernel' needs the model's compute_variables to put an "
             "algebraic-variable observable on the tape, and this model has none.")
+
+    from libcuflynx.solver_wrappers.aadc_python_solver_helper import refuse_time_dependent_rates
+    refuse_time_dependent_rates(sim_helper, variables_all, "gradient_strategy 'kernel'")
 
     # ---- Record compute_rates as Kernel: once, and again when what it bakes in changed ----
     # Every variable but the AD parameters is a float constant on the kernel, so a kernel kept
