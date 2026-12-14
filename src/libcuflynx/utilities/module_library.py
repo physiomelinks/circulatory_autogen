@@ -69,6 +69,33 @@ def _list_recursive(directory, predicate):
     return found
 
 
+#: What has been read from downloaded releases, which never change (#854): listings by
+#: ``(directory, predicate)`` and config entries by path.
+_RELEASE_READS = {}
+
+
+def _in_download_cache(path):
+    '''Whether ``path`` is in the folder downloaded releases are unpacked into, each in a
+    folder named by its archive's sha256, so never changed once unpacked.'''
+    from libcuflynx.utilities.library_download import cache_dir
+    root = os.path.realpath(cache_dir())
+    try:
+        return os.path.commonpath([os.path.realpath(path), root]) == root
+    except ValueError:  # on another drive
+        return False
+
+
+def _list_library(directory, predicate):
+    '''``_list_recursive`` of a module library, read once per process for a downloaded
+    release.'''
+    if not _in_download_cache(directory):
+        return _list_recursive(directory, predicate)
+    key = (directory, predicate)
+    if key not in _RELEASE_READS:
+        _RELEASE_READS[key] = tuple(_list_recursive(directory, predicate))
+    return list(_RELEASE_READS[key])
+
+
 def _is_module_cellml(filename):
     return filename.endswith('modules.cellml')
 
@@ -99,7 +126,18 @@ class ModuleShadowWarning(UserWarning):
 
 def _config_entries(path):
     '''The normalised entries of a module config file (components and supermodules); none for
-    a JSON file that is not a list of entries.'''
+    a JSON file that is not a list of entries. Read once per process for a downloaded
+    release's file: the entries are shared, so they are read, never changed.'''
+    if _in_download_cache(path):
+        key = ('entries', os.path.realpath(path))
+        if key not in _RELEASE_READS:
+            _RELEASE_READS[key] = tuple(_read_config_entries(path))
+        return _RELEASE_READS[key]
+    return _read_config_entries(path)
+
+
+def _read_config_entries(path):
+    '''``_config_entries`` read from disk.'''
     from libcuflynx.utilities.config_schemas import normalise_module_config
     with open(path, encoding='utf-8-sig') as f:
         raw = json.load(f)
@@ -254,16 +292,16 @@ class ModuleSources(object):
                 raise FileNotFoundError(f'module_library_dirs entry {library_dir} is not a directory')
             label = f'module_library_dirs[{i}] ({library_dir})'
             libraries.append(label)
-            sources.append((label, _list_recursive(library_dir, _is_module_cellml),
-                            _list_recursive(library_dir, _is_library_config_json),
-                            _list_recursive(library_dir, _is_units_cellml)))
+            sources.append((label, _list_library(library_dir, _is_module_cellml),
+                            _list_library(library_dir, _is_library_config_json),
+                            _list_library(library_dir, _is_units_cellml)))
 
         pinned = []
         if pinned_dir:
             pinned.append(f'the pinned physiome-modules release ({pinned_dir})')
-            sources.append((pinned[0], _list_recursive(pinned_dir, _is_module_cellml),
-                            _list_recursive(pinned_dir, _is_library_config_json),
-                            _list_recursive(pinned_dir, _is_units_cellml)))
+            sources.append((pinned[0], _list_library(pinned_dir, _is_module_cellml),
+                            _list_library(pinned_dir, _is_library_config_json),
+                            _list_library(pinned_dir, _is_units_cellml)))
 
         # the most specific source first
         precedence = externals + libraries + pinned + ['module_config_user']
