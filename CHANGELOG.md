@@ -196,6 +196,11 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- An AADC tape or kernel is recorded again when a value it holds as a constant changes (a
+  parameter that is not calibrated, the times, the method, the observed variables). Each was
+  recorded once and then replayed those first values: `bdf_newton`'s forward run simulated its
+  first parameter set on every later run, and its gradient failed with an `IndexError` after a
+  forward run (#265).
 - The AADC gradient (`model_type: aadc_python` with `do_ad`) refuses a protocol with several
   sub-experiments or cost experiments on every method, not only on the standard tape:
   `bdf_newton` and both `semi_implicit_signed` strategies (`tape`, `kernel`) returned the cost
