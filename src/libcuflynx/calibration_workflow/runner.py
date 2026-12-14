@@ -82,6 +82,7 @@ from libcuflynx.calibration_workflow.spec import (INHERITED_BASE, PATH_SETTINGS,
                                                   uq_method, uq_options as _uq_options,
                                                   uses_log_posterior)
 from libcuflynx.utilities.parameters_file import DERIVED as DERIVED_ORIGIN, ORIGINS, is_leaf
+from libcuflynx.utilities.parameter_names import output_model_name
 from libcuflynx.utilities.mpi_utils import run_on_root
 from libcuflynx.utilities.paths import git_state, repo_root
 
@@ -912,11 +913,12 @@ class _Run:
                                     f'has no value of any parameter it calibrates.')
         self.start_points[step.id] = start
         priors = self.priors(step)
-        prior_names = [n for _, dist in priors for n in dist.names]
-        clash = sorted((own | set(fixed)) & set(prior_names))
+        prior_names = {n for _, dist in priors for par in dist.parameters
+                       for n in par.model_names()}
+        clash = sorted(set(fixed) & prior_names)
         if clash:
-            raise WorkflowError(f'step "{step.id}" is given priors for {clash}, which it '
-                                f'also calibrates or is given as fixed values.')
+            raise WorkflowError(f'step "{step.id}" is given priors for {clash}, which it is '
+                                f'also given as fixed values.')
         if os.path.isdir(step_dir):
             shutil.rmtree(step_dir)
         os.makedirs(step_dir)
@@ -977,7 +979,10 @@ class _Run:
         if priors:
             source_path = params_for_id
             params_for_id = os.path.join(step_dir, f'{step.id}_params_for_id.json')
-            _write_params_for_id_with_priors(source_path, params_for_id, priors, step.id)
+            _write_params_for_id_with_priors(
+                source_path, params_for_id, priors, step.id,
+                lambda target: resolved.in_model(
+                    CalibratedParameter(*output_model_name(target).split('/', 1))).model_name)
         if thetas:
             source_path = params_for_id
             params_for_id = os.path.join(step_dir, f'{step.id}_params_for_id.json')
@@ -2167,14 +2172,31 @@ def _write_params_for_id_with_thetas(source_path, out_path, thetas, step_id):
     pfi.write_params_for_id(out_path, dict(doc, params=entries))
 
 
-def _write_params_for_id_with_priors(source_path, out_path, priors, step_id):
-    '''The step's own params_for_id plus one ``uniform`` entry (for the bounds) per parameter a
-    prior is given for; the prior's density itself is added as a joint prior.'''
+def _write_params_for_id_with_priors(source_path, out_path, priors, step_id, model_name):
+    '''The step's own params_for_id with a ``uniform`` entry (for the bounds) for each parameter
+    a prior is given for; the prior's density itself is added as a joint prior. A parameter the
+    step calibrates itself keeps its entry and bounds, its own prior replaced; any other gets
+    an entry with the prior's bounds. ``model_name(target)`` names a params_for_id target as
+    the step's model does.'''
     from libcuflynx.utilities import params_for_id_file as pfi
     doc = pfi.read_params_for_id(source_path, f'step "{step_id}": ', keep_text=True)
     entries = list(doc.get('params') or [])
+    own = [{model_name(t) for t in entry.get('targets') or []} for entry in entries]
     for prior, distribution in priors:
         for par in distribution.parameters:
+            names = set(par.model_names())
+            overlapping = [j for j, entry_names in enumerate(own) if entry_names & names]
+            if overlapping:
+                if len(overlapping) > 1 or own[overlapping[0]] != names:
+                    raise WorkflowError(
+                        f'step "{step_id}": the prior from "{prior.step}" is over '
+                        f'{sorted(names)} together, which the step\'s params_for_id calibrates '
+                        f'as {[sorted(own[j]) for j in overlapping]}. Group them in one entry '
+                        f'as the prior does, or leave them out of the params_for_id.')
+                j = overlapping[0]
+                entries[j] = {k: v for k, v in entries[j].items() if k != 'prior_params'}
+                entries[j]['prior'] = 'uniform'
+                continue
             if not (np.isfinite(par.min) and np.isfinite(par.max)):
                 raise WorkflowError(f'step "{step_id}": the prior from "{prior.step}" over '
                                     f'{par.model_names()} has no finite bounds.')
