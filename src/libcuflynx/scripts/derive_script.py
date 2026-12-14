@@ -51,7 +51,8 @@ def run(args):
     for result in results:
         print(f'{result.derivation.name} ({result.derivation.method})')
         for name, fixed in result.fixed_constants.items():
-            source = ('the parameters file' if own_fixed_value(result.derivation, doc, name) is not None
+            given = own_fixed_value(result.derivation, doc, name) is not None
+            source = ('the parameters file' if given
                       else 'the CellML file' if result.derivation.method == 'cellml'
                       else 'the derivations file')
             print(f"  fixed constant {name} = {fixed['value']!r} {fixed['units']}".rstrip()
