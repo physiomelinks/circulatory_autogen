@@ -301,14 +301,33 @@ def unresolved_inputs(derivations, doc, obs_data=None):
 class DerivationResult:
     '''One evaluated derivation: its inputs (``resolve_inputs``), outputs
     (``{symbol: {'parameter', 'path', 'value', 'units', 'cached'}}``, ``cached`` the value text in
-    the parameters file) and fixed constants (``{name: {'value', 'units'}}``: a CellML model's
-    initial values, a python derivation's own (the parameters file's
-    ``derivation_<name>/<symbol>``, else its ``value``), with the ``origin``, ``data_reference``
+    the parameters file) and fixed constants (``{name: {'value', 'units'}}``: the parameters
+    file's ``derivation_<name>/<symbol>``, else a CellML model's initial value or a python
+    derivation's ``value``, as the generated model takes them), with the ``origin``, ``data_reference``
     and ``reason`` the derivation declares for it).'''
     derivation: Derivation
     inputs: dict
     outputs: dict = field(default_factory=dict)
     fixed_constants: dict = field(default_factory=dict)
+
+
+def own_fixed_value(derivation, doc, name):
+    '''The parameters file's leaf ``derivation_<derivation name>/<name>`` in ``doc``, or None:
+    the value the generated model gives that fixed constant in place of the derivation's.'''
+    return pf.get_leaf(doc, [OWN_PREFIX + derivation.name, name])
+
+
+def own_fixed_values(derivation, doc, fixed, with_units):
+    '''``fixed`` (``{name: {'value', 'units', ...}}``, the derivation's own values) with each
+    constant that ``doc`` gives (:func:`own_fixed_value`) taking the file's value, and its units
+    too when ``with_units`` and the leaf has some.'''
+    for name, record in fixed.items():
+        leaf = own_fixed_value(derivation, doc, name)
+        if leaf is not None:
+            record['value'] = _number(leaf.get('value'), f"{OWN_PREFIX}{derivation.name}/{name}")
+            if with_units and str(leaf.get('units') or '').strip():
+                record['units'] = str(leaf['units']).strip()
+    return fixed
 
 
 def evaluate_derivations(derivations, doc, obs_data=None):
@@ -326,25 +345,22 @@ def evaluate_derivations(derivations, doc, obs_data=None):
                   for symbol, name in d.outputs.items()}
         output_units = {s: (str(leaf.get('units') or '').strip() or None)
                         for s, leaf in leaves.items()}
-        fixed = {}
         if d.method == 'cellml':
             try:
+                fixed = own_fixed_values(d, doc, {
+                    name: {'value': value, 'units': units, **d.fixed_info.get(name, {})}
+                    for name, (value, units)
+                    in fixed_constant_values(d.files()[0], d.fixed_constants).items()}, True)
+                # each fixed constant goes in as an input, so a value in other units converts
                 values = evaluate_cellml(d.files()[0],
-                                         {s: (i['value'], i['units']) for s, i in inputs.items()},
-                                         output_units, d.fixed_constants)
-                fixed = {name: {'value': value, 'units': units, **d.fixed_info.get(name, {})}
-                         for name, (value, units)
-                         in fixed_constant_values(d.files()[0], d.fixed_constants).items()}
+                                         {s: (i['value'], i['units'])
+                                          for s, i in {**inputs, **fixed}.items()},
+                                         output_units)
             except DerivationModelError as e:
                 raise DerivationModelError(f"derivation '{d.name}': {e}") from None
         else:
-            # a fixed constant's value is the parameters file's derivation_<name>/<symbol>, else
-            # the derivation's
-            for name, info in d.fixed_info.items():
-                leaf = pf.get_leaf(doc, [OWN_PREFIX + d.name, name])
-                value = info['value'] if leaf is None else _number(
-                    leaf.get('value'), f"{OWN_PREFIX}{d.name}/{name}")
-                fixed[name] = dict(info, value=value)
+            fixed = own_fixed_values(d, doc, {name: dict(info)
+                                              for name, info in d.fixed_info.items()}, False)
             units = {s: i['units'] for s, i in inputs.items()}
             units.update({name: f['units'] for name, f in fixed.items()})
             units.update(output_units)

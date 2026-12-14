@@ -82,9 +82,10 @@ Python files next to it or below it. Paths in it are relative to it.
   error.
 - **Method**: exactly one of `cellml` or `python`.
 - **`fixed_constants`**: constants that are not inputs, such as the gas constant. A `cellml`
-  derivation names constants of its CellML model, which keep their initial value from the
+  derivation names constants of its CellML model, which take their initial value from the
   CellML file (see below); a `python` one gives each its `value` and `units` (see
-  [A Python function](#a-python-function)).
+  [A Python function](#a-python-function)). Either way, a value the parameters file gives as
+  `derivation_<name>/<constant>` replaces it, in `cuflynx-derive` as in the generated model.
 
 The structure is defined by `src/libcuflynx/schemas/derivations.schema.json`.
 

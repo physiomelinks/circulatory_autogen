@@ -664,6 +664,28 @@ def test_a_fixed_constant_keeps_its_value_from_the_cellml_file(fixed_toy):
 
 
 @pytest.mark.unit
+def test_a_fixed_constant_takes_the_parameters_files_value_as_the_generated_model_does(fixed_toy,
+                                                                                    capsys):
+    """The generated model gives a fixed constant the parameters file's
+    ``derivation_<name>/<constant>`` when it has one, so evaluating, checking and ``cuflynx-derive``
+    take that value too, not the CellML file's."""
+    params = _read(fixed_toy['parameters'])
+    params['derivation_R_T0'] = {'k': {'value': '4.0', 'units': 'dimensionless'}}
+    _write(fixed_toy['parameters'], params)
+    results, doc = _evaluate(fixed_toy)
+    assert _values(results)['Systemic_T/R_T0'] == pytest.approx(4.0 * R, rel=1e-12)
+    assert {r.derivation.name: r for r in results}['R_T0'].fixed_constants == {
+        'k': {'value': 4.0, 'units': 'dimensionless'}}
+    params['Systemic_T']['R_T0']['value'] = repr(4.0 * R)
+    _write(fixed_toy['parameters'], params)
+    results, doc = _evaluate(fixed_toy)
+    assert not check_derivations(results, doc)
+    assert derive_main([fixed_toy['derivations'], '--obs', fixed_toy['obs']]) == 0
+    assert '  fixed constant k = 4.0 dimensionless (from the parameters file)' \
+        in capsys.readouterr().out
+
+
+@pytest.mark.unit
 def test_a_constant_not_listed_as_fixed_must_still_be_an_input(fixed_toy):
     doc = _read(fixed_toy['derivations'])
     del doc['derivations'][0]['fixed_constants']
