@@ -18,6 +18,9 @@ import os
 
 generator_resources_dir_path = os.path.join(os.path.dirname(__file__), '../generators/resources')
 base_dir = os.path.join(os.path.dirname(__file__), '../..')
+# vessel_type prefixes of the volume sum modules (e.g., sum_blood_vol(_2), volume_sum(_2)): they connect to the modules they
+# sum through volume_ports only, never through a vessel_port
+VOLUME_SUM_VESSEL_TYPES = ('volume_sum', 'sum_blood_vol')
 
 
 class CSV0DModelParser(object):
@@ -110,7 +113,7 @@ class CSV0DModelParser(object):
         
         #XXX Deal with volume_sum module (if present)
         # idxBVsum_list = vessels_df_0d.index[vessels_df_0d["vessel_type"]=='volume_sum']
-        idxBVsum_list = vessels_df_0d.index[vessels_df_0d["vessel_type"].str.startswith(('volume_sum','sum_blood_vol'))]
+        idxBVsum_list = vessels_df_0d.index[vessels_df_0d["vessel_type"].str.startswith(VOLUME_SUM_VESSEL_TYPES)]
         if len(idxBVsum_list)==0:
             print("NO volume_sum module found.")
             pass
@@ -561,14 +564,25 @@ class CSV0DModelParser(object):
         # TODO This should check if the vessel_type is heart, not the name
         #  we should be able to call the heart module whatever we want
         if len(vessels_df.loc[vessels_df["name"] == 'heart']) == 1:
-            if len(vessels_df.loc[vessels_df["name"] == 'heart'].out_vessels.values[0]) < 2:
+            # volume sum modules in the outputs of the heart (e.g. a total blood volume): they take its volume_port, not
+            # a vessel_port, so they are not a pulmonary artery and do not count as a second output
+            vessel_types = dict(zip(vessels_df["name"], vessels_df["vessel_type"]))
+            heart_volume_sums = [name for name in vessels_df.loc[vessels_df["name"] == 'heart'].out_vessels.values[0]
+                                 if str(vessel_types.get(name, '')).startswith(VOLUME_SUM_VESSEL_TYPES)]
+            if len(vessels_df.loc[vessels_df["name"] == 'heart'].out_vessels.values[0]) - len(heart_volume_sums) < 2:
                 # if the heart only has one output we assume it doesn't have an output to a pulmonary artery
-                # add pulmonary vein and artery to df
-                vessels_df.loc[vessels_df.index.max()+1] = ['par', 'vp', 'arterial_simple', ['heart'], ['pvn']]
-                vessels_df.loc[vessels_df.index.max()+1] = ['pvn', 'vp', 'arterial_simple', ['par'], ['heart']]
-                # add pulmonary artery (par) to output of heart and pvn to input
+                # add pulmonary vein and artery to df, summed in the volume sums of the heart (without them, a total
+                # blood volume would miss the pulmonary volume, and would not be constant)
+                vessels_df.loc[vessels_df.index.max()+1] = ['par', 'vp', 'arterial_simple', ['heart'], ['pvn'] + heart_volume_sums]
+                vessels_df.loc[vessels_df.index.max()+1] = ['pvn', 'vp', 'arterial_simple', ['par'], ['heart'] + heart_volume_sums]
+                # add pulmonary artery (par) to output of heart and pvn to input (after the volume sums: the vessel_ports
+                # of the heart go to its vessel outputs in their order, aorta first, and a volume sum takes none)
                 vessels_df.loc[vessels_df["name"] == 'heart'].out_vessels.values[0].append('par')
                 vessels_df.loc[vessels_df["name"] == 'heart'].inp_vessels.values[0].append('pvn')
+                for name in heart_volume_sums:
+                    vessels_df.loc[vessels_df["name"] == name].inp_vessels.values[0].extend(['par', 'pvn'])
+                print("No pulmonary artery in the outputs of the heart: the pulmonary circulation (par, pvn) is added"
+                      + (f", and summed in {', '.join(heart_volume_sums)}" if heart_volume_sums else ""))
         elif len(vessels_df.loc[vessels_df["name"] == 'heart']) == 0:
             pass
         else:
