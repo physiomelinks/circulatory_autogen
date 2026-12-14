@@ -2510,14 +2510,13 @@ def _kept_names(resolved, rs):
     keeps, as its model names them: generated as CellML from its base rows and protocol, not
     validated, once per state of the files that decide them (the target's, once a step on the
     same model has given them).'''
-    import contextlib
-    import io
     from libcuflynx.utilities.parameter_names import model_name
     key = _kept_key(resolved, rs)
     if key not in _KEPT_NAMES:
         inputs = dict(resolved.library_inputs, validate_generated_model=False)
-        with tempfile.TemporaryDirectory() as work_dir, \
-                contextlib.redirect_stdout(io.StringIO()):
+        # not silenced by swapping sys.stdout: servers plan in several threads at once, and a
+        # swap restores another thread's stream after it has closed (#867)
+        with tempfile.TemporaryDirectory() as work_dir:
             generated = (_generate_target(resolved, work_dir, inputs) if rs is None else
                          generate_step_model(rs, work_dir, rs.step.id, rs.base_rows,
                                              rs.obs_data_path, inputs, {'model_type': 'cellml'}))
