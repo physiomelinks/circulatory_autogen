@@ -6,7 +6,6 @@ Regression tests for generation bugs:
 - #525: a ``sum`` multi-port (e.g. ``volume_sum``) with no inputs raised ``IndexError``; it is a
   boundary condition, so it takes its value from the parameters file.
 - #529: the constant pressure / flow BCs lacked their port variable in ``variables_and_units``.
-- #524: generic junctions left out neighbours whose module_subtype starts with ``nn`` (e.g. constant BCs).
 """
 import json
 import math
