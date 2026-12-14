@@ -60,7 +60,8 @@ file. A sweep or simulate step names a ``model``, and an
   from that copy. A step with one needs the same file as the target.
 
 Paths are relative to the workflow file. A step may take the calibrated values of earlier steps
-as fixed parameter values (``fixed_from``) or, from steps that stored their posterior
+as fixed parameter values (``fixed_from``; ``"all"``, every earlier step whose values reach the
+target: :func:`fixed_from_entries`) or, from steps that stored their posterior
 (``store_distribution``, or a ``uq`` step), as priors (``priors_from``). A calibration may start
 its own parameters from an earlier step's values (``start_from``). A step may run on an emulator
 trained by an emulation step (``emulator_from``) or outside the workflow (``emulator_dir``).
@@ -108,6 +109,8 @@ MANUAL_REDUCTION = 'manual'
 COMBINE_METHODS = ('best_fit', 'mean')
 #: the kinds whose values pass on to later steps and reach the target
 VALUE_KINDS = ('calibration', 'set', 'combine')
+#: the ``fixed_from`` that names every earlier step whose values reach the target
+FIXED_FROM_ALL = 'all'
 #: what a set step's scale ``of`` names to scale the target's own value
 INHERITED_BASE = 'inherited'
 #: the source keys of a step and the kinds of step each may name
@@ -522,7 +525,8 @@ def parse_workflow(raw, path=None, module_library_dirs=None):
         if extra not in library_dirs:
             library_dirs.append(extra)
     workflow = Workflow(name=raw['workflow_name'].strip(), target=_model(raw['target'], base_dir),
-                        steps=[_step(s, where, base_dir) for s in raw['steps']],
+                        steps=[_step(s, where, base_dir, fixed_from_entries(raw['steps'], i, where))
+                               for i, s in enumerate(raw['steps'])],
                         settings=_settings(raw.get('settings', {}), base_dir),
                         module_library_dirs=library_dirs,
                         description=raw.get('description', '') or '', path=path, raw=raw)
@@ -618,6 +622,26 @@ def _prior_source(value):
                        parameters=tuple(parameters) if parameters is not None else None)
 
 
+def fixed_from_entries(raw_steps, index, where='calibration workflow'):
+    '''The ``fixed_from`` of step ``raw_steps[index]`` (steps as the workflow file writes them),
+    with ``"all"`` read as the ids of every calibration, set and combine step listed before it
+    whose values reach the target, in workflow order: not a point step, nor a step whose values
+    an earlier combine step gives in place of its own.'''
+    entries = raw_steps[index].get('fixed_from', [])
+    if entries != FIXED_FROM_ALL:
+        return entries
+    earlier = [s for s in raw_steps[:index]
+               if s.get('kind', DEFAULT_KIND) in VALUE_KINDS and not s.get('point')]
+    combined = {i.strip() for s in earlier for i in s.get('combine_from', [])}
+    ids = [s['id'].strip() for s in earlier if s['id'].strip() not in combined]
+    if not ids:
+        raise WorkflowError(f'{where}: step "{raw_steps[index]["id"].strip()}": "fixed_from": '
+                            f'"all" '
+                            f'names every calibration, set and combine step listed before it '
+                            f'whose values reach the target, and there is none.')
+    return ids
+
+
 def _fixed_sources(entries, label):
     '''``(step ids, {step id: names})`` of a ``fixed_from``: an entry is a step id (all its
     values) or ``{"step", "parameters"}`` (only those, named as the source step's model names
@@ -633,7 +657,7 @@ def _fixed_sources(entries, label):
     return ids, subsets
 
 
-def _step(value, where, base_dir):
+def _step(value, where, base_dir, fixed_entries=()):
     step_id = value['id'].strip()
     label = f'{where}: step "{step_id}"'
     kind = value.get('kind', DEFAULT_KIND)
@@ -641,7 +665,7 @@ def _step(value, where, base_dir):
             ('emulator_from', 'result_from', 'sensitivity_from', 'params_for_id_from',
              'start_from')}
     emulator_path = _path(value['emulator_dir'], base_dir) if value.get('emulator_dir') else None
-    fixed_from, fixed_parameters = _fixed_sources(value.get('fixed_from', []), label)
+    fixed_from, fixed_parameters = _fixed_sources(fixed_entries, label)
     priors_from = [_prior_source(p) for p in value.get('priors_from', [])]
     store = value.get('store_distribution', False)
     for key, users in _SOURCE_USERS.items():

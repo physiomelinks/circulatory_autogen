@@ -7,6 +7,11 @@ next release; add to that section as you land a change.
 
 ### Added
 
+- A calibration workflow step may write `"fixed_from": "all"`: every calibration, set and
+  combine step listed before it whose values reach the target, in workflow order (not a point
+  step, nor the inputs of an earlier combine step). A whole-model calibration after per-module
+  ones then needs no new `fixed_from` entry for each new module step. The plan, the workflow
+  view and the methods report list the steps it names (#849).
 - A module array naming a module version that a module library's `version_renames.json`
   renamed raises `CAInputError` naming the type and version it is now (following renames of
   renames) and the reasons given, instead of saying only that the combination doesn't exist.
