@@ -196,6 +196,12 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- The python, casadi_python and aadc_python helpers keep an offline warm-up
+  (`offline_pre_time`) on every evaluation; after the first one the cost started from the
+  model's cold initial values. The AADC gradient starts from the state the forward cost starts
+  from (the warm state, a state override, a calibrated `<state>_init`), with the first
+  sub-experiment's horizon and `params_to_change`. Its tape ignored a calibrated
+  `<state>_init` and gave it a gradient of 0 (#267).
 - A run whose launcher started several ranks but whose processes each see an MPI.COMM_WORLD of
   one (an mpiexec from another MPI implementation than mpi4py's, such as MPICH's Hydra with an
   Open MPI mpi4py) raises naming the mismatch before it writes anything. Each process used to
