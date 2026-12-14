@@ -201,6 +201,11 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- An AADC tape or kernel is recorded again when a value it holds as a constant changes (a
+  parameter that is not calibrated, the times, the method, the observed variables). Each was
+  recorded once and then replayed those first values: `bdf_newton`'s forward run simulated its
+  first parameter set on every later run, and its gradient failed with an `IndexError` after a
+  forward run (#265).
 - A test that runs Myokit's CVODE (`CVODE_myokit`) skips where Myokit finds no SUNDIALS, with a
   reason that names SUNDIALS, instead of failing on the compiler not finding its headers. A job
   with `sundials` in `CUFLYNX_REQUIRED_BACKENDS` fails it as before (`tests/_myokit_sundials.py`).
