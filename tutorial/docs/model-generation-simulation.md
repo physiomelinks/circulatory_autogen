@@ -111,6 +111,38 @@ The parameters and variables section shows all constant and variable parameters 
 
 The run control is on the top left section, as shown in the purple color box in the image. Click on the triangle button to run. For further control, see the [OpenCOR Tutorial](https://tutorial-on-cellml-opencor-and-pmr.readthedocs.io/en/latest/_downloads/d271cfcef7e288704c61320e64d77e2d/OpenCOR-Tutorial-v17.pdf).
 
+## Plotting the Results of C++ Models
+
+The script `src/utilities/plot_simulation_results.py` plots the results of models run with the C++ solvers (`model_type: cpp`): a fully 0D model, a hybrid (coupled 1D-0D) model, or the comparison of the two. It makes one figure per module (0D module or 1D vessel), with one subplot per quantity (flow, pressure, volume), and saves the figures in a multi-page PDF and as PNG files.
+
+1. Run the models first. The script reads their results files:
+    - 0D model, or 0D part of a hybrid model: `sol0D_states.txt` and `sol0D_variables.txt` in `[cpp_results_dir]/[file_prefix]/`;
+    - 1D part of a hybrid model: `sol1D_vess[ID]_[vessel name].txt` in the results folder of the 1D solver (by default `res/` in the folder of the 1D input file `model_1d_config_path`).
+
+2. Set the inputs in the settings block at the top of the script. Each of them can also be given on the command line (`-h` lists the options).
+    - `MODE`: `compare` (two models), `0d` or `hybrid` (one model).
+    - `USER_INPUTS_0D` and `USER_INPUTS_HYBRID`: the user inputs files of the models. The script takes from them the paths of the vessel array, the parameters file, the generated CellML model and the results.
+    - `PLOT`: what to plot; empty to plot everything. An item is a module (e.g., `heart`), a variable of a module (e.g., `heart/v_aov`, or `A_aorta_ascending_1/Pmid` for a 1D vessel) or a quantity of a module (e.g., `A_aorta_*/pressure`). Wildcards (`*`, `?`) are allowed.
+    - `TIME_AXIS`: `last_cycles` (default: the last `N_CYCLES` cardiac cycles of each run, both plotted from 0 s), `from_start` (the time since the first output time of each run) or `absolute` (the output times). The cardiac period is the parameter `T` of the parameters file, unless `PERIOD` is set.
+    - `POSITIONS_1D` and `PLOT_1D_AREA` (the 1D results plotted), `PRESSURE_UNIT` (`mmHg` by default), the line styles, and `OUTPUT_DIR` (by default `plots/` in the results folder of the plotted model, of the hybrid model in a comparison).
+
+3. Run the script with the OpenCOR Python shell (`opencor_pythonshell_path`, see [Getting Started](getting-started.md)), e.g., from `[project_dir]`:
+
+        [opencor_pythonshell_path] src/utilities/plot_simulation_results.py --inputs-0d [CA_user_dir]/[file_prefix_0d]_user_inputs.yaml --inputs-hybrid [CA_user_dir]/[file_prefix_hybrid]_user_inputs.yaml
+
+    With `--list`, the script prints the modules and the variables that it would plot, and plots nothing.
+
+The variables plotted are:
+
+- for a 0D module: the flows and the pressures at its inlet and at its outlet (its vessel ports), its internal flows and pressures, and its volume. A variable that a module receives from a connected module (e.g., the inlet pressure of a `pv` vessel, computed by the upstream vessel) is found through the connections of the generated CellML model, and the legend gives the variable it is read from. For a module with several outlets (e.g., a split junction), the sum of the outlet flows is also plotted;
+- for the heart (`SPECIAL_VESSEL_TYPES`): all its saved variables, in the subplots of `SUBPLOT_LAYOUTS` (pressures, chamber volumes, valve flows, activation functions, valve opening states), then the other ones grouped by units;
+- for a 1D vessel: the flow and the pressure at the inlet, at the midpoint and at the outlet (first, middle and last cells), and the volume of the vessel.
+
+In a comparison, the modules of the two models are matched by name. A module that is 0D in both models is compared variable by variable (0D-0D). A module that becomes a 1D vessel in the hybrid model is compared by position (0D-1D): the inlet flow and pressure of the 0D module with those of the first 1D cell, the outlet ones with those of the last 1D cell, the internal ones with those of the midpoint, and the volumes. The colour marks the position (or the variable). The first model is drawn with wide, transparent solid lines, and the hybrid model with dashed lines on top.
+
+!!! Note
+    The modules are matched by name only: a 0D module and a 1D vessel with different names are plotted on separate pages.
+
 ## Expected outcome
 
 You should have a generated model in `[generated_models_dir]/[file_prefix]` and be able to run it in OpenCOR or via Python.

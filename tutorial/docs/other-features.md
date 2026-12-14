@@ -1,6 +1,6 @@
 ## Other Useful Scripts
 
-These scripts can be found in `src/scripts/`. Most are examples or utilities and may need adjustments for your specific model.
+These scripts can be found in `src/scripts/`, except those marked as in `src/utilities/`. Most are examples or utilities and may need adjustments for your specific model.
 
 ## Prerequisites
 
@@ -30,13 +30,84 @@ Example script showing how to build an `obs_data.json` using the helper class in
 
 Updates a `parameters.csv` file with values from a JSON input file.
 
+### generate_vessel_array.py
+
+Fills the `BC_type` and `vessel_type` columns of a vessel array that gives only the connections of the modules (`name`, `inp_vessels`, `out_vessels`), from the names of the modules and their connections.
+
+- The model is closed-loop if a module is named `heart`, and open-loop otherwise. In an open-loop model, a module whose name contains `input_flow` is the inlet flow.
+- Modules whose names end in `_T` or contain `sink` are arterial terminals. In a closed-loop model, modules whose names start with `V_` are veins, and modules whose names contain `venous` are venous compartments (`Min_junction`).
+- Every other module is an arterial vessel (`BC_type` `pv_[tube law]`, or `vv_[tube law]` next to the heart or to the inlet flow), with a material module `K_tube_[module name]`, which is added to the vessel array.
+- The vessels at each junction then get junction types, so that the junctions are admissible in a 0D model: `Min_junction` or `Nout_junction` (with `juncsModel: original`, `merge_junction` or `split_junction` for a junction of three vessels).
+- Model choices: `heartModel`, `inflowType`, `vessTubeLaw`, `vessPropModel` and `juncsModel`, read from the dictionary of user inputs `inp_data_dict` if it is given. Otherwise, the defaults are used: `heart`, `nn_adan_2`, `nonlinear_visco`, `material_prop_visco_const` and `general`.
+- The output is `[file_prefix]_FINAL_vessel_array.csv`, next to the input file, which is not changed. Check it, then rename it to `[file_prefix]_vessel_array.csv` to use it.
+
+Call the function from Python (running the file without arguments stops with an error), or import and use it within another function/class:
+
+```python
+import sys
+sys.path.append('[project_dir]/src/scripts')
+from generate_vessel_array import generate_vessel_array_fun
+generate_vessel_array_fun(vessels_csv_abs_path='[resources_dir]/[file_prefix]_vessel_array.csv')
+```
+
+Alternatively, pass `inp_data_dict`, a dictionary with at least `file_prefix`, `vessels_csv_abs_path`, `parameters_csv_abs_path`, `model_type`, `couple_to_1d` and `external_modules_dir`, and the model choices above.
+
+### generate_param_array.py
+
+Creates the parameters file of a model from its vessel array, whose `BC_type` and `vessel_type` columns must be filled (e.g., by `generate_vessel_array.py`). It writes one row for each constant parameter of each module (`[parameter name]_[module name]`), one for each unconnected inlet or outlet boundary condition of a `terminal` module of an open-loop model, and one for each global constant. Global constants with a default value in the script (e.g., `T`, `rho`, `mu`, and the parameters of the heart and of its valves) get that value and its data reference. Every other row gets the value `-1.0` and the data reference `TO_DO`, to be filled in.
+
+!!! Warning
+    The output is `[file_prefix]_parameters.csv`, next to the vessel array: an existing file with that name is overwritten.
+
+Call the function from Python, as for `generate_vessel_array.py`, or import and use it within another function/class:
+
+```python
+import sys
+sys.path.append('[project_dir]/src/scripts')
+from generate_param_array import generate_param_array_fun
+generate_param_array_fun(vessels_csv_abs_path='[resources_dir]/[file_prefix]_vessel_array.csv')
+```
+
 ### convert_0d_to_1d.py
 
 Utility for converting a 0D vessel array into a 1D representation (useful when preparing 1D-0D coupled models).
 
+### check_coupling_modules.py
+
+In `src/utilities/`. Checks the module library for 0D modules that cannot be coupled to 1D vessels at some of their vessel ports, without generating a model. At each 1D-0D connection, the 1D solver imposes a relation between the pressure and the flow from the value that the 0D module sends, and returns one value to the module. The C++ generator stops the generation of a hybrid model when a value sent at one connection depends, without a state in between, on a value received at another connection. From the CellML equations of each module, the script lists:
+
+- the pairs of vessel ports of one module that cannot both be connected to 1D vessels (e.g., `split_junction` with `BC_type` `vv`, whose outlet pressure depends on the flows received at both outlets through its viscous term);
+- the vessel ports that cannot be connected to a 1D vessel at all;
+- the pairs of modules, and the port types other than `vessel_port`, through which such a dependence could pass from one 1D vessel to another.
+
+Run it with the OpenCOR Python shell (it needs `sympy`), e.g., from `[project_dir]`:
+
+    [opencor_pythonshell_path] src/utilities/check_coupling_modules.py [--external-modules-dir <dir>] [--all]
+
+With `--external-modules-dir`, the modules of that folder are also checked. With `--all`, the ports of every module with vessel ports are also printed, with the received values that each sent value depends on.
+
 ### run_multiple_param_id.py
 
 Runs multiple parameter identification experiments over a list of observation files.
+
+### plot_simulation_results.py
+
+In `src/utilities/` (extended and generalised version of `plot_generated_model_outputs.py`). Plots the results of models run with the C++ solvers: a fully 0D model, a hybrid (coupled 1D-0D) model, or the comparison of the two, module by module. See [Plotting the Results of C++ Models](model-generation-simulation.md#plotting-the-results-of-c-models).
+
+### plot_coupling_volume_checks.py
+
+In `src/utilities/`. Checks the mass conservation of a hybrid (coupled 1D-0D) run, and plots it. It reads the volume diagnostics that the two solvers write at the output times of every hybrid run: `coupling_volumes.txt`, written by the 1D solver in its results folder (by default `res/`), and `sol0D_coupling.txt`, written by the 0D solver in `[cpp_results_dir]/[file_prefix]/`. The checks are:
+
+1. at each 1D-0D connection: the volume received by the 1D vessels minus the volume sent by the 0D model, which is round-off;
+2. in the 1D network: the volume gained at the 1D-1D junctions, whose numerical treatment is not exactly conservative;
+3. in the 0D model: the change of the 0D volume plus the volume sent to the 1D model. It is round-off for a closed-loop 0D model; for an open-loop one, it is the volume that entered through its boundary modules;
+4. the change of the total volume (0D and 1D), and its parts.
+
+Run it with the OpenCOR Python shell, e.g., from `[project_dir]`:
+
+    [opencor_pythonshell_path] src/utilities/plot_coupling_volume_checks.py <coupling_volumes.txt, or its folder> [<sol0D_coupling.txt, or its folder>] [--T0 <cardiac period>] [--out <figure file>] [--show]
+
+Without `sol0D_coupling.txt`, only checks 1 and 2 are done. The figure is saved as `coupling_volume_checks.png` next to `coupling_volumes.txt`, unless `--out` is given. With `--T0` (the parameter `T` of the model, in s), the changes over each complete cardiac cycle are also printed, to show how close the run is to a periodic state.
 
 ## Expected outcome
 
