@@ -618,7 +618,7 @@ class CVS0DCppGenerator(object):
                  pre_time=None, sim_time=None, T0=None, petsc_solver=None,
                  couple_to_1d=False, cpp_generated_models_dir=None,
                  model_1d_config_path=None, solver_1d_path=None, create_main_0d=False,
-                 conn_1d_0d_info=None, results_dir=None, DEBUG=False):
+                 conn_1d_0d_info=None, results_dir=None, init_state_path=None, DEBUG=False):
         '''
         Constructor
         solver_1d_path: path of the Python 1d solver (run1DBFmodel.py, solver_1d_path in the user inputs), written into the
@@ -626,6 +626,9 @@ class CVS0DCppGenerator(object):
         results_dir: folder of the results of the cpp models (cpp_results_dir in the user inputs): the results of this
             model are saved in <results_dir>/<file_prefix>/. By default, simulation_outputs_cpp next to the generated
             models folder (the parent folder of generated_model_subdir).
+        init_state_path: initial state folder of a coupled model (init_state_path in the user inputs), written into
+            coupler_config.json (initStatePath); 'None': the initial values of the parameter file. By default, the
+            results folder of the equivalent fully 0d model (see __coupled_init_state_path()).
         '''
         if LIBCELLML_available == False:
             print("CVS0DCppGenerator __init__ :: ERROR: LibCellML is not available, cannot generate Cpp files.")
@@ -665,6 +668,7 @@ class CVS0DCppGenerator(object):
             # absolute paths: they are written into coupler_config.json and the run script, which run from other folders
             self.model_1d_config_path = os.path.abspath(model_1d_config_path) if model_1d_config_path else model_1d_config_path
             self.solver_1d_path = os.path.abspath(solver_1d_path) if solver_1d_path else solver_1d_path
+            self.init_state_path = init_state_path
             self.create_main = create_main_0d
             # self.external_headers += ['model1d.h']
         else:
@@ -1119,6 +1123,66 @@ class CVS0DCppGenerator(object):
         with open(self.annotated_model_file_path, 'w') as f:
             f.write(self.g.serialize(format='ttl'))
 
+
+    def __coupled_init_state_path(self):
+        '''
+        Initial state folder of a coupled model, initStatePath of coupler_config.json: both solvers start from the last
+        row of its sol0D_states.txt and sol0D_variables.txt, the output of a fully 0d run (section 16.6 of the coupling
+        design document). It is init_state_path of the user inputs if given ('None': the initial values of the parameter
+        file). Otherwise it is the results folder of the equivalent fully 0d model, whose file prefix is that of this
+        model with 'hybrid' replaced by '0d' (e.g. cvs_model_hybrid_v6 -> cvs_model_0d_v6): the results folder of this
+        model with every folder named after its file prefix renamed the same way (e.g.
+        files_0d/cvs_model_0d_v6/simulation_outputs_cpp/cvs_model_0d_v6/). A warning asks to check it, and others report
+        missing files, a last output time that is not a multiple of the cardiac period, or the results folder of this
+        model (whose files are emptied at start-up).
+        '''
+        name = "generate_cpp"
+        if self.init_state_path is not None:
+            if str(self.init_state_path).strip() == 'None':
+                print(f"{name} :: NOTE: initStatePath = None in coupler_config.json (init_state_path of the user inputs): "
+                      "the coupled model starts from the initial values of its parameter file")
+                return 'None'
+            path = os.path.join(os.path.abspath(str(self.init_state_path)), '')
+            origin = "from init_state_path of the user inputs"
+        elif 'hybrid' in self.file_prefix:
+            prefix_0d = self.file_prefix.replace('hybrid', '0d')
+            folders = [prefix_0d if folder == self.file_prefix else folder for folder in self.results_dir.split(os.sep)]
+            path = os.path.join(os.sep.join(folders), '')
+            origin = (f"the results folder of the fully 0d model {prefix_0d}, assumed equivalent to this coupled model "
+                      "(its file prefix with 'hybrid' replaced by '0d')")
+        else:
+            print(f"{name} :: WARNING: initStatePath = None in coupler_config.json: the coupled model starts from the "
+                  "initial values of its parameter file, whose start-up transients can stop the 1d solver. The file prefix "
+                  f"{self.file_prefix} does not contain 'hybrid', so no equivalent fully 0d model is assumed: set "
+                  "init_state_path in the user inputs to the results folder of a fully 0d run")
+            return 'None'
+        print(f"{name} :: WARNING: initStatePath = {path} in coupler_config.json, {origin}. Check that this is the right "
+              "folder: both solvers start from the last row of its sol0D_states.txt and sol0D_variables.txt. To change "
+              "it, set init_state_path in the user inputs (None: the initial values of the parameter file).")
+        if path == os.path.join(self.results_dir, ''):
+            print(f"{name} :: WARNING: initStatePath is the results folder of this coupled model, whose output files "
+                  "are emptied at start-up: the 0d solver will stop. Copy the files to another folder.")
+            return path
+        missing = [f for f in ('sol0D_states.txt', 'sol0D_variables.txt') if not os.path.isfile(os.path.join(path, f))]
+        if missing:
+            print(f"{name} :: WARNING: {' and '.join(missing)} not found in {path}: run the fully 0d model first, "
+                  "otherwise the coupled run stops at start-up")
+            return path
+        last_time = None
+        with open(os.path.join(path, 'sol0D_states.txt')) as f:
+            for line in f:
+                if line.strip() and not line.lstrip().startswith('#'):
+                    last_time = line.split()[0]
+        try:
+            last_time = float(last_time)
+        except (TypeError, ValueError):
+            print(f"{name} :: WARNING: no output row in {os.path.join(path, 'sol0D_states.txt')}: the coupled run stops "
+                  "at start-up")
+            return path
+        if self.T0 and abs(last_time/self.T0 - round(last_time/self.T0)) > 1e-6:
+            print(f"{name} :: WARNING: the last output time of {path}, {last_time:g} s, is not a multiple of the cardiac "
+                  f"period T0 = {self.T0:g} s: the coupled run starts at another phase of the cardiac cycle")
+        return path
 
     def generate_cellml(self, inp_data_dict):
         print("generating CellML files, before Cpp generation")
@@ -4643,7 +4707,7 @@ int main(int argc, char* argv[]){
             # Python 1d solver (run1DBFmodel.py, in its own repository): solver_1d_path of the user inputs
             coupler_config['solver1d_path'] = self.solver_1d_path if self.solver_1d_path else ''
             coupler_config['initFile_sim1d_path'] = self.model_1d_config_path
-            coupler_config['initStatePath'] = 'None'
+            coupler_config['initStatePath'] = self.__coupled_init_state_path()
 
             with open(os.path.join(self.cpp_generated_models_dir, 'coupler_config.json'), 'w') as f:
                 json.dump(coupler_config, f, indent=4)

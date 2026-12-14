@@ -155,6 +155,11 @@ class YamlFileParser(object):
                          'solver_1d_path'):
             if inp_data_dict.get(path_key):
                 inp_data_dict[path_key] = os.path.abspath(os.path.join(user_files_dir, inp_data_dict[path_key]))
+        # initial state folder of a coupled model (init_state_path, optional; None: the initial values of the parameter
+        # file; absent: the results folder of the equivalent fully 0d model, see CVS0DCppGenerator), as the paths above
+        if inp_data_dict.get('init_state_path') is not None and str(inp_data_dict['init_state_path']).strip() != 'None':
+            inp_data_dict['init_state_path'] = os.path.abspath(os.path.join(user_files_dir,
+                                                                            str(inp_data_dict['init_state_path'])))
 
         if obs_path_needed:
             if 'param_id_obs_path' in inp_data_dict.keys():

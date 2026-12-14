@@ -140,6 +140,7 @@ def generate_with_new_architecture(do_generation_with_fit_parameters=False,
                                             create_main_0d=create_main_0d,
                                             conn_1d_0d_info=parser.conn_1d_0d_info,
                                             results_dir=inp_data_dict.get('cpp_results_dir'),
+                                            init_state_path=inp_data_dict.get('init_state_path'),
                                             DEBUG=DEBUG)
             
             if DEBUG:
