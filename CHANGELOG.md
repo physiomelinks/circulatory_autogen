@@ -206,6 +206,10 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- AADC's `implicit_euler_ift` raises, naming the state, when the solve of a step stops before
+  the step is solved; each state's residual is checked against its own scale. On a stiff model
+  the solve stopped with the small states unsolved and the run returned a smooth, wrong trace
+  (3compartment: `u_lv` 42 % off on average), which a calibration would fit (#348).
 - The python, casadi_python and aadc_python helpers keep an offline warm-up
   (`offline_pre_time`) on every evaluation; after the first one the cost started from the
   model's cold initial values. The AADC gradient starts from the state the forward cost starts
