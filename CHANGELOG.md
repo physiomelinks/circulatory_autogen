@@ -196,6 +196,12 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- AADC's `semi_implicit_signed` tape strategy computes the rates at each sub-step's time, as
+  the forward run does. It computed them at t = 0, so for a model whose rates depend on the
+  time its cost and gradient were those of another model. `bdf_newton` and
+  `gradient_strategy: kernel`, which record the rates once with no time input, raise
+  `NotImplementedError` for such a model. Generated models drive time through a clock state and
+  are unaffected (#359).
 - A run whose launcher started several ranks but whose processes each see an MPI.COMM_WORLD of
   one (an mpiexec from another MPI implementation than mpi4py's, such as MPICH's Hydra with an
   Open MPI mpi4py) raises naming the mismatch before it writes anything. Each process used to
