@@ -3,9 +3,9 @@
 ``CVODE_myokit`` compiles each model with the system C compiler against SUNDIALS' headers.
 Where Myokit finds no SUNDIALS, that compile stops at ``#include <sundials/...>`` and the
 test errors with ``myokit.CompilationError`` -- in the test or a fixture it uses, in the cell
-of a notebook it runs, or in the output of a script it runs. That is a backend the machine does not have, so the test skips, with a
-reason that names SUNDIALS first: a CI job with ``sundials`` in ``CUFLYNX_REQUIRED_BACKENDS``
-then fails it again (tests/_required_backends.py).
+of a notebook it runs, or in the output of a script it runs. That is a backend the machine
+does not have, so the test skips, with a reason that names SUNDIALS first: a CI job with
+``sundials`` in ``CUFLYNX_REQUIRED_BACKENDS`` then fails it again (tests/_required_backends.py).
 
 Both must hold: Myokit reports no SUNDIALS (``myokit.Sundials.version()`` is None, asked once
 per session), and the error is Myokit's compile not finding a SUNDIALS header. Any other error,
@@ -15,6 +15,7 @@ It is a plugin rather than part of conftest.py, like _required_backends.py; conf
 registers it.
 """
 import functools
+import os
 import re
 
 import pytest
@@ -59,21 +60,17 @@ def is_missing_sundials(exc):
     return MYOKIT_COMPILE.search(text) is not None and MISSING_HEADER.search(text) is not None
 
 
-def _skip_if_missing_sundials():
-    try:
-        return (yield)
-    except (Exception, pytest.fail.Exception) as exc:  # noqa: BLE001 - re-raised unless SUNDIALS
-        if is_missing_sundials(exc) and not myokit_finds_sundials():
-            pytest.skip(REASON)
-        raise
-
-
-@pytest.hookimpl(wrapper=True)
-def pytest_runtest_setup(item):
-    """A fixture that builds a Myokit simulation."""
-    return (yield from _skip_if_missing_sundials())
-
-
-@pytest.hookimpl(wrapper=True)
-def pytest_runtest_call(item):
-    return (yield from _skip_if_missing_sundials())
+# trylast: the innermost makereport wrapper, so its code after the yield runs before that of
+# _required_backends.py's wrapper, which then sees the skip and fails it in a job that requires
+# SUNDIALS. An old-style hookwrapper, which pluggy 1.0 (pytest 7.0) runs too.
+@pytest.hookimpl(hookwrapper=True, trylast=True)
+def pytest_runtest_makereport(item, call):
+    outcome = yield
+    report = outcome.get_result()
+    if (call.when in ('setup', 'call') and report.failed and call.excinfo is not None
+            and not hasattr(report, 'wasxfail')
+            and is_missing_sundials(call.excinfo.value) and not myokit_finds_sundials()):
+        # as pytest reports a skip raised with the test's location
+        path, line = item.reportinfo()[:2]
+        report.outcome = 'skipped'
+        report.longrepr = (os.fspath(path), (line or 0) + 1, f'Skipped: {REASON}')

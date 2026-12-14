@@ -98,8 +98,8 @@ def _run(tmp_path, required, found):
 def test_without_sundials_the_cvode_test_skips_and_other_failures_stay(tmp_path):
     done = _run(tmp_path, '', found=False)
     skips = [line for line in done.stdout.splitlines() if line.startswith('SKIPPED [')]
-    assert len(skips) == 1 and skips[0].startswith('SKIPPED [2]'), done.stdout
-    assert ': SUNDIALS not found' in skips[0]
+    assert len(skips) == 2, done.stdout  # reported at each test's own line
+    assert all(': SUNDIALS not found' in line for line in skips)
     assert 'FAILED test_example.py::test_another_failure' in done.stdout
     assert '1 failed, 2 skipped' in done.stdout
 
