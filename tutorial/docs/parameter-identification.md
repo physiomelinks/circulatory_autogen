@@ -1452,7 +1452,7 @@ argument of their own (`sa_options=`, `ia_options=`, `uq_options=`, `emulator_se
 `method=`, `n_params=`, ...). `add_step(id, kind=..., **keys)` takes any step as its raw keys.
 In all of them `model` defaults to the target. `library_module(type, version,
 parameterisation)`, `module_array(path, parameters=None)`, `external_model(path)`, `cellml_model(path,
-parameters=None)`, `selection(*instances)`,
+parameters=None)`, `selection(*instances, parameterisation=None)`,
 `fixed(step, parameters=)`, `prior(step, kind=, inflate=, parameters=)`,
 `set_value(parameter, value, reason=)`, `scale_value(parameter, scale, of=, reason=)`
 and `set_theta(entry, theta, reason=)` give a step's model, fixed values, priors and
@@ -1711,6 +1711,20 @@ parameters file under them, a nested instance's under its path (`heart/lv`; see
 from earlier steps go over those. Its obs_data and params_for_id name vessels as
 the target does (`C/z`, `heart__lv/E`). For one instance, whose model is generated as `mod`,
 renamed copies are written to `<step_id>/inputs/` and run from there.
+
+A selection of one instance may name a `parameterisation` of the instance's module, found where
+that module keeps its parameterisations (`<module>/versions/<version>/parameterisations/`):
+
+```json
+{"id": "kir-hansen", "model": {"select": ["Kir"], "parameterisation": "hansen2002"},
+ "obs_data": "data/hansen2002_obs.json", "params_for_id": "data/kir_params.json"}
+```
+
+The step then starts from that parameterisation's values in place of the target's for the
+instance, as a step naming `{"module_type", "version", "parameterisation"}` would: an
+experiment's own conditions (concentrations, volumes, ...) that its protocol does not set. They
+are for that step only; what it calibrates reaches the target as any selection's values do, and
+stays found by instance name when the target's module types or versions change.
 
 A port the selection leaves open turns its boundary condition into a parameter. Give it a
 protocol in the step's obs_data, which sets its value while the step runs:

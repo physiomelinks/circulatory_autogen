@@ -7,6 +7,11 @@ next release; add to that section as you land a change.
 
 ### Added
 
+- A calibration workflow's selection step of one instance may name a `parameterisation` of the
+  instance's module (`{"select": ["Kir"], "parameterisation": "hansen2002"}`; the builder's
+  `selection(..., parameterisation=)`), found where that module keeps its parameterisations.
+  The step starts from its values in place of the target's for that instance, for that step
+  only; its calibrated values reach the target as a selection's do (#848).
 - A module array naming a module version that a module library's `version_renames.json`
   renamed raises `CAInputError` naming the type and version it is now (following renames of
   renames) and the reasons given, instead of saying only that the combination doesn't exist.

@@ -115,6 +115,11 @@
             "description": "an instance of the target: a record name, or a path into a super instance (heart/lv)"
           },
           "description": "instances of the workflow's module-array target, calibrated as they are in it. One instance is calibrated as its library module, placed at that instance; several (records of the target) as the module array they form, cut from the target"
+        },
+        "parameterisation": {
+          "type": "string",
+          "minLength": 1,
+          "description": "(one instance) a parameterisation of the instance's module, found where its module keeps its parameterisations: the step's model starts from its values in place of the target's for that instance, for this step only (an experiment's own conditions). Its calibrated values reach the target as any selection's do"
         }
       },
       "description": "a selection of the target's instances"

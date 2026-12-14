@@ -181,16 +181,23 @@ class ModuleArray:
 class Selection:
     '''Instances of the workflow's module-array target (``names``: record names, or paths into
     a super instance such as ``heart/lv``), calibrated as they are in the target. The resolver
-    gives the model the step runs (``select.resolve_selection``).'''
+    gives the model the step runs (``select.resolve_selection``). ``parameterisation`` (one
+    instance): its module's parameterisation the step starts from in place of the target's
+    values for the instance.'''
     names: tuple
+    parameterisation: str = None
 
     kind = 'selection'
 
     def label(self):
-        return 'selection ' + ', '.join(self.names)
+        label = 'selection ' + ', '.join(self.names)
+        return f'{label} ({self.parameterisation})' if self.parameterisation else label
 
     def as_dict(self):
-        return {'select': list(self.names)}
+        out = {'select': list(self.names)}
+        if self.parameterisation:
+            out['parameterisation'] = self.parameterisation
+        return out
 
 
 @dataclass(frozen=True)
@@ -570,7 +577,9 @@ def _model(value, base_dir):
     if 'external_model_path' in value:
         return ExternalModel(_path(value['external_model_path'], base_dir))
     if 'select' in value:
-        return Selection(tuple(name.strip() for name in value['select']))
+        return Selection(tuple(name.strip() for name in value['select']),
+                         value['parameterisation'].strip() if value.get('parameterisation')
+                         else None)
     if 'module_array' in value:
         array = _path(value['module_array'], base_dir)
         parameters = (_path(value['parameters'], base_dir) if 'parameters' in value else
