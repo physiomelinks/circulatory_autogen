@@ -196,6 +196,10 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- AADC's `implicit_euler_ift` raises, naming the state, when the solve of a step stops before
+  the step is solved; each state's residual is checked against its own scale. On a stiff model
+  the solve stopped with the small states unsolved and the run returned a smooth, wrong trace
+  (3compartment: `u_lv` 42 % off on average), which a calibration would fit (#348).
 - A run whose launcher started several ranks but whose processes each see an MPI.COMM_WORLD of
   one (an mpiexec from another MPI implementation than mpi4py's, such as MPICH's Hydra with an
   Open MPI mpi4py) raises naming the mismatch before it writes anything. Each process used to
