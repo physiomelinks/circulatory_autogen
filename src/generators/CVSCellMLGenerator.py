@@ -2085,9 +2085,8 @@ class CVS0DCellMLGenerator(object):
         if not out_vessel:
             print(f'connection modules incorrectly defined for {main_vessel}')
             exit(1)
-        if main_vessel_type.endswith('terminal'):
-            pass
-        elif main_vessel not in vessel_df.loc[vessel_df["name"] == out_vessel].inp_vessels.values[0]:
+        # every connection must be listed on both sides (in the out_vessels of one module and the inp_vessels of the other)
+        if main_vessel not in vessel_df.loc[vessel_df["name"] == out_vessel].inp_vessels.values[0]:
             print(f'"{main_vessel}" and "{out_vessel}" are incorrectly connected, '
                   f'check that they have eachother as output/input')
             exit(1)
