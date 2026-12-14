@@ -4223,6 +4223,7 @@ R_T2_wCont   = R_T2*(1{dimensionless}+Delta_R)*R_local_multiplier;-->
     <component name="vp_T_R1CR2_wCont_type">
         <variable name="t" public_interface="in" units="second"/>
         <!-- Constitutive parameters-->
+        <!-- The equations below do not use R_T1: it leaves through R_T1_wCont (FV_resistance_port). Coupled to a 1D vessel, the 1D solver applies R_T1 at the vessel end (R_T1, then C_T, then R_T2: total R_T1 + R_T2). In a fully 0D model nothing uses R_T1_wCont, so the circuit is C_T and R_T2 only.-->
         <variable name="R_T1" public_interface="in" units="Js_per_m6"/>
         <variable name="R_T2" public_interface="in" units="Js_per_m6"/>
         <variable name="C_T" public_interface="in" units="m6_per_J"/>
@@ -4352,6 +4353,10 @@ R_T2_wCont   = R_T2*(1{dimensionless}+Delta_R)*R_local_multiplier;-->
     <component name="vp_T_ZCIR_wCont_type">
         <variable name="t" public_interface="in" units="second"/>
         <!-- Constitutive parameters-->
+        <!-- R_T is the total resistance of the terminal bed and R_T2 = R_T - Zc. 
+ The equations below do not use Zc: it leaves through R_T1_wCont (FV_resistance_port). 
+ Coupled to a 1D vessel, the 1D solver applies Zc at the vessel end (Zc, then C_T, then R_T2: total R_T). 
+ In a fully 0D model nothing uses R_T1_wCont, so the circuit is C_T and R_T2 = R_T - Zc only: set Zc = 0 there for a total R_T.-->
         <variable name="Zc" public_interface="in" units="Js_per_m6"/>
         <variable name="R_T" public_interface="in" units="Js_per_m6"/>
         <variable name="R_T2" public_interface="out" units="Js_per_m6"/>
@@ -4645,6 +4650,7 @@ R_T2_wCont   = R_T2*(1{dimensionless}+Delta_R)*R_local_multiplier;-->
     <component name="vp_T_R1CR2_wI_type">
         <variable name="t" public_interface="in" units="second"/>
         <!-- Constitutive parameters-->
+        <!-- The equations below do not use R_T1: it leaves through the FV_resistance_port. Coupled to a 1D vessel, the 1D solver applies R_T1 at the vessel end (R_T1, then C_T, then R_T2 with I_T: total R_T1 + R_T2). In a fully 0D model nothing uses R_T1, so the circuit is C_T and R_T2 with I_T only.-->
         <variable name="R_T1" public_interface="in" units="Js_per_m6"/>
         <variable name="R_T2" public_interface="in" units="Js_per_m6"/>
         <variable name="C_T" public_interface="in" units="m6_per_J"/>
