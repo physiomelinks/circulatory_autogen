@@ -740,7 +740,15 @@
           "description": "a module-array model: its module names -> the target's (a submodule path for a library target). Unmapped modules keep their names."
         },
         "fixed_from": {
-          "type": "array",
+          "anyOf": [
+            {
+              "type": "array"
+            },
+            {
+              "const": "all",
+              "description": "every calibration, set and combine step listed before this one whose values reach the target (not a point step), in workflow order"
+            }
+          ],
           "items": {
             "oneOf": [
               {
@@ -774,7 +782,7 @@
             ]
           },
           "uniqueItems": true,
-          "description": "calibration, set or combine steps whose values are fixed in this step's model: a step id (every value it calibrated or set, and the values it was given as fixed), or {step, parameters} for only some of its own values; this step runs after them"
+          "description": "calibration, set or combine steps whose values are fixed in this step's model: a step id (every value it calibrated or set, and the values it was given as fixed), or {step, parameters} for only some of its own values; or \"all\", every calibration, set and combine step listed before this one whose values reach the target; this step runs after them"
         },
         "priors_from": {
           "type": "array",
