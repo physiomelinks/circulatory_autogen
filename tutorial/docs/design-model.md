@@ -293,7 +293,9 @@ equations are the same, so convert the module array once with
 `cuflynx-upgrade module-names [resources_dir]/[file_prefix]_module_array.json --module-library-dir [library]/modules`
 (or with `CUFLYNX_MODULE_LIBRARY` set). It retypes each instance as the library's `renames.json`
 says; instance names, and so the parameters, obs_data and params_for_id, do not change. The
-instances of a junction module type are listed for `cuflynx-upgrade junctions`, below.
+instances of a junction module type are listed for `cuflynx-upgrade junctions`, below. A version
+renamed since (in the library's `version_renames.json`) stops generation with an error naming the
+type and version it is now, and why: change the module array's entry to those.
 
 **Models made with the junction module types.** The module library had junction module types
 (`Min_junction`, `Nout_junction`, `MinNout_junction`, `split_junction`, `merge_junction`,
