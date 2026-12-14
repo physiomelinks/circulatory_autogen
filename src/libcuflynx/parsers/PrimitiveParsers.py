@@ -242,9 +242,17 @@ SOLVER_SCHEMA['fsa_suitable_methods'] = {
 #   adaptive_rk45        no return; killed at 180 s for a 0.01 s horizon
 #   semi_implicit        OK, +6.7%
 #   implicit_newton      OK, -1.9%
-#   implicit_euler_ift   OK but -84%  <- the dangerous one: it completes and looks plausible
+#   implicit_euler_ift   OK but -84%  <- the dangerous one: it completed and looked plausible
 #   bdf_newton           fails on floor() over an active idouble
 #   semi_implicit_signed OK, +2%  (at its defaults: max_step 0.001, jac_lag 10)
+#
+# Re-measured for #348 at dt 1e-3 against Radau (rtol 1e-9), same setup, u_lv mean / max:
+#   semi_implicit +0.6% / +0.7%, implicit_newton -0.2% / -0.2%, semi_implicit_signed +0.5% /
+#   +0.6%, bdf_newton -0.0% / +0.0% (max error 9.3e-6 of the peak; the floor() failure is gone,
+#   but it is slow: 3.4 s for these 0.2 s, 46 s for 2 s -- #788), and implicit_euler_ift -42% /
+#   -57%. implicit_euler_ift now raises instead: its Levenberg-Marquardt solve stops on xtol,
+#   which the largest state dominates, with the valve states unsolved (see
+#   aadc_python_solver_helper._check_implicit_euler_step).
 #
 # semi_implicit_signed was previously withheld from this list after measuring ~4.4x high while
 # its forward integrator was being written. That measurement was taken from the model's own cold
@@ -255,10 +263,9 @@ SOLVER_SCHEMA['fsa_suitable_methods'] = {
 # clamp) land it within 2% of CVODE_myokit, which is better than semi_implicit's +16% at dt=0.01.
 # Its stability depends on max_step and jac_lag together, so both are documented above.
 #
-# implicit_euler_ift is deliberately excluded despite completing. It is still in
-# ad_suitable_methods, so a gradient-based calibration will use it without complaint -- being
-# wrong by a factor of six while returning a smooth trace is worse than raising. Why it is wrong
-# is not yet established (issue #346).
+# implicit_euler_ift is deliberately excluded. It is still in ad_suitable_methods (on a non-stiff
+# model it converges and its IFT gradient is exact); on a stiff one its step solve stops short,
+# and it now raises rather than returning a smooth, wrong trace (#348).
 #
 # The others follow from the integrators themselves: CVODE is BDF-based; solve_ivp's stiff
 # solvers are Radau/BDF/LSODA; CasADi's implicit methods (cvodes/idas/bdf/semi_implicit_euler)
