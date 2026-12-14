@@ -170,6 +170,11 @@ next release; add to that section as you land a change.
 
 ### Removed
 
+- The generator's generic junction walk (the `generic_junction_connection` component and the
+  special mapping of modules whose type starts with `Min_`, `Nout_` or `MinNout_`) is gone; no
+  module the pinned physiome-modules release defines has those types. A model that still uses one
+  raises `CAInputError` naming its junction modules and `cuflynx-upgrade junctions`, which replaces
+  them with vessels whose end sums the flows at the node (#829).
 - libcuflynx ships no modules of its own: `generators/resources` keeps only
   `base_script.cellml` and `units.cellml`, and the checkout's `module_config_user/` modules
   are gone. Every model is generated from the physiome-modules release libcuflynx pins, plus any

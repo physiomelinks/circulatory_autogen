@@ -300,7 +300,9 @@ instances of a junction module type are listed for `cuflynx-upgrade junctions`, 
 `2in2out_junction`, their `_simple` and `venous_` variants, the microvasculature's
 `<vessel>_Min`/`_Nout`/`_Minlet`/`_Noutlet`/`_MinNout`, `flow_merge` and `flow_split`): vessels
 with a fixed number of numbered ports, or a summed port named `v_in_sum`/`v_out_sum`. It replaced
-them by the ordinary vessels, whose compliant end sums its node as above. Convert a model once, after
+them by the ordinary vessels, whose compliant end sums its node as above. Generation refuses a model
+that still has a module type starting with `Min_`, `Nout_` or `MinNout_`, naming its instances and
+this command. Convert a model once, after
 `cuflynx-upgrade module-names`, with
 `cuflynx-upgrade junctions [resources_dir]/[file_prefix]_module_array.json --module-library-dir [library]/modules`.
 It retypes each junction to the version the library's `renames.json` names (the equations are the
