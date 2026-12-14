@@ -186,6 +186,11 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- A CellML derivation's fixed constant takes the parameters file's
+  `derivation_<name>/<constant>` when it has one, as the generated model does, in
+  `evaluate_derivations`, `check_derivations` and `cuflynx-derive`. They took the CellML file's
+  initial value, so `cuflynx-derive` reported a correct cached value as stale and `--write`
+  would have overwritten it. `cuflynx-derive` says where each fixed constant's value comes from.
 - CMA-ES fills every rank in each generation: its population is rounded up to a multiple of
   the rank count. nevergrad's CMA for a bounded box asked ranks + 1 candidates, so every
   generation was a full round of evaluations and then one evaluation while the other ranks
