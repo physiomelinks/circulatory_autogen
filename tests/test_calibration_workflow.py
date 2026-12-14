@@ -38,6 +38,7 @@ from libcuflynx.calibration_workflow import (StoredDistribution, WorkflowError,
 from libcuflynx.calibration_workflow import naming
 from libcuflynx.calibration_workflow.distributions import (DistributionParameter,
                                                            transform_for_bounds)
+from libcuflynx.calibration_workflow.runner import _write_params_for_id_with_priors
 from libcuflynx.calibration_workflow.spec import ModuleArray, Target, parse_workflow
 from libcuflynx.external_testing.workflow_library import (OPTIMISER_SETTINGS, STD_A, STD_B,
                                                           STD_C, Y_A, Y_B, Z_C,
@@ -439,6 +440,34 @@ def test_a_parameter_calibrated_by_unrelated_steps_is_refused(library):
 
 
 @pytest.mark.integration
+def test_a_posterior_is_the_prior_of_a_parameter_the_step_also_calibrates(library, tmp_path):
+    # #835: fit_a's posterior is rest's prior on p of A, which rest's params_for_id lists too
+    raw = _raw(library)
+    raw['workflow_name'] = 'chain_prior_own'
+    raw['steps'][0].update(store_distribution=True, settings={
+        'UQ_options': {'num_steps': 40, 'num_walkers': 4, 'burn_in': 0.5}})
+    raw['steps'][1].pop('fixed_from')
+    raw['steps'][1].update(priors_from=['fit_a'], settings={
+        'param_id_method': 'genetic_algorithm',
+        'optimiser_options': {'objective_function': 'likelihood', 'num_calls_to_function': 800}})
+    params = os.path.join(library['chain/rest'], 'rest_params_for_id.json')
+    write_params_for_id(params, params_for_id_entries(params) + [
+        {'targets': ['mod/A/p'], 'min': 0.5, 'max': 4.0, 'prior': 'normal',
+         'prior_params': {'prior_mean': 1.0}}])
+    path = os.path.join(library['chain/rest'], 'prior_own_workflow.json')
+    _write_json(path, raw)
+    out = str(tmp_path / 'run')
+    assert run_calibration_workflow(path, output_dir=out)['complete']
+    rest = _read_json(os.path.join(out, 'rest', 'step_result.json'))
+    assert rest['priors'][0]['parameters'] == ['p_mod__A']
+    entries = params_for_id_entries(os.path.join(out, 'rest', 'rest_params_for_id.json'))
+    assert [e['targets'] for e in entries] == [['mod/C/q'], ['mod/A/p']]
+    assert {k: entries[1][k] for k in ('min', 'max', 'prior')} == \
+        {'min': 0.5, 'max': 4.0, 'prior': 'uniform'}
+    assert 'prior_params' not in entries[1]
+
+
+@pytest.mark.integration
 def test_the_later_calibration_of_a_parameter_is_merged(library, tmp_path):
     result = run_calibration_workflow(_with_joint_step(library, fixed_from=['fit_a', 'fit_b']),
                                       output_dir=str(tmp_path / 'run'))
@@ -543,6 +572,44 @@ def test_a_stored_distribution_reproduces_its_samples(kind):
     # inflating the variance widens it
     wide = distribution.sample(4000, rng=1, kind=kind, inflate=4.0)
     assert wide[:, 1].std() > 1.5 * draws[:, 1].std()
+
+
+def _model_name(target):
+    return naming.model_name(*target.split('/', 1))
+
+
+@pytest.mark.unit
+def test_a_prior_replaces_the_prior_of_a_parameter_the_step_calibrates(tmp_path):
+    # the step's own a keeps its bounds and becomes uniform; b, not its own, gets the prior's
+    source = write_params_for_id(tmp_path / 'own.json', [
+        {'targets': ['mod/a'], 'min': 1.0, 'max': 4.0, 'prior': 'normal',
+         'prior_params': {'prior_mean': 2.5}},
+        {'targets': ['mod/c'], 'min': 0.0, 'max': 1.0}])
+    distribution, _ = _distribution()
+    distribution.parameters[1] = DistributionParameter([['mod', 'b']], 0.0, 9.0, 'logit')
+    out = tmp_path / 'out.json'
+    _write_params_for_id_with_priors(str(source), str(out), [(None, distribution)], 's',
+                                     _model_name)
+    assert params_for_id_entries(out) == [
+        {'targets': ['mod/a'], 'min': 1.0, 'max': 4.0, 'prior': 'uniform'},
+        {'targets': ['mod/c'], 'min': 0.0, 'max': 1.0},
+        {'targets': ['mod/b'], 'min': 0.0, 'max': 9.0, 'name_for_plotting': 'b_mod',
+         'prior': 'uniform'}]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize('own', [[['mod/a', 'mod/c']], [['mod/a'], ['mod/b']]])
+def test_a_prior_grouped_unlike_the_step_s_entries_is_refused(tmp_path, own):
+    source = write_params_for_id(tmp_path / 'own.json', [
+        {'targets': targets, 'min': 0.1, 'max': 4.0} for targets in own])
+    distribution, _ = _distribution()
+    distribution.parameters = [DistributionParameter([['mod', 'a'], ['mod', 'b']], 0.1, 5.0,
+                                                     'logit')]
+    from types import SimpleNamespace
+    with pytest.raises(WorkflowError, match='Group them in one entry'):
+        _write_params_for_id_with_priors(str(source), str(tmp_path / 'out.json'),
+                                         [(SimpleNamespace(step='fit'), distribution)], 's',
+                                         _model_name)
 
 
 @pytest.mark.unit

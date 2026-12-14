@@ -2460,7 +2460,10 @@ A later step lists it in `priors_from`, either by id or as
 picks some of the stored parameters, by their names in the earlier step's model (`rho_M_mod`;
 its `step_result.json` lists them as `calibrated[].model_name`); without it, all of them. Those parameters
 are then calibrated again in the later step, with the stored posterior as a prior over all of
-them jointly. `kind` is how the samples are represented, each on a scale on which the parameter's
+them jointly. The later step's params_for_id need not list them; if it does, its entry keeps its
+bounds and its own prior is replaced by the stored posterior (whose density is zero outside the
+earlier step's bounds). A parameter the prior groups with others is listed as one entry with the
+same targets, or not at all. A step can't take a prior on a parameter it is given as a fixed value. `kind` is how the samples are represented, each on a scale on which the parameter's
 bounds are unbounded (logit for `[min, max]`, log for a lower bound only), so the density respects
 the bounds and can follow a skewed posterior:
 
