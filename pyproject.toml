@@ -226,8 +226,8 @@ cpp = []
 # aadc-ode the kernel strategy warns and falls back to the tape strategy.
 aadc = [
     "aadc>=2.12,<3",
-    # >= 0.16.1: the first public (PyPI) release with the `vbdf` driver this backend selects
-    # by default for switching models; an older aadc-ode would silently fall back to `kernel`.
+    # >= 0.16.1: the first public (PyPI) release with the `vbdf` driver behind
+    # `gradient_strategy: vbdf`; with an older aadc-ode that choice warns and falls back.
     "aadc-ode>=0.16.1",
 ]
 dev = [
