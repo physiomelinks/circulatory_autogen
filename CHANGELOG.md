@@ -186,6 +186,10 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- CMA-ES fills every rank in each generation: its population is rounded up to a multiple of
+  the rank count. nevergrad's CMA for a bounded box asked ranks + 1 candidates, so every
+  generation was a full round of evaluations and then one evaluation while the other ranks
+  waited (16 ranks: population 17, now 32) (#837).
 - `workflow_model(..., "target")` lists in `waiting_for` only the steps not yet run that give the
   target values (calibration, set and combine steps that are not point steps). A sweep, simulate,
   figure, analysis or point step that had not run was listed too, so CUFLynx's Target box said
