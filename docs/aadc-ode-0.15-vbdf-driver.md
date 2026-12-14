@@ -5,11 +5,15 @@ that computes cost and gradient through aadc-ode's **variable-order (1–5),
 variable-step BDF** (`VbdfIntegrator`) instead of the fixed-step, frozen-diagonal
 kernel loop of the `'kernel'` strategy.
 
-> **Availability.** It needs aadc-ode **0.15.0** (validated here on the 0.15.0
-> release-candidate wheel, aadc core 2.29.0). On an older aadc-ode the guard
+> **Availability.** It needs aadc-ode **0.15 or newer**; the current public release is
+> **0.16.1** on PyPI (`pip install aadc aadc-ode`, aadc core 2.41). The measurements in
+> this document were taken on the 0.15.0 release-candidate wheel with aadc core 2.29.0;
+> 0.15.x–0.16.1 ship the same solver code (0.16.x changed only the core pin and the
+> packaging), and the driver's tests and gradient checks pass unchanged on 0.16.1 with
+> core 2.41. Timings on core 2.41 were not re-measured. On an older aadc-ode the guard
 > (`_vbdf_available()`) sends `gradient_strategy='vbdf'` back to `'kernel'` with a
 > loud warning; with a grouped parameter row it refuses instead (see "Known limits").
-> Install it with the `aadc` extra and `aadc-ode>=0.15.0`.
+> Install it with the `aadc` extra; `pip` resolves the newest aadc-ode (0.15 or later is required for `vbdf`).
 
 ## What it computes
 

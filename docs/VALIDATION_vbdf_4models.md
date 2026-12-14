@@ -3,7 +3,8 @@
 Driver: `gradient_strategy='vbdf'` on `aadc_python` + `semi_implicit_signed`, at its
 defaults (`vbdf_rtol` 1e-8, `vbdf_scale_floor` 1e-9; `cvode` controller stepping through
 the switches on the switching models, `classic` on Teusink). Build: aadc-ode **0.15.0 release-candidate**
-wheel, aadc core 2.29.0 (ForwardJacobian active on all four). 2 threads on a shared
+wheel, aadc core 2.29.0 (ForwardJacobian active on all four). The public release
+(aadc-ode 0.16.1, core 2.41) has the same solver code; this table was not re-run on it. 2 threads on a shared
 host, so the times are indicative.
 
 Reference: the fair harness's converged CVODES reference
