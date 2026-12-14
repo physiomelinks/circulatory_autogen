@@ -215,3 +215,45 @@ def test_user_units_in_external_modules_dir(tmp_path):
     x = np.asarray(helper.get_results([['decay/x']], flatten=True)).ravel()
     t = np.asarray(helper.get_time())
     np.testing.assert_allclose(x, 2.0 * np.exp(-0.5 * t), rtol=1e-4)
+
+
+def _write_version_renames(directory, entries):
+    import json
+    os.makedirs(directory, exist_ok=True)
+    with open(os.path.join(directory, 'version_renames.json'), 'w') as f:
+        json.dump(entries, f)
+
+
+@pytest.mark.unit
+def test_a_renamed_version_names_its_replacement(tmp_path):
+    """A module array naming a version the library's version_renames.json renamed (here twice)
+    raises CAInputError naming the version it is now and the reasons."""
+    from libcuflynx.errors import CAInputError
+    library_dir = str(tmp_path / 'library')
+    _write_module(library_dir, 'decay', 'decay', 'decay_type')
+    _write_version_renames(library_dir, [
+        {'from': ['old_decay', 'nn'], 'to': ['decay', 'v0'], 'reason': 'folded into decay'},
+        {'from': ['decay', 'v0'], 'to': ['decay', 'nn'], 'reason': 'version renamed'}])
+    _write_resources(str(tmp_path / 'resources'), 'renamed', 'old_decay')
+    with pytest.raises(CAInputError, match=r'module_type = old_decay and module_subtype = nn was '
+                       r'renamed \(folded into decay; then version renamed\): it is now '
+                       r'module_type = decay and module_subtype = nn'):
+        generate_with_new_architecture(False, _config(tmp_path, 'renamed', library_dir))
+
+    # a version no file renames keeps the plain not-found error
+    _write_resources(str(tmp_path / 'resources'), 'renamed', 'missing_decay')
+    with pytest.raises(CAInputError, match="module_subtype = nn doesn't exist"):
+        generate_with_new_architecture(False, _config(tmp_path, 'renamed', library_dir))
+
+
+@pytest.mark.unit
+def test_version_renames_of_a_checkout_and_of_its_modules_folder(tmp_path):
+    from libcuflynx.utilities.module_library import version_renames
+    checkout, modules = tmp_path / 'checkout', tmp_path / 'release'
+    _write_version_renames(str(checkout / 'modules'), [{'from': ['a', 'nn'], 'to': ['a', 'v01']}])
+    _write_version_renames(str(modules), [{'from': ['a', 'nn'], 'to': ['a', 'v02']},
+                                          {'from': ['b', 'nn'], 'to': ['c', 'v01']}])
+    renames = version_renames([str(checkout), str(modules)])
+    assert {k: tuple(e['to']) for k, e in renames.items()} == {('a', 'nn'): ('a', 'v01'),
+                                                               ('b', 'nn'): ('c', 'v01')}
+    assert version_renames([str(tmp_path / 'empty')]) == {}

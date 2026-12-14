@@ -7,6 +7,11 @@ next release; add to that section as you land a change.
 
 ### Added
 
+- A module array naming a module version that a module library's `version_renames.json`
+  renamed raises `CAInputError` naming the type and version it is now (following renames of
+  renames) and the reasons given, instead of saying only that the combination doesn't exist.
+  The file is read from each `module_library_dirs` entry (or its `modules/` folder), each
+  `external_modules_dir` and the pinned physiome-modules release (#832).
 - A calibration workflow's plan lists a value the target takes from its module library only
   if some model of the workflow uses it: the target's or a step's, as generated. A port
   default that a connection replaces in every model is left out; one a step uses (running a

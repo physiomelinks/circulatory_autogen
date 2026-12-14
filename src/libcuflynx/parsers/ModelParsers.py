@@ -552,7 +552,8 @@ class CSV0DModelParser(object):
         validate_module_config_apis(module_df)
 
         # add module info to each row of module array
-        self.json_parser.append_module_config_info_to_vessel_df(vessels_df, module_df)
+        self.json_parser.append_module_config_info_to_vessel_df(
+            vessels_df, module_df, self.module_sources.version_renames())
 
         ports_columns = ["entrance_ports", "exit_ports", "general_ports"]
         for col in ports_columns:

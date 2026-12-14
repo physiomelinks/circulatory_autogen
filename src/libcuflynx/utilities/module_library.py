@@ -172,6 +172,46 @@ def as_dir_list(dirs):
     return list(dirs)
 
 
+VERSION_RENAMES_FILE = 'version_renames.json'
+
+
+def version_renames(directories):
+    '''{(module_type, version): entry} from the version_renames.json of each module library
+    directory (or of its modules/ folder): a list of {"from": [type, version], "to": [type,
+    version], "reason": ...}, in order, so a later entry may rename an earlier one's target again.
+    Of two entries for one version, the first directory's is kept.'''
+    renames = {}
+    for directory in directories:
+        for path in (os.path.join(directory, VERSION_RENAMES_FILE),
+                     os.path.join(directory, 'modules', VERSION_RENAMES_FILE)):
+            if os.path.isfile(path):
+                with open(path, encoding='utf-8') as f:
+                    found = {tuple(entry['from']): entry for entry in json.load(f)}
+                for key, entry in found.items():
+                    renames.setdefault(key, entry)
+                break
+    return renames
+
+
+def renamed_version_error(renames, module_type, module_subtype):
+    '''The CAInputError for a module array entry naming ``module_type`` ``module_subtype``, a
+    version ``renames`` (``version_renames``) says was renamed, or None if it says nothing.'''
+    pair, reasons, seen = (module_type, module_subtype), [], set()
+    while pair in renames and pair not in seen:
+        seen.add(pair)
+        entry = renames[pair]
+        pair = tuple(entry['to'])
+        if entry.get('reason'):
+            reasons.append(entry['reason'])
+    if not seen:
+        return None
+    because = f' ({"; then ".join(reasons)})' if reasons else ''
+    return CAInputError(
+        f'module_type = {module_type} and module_subtype = {module_subtype} was renamed{because}: '
+        f'it is now module_type = {pair[0]} and module_subtype = {pair[1]}. Change the module '
+        f'array\'s entry to those.')
+
+
 class ModuleSources(object):
     '''The module, config and units files a model is generated from.'''
 
@@ -241,6 +281,8 @@ class ModuleSources(object):
             for paths in files:
                 paths[:] = [p for p in paths if first_time(p)]
 
+        # the directories whose version_renames.json say where a renamed version went
+        self.library_dirs = external_dirs + library_dirs + ([pinned_dir] if pinned_dir else [])
         self.cellml_files = [p for _, cellml, _, _ in sources for p in cellml]
         self.config_files = [p for _, _, configs, _ in sources for p in configs]
         self.units_files = [p for _, _, _, units in sources for p in units]
@@ -252,6 +294,10 @@ class ModuleSources(object):
         '''``config_schemas.load_component_registry`` of these sources, shadowed types left out.'''
         from libcuflynx.utilities.config_schemas import load_component_registry
         return load_component_registry(self.config_files, exclude=self.excluded_entries)
+
+    def version_renames(self):
+        '''``version_renames`` of these sources' library directories.'''
+        return version_renames(self.library_dirs)
 
     def supermodule_registry(self):
         '''``config_schemas.load_supermodule_registry`` of these sources, shadowed types left

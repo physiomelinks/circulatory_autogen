@@ -39,7 +39,7 @@ from libcuflynx.param_id.modifier_funcs import (BUILTIN_MODIFIER_FUNCS, get_modi
 # and that finalise aborts on macOS when a NIC goes away (#396). mpi_utils
 # answers without opening MPI when nothing launched this process.
 from libcuflynx.utilities import mpi_utils as _mpi_utils
-from libcuflynx.utilities.module_library import as_dir_list
+from libcuflynx.utilities.module_library import as_dir_list, renamed_version_error
 from libcuflynx.utilities.parameter_names import hoisted_names, output_model_name, path_name
 from libcuflynx.utilities.config_schemas import (load_module_config, load_module_array,
                                                  module_array_path)
@@ -3762,8 +3762,10 @@ class JSONFileParser(object):
         df = pd.DataFrame(json_obj)
         return df
 
-    def append_module_config_info_to_vessel_df(self, vessel_df, module_df):
-        # add columns to vessel_df
+    def append_module_config_info_to_vessel_df(self, vessel_df, module_df, version_renames=None):
+        """Add each module's config columns to ``vessel_df``. A module the configs lack, but
+        ``version_renames`` (``ModuleSources.version_renames``) says was renamed, raises
+        CAInputError naming its new type and version."""
 
         add_on_lists = {column:[] for column in module_df.columns[2:]}
         for vessel_tup in vessel_df.itertuples():
@@ -3774,6 +3776,9 @@ class JSONFileParser(object):
             this_vessel_module_df = module_df.loc[((module_df["module_type"] == module_type)
                                                    & (module_df["module_subtype"] == module_subtype))].squeeze()
             if this_vessel_module_df.empty:
+                renamed = renamed_version_error(version_renames or {}, module_type, module_subtype)
+                if renamed:
+                    raise renamed
                 raise CAInputError(f'combination of module_type = {module_type} and module_subtype = '
                                    f'{module_subtype} doesn\'t exist, check module_config.json for '
                                    f'this combination. If the module library renamed this '
