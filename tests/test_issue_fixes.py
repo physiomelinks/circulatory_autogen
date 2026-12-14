@@ -27,19 +27,18 @@ def test_is_json_module_file_skips_appledouble():
     assert not JSONFileParser._is_json_module_file('notes.txt')
 
 
-def test_json_reader_ignores_appledouble_sidecar(tmp_path):
-    from libcuflynx.parsers.PrimitiveParsers import JSONFileParser
+def test_module_sources_ignore_appledouble_sidecar(tmp_path):
+    from _module_library import module_sources
     good = tmp_path / 'good'
-    empty = tmp_path / 'empty'
     good.mkdir()
-    empty.mkdir()
     (good / 'module.json').write_text(json.dumps([{'module_type': 'x', 'module_subtype': 'y',
                                                    'component_file': 'x.cellml', 'component_type': 'x_type'}]))
     # An AppleDouble sidecar is binary; if it were read as JSON it would raise.
     (good / '._module.json').write_bytes(b'\x00\x05\x16\x07Mac OS X\x00binary junk')
 
-    df = JSONFileParser().json_to_dataframe_with_user_dir(str(good), str(empty), None)
-    assert list(df['module_type']) == ['x']
+    sources = module_sources(external_modules_dir=str(good))
+    assert sources.config_files == [str(good / 'module.json')]
+    assert [e['module_type'] for e in sources.component_registry().values()] == ['x']
 
 
 # ---------------------------------------------------------------------------
@@ -117,29 +116,6 @@ def test_cellml_generator_no_longer_copies_make_files():
     assert not hasattr(CVSCellMLGenerator, 'solver_make_files_dir')
     assert not hasattr(CVSCellMLGenerator.CVS0DCellMLGenerator,
                        '_CVS0DCellMLGenerator__copy_solver_make_files')
-
-
-# ---------------------------------------------------------------------------
-# #155 -- duplicated input-flow BC modules removed from the microvasculature config
-# ---------------------------------------------------------------------------
-def test_microvasculature_config_has_no_duplicate_input_flow_modules():
-    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    micro = os.path.join(root, 'module_config_user',
-                         'microvasculature_network_module_config.json')
-    with open(micro) as rf:
-        entries = json.load(rf)
-    module_types = {e.get('module_type') for e in entries}
-    # the duplicated input BC modules are gone (use the boundary_condition modules instead, #155)
-    assert 'P_inlet' not in module_types
-    assert 'Q_inlet' not in module_types
-
-    bc = os.path.join(root, 'src', 'libcuflynx', 'generators', 'resources',
-                      'boundary_condition_modules_config.json')
-    with open(bc) as rf:
-        bc_entries = json.load(rf)
-    bc_component_types = {e.get('component_type') for e in bc_entries}
-    # the canonical replacements still exist
-    assert {'constant_flow_BC_type', 'constant_pressure_BC_type'} <= bc_component_types
 
 
 # ---------------------------------------------------------------------------

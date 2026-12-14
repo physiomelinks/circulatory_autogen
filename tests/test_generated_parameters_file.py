@@ -53,7 +53,7 @@ def _generate(work_dir, module_array, parameters, library_dirs=None):
               'generated_models_dir': os.path.join(str(work_dir), 'generated_models'),
               'DEBUG': False}
     if library_dirs:
-        config.update(module_library_dirs=list(library_dirs), use_builtin_modules=False)
+        config.update(module_library_dirs=list(library_dirs))
     assert generate_with_new_architecture(False, config), 'generation failed'
     return os.path.join(str(work_dir), 'generated_models', PREFIX)
 

@@ -7,6 +7,19 @@ next release; add to that section as you land a change.
 
 ### Added
 
+- A calibration workflow's plan lists a value the target takes from its module library only
+  if some model of the workflow uses it: the target's or a step's, as generated. A port
+  default that a connection replaces in every model is left out; one a step uses (running a
+  module with the port unconnected) stays. A uq step's entry gives its parameters as
+  `estimates`, and each `target_values` row lists the uq steps that estimate it as
+  `estimated_by`, beside `calibrated_by`.
+- Each `target_values` row of a calibration workflow's plan says where the value is used and
+  what replaces it: `used_by`, the steps whose model uses it, in the run's order; `in_target`,
+  whether the target's model keeps it (False for a value only a step's model uses, as a port
+  default a connection replaces in the target); `set_by`, the set steps that give it a value by
+  hand, beside `calibrated_by` and `estimated_by`. A set step's entry gives its parameters as
+  `sets`. A target whose derivation reads an obs_data input is generated with a step's obs_data
+  to find the names it keeps.
 - `cuflynx-upgrade obs-data` renames an obs_data item's older keys: `variable` to
   `data_item_name` (a name shared by several items gets the item's ` sub<k>`, then
   ` exp<e> sub<k>`, so that names are unique; a prediction item's `variable` is also its
@@ -155,12 +168,44 @@ next release; add to that section as you land a change.
   find a `physiome-modules` checkout beside this repository, or one still in a
   `circulatory-autogen-modules` folder.
 
+### Removed
+
+- libcuflynx ships no modules of its own: `generators/resources` keeps only
+  `base_script.cellml` and `units.cellml`, and the checkout's `module_config_user/` modules
+  are gone. Every model is generated from the physiome-modules release libcuflynx pins, plus any
+  `module_library_dirs`, `external_modules_dir` and the user directory's `module_config_user/`
+  (read whenever it exists). A user_inputs file, workflow or `ModuleSources` given
+  `use_builtin_modules` (either value) raises `CAInputError` saying the flag is no longer needed
+  and to delete the line: the pinned release is always read, so it has nothing to switch.
+  With no pinned release, generation needs `module_library_dirs` or `external_modules_dir`. A study manifest's
+  older `use_builtin_modules` is dropped when it is read. `cuflynx-upgrade module-config` /
+  `supermodule-instances` and `cuflynx-upgrade parameter-names` lose `--no-builtin-modules`;
+  `package_resources.builtin_module*` become `generator_resource` / `generator_resource_path`.
+  `cuflynx-upgrade parameter-names` reads its registries through `ModuleSources`, so a
+  library that redefines a pinned-release module shadows it instead of failing as defined twice.
+
 ### Fixed
 
 - A run whose launcher started several ranks but whose processes each see an MPI.COMM_WORLD of
   one (an mpiexec from another MPI implementation than mpi4py's, such as MPICH's Hydra with an
   Open MPI mpi4py) raises naming the mismatch before it writes anything. Each process used to
   run the whole job as rank 0, all of them in the same output directories.
+- A CellML derivation's fixed constant takes the parameters file's
+  `derivation_<name>/<constant>` when it has one, as the generated model does, in
+  `evaluate_derivations`, `check_derivations` and `cuflynx-derive`. They took the CellML file's
+  initial value, so `cuflynx-derive` reported a correct cached value as stale and `--write`
+  would have overwritten it. `cuflynx-derive` says where each fixed constant's value comes from.
+- CMA-ES fills every rank in each generation: its population is rounded up to a multiple of
+  the rank count. nevergrad's CMA for a bounded box asked ranks + 1 candidates, so every
+  generation was a full round of evaluations and then one evaluation while the other ranks
+  waited (16 ranks: population 17, now 32) (#837).
+- `workflow_model(..., "target")` lists in `waiting_for` only the steps not yet run that give the
+  target values (calibration, set and combine steps that are not point steps). A sweep, simulate,
+  figure, analysis or point step that had not run was listed too, so CUFLynx's Target box said
+  "Not yet calibrated: <sweep>".
+- A unit defined in two module libraries is compared by value: an exponent of `-1` is `-1.0`,
+  an exponent or multiplier of 1 is the same written or left out, and `meter`/`liter` are
+  `metre`/`litre`. Such units are written once, not refused as defined differently.
 - A calibration of a parameter a python derivation sets starts from the derivation's value
   (clipped to the entry's bounds), not the model file's, as the simulation helper does. The
   step's calibrated model holds what its python derivations give at the best fit, and those

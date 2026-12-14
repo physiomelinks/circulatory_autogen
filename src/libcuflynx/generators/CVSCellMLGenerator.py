@@ -133,7 +133,7 @@ class CVS0DCellMLGenerator(object):
         else:
             self.resources_dir = inp_data_dict['resources_dir']
 
-        # Built-in, module_config_user, external_modules_dir and module_library_dirs modules
+        # The pinned release, module_config_user, external_modules_dir and module_library_dirs modules
         # are gathered in one place so the config parser sees exactly the same set.
         # (load_model already warned about types several sources define)
         with warnings.catch_warnings():

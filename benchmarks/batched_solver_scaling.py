@@ -71,7 +71,7 @@ def generate_colony(n, work_dir):
             ok = generate_with_new_architecture(False, {
                 'file_prefix': prefix, 'input_param_file': f'{prefix}_parameters.json', 'model_type': 'cellml',
                 'solver': 'CVODE_myokit', 'resources_dir': resources, 'generated_models_dir': generated,
-                'module_library_dirs': [LIBRARY], 'use_builtin_modules': False, 'DEBUG': False})
+                'module_library_dirs': [LIBRARY], 'DEBUG': False})
         finally:
             CVS0DCellMLGenerator._validate_with_myokit = check
         assert ok, f'generating the colony of {n} cells failed'

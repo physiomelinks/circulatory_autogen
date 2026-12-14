@@ -76,11 +76,13 @@ from libcuflynx.calibration_workflow.select import (UnsetParametersError, protoc
 from libcuflynx.sensitivity_analysis.parameter_reduction import ParamReduction
 from libcuflynx.sensitivity_analysis.parameter_reduction import REPORT_FILE as REDUCTION_REPORT_FILE
 from libcuflynx.calibration_workflow.spec import (INHERITED_BASE, PATH_SETTINGS, SWEEP_KINDS,
+                                                  TARGET_SOURCE_KINDS,
                                                   WORKFLOW_FILE_NAME, WorkflowError,
                                                   load_workflow, refuse_older_step_keys,
                                                   uq_method, uq_options as _uq_options,
                                                   uses_log_posterior)
 from libcuflynx.utilities.parameters_file import DERIVED as DERIVED_ORIGIN, ORIGINS, is_leaf
+from libcuflynx.utilities.parameter_names import output_model_name
 from libcuflynx.utilities.mpi_utils import run_on_root
 from libcuflynx.utilities.paths import git_state, repo_root
 
@@ -349,22 +351,21 @@ def default_output_dir(workflow):
     return os.path.join(base, 'workflow_output', workflow.name)
 
 
-def _profile_record(summary_path):
+def _profile_record(summary_path, names):
     '''What an identifiability step's result keeps of a profile likelihood
     (``ProfileLikelihood._save_results``): its directory, summary and options, and per parameter
-    the profile's file, the value profiled about, its cost and the 95% interval. The sweeps
-    (``param_values``, ``costs``, ``optima``) are in each file.'''
+    (named by ``names``, one per params_for_id entry, as the file's index picks) the profile's
+    file, the value profiled about, its cost and the 95% interval. The sweeps (``param_values``,
+    ``costs``, ``optima``) are in each file.'''
     with open(summary_path, encoding='utf-8') as f:
         summary = json.load(f)
     directory = os.path.dirname(summary_path)
     profiles = []
-    for path in sorted(glob.glob(os.path.join(directory, 'param_*.json')),
-                       key=lambda p: int(os.path.basename(p).split('_')[1])):
+    for index, path in sorted((int(os.path.basename(p).split('_')[1]), p)
+                              for p in glob.glob(os.path.join(directory, 'param_*.json'))):
         with open(path, encoding='utf-8') as f:
             profile = json.load(f)
-        name = profile['param_name']
-        profiles.append({'parameter': '+'.join(name) if isinstance(name, list) else name,
-                         'file': path, 'best_val': profile['best_val'],
+        profiles.append({'parameter': names[index], 'file': path, 'best_val': profile['best_val'],
                          'best_cost': profile['best_cost'], 'ci_95': profile['ci_95']})
     return {'dir': directory, 'summary': summary_path, 'num_points': summary['num_points'],
             'range_factor': summary['range_factor'],
@@ -912,11 +913,12 @@ class _Run:
                                     f'has no value of any parameter it calibrates.')
         self.start_points[step.id] = start
         priors = self.priors(step)
-        prior_names = [n for _, dist in priors for n in dist.names]
-        clash = sorted((own | set(fixed)) & set(prior_names))
+        prior_names = {n for _, dist in priors for par in dist.parameters
+                       for n in par.model_names()}
+        clash = sorted(set(fixed) & prior_names)
         if clash:
-            raise WorkflowError(f'step "{step.id}" is given priors for {clash}, which it '
-                                f'also calibrates or is given as fixed values.')
+            raise WorkflowError(f'step "{step.id}" is given priors for {clash}, which it is '
+                                f'also given as fixed values.')
         if os.path.isdir(step_dir):
             shutil.rmtree(step_dir)
         os.makedirs(step_dir)
@@ -977,7 +979,10 @@ class _Run:
         if priors:
             source_path = params_for_id
             params_for_id = os.path.join(step_dir, f'{step.id}_params_for_id.json')
-            _write_params_for_id_with_priors(source_path, params_for_id, priors, step.id)
+            _write_params_for_id_with_priors(
+                source_path, params_for_id, priors, step.id,
+                lambda target: resolved.in_model(
+                    CalibratedParameter(*output_model_name(target).split('/', 1))).model_name)
         if thetas:
             source_path = params_for_id
             params_for_id = os.path.join(step_dir, f'{step.id}_params_for_id.json')
@@ -1294,14 +1299,12 @@ class _Run:
 
     def _run_identifiability(self, step, settings):
         from libcuflynx.scripts.identifiability_run_script import run_identifiability_analysis
-        from libcuflynx.parsers.PrimitiveParsers import ObsAndParamDataParser
 
         generated, params_for_id, units, fixed, _ = self.on_root(
             lambda: self._prepare(step, settings))
-        info = ObsAndParamDataParser().get_param_id_info(params_for_id)
         # the analysis is at the result_from step's values, which the model was generated with,
         # or at the model's own
-        _, best = self.on_root(lambda: self._model_point(step, generated, params_for_id))
+        names, best = self.on_root(lambda: self._model_point(step, generated, params_for_id))
         inp = self._inp(step, settings, generated, params_for_id)
         inp['ia_options'] = settings['ia_options']
         self._run_stage(step, 'identifiability analysis', run_identifiability_analysis, inp,
@@ -1309,7 +1312,7 @@ class _Run:
 
         def finish():
             record = {'method': settings['ia_options'].get('method'),
-                      'parameters': list(info.get('param_labels') or []),
+                      'parameters': names,
                       'at': [float(v) for v in best], 'at_source': step.result_from or 'model',
                       'fixed': [dict(row) for _, row in sorted(fixed.items())],
                       'params_for_id_used': params_for_id, 'settings': settings,
@@ -1327,29 +1330,31 @@ class _Run:
             summaries = glob.glob(os.path.join(inp['param_id_output_dir'], PROFILE_DIR,
                                                'summary.json'))
             if summaries:
-                record['profile_likelihood'] = _profile_record(summaries[0])
+                record['profile_likelihood'] = _profile_record(summaries[0], names)
                 record['profile_likelihood_dir'] = record['profile_likelihood']['dir']
             return record
 
         return self.on_root(finish)
 
     def _model_point(self, step, generated, params_for_id):
-        '''Rank 0: ``(names, values)``: each params_for_id entry (its first member's
-        ``vessel/param``) and its value in the step's generated model, or, for a step on an
+        '''Rank 0: ``(names, values)``: each params_for_id entry, named as written
+        (``written_entry_labels``: ``heart/lv/E``, a grouped entry's members joined by ``+``, a
+        modifier by its name), and its value in the step's generated model, or, for a step on an
         ``emulator_dir``, at its ``result_from`` point (which its model is not given). A
         modifier entry's value is its theta: the entry's ``theta`` (written from the step's
         ``result_from``), else the one that leaves its parameters at the model's values.'''
-        from libcuflynx.parsers.PrimitiveParsers import PARAM_MODIFIERS, ObsAndParamDataParser
+        from libcuflynx.parsers.PrimitiveParsers import (PARAM_MODIFIERS, ObsAndParamDataParser,
+                                                         written_entry_labels)
         info = ObsAndParamDataParser().get_param_id_info(params_for_id)
+        names = list(written_entry_labels(info).values())
         rows = {r['variable_name']: float(r['value'])
                 for r in read_parameter_rows(generated['parameters_path'])}
         rows.update(self.emulator_points.get(step.id, {}))
         modifiers = {mod['index']: mod for mod in info.get('modifiers') or []}
-        names, values = [], []
+        values = []
         for index, qnames in enumerate(info['param_names']):
             first = str(qnames[0] if isinstance(qnames, (list, tuple)) else qnames)
             vessel, _, param = first.partition('/')
-            names.append(first)
             if index not in modifiers:
                 values.append(rows[self.resolved.steps[step.id].in_model(
                     CalibratedParameter(vessel=vessel, param=param)).model_name])
@@ -2167,14 +2172,31 @@ def _write_params_for_id_with_thetas(source_path, out_path, thetas, step_id):
     pfi.write_params_for_id(out_path, dict(doc, params=entries))
 
 
-def _write_params_for_id_with_priors(source_path, out_path, priors, step_id):
-    '''The step's own params_for_id plus one ``uniform`` entry (for the bounds) per parameter a
-    prior is given for; the prior's density itself is added as a joint prior.'''
+def _write_params_for_id_with_priors(source_path, out_path, priors, step_id, model_name):
+    '''The step's own params_for_id with a ``uniform`` entry (for the bounds) for each parameter
+    a prior is given for; the prior's density itself is added as a joint prior. A parameter the
+    step calibrates itself keeps its entry and bounds, its own prior replaced; any other gets
+    an entry with the prior's bounds. ``model_name(target)`` names a params_for_id target as
+    the step's model does.'''
     from libcuflynx.utilities import params_for_id_file as pfi
     doc = pfi.read_params_for_id(source_path, f'step "{step_id}": ', keep_text=True)
     entries = list(doc.get('params') or [])
+    own = [{model_name(t) for t in entry.get('targets') or []} for entry in entries]
     for prior, distribution in priors:
         for par in distribution.parameters:
+            names = set(par.model_names())
+            overlapping = [j for j, entry_names in enumerate(own) if entry_names & names]
+            if overlapping:
+                if len(overlapping) > 1 or own[overlapping[0]] != names:
+                    raise WorkflowError(
+                        f'step "{step_id}": the prior from "{prior.step}" is over '
+                        f'{sorted(names)} together, which the step\'s params_for_id calibrates '
+                        f'as {[sorted(own[j]) for j in overlapping]}. Group them in one entry '
+                        f'as the prior does, or leave them out of the params_for_id.')
+                j = overlapping[0]
+                entries[j] = {k: v for k, v in entries[j].items() if k != 'prior_params'}
+                entries[j]['prior'] = 'uniform'
+                continue
             if not (np.isfinite(par.min) and np.isfinite(par.max)):
                 raise WorkflowError(f'step "{step_id}": the prior from "{prior.step}" over '
                                     f'{par.model_names()} has no finite bounds.')
@@ -2217,6 +2239,10 @@ def plan_workflow(source, module_library_dirs=None):
                 vessel = vessel_of(p.vessel)
                 fixed.append({'from_step': source_id, 'model_name': p.model_name,
                               'in_step': naming.model_name(vessel, p.param) if vessel else None})
+        gives = [{'model_name': p.model_name,
+                  'target_model_name': rs.target_model_name(p),
+                  'target_parameterisation_name': rs.target_parameterisation_name(p)}
+                 for p in rs.parameters]
         entry = {
             'id': step.id, 'kind': step.kind,
             'model': step.model.as_dict() if step.model is not None else None,
@@ -2224,10 +2250,9 @@ def plan_workflow(source, module_library_dirs=None):
             'depends_on': list(step.depends_on),
             'obs_data': rs.obs_data_path,
             'params_for_id': step.params_for_id,
-            'calibrates': [{'model_name': p.model_name,
-                            'target_model_name': rs.target_model_name(p),
-                            'target_parameterisation_name': rs.target_parameterisation_name(p)}
-                           for p in rs.parameters] if step.kind == 'calibration' else [],
+            'calibrates': gives if step.kind == 'calibration' else [],
+            'estimates': gives if step.kind == 'uq' else [],
+            'sets': gives if step.kind == 'set' else [],
             'fixed_from': fixed,
             'priors_from': [p.as_dict() for p in step.priors_from],
             'store_distribution': step.store_distribution,
@@ -2265,22 +2290,30 @@ def plan_workflow(source, module_library_dirs=None):
     return {'workflow_name': workflow.name, 'target': workflow.target.as_dict(),
             'target_parameters': resolved.target.parameters_path,
             'target_values': _target_values(resolved.target, steps,
-                                            resolved.library_inputs),
+                                            resolved.library_inputs, resolved),
             'module_library_dirs': workflow.module_library_dirs, 'steps': steps,
             'target_overlap': resolved.target_overlap, 'value_differences': differences}
 
 
-def _target_values(target, steps, library_inputs=None):
+def _target_values(target, steps, library_inputs=None, resolved=None):
     '''Every parameter of the target (a resolve.Resolved* target) before any step runs, as
     ``plan_workflow`` gives it: ``{name, value, units, origin, data_reference, reason, source,
-    calibrated_by}`` in its parameters file's order, then the values a module array takes from
-    its module library (:func:`_library_rows`), or a CellML or external model's constants, that
-    file does not set. ``name`` is as the parameters file writes it (``aortic_root/C``,
-    ``heart/lv/E``; a library module's ``C``, ``lv/E``, ``global/R``; a CellML model's
+    used_by, in_target, calibrated_by, estimated_by, set_by, derivation, constant_of}`` in its
+    parameters file's order, then the values a module array takes from its module library
+    (:func:`_library_rows`; with ``resolved``, the ResolvedWorkflow, only those some model of the
+    workflow uses, :func:`_users`), or a CellML or external model's constants, that file does
+    not set.
+    ``name`` is as the parameters file writes it (``aortic_root/C``, ``heart/lv/E``; a library module's ``C``, ``lv/E``, ``global/R``; a CellML model's
     ``component/variable``). ``origin`` is the one the file that sets the value records
     (``parameters_file.ORIGINS``), None where it records none; ``source`` names the library
     parameterisation a value comes from, '' for the target's own. ``calibrated_by`` lists the
-    calibration steps (``steps``, the plan's entries) whose values land on it. ``derivation``
+    calibration steps (``steps``, the plan's entries) whose values land on it, ``estimated_by``
+    the uq steps that estimate its distribution, ``set_by`` the set steps that give it a value
+    by hand. ``used_by`` lists, in the run's order, the steps whose model uses the value (a set
+    or combine step runs no model), and ``in_target`` says whether the target's model keeps it
+    (False: only a step's model uses it, the target's has it from elsewhere, as a port supplies
+    a boundary value); both are None where that is not known (no ``resolved``, or a model that
+    cannot be generated). ``derivation``
     names the derivation whose output the value is in the generated model (the target's own,
     or a library one as its instance's, ``heart/la_E_A``; :func:`derived_outputs`), None where
     no derivation sets it or the value is kept (calibrated or set by hand). A derivation's own
@@ -2294,11 +2327,12 @@ def _target_values(target, steps, library_inputs=None):
     from libcuflynx.utilities.parameter_names import model_name
     from libcuflynx.utilities.parameterisations import SOURCE_ROW_KEY
 
-    calibrated_by = {}
+    by = {'calibrates': {}, 'estimates': {}, 'sets': {}}
     for step in steps:
-        for p in step['calibrates']:
-            calibrated_by.setdefault(model_name(p['target_parameterisation_name']), []) \
-                .append(step['id'])
+        for key, names in by.items():
+            for p in step.get(key, []):
+                names.setdefault(model_name(p['target_parameterisation_name']), []) \
+                    .append(step['id'])
     path = target.parameters_path
     rows = (pf.read_parameter_rows(path, kind=pf.MODULE if target.kind == 'library' else pf.MODEL)
             if path and os.path.isfile(path) else [])
@@ -2307,11 +2341,15 @@ def _target_values(target, steps, library_inputs=None):
     named = {row['variable_name'] for row in rows}
     rows += [{'variable_name': name, 'value': c.get('value'), 'units': c.get('units', '')}
              for name, c in constants.items() if name not in named]
+    users, kept = _users(resolved) if resolved is not None else (None, None)
     library = []
     if target.kind == 'array':
         named = {model_name(row['variable_name']) for row in rows}
         library_rows, library = _library_rows(target, library_inputs)
-        rows += [row for row in library_rows if model_name(row['variable_name']) not in named]
+        rows += [row for row in library_rows
+                 if model_name(row['variable_name']) not in named
+                 and (users is None or model_name(row['variable_name']) in users
+                      or model_name(row['variable_name']) in kept)]
     derived, own = {}, {}
     if path and os.path.isfile(path):
         try:
@@ -2328,6 +2366,7 @@ def _target_values(target, steps, library_inputs=None):
                      for row in plan.rows if row['variable_name'] not in named]
     values = []
     for row in rows:
+        name = model_name(row['variable_name'])
         try:
             value = float(row.get('value'))
         except (TypeError, ValueError):
@@ -2339,9 +2378,13 @@ def _target_values(target, steps, library_inputs=None):
                        'data_reference': row.get('data_reference') or '',
                        'reason': row.get('reason') or '',
                        'source': row.get(SOURCE_ROW_KEY) or '',
-                       'calibrated_by': calibrated_by.get(model_name(row['variable_name']), []),
-                       'derivation': derived.get(model_name(row['variable_name'])),
-                       'constant_of': own.get(model_name(row['variable_name']))})
+                       'used_by': None if users is None else users.get(name, []),
+                       'in_target': None if kept is None else name in kept,
+                       'calibrated_by': by['calibrates'].get(name, []),
+                       'estimated_by': by['estimates'].get(name, []),
+                       'set_by': by['sets'].get(name, []),
+                       'derivation': derived.get(name),
+                       'constant_of': own.get(name)})
     return values
 
 
@@ -2383,6 +2426,120 @@ def _library_rows(target, library_inputs):
                     + name[:-len(vessel) - 1])
         out.append(dict(row, variable_name=name))
     return out, library
+
+
+#: :func:`_kept_names` by the files that decide them (``_kept_key``)
+_KEPT_NAMES = {}
+
+
+def _users(resolved):
+    '''``(users, kept)`` for ``resolved`` (a ResolvedWorkflow), each name as a target row's
+    model name (``q_C``, a global by its name; ``parameter_names.model_name``): ``users`` maps
+    the name of each value some step's model uses to those steps, in the run's order; ``kept``
+    is the set of names the target's model uses. A module array's or library model's names are
+    read from it as generated, so a boundary value a port connection supplies is used only where
+    a model leaves the port unconnected; a CellML or external model uses each of its constants.
+    A set or combine step runs no model. ``(None, None)``, with a warning, when a model cannot
+    be generated.'''
+    try:
+        users = {}
+        for step in resolved.workflow.topological_order():
+            rs = resolved.steps[step.id]
+            if rs.model is None or step.kind in ('set', 'combine'):
+                continue
+            for name in _model_names(resolved, rs.model, rs.to_target, _kept_names(resolved, rs)
+                                     if rs.model.kind in ('array', 'library') else None):
+                users.setdefault(name, []).append(step.id)
+        target = resolved.target
+        kept = _model_names(resolved, target, lambda vessel: vessel,
+                            _kept_names(resolved, None)
+                            if target.kind in ('array', 'library') else None)
+        return users, kept
+    except Exception as exc:
+        warnings.warn(f'which values the workflow\'s models use is not known, so every value '
+                      f'the target takes from its module library is listed: {exc}', UserWarning,
+                      stacklevel=3)
+        return None, None
+
+
+def _model_names(resolved, model, to_target, generated):
+    '''The values ``model`` (a resolved model) uses, as target row model names: ``generated``,
+    the names it has generated (``{param}_{vessel}``), or for a CellML or external model (None)
+    its constants. ``to_target`` maps its vessels to the target's.'''
+    from libcuflynx.utilities.parameter_names import model_name
+    target = resolved.target
+
+    def row(vessel, param):
+        if target.kind == 'library':
+            return model_name(naming.parameterisation_name(vessel, param, target.paths))
+        return model_name(naming.host_row_name(vessel, param))
+
+    names = set()
+    if generated is None:
+        for name in model.parameters:
+            component, _, variable = name.partition('/')
+            if to_target(component) is not None:
+                names.add(row(to_target(component), variable))
+        return frozenset(names)
+    vessels = sorted(model.vessels, key=len, reverse=True)
+    for name in generated:
+        vessel = next((v for v in vessels
+                       if name.endswith('_' + v) and len(name) > len(v) + 1), None)
+        if vessel is None:
+            names.add(name)      # a global
+        elif to_target(vessel) is not None:
+            names.add(row(to_target(vessel), name[:-len(vessel) - 1]))
+    return frozenset(names)
+
+
+def _kept_key(resolved, rs):
+    model = resolved.target.model if rs is None else rs.model.model
+    # not the step's protocol: it gives values, never another parameter, so a step running the
+    # target's model shares the target's names
+    files = [getattr(model, key, None) for key in ('module_array', 'parameters')]
+    files += resolved.module_configs()
+    return (json.dumps(model.as_dict(), sort_keys=True, default=str),
+            json.dumps(getattr(model, 'records', None), sort_keys=True, default=str),
+            json.dumps(rs.selection.instance_values if rs is not None and rs.selection else None,
+                       sort_keys=True, default=str),
+            tuple((f, os.path.getmtime(f)) for f in files if f and os.path.isfile(f)))
+
+
+def _kept_names(resolved, rs):
+    '''The model names of the parameters the target's model (``rs`` None) or step ``rs``'s
+    keeps, as its model names them: generated as CellML from its base rows and protocol, not
+    validated, once per state of the files that decide them (the target's, once a step on the
+    same model has given them).'''
+    import contextlib
+    import io
+    from libcuflynx.utilities.parameter_names import model_name
+    key = _kept_key(resolved, rs)
+    if key not in _KEPT_NAMES:
+        inputs = dict(resolved.library_inputs, validate_generated_model=False)
+        with tempfile.TemporaryDirectory() as work_dir, \
+                contextlib.redirect_stdout(io.StringIO()):
+            generated = (_generate_target(resolved, work_dir, inputs) if rs is None else
+                         generate_step_model(rs, work_dir, rs.step.id, rs.base_rows,
+                                             rs.obs_data_path, inputs, {'model_type': 'cellml'}))
+            _KEPT_NAMES[key] = frozenset(
+                model_name(r['variable_name'])
+                for r in read_parameter_rows(generated['parameters_path']))
+    return _KEPT_NAMES[key]
+
+
+def _generate_target(resolved, work_dir, inputs):
+    '''The target's model generated in ``work_dir``; where a derivation reads an input from
+    obs_data, with the first step's obs_data that gives it (an input gives a value, never a
+    name).'''
+    paths = [None] + list(dict.fromkeys(rs.obs_data_path for rs in resolved.steps.values()
+                                        if rs.obs_data_path))
+    for i, path in enumerate(paths):
+        try:
+            return generate_model(resolved.target.model, os.path.join(work_dir, str(i)),
+                                  TARGET_PREFIX, library_inputs=inputs, obs_data_path=path)
+        except CAInputError:
+            if path == paths[-1]:
+                raise
 
 
 def run_calibration_workflow(source, *, output_dir=None, module_library_dirs=None,
@@ -2565,7 +2722,8 @@ def workflow_model(source, view, *, output_dir, work_dir, module_library_dirs=No
     steps, but not ``result_from``'s values of the parameters the step analyses; ``calibrated``
     the view's own (for the target, the merged set: each value from the last step that set it,
     with ``origin`` and ``reason`` when it was set by hand); ``waiting_for``
-    the steps whose results it should have but that have not run; ``stale`` those whose
+    the steps whose results it should have but that have not run (for the target, those that
+    give it values); ``stale`` those whose
     inputs changed since they ran. obs_data / params_for_id are None when the parameterisation has
     none (a target with no step of its own). For the target, ``step_id``, its obs_data,
     params_for_id, ``result`` and ``param_id_output_dir`` are those of the last calibration on the
@@ -2593,7 +2751,10 @@ def workflow_model(source, view, *, output_dir, work_dir, module_library_dirs=No
     if view == TARGET_VIEW:
         kind, model = 'target', workflow.target
         latest = {}
+        # only steps that give the target values: a sweep or a point step not run is not awaited
         for step in workflow.topological_order():
+            if step.kind not in TARGET_SOURCE_KINDS or step.point:
+                continue
             result = available(step.id)
             for record in target_values(step, result) if result else []:
                 latest[record['target_model_name']] = (record, step.id)

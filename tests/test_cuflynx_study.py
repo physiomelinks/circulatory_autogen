@@ -213,8 +213,7 @@ def test_a_generated_models_system_is_copied(study, tmp_path, monkeypatch):
     folder, name = _dated(raw['system']['module_array'], 'system')
     assert raw['system'] == {
         'module_array': os.path.join(folder, 'demo_module_array.json'),
-        'parameters': os.path.join(folder, 'demo_parameters.json'),
-        'use_builtin_modules': True}     # unset, with nothing pinned: the built-ins
+        'parameters': os.path.join(folder, 'demo_parameters.json')}
     [version] = [v for v in cuflynx_study.read_index(study['param_id_output_dir'])
                  if v['kind'] == 'system']
     assert version['folder'] == folder and version['file'] == 'demo_module_array.json'
@@ -222,9 +221,9 @@ def test_a_generated_models_system_is_copied(study, tmp_path, monkeypatch):
     assert all(os.path.isfile(read['system'][k]) for k in ('module_array', 'parameters'))
 
 
-def test_an_unset_use_builtin_modules_records_the_pinned_library(study, tmp_path, monkeypatch):
-    """Unset, with a release pinned and downloaded, the modules came from that release: the
-    system records it as a library, and the built-ins as off."""
+def test_the_system_records_the_pinned_library(study, tmp_path, monkeypatch):
+    """With a release pinned and downloaded, the modules came from that release: the system
+    records it as a library."""
     pinned = tmp_path / 'pinned'
     pinned.mkdir()
     monkeypatch.setattr('libcuflynx.utilities.library_download.pinned_library_dir',
@@ -237,7 +236,7 @@ def test_an_unset_use_builtin_modules_records_the_pinned_library(study, tmp_path
     study['parameters_csv_abs_path'] = str(resources / 'demo_parameters.json')
     raw = _raw(cuflynx_study.update_study(study))
     folder, _ = _dated(raw['system']['module_array'], 'system')
-    assert raw['system']['use_builtin_modules'] is False
+    assert 'use_builtin_modules' not in raw['system']
     assert raw['system']['module_library_dirs'] == [os.path.join(folder, 'modules')]
 
 
@@ -624,7 +623,9 @@ def test_a_yaml_no_run_recorded_keeps_its_input_paths(study, tmp_path, capsys):
     assert 'input /old/resources has no copy' in capsys.readouterr().out
 
 
-def test_the_zips_yaml_finds_the_system_and_its_module_dirs(study, tmp_path):
+def test_the_zips_yaml_finds_the_system_and_its_module_dirs(study, tmp_path, monkeypatch):
+    # nothing pinned, so the library given is the system's one module folder
+    monkeypatch.setattr('libcuflynx.utilities.library_download.pinned_library_dir', lambda: None)
     resources = tmp_path / 'resources'
     (resources / 'sub').mkdir(parents=True)
     (resources / 'demo_module_array.json').write_text('{}')
@@ -637,8 +638,7 @@ def test_the_zips_yaml_finds_the_system_and_its_module_dirs(study, tmp_path):
     (external / 'mine_modules_config.json').write_text('[]')
     study.update({'vessels_csv_abs_path': str(resources / 'demo_module_array.json'),
                   'parameters_csv_abs_path': str(resources / 'sub' / 'demo_parameters.json'),
-                  'module_library_dirs': [str(library)], 'external_modules_dir': str(external),
-                  'use_builtin_modules': True})
+                  'module_library_dirs': [str(library)], 'external_modules_dir': str(external)})
     _rewrite_given_yaml(study, input_param_file='sub/demo_parameters.json',
                         resources_dir=str(resources), module_library_dirs=[str(library)],
                         external_modules_dir=str(external))
@@ -1103,7 +1103,8 @@ def test_an_archive_system_block_regenerates_from_its_own_files(tmp_path):
     """A study archive (CUFLynx to PhLynx) names the sent model's module array, parameters file
     and the packed workflow's module folders in ``system``, relative to the manifest:
     ``generation_inputs`` resolves every one inside the unpacked archive. Its ``file_prefix`` is
-    the module array's, which generation reads, not the manifest's own."""
+    the module array's, which generation reads, not the manifest's own. An older manifest's
+    ``use_builtin_modules`` is dropped."""
     manifest = {'schema': 1, 'study_name': 's', 'file_prefix': 'sent_tab',
                 'system': {'module_array': 'target_module_array.json',
                            'parameters': 'target_parameters.json',
@@ -1115,5 +1116,4 @@ def test_an_archive_system_block_regenerates_from_its_own_files(tmp_path):
     inp = cuflynx_study.generation_inputs(cuflynx_study.read_study(str(tmp_path)))
     assert inp == {'file_prefix': 'target', 'resources_dir': str(tmp_path),
                    'input_param_file': 'target_parameters.json',
-                   'module_library_dirs': [str(tmp_path / 'workflow' / 'modules')],
-                   'use_builtin_modules': True}
+                   'module_library_dirs': [str(tmp_path / 'workflow' / 'modules')]}

@@ -1259,8 +1259,8 @@ yamls (in its step folders) and a packed `calibration_workflow.json` are not rew
 workflow from its packed copy.
 
 A generated model's `inputs/system/` holds everything generating it again needs, so the model
-can be regenerated from the working dir alone. Built-in modules are not copied: they come with
-libcuflynx, so the manifest records `use_builtin_modules` and `libcuflynx_version` instead.
+can be regenerated from the working dir alone. The pinned physiome-modules release the model
+used is recorded among its `module_library_dirs`.
 
 ```python
 from libcuflynx.scripts.script_generate_with_new_architecture import generate_with_new_architecture
@@ -2214,7 +2214,7 @@ none of its results, into the new directory `DIR`: `DIR/calibration_workflow.jso
 and gives the same results. `--pack DIR --overwrite` (`pack_workflow(..., overwrite=True)`)
 replaces an earlier pack in `DIR`; a directory holding anything a pack does not write is
 refused. It holds each step's files under `inputs/<step_id>/`, the module
-versions the workflow uses under `modules/` (built-in modules come with libcuflynx), and the
+versions the workflow uses under `modules/`, and the
 files its settings name under `settings/`. Paths in `settings` (`external_modules_dir`,
 `*_funcs_external_path`) are relative to the workflow file, like its other paths.
 
@@ -2327,7 +2327,7 @@ script reads or imports (helpers, a style module beside it).
 | `mcmc_chain` | calibration with `store_distribution` | its MCMC chain: `chain`, an array (steps, walkers, parameters) cut to the draws every walker reached; `param_labels`; `burn_in_index`, the first step after the burn-in its UQ options give |
 | `emulator_validation` | emulation step | the held-out points of `emulator_validation.npz` in real units: `theta` (points, parameters), `y_true` and `y_pred` (points, features), `feature_labels`, `param_entry_labels`; and `feature_r2`, `feature_rmse`, `feature_nrmse` from `emulator_metadata.json` (None where not recorded) |
 | `distribution` | calibration with `store_distribution`, or uq step | `{"names": [...], "samples": array (samples, parameters)}`, named by the model's names |
-| `laplace` | identifiability step, or uq step with method `laplace` | `{"parameters": [...], "mean", "covariance", "std"}` as arrays |
+| `laplace` | identifiability step, or uq step with method `laplace` | `{"parameters": [...], "mean", "covariance", "std"}` as arrays, each parameter named as the params_for_id writes it (`heart/lv/E`) |
 | `posterior_predictive` | uq step (with `posterior_predictive`, the default) | its posterior predictive check: `labels` (one per scalar observable), `predictions` (draws, observables), `ground_truth`, `std` and `thetas` as arrays; `coverage`, `posterior_predictive_coverage.json` as its JSON document; and `series`, when it kept traces, `{"meta": {time, observables, segments, experiment_labels}, "traces": {"<segment>|<variable>": array (draws, points)}, "time": {"<segment>": array}}`, else None |
 | `profile_likelihood` | identifiability step with method `profile_likelihood` | `{"nll_threshold_95", "profiles": [{"parameter", "param_values", "costs", "best_val", "best_cost", "ci_95"}]}`, the sweeps as arrays |
 | `reduction` | reduction step | its report (`param_reduction.json`: `reduction`, `selected`, ...); for a PCA reduction also `modes`, `[{mode, variance, variance_share, informative, loadings: {feature: value}}]`, and `mode_indices`, `{"S1": {"mode_<k>": {parameter: value}}, "ST": {...}}` (both None for a Sobol reduction) |
@@ -2460,7 +2460,10 @@ A later step lists it in `priors_from`, either by id or as
 picks some of the stored parameters, by their names in the earlier step's model (`rho_M_mod`;
 its `step_result.json` lists them as `calibrated[].model_name`); without it, all of them. Those parameters
 are then calibrated again in the later step, with the stored posterior as a prior over all of
-them jointly. `kind` is how the samples are represented, each on a scale on which the parameter's
+them jointly. The later step's params_for_id need not list them; if it does, its entry keeps its
+bounds and its own prior is replaced by the stored posterior (whose density is zero outside the
+earlier step's bounds). A parameter the prior groups with others is listed as one entry with the
+same targets, or not at all. A step can't take a prior on a parameter it is given as a fixed value. `kind` is how the samples are represented, each on a scale on which the parameter's
 bounds are unbounded (logit for `[min, max]`, log for a lower bound only), so the density respects
 the bounds and can follow a skewed posterior:
 

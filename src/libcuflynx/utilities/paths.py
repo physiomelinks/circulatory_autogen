@@ -161,14 +161,10 @@ def default_user_inputs_dir():
 
 
 def default_module_config_user_dir():
-    """The user's CellML module library.
+    """The user's own CellML modules, read beside the module library (physiome-modules).
 
-    The *user's* half of the module library. The built-in libraries ship as package
-    data (#432, done) and are reached through
-    :mod:`libcuflynx.utilities.package_resources`; this directory holds only modules
-    the user wrote. Callers must tolerate it not existing — in an install it usually
-    will not, and anything that writes into it has to create it first (see
-    ``libcuflynx.scripts.generate_modules_files``).
+    Callers must tolerate it not existing — usually it will not, and anything that writes into
+    it has to create it first (see ``libcuflynx.scripts.generate_modules_files``).
     """
     return os.path.join(user_data_root(), 'module_config_user')
 

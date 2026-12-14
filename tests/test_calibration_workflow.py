@@ -38,6 +38,7 @@ from libcuflynx.calibration_workflow import (StoredDistribution, WorkflowError,
 from libcuflynx.calibration_workflow import naming
 from libcuflynx.calibration_workflow.distributions import (DistributionParameter,
                                                            transform_for_bounds)
+from libcuflynx.calibration_workflow.runner import _write_params_for_id_with_priors
 from libcuflynx.calibration_workflow.spec import ModuleArray, Target, parse_workflow
 from libcuflynx.external_testing.workflow_library import (OPTIMISER_SETTINGS, STD_A, STD_B,
                                                           STD_C, Y_A, Y_B, Z_C,
@@ -101,6 +102,17 @@ def test_the_shipped_schema_accepts_the_fixture_workflows_and_rejects_unknown_ke
     with pytest.raises(jsonschema.ValidationError):
         jsonschema.validate(raw, schema)
     with pytest.raises(WorkflowError, match="'fixed_values' was unexpected"):
+        parse_workflow(raw, path=library['chain_rest'])
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize('at', ['workflow', 'step'])
+def test_use_builtin_modules_in_settings_is_refused(library, at):
+    raw = _raw(library)
+    holder = raw if at == 'workflow' else raw['steps'][0]
+    holder.setdefault('settings', {})['use_builtin_modules'] = False
+    where = 'settings' if at == 'workflow' else f'step "{raw["steps"][0]["id"]}" settings'
+    with pytest.raises(WorkflowError, match=f'{where}: use_builtin_modules is no longer needed'):
         parse_workflow(raw, path=library['chain_rest'])
 
 
@@ -223,7 +235,9 @@ def test_the_plan_lists_every_value_of_the_target_and_what_calibrates_it(library
     assert list(values) == ['A/p', 'C/q', 'C/k']
     assert [values[n]['calibrated_by'] for n in values] == [[fit_p], [fit_q], []]
     assert values['C/k'] == {'name': 'C/k', 'value': 1.0, 'units': 'dimensionless',
-                             'origin': None, 'reason': '', 'calibrated_by': [], 'source': '',
+                             'origin': None, 'reason': '', 'calibrated_by': [],
+                             'estimated_by': [], 'set_by': [], 'used_by': [fit_q],
+                             'in_target': True, 'source': '',
                              'data_reference': 'doe2020gain; Table 1: the gain of C',
                              'derivation': None, 'constant_of': None}
 
@@ -246,8 +260,10 @@ def test_the_plan_lists_a_module_arrays_library_values_by_their_libraries_origin
     assert list(values) == ['A/p', 'C/q', 'C/k']
     assert values['C/k'] == {'name': 'C/k', 'value': 1.0, 'units': 'dimensionless',
                              'origin': 'measured', 'reason': '', 'calibrated_by': [],
-                             'source': 'lin_c/v1 parameterisation default',
-                             'data_reference': 'smith2024; Fig. 2', 'derivation': None, 'constant_of': None}
+                             'estimated_by': [], 'set_by': [], 'used_by': ['chain'],
+                             'in_target': True, 'source': 'lin_c/v1 parameterisation default',
+                             'data_reference': 'smith2024; Fig. 2', 'derivation': None,
+                             'constant_of': None}
     # what the target's own file sets is its own, though the library sets it too
     assert values['C/q']['source'] == '' and values['C/q']['calibrated_by'] == ['chain']
 
@@ -348,6 +364,40 @@ def test_the_plan_lists_a_python_derivations_own_parameters_with_their_derivatio
 
 
 @pytest.mark.unit
+def test_the_plan_lists_a_library_value_only_where_some_model_of_the_workflow_uses_it(library):
+    # lin_c's default parameterisation gives its port's x a value, used when the port is
+    # unconnected; in the chain target A supplies x, so the target does not use it
+    library_path = os.path.join(library['modules'], 'lin_c', 'versions', 'v1',
+                                'parameterisations', 'default', 'default_parameters.json')
+    module = _read_json(library_path)
+    module['x'] = {'value': 0.5, 'units': 'dimensionless'}
+    _write_json(library_path, module)
+    names = [v['name'] for v in plan_workflow(library['chain_array'])['target_values']]
+    assert names == ['A/p', 'C/q', 'C/k']
+
+    # a step that runs C alone leaves the port unconnected, so the workflow uses x
+    arrays = library['arrays']
+    _write_json(os.path.join(arrays, 'c_only_module_array.json'),
+                [{'name': 'C', 'module_type': 'lin_c', 'module_subtype': 'v1',
+                  'parameterisation': 'default', 'inp_instances': [], 'out_instances': []}])
+    write_parameters(os.path.join(arrays, 'c_only_parameters.json'),
+                     [{'variable_name': 'C/q', 'value': '1.0', 'units': 'dimensionless'}])
+    raw = _raw(library, 'chain_array')
+    raw['steps'].append({'id': 'c-alone', 'model': 'c_only_module_array.json',
+                         'obs_data': 'data/chain_obs.json',
+                         'params_for_id': 'data/chain_params.json', 'fixed_from': ['chain']})
+    _write_json(library['chain_array'], raw)
+    values = {v['name']: v for v in plan_workflow(library['chain_array'])['target_values']}
+    assert list(values) == ['A/p', 'C/q', 'C/k', 'C/x']
+    assert values['C/x']['value'] == 0.5
+    assert values['C/x']['source'] == 'lin_c/v1 parameterisation default'
+    # each value names the steps whose model uses it; x only c-alone's, the target replaces it
+    assert {n: (v['used_by'], v['in_target']) for n, v in values.items()} == {
+        'A/p': (['a-alone', 'chain'], True), 'C/q': (['chain', 'c-alone'], True),
+        'C/k': (['chain', 'c-alone'], True), 'C/x': (['c-alone'], False)}
+
+
+@pytest.mark.unit
 def test_every_step_needs_its_own_params_for_id(library):
     os.remove(os.path.join(library['lin_b/fit_b'], 'fit_b_params_for_id.json'))
     with pytest.raises(WorkflowError, match='params_for_id file .* does not exist'):
@@ -387,6 +437,34 @@ def test_a_parameter_calibrated_by_unrelated_steps_is_refused(library):
     with warnings.catch_warnings():
         warnings.simplefilter('error')
         resolve_workflow(load_workflow(_with_joint_step(library, fixed_from=['fit_a', 'fit_b'])))
+
+
+@pytest.mark.integration
+def test_a_posterior_is_the_prior_of_a_parameter_the_step_also_calibrates(library, tmp_path):
+    # #835: fit_a's posterior is rest's prior on p of A, which rest's params_for_id lists too
+    raw = _raw(library)
+    raw['workflow_name'] = 'chain_prior_own'
+    raw['steps'][0].update(store_distribution=True, settings={
+        'UQ_options': {'num_steps': 40, 'num_walkers': 4, 'burn_in': 0.5}})
+    raw['steps'][1].pop('fixed_from')
+    raw['steps'][1].update(priors_from=['fit_a'], settings={
+        'param_id_method': 'genetic_algorithm',
+        'optimiser_options': {'objective_function': 'likelihood', 'num_calls_to_function': 800}})
+    params = os.path.join(library['chain/rest'], 'rest_params_for_id.json')
+    write_params_for_id(params, params_for_id_entries(params) + [
+        {'targets': ['mod/A/p'], 'min': 0.5, 'max': 4.0, 'prior': 'normal',
+         'prior_params': {'prior_mean': 1.0}}])
+    path = os.path.join(library['chain/rest'], 'prior_own_workflow.json')
+    _write_json(path, raw)
+    out = str(tmp_path / 'run')
+    assert run_calibration_workflow(path, output_dir=out)['complete']
+    rest = _read_json(os.path.join(out, 'rest', 'step_result.json'))
+    assert rest['priors'][0]['parameters'] == ['p_mod__A']
+    entries = params_for_id_entries(os.path.join(out, 'rest', 'rest_params_for_id.json'))
+    assert [e['targets'] for e in entries] == [['mod/C/q'], ['mod/A/p']]
+    assert {k: entries[1][k] for k in ('min', 'max', 'prior')} == \
+        {'min': 0.5, 'max': 4.0, 'prior': 'uniform'}
+    assert 'prior_params' not in entries[1]
 
 
 @pytest.mark.integration
@@ -494,6 +572,44 @@ def test_a_stored_distribution_reproduces_its_samples(kind):
     # inflating the variance widens it
     wide = distribution.sample(4000, rng=1, kind=kind, inflate=4.0)
     assert wide[:, 1].std() > 1.5 * draws[:, 1].std()
+
+
+def _model_name(target):
+    return naming.model_name(*target.split('/', 1))
+
+
+@pytest.mark.unit
+def test_a_prior_replaces_the_prior_of_a_parameter_the_step_calibrates(tmp_path):
+    # the step's own a keeps its bounds and becomes uniform; b, not its own, gets the prior's
+    source = write_params_for_id(tmp_path / 'own.json', [
+        {'targets': ['mod/a'], 'min': 1.0, 'max': 4.0, 'prior': 'normal',
+         'prior_params': {'prior_mean': 2.5}},
+        {'targets': ['mod/c'], 'min': 0.0, 'max': 1.0}])
+    distribution, _ = _distribution()
+    distribution.parameters[1] = DistributionParameter([['mod', 'b']], 0.0, 9.0, 'logit')
+    out = tmp_path / 'out.json'
+    _write_params_for_id_with_priors(str(source), str(out), [(None, distribution)], 's',
+                                     _model_name)
+    assert params_for_id_entries(out) == [
+        {'targets': ['mod/a'], 'min': 1.0, 'max': 4.0, 'prior': 'uniform'},
+        {'targets': ['mod/c'], 'min': 0.0, 'max': 1.0},
+        {'targets': ['mod/b'], 'min': 0.0, 'max': 9.0, 'name_for_plotting': 'b_mod',
+         'prior': 'uniform'}]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize('own', [[['mod/a', 'mod/c']], [['mod/a'], ['mod/b']]])
+def test_a_prior_grouped_unlike_the_step_s_entries_is_refused(tmp_path, own):
+    source = write_params_for_id(tmp_path / 'own.json', [
+        {'targets': targets, 'min': 0.1, 'max': 4.0} for targets in own])
+    distribution, _ = _distribution()
+    distribution.parameters = [DistributionParameter([['mod', 'a'], ['mod', 'b']], 0.1, 5.0,
+                                                     'logit')]
+    from types import SimpleNamespace
+    with pytest.raises(WorkflowError, match='Group them in one entry'):
+        _write_params_for_id_with_priors(str(source), str(tmp_path / 'out.json'),
+                                         [(SimpleNamespace(step='fit'), distribution)], 's',
+                                         _model_name)
 
 
 @pytest.mark.unit
@@ -787,6 +903,22 @@ def test_a_tab_shows_each_model_with_the_values_available_so_far(library, tmp_pa
     _write_json(obs_path, obs)
     assert workflow_model(library['chain_rest'], 'rest', output_dir=out,
                           work_dir=work)['stale'] == ['fit_a']
+
+
+@pytest.mark.integration
+def test_the_target_waits_only_for_steps_that_give_it_values(library, tmp_path):
+    """A sweep, or a point step, that has not run gives the target nothing: the target's tab
+    does not list it among the steps it is waiting for."""
+    from libcuflynx.calibration_workflow import workflow_model
+    path = _hand_then_rest(library, ['hand'])
+    raw = _read_json(path)
+    raw['steps'].append({'id': 'dose', 'kind': 'sweep', 'on_target': True,
+                         'settings': {'dt': 1.0, 'sim_time': 2.0},
+                         'sweep': {'outputs': ['mod__C/z'], 'parameters': {}}})
+    _write_json(path, raw)
+    target = workflow_model(path, 'target', output_dir=str(tmp_path / 'run'),
+                            work_dir=str(tmp_path / 'views'), validate=False)
+    assert target['waiting_for'] == ['rest']
 
 
 @pytest.mark.integration
@@ -1331,7 +1463,7 @@ def test_a_pca_reduction_keeps_one_parameter_per_mode_the_data_resolve(library, 
 
     reduce = step('reduce')
     assert reduce['reduction']['method'] == 'pca'
-    assert [(s['parameter'], s['mode']) for s in reduce['selected']] == [('mod__C/q', 1)]
+    assert [(s['parameter'], s['mode']) for s in reduce['selected']] == [('mod/C/q', 1)]
     assert [e['targets'] for e in params_for_id_entries(reduce['params_for_id'])] == [
         ['mod/C/q']]
     report = _read_json(reduce['report'])
@@ -1360,7 +1492,7 @@ def test_a_workflow_screens_reduces_calibrates_and_analyses_the_fit(library, tmp
     # q drives z over its range and p_A barely does: the reduction keeps q alone
     assert os.path.isfile(step('screen')['sobol_indices'])
     reduce = step('reduce')
-    assert [s['parameter'] for s in reduce['selected']] == ['mod__C/q']
+    assert [s['parameter'] for s in reduce['selected']] == ['mod/C/q']
     assert [e['targets'] for e in params_for_id_entries(reduce['params_for_id'])] == [
         ['mod/C/q']]
 
@@ -1747,7 +1879,7 @@ def test_a_whole_study_runs_from_submodule_calibration_to_mcmc_on_an_emulator(li
 
     # q drives z over its range and the gain k barely does: the reduction keeps q
     reduce = step('reduce')
-    assert [s['parameter'] for s in reduce['selected']] == ['mod__C/q']
+    assert [s['parameter'] for s in reduce['selected']] == ['mod/C/q']
     assert [e['targets'] for e in params_for_id_entries(reduce['params_for_id'])] == [
         ['mod/C/q']]
 

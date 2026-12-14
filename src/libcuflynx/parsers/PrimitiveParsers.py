@@ -40,7 +40,7 @@ from libcuflynx.param_id.modifier_funcs import (BUILTIN_MODIFIER_FUNCS, get_modi
 # answers without opening MPI when nothing launched this process.
 from libcuflynx.utilities import mpi_utils as _mpi_utils
 from libcuflynx.utilities.module_library import as_dir_list
-from libcuflynx.utilities.parameter_names import hoisted_names, output_model_name
+from libcuflynx.utilities.parameter_names import hoisted_names, output_model_name, path_name
 from libcuflynx.utilities.config_schemas import (load_module_config, load_module_array,
                                                  module_array_path)
 from libcuflynx.utilities.paths import (default_generated_models_dir, default_funcs_user_dir,
@@ -1168,6 +1168,15 @@ def param_entry_labels(param_id_info):
         return list(labels)
     return ['+'.join(n) if isinstance(n, (list, tuple)) else str(n)
             for n in param_id_info["param_names"]]
+
+
+def written_entry_labels(param_id_info):
+    """``{label: label as written}`` for each ``param_entry_labels`` label, in order: a nested
+    vessel by its path as the params_for_id writes it (``heart/lv/E`` for the model's
+    ``heart__lv/E``); a modifier's label unchanged."""
+    modifiers = {m["index"] for m in param_id_info.get("modifiers") or []}
+    return {label: label if II in modifiers else '+'.join(path_name(n) for n in label.split('+'))
+            for II, label in enumerate(param_entry_labels(param_id_info))}
 
 
 def apply_modifier_identity_nominals(param_id_info, nominal_vals):
@@ -2444,7 +2453,7 @@ KNOWN_USER_INPUTS_KEYS = frozenset({
     'params_for_id_path',
     'plot_predictions', 'pre_time', 'resources_dir', 'sa_options', 'sample_type', 'sim_time',
     'solver', 'solver_1d_type', 'solver_info', 'study_name', 'uncalibrated_model_path',
-    'use_builtin_modules', 'use_emulator', 'user_inputs_path', 'user_inputs_path_override',
+    'use_emulator', 'user_inputs_path', 'user_inputs_path_override',
     'validate_generated_model',
     'vessels_0d_csv_abs_path', 'vessels_1d_csv_abs_path', 'vessels_csv_abs_path',
     'write_cuflynx_study',
@@ -2488,6 +2497,8 @@ def refuse_unknown_user_inputs_keys(inp_data_dict, source):
     read, with the closest key it does read, so a mistyped key cannot silently leave its
     default in place. For a file a user wrote: a dict built in code may carry keys of its own.
     Every MPI rank raises, as every rank reads the same file."""
+    from libcuflynx.utilities.module_library import refuse_use_builtin_modules
+    refuse_use_builtin_modules(inp_data_dict, where=source)
     lines = []
     for key, close in unknown_user_inputs_keys(inp_data_dict).items():
         if key in OPTIMISER_OPTION_KEYS:
@@ -3736,37 +3747,10 @@ class JSONFileParser(object):
         dfs = [self.module_config_to_dataframe(path, exclude) for path in json_files]
         dfs = [df for df in dfs if not df.empty]
         if not dfs:
-            raise ValueError('No module config JSON files were found: check use_builtin_modules, '
+            raise ValueError('No module config JSON files were found: check '
                              'external_modules_dir and module_library_dirs')
         return pd.concat(dfs, ignore_index=True)
 
-    def json_to_dataframe_with_user_dir(self, json_dir, json_user_dir, external_modules_dir):
-        dfs = [self.module_config_to_dataframe(os.path.join(json_dir, file)) \
-                for file in os.listdir(json_dir) if self._is_json_module_file(file)]
-        # module_config_user/ is a checkout directory, absent in a pip install (#431/#432),
-        # so a missing one is "no user modules", not an error.
-        user_module_dfs = [self.module_config_to_dataframe(os.path.join(json_user_dir, file)) \
-                for file in (os.listdir(json_user_dir) if json_user_dir and os.path.isdir(json_user_dir) else []) \
-                if self._is_json_module_file(file)]
-        external_module_dfs = [self.module_config_to_dataframe(os.path.join(ext_dir, file))
-                               for ext_dir in as_dir_list(external_modules_dir)
-                               for file in sorted(os.listdir(ext_dir)) if self._is_json_module_file(file)]
-            
-        df = None
-        for json_df in dfs:
-            if df is None:
-                df = json_df
-            else:
-                # concatenate dataframes, ignore index to reset the index
-                # so that it is not duplicated
-                df = pd.concat([df, json_df], ignore_index=True)
-
-        for user_module_df in user_module_dfs:
-            df = pd.concat([df, user_module_df], ignore_index=True)
-        for external_module_df in external_module_dfs:
-            df = pd.concat([df, external_module_df], ignore_index=True)
-        return df
-    
     def get_data_as_dataframe_multistrings(self, filename, has_header=True):
         '''
         Returns the data in the CSV file as a Pandas dataframe where entries in the data array that have two
