@@ -1,0 +1,36 @@
+$ chmod +x run_coupled.sh	# only needed once
+$ make clean
+$ make				# OR $ make -f Makefile
+$ mpirun -np 4 ./solver		# OR $ ./solver -  Run C++ component on its own
+$ python3 model.py		# OR any other Python available in the system/HPC -  Run Python component on its own
+$ ./run_coupled.sh          	# 5 steps - Run the coupled system
+$ ./run_coupled.sh 20       	# 20 steps - Run the coupled system
+
+# ON MY LAPTOP
+$ source /home/bghi639/anaconda3/bin/activate
+$ conda create -n mpi-env python numpy
+$ conda activate mpi-env
+$ pip install --no-binary=mpi4py mpi4py
+$ python -c "from mpi4py import MPI; print(MPI.Get_library_version())"	# Should be the same version of $ mpirun --version
+# OR USE OpenCOR Python which has numpy and mpi4py already available (however, always double-check the mpi4py version, as everything has to use the same MPI, so mpi4py inside the conda environment / OpenCOR must use that same Open MPI of the C++ programs).
+# ALWAYS CHECK
+$ python -c "from mpi4py import MPI; print(MPI.Get_library_version())"
+# AGAINST
+$ ldd ./solver | grep -i mpi
+$ mpirun --version
+
+# ON HPC
+$ source /hpc/bghi639/anaconda3/bin/activate
+# LOAD THE MPI MODULE 
+$ module load mpi/openmpi-x86_64
+# and then perform the same steps as before for creating the virtual environment with mpi4py
+# AS BEFORE, ALWAYS CHECK
+$ ldd ./solver | grep -i mpi
+$ /path/to/your/python -c "from mpi4py import MPI; print(MPI.Get_library_version())"
+$ mpirun --version
+# In the conda environment, if mpi4py was built using pip, the version should be the same of C++. However, OpenCOR Python might have a different version and should be re-installed using '--force-reinstall' to rebuild it for the compatible C++ version (make sure 'module load mpi/openmpi-x86_64' is active before running it)
+$ /path/to/OpenCOR-on-cluster/python -m pip install --no-binary=mpi4py --force-reinstall --no-cache-dir mpi4py
+
+# EXTRA LIBRARIES TO INSTALL IN mpi-env CONDA ENVIRONMENT
+$ conda install pandas scipy matplotlib sympy pyyaml
+
