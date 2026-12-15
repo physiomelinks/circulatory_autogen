@@ -125,6 +125,7 @@ The script `src/utilities/plot_simulation_results.py` plots the results of model
     - `PLOT`: what to plot; empty to plot everything. An item is a module (e.g., `heart`), a variable of a module (e.g., `heart/v_aov`, or `A_aorta_ascending_1/Pmid` for a 1D vessel) or a quantity of a module (e.g., `A_aorta_*/pressure`). Wildcards (`*`, `?`) are allowed.
     - `TIME_AXIS`: `last_cycles` (default: the last `N_CYCLES` cardiac cycles of each run, both plotted from 0 s), `from_start` (the time since the first output time of each run) or `absolute` (the output times). The cardiac period is the parameter `T` of the parameters file, unless `PERIOD` is set.
     - `POSITIONS_1D` and `PLOT_1D_AREA` (the 1D results plotted), `PRESSURE_UNIT` (`mmHg` by default), the line styles, and `OUTPUT_DIR` (by default `plots/` in the results folder of the plotted model, of the hybrid model in a comparison).
+    - `REFERENCE_1D`: a fully 1D reference run of the same network (see `make_fully_1d_reference.py` in [Other Useful Scripts](other-features.md)), plotted with the models when its results are available. With `auto` (default), the script looks for the run folder of the hybrid model with its file prefix renamed, `hybrid` replaced by `1d` (e.g., `files_1d/aortic_bif_1d/run000/` for `aortic_bif_hybrid`). `None` turns it off, and a path selects a run (its `input.ini` or its folder).
 
 3. Run the script with the OpenCOR Python shell (`opencor_pythonshell_path`, see [Getting Started](getting-started.md)), e.g., from `[project_dir]`:
 
@@ -139,6 +140,8 @@ The variables plotted are:
 - for a 1D vessel: the flow and the pressure at the inlet, at the midpoint and at the outlet (first, middle and last cells), and the volume of the vessel.
 
 In a comparison, the modules of the two models are matched by name. A module that is 0D in both models is compared variable by variable (0D-0D). A module that becomes a 1D vessel in the hybrid model is compared by position (0D-1D): the inlet flow and pressure of the 0D module with those of the first 1D cell, the outlet ones with those of the last 1D cell, the internal ones with those of the midpoint, and the volumes. The colour marks the position (or the variable). The first model is drawn with wide, transparent solid lines, and the hybrid model with dashed lines on top.
+
+With a 1D reference, its 1D vessels are matched by name, and each of its RCR terminals with the 0D module at the outlet of the same vessel in the models: the pressure of the terminal with the pressure at the inlet of the 0D module, and its outflow with the outlet flow. The reference is drawn with thin solid lines, and a single model plotted with it with dashed lines. The script also writes `[name]_differences.csv` to the output folder: for each model and each pair of curves with the same quantity and label, the largest and the root mean square difference from the reference at the plotted times, also relative to the range of the reference curve. With `--no-pdf --no-png`, only the differences are written.
 
 !!! Note
     The modules are matched by name only: a 0D module and a 1D vessel with different names are plotted on separate pages.

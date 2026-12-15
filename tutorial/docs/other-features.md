@@ -109,6 +109,21 @@ Run it with the OpenCOR Python shell, e.g., from `[project_dir]`:
 
 Without `sol0D_coupling.txt`, only checks 1 and 2 are done. The figure is saved as `coupling_volume_checks.png` next to `coupling_volumes.txt`, unless `--out` is given. With `--T0` (the parameter `T` of the model, in s), the changes over each complete cardiac cycle are also printed, to show how close the run is to a periodic state.
 
+### make_fully_1d_reference.py
+
+In `src/utilities/`. Makes the fully 1D counterpart of a hybrid (coupled 1D-0D) model: the same 1D network, run by the Python 1D solver alone, with the 0D terminals of the hybrid model replaced by the RCR Windkessel terminals of the 1D solver, with the same parameters. The two runs then solve the same model, so their differences measure the error of the 1D-0D coupling: plot them with `REFERENCE_1D` of `plot_simulation_results.py` (see [Plotting the Results of C++ Models](model-generation-simulation.md#plotting-the-results-of-c-models)).
+
+- The hybrid model must be open-loop. Its inflow must be set by the 1D solver (`inflow_func_1d`), and each 1D-0D connection must be the outlet of one 1D vessel, coupled to a terminal module whose proximal resistance the 1D solver applies: `vp_R1CR2_wCont`, the same model as the RCR terminal, or `vp_ZCIR_wCont` and `vp_R1CR2_wI`, which also have an inertance that the RCR terminal does not have (the script warns).
+- All the terminals must have the same fraction R_T1/(R_T1 + R_T2) and the same outlet pressure: the 1D solver takes one value of each for all its RCR terminals (`R_T_frac` and `Pout` in `input.ini`).
+- The run folder is made from the 1D input files of the hybrid model, with the same discretisation, time step rules, inflow and initial state. By default, it is the run folder of the hybrid model with its file prefix renamed, `hybrid` replaced by `1d` (e.g., `files_1d/aortic_bif_1d/run000/` for `aortic_bif_hybrid`). `--out` sets another folder, and `--overwrite` replaces an existing one.
+- For the same time steps in both runs, set the maximum step of the 0D solver (`MaximumStep`) to at least the output time step `dt`. For the same initial state, start the 0D terminals at the initial pressure of the 1D vessels (`PiniA` in `input.ini`): the script warns otherwise, and gives the value of `q_init` to set.
+
+Make the run folder, then run the fully 1D model with the 1D solver (`solver_1d_path`), e.g., from `[project_dir]`:
+
+    [opencor_pythonshell_path] src/utilities/make_fully_1d_reference.py [CA_user_dir]/[file_prefix]_user_inputs.yaml
+    [opencor_pythonshell_path] [solver_1d_path] --initFile [run folder]/input.ini
+
+
 ## Expected outcome
 
 You should be able to locate and run auxiliary scripts for module conversion, data preparation, and batch workflows.

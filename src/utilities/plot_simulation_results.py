@@ -35,9 +35,19 @@ What is plotted
   models gives a 0d-0d comparison, of the same variables. A module that is 0d in the first model and a 1d vessel in the
   second one gives a 0d-1d comparison, by position: the inlet flow and pressure of the 0d module with Qprox and Pprox,
   the outlet ones with Qdist and Pdist, its internal flow or pressure with Qmid or Pmid, and its volume with V.
+- 1D reference (REFERENCE_1D): a fully 1D run of the same network by the Python 1d solver alone (e.g. made from a hybrid
+  model by make_fully_1d_reference.py, with the 0d terminals of the hybrid model replaced by RCR terminals of the 1d
+  solver), plotted with the models when its results are available. Its 1d vessels are matched by name, as those of a
+  hybrid model; its RCR terminal at the outlet of a 1d vessel is matched with the 0d module at the outlet of that vessel
+  in the models (e.g. terminal_1), with its pressure (sol0D_RCRterm<ID>.txt; label inlet, as the pressure u at the
+  entrance port of the 0d terminal) and its outflow (P - Pout)/R_T2 (label outlet). The differences between each model
+  and the reference, at the plotted times, are written to <name>_differences.csv in the output folder: for each pair of
+  curves with the same quantity and label, the largest and the root mean square difference, also relative to the range
+  of the reference curve. With a hybrid model and its fully 1D counterpart, they are the error of the 1d-0d coupling.
 - Colour: the position (inlet, midpoint, outlet, mean, all with fixed colours) or the variable. Line style, width and
   opacity: the model (LINE_STYLES_COMPARE: first model solid, wide and transparent, second model dashed, narrower and
-  opaque, drawn on top).
+  opaque, drawn on top; LINE_STYLE_REFERENCE_1D: the 1D reference, between them; a single model with the reference is
+  drawn as the second model).
 - Units: flow in ml/s, pressure in PRESSURE_UNIT (mmHg by default), volume in ml, area in cm2, radius and length in mm;
   the other variables in the units of the output files.
 
@@ -116,9 +126,15 @@ OUTPUT_DIR = None
 SAVE_PDF = True # one multi-page PDF, one page per module
 SAVE_PNG = True # one PNG per module, in a subfolder
 SHOW = False # open the figures (needs a display)
-# lines: (style, width [pt], opacity) for one model, and for the first and the second model of a comparison
+# fully 1D reference run (see the docstring): 'auto', the run folder of the hybrid model with every folder named after
+# its file prefix renamed, 'hybrid' replaced by '1d' (e.g. files_1d/aortic_bif_1d_v6/run000/ for aortic_bif_hybrid_v6),
+# used if it has results; None: no reference; or the path of its input.ini, or of its run folder
+REFERENCE_1D = 'auto'
+# lines: (style, width [pt], opacity) for one model, for the first and the second model of a comparison, and for the 1D
+# reference
 LINE_STYLE_SINGLE = ('-', 1.8, 1.0)
 LINE_STYLES_COMPARE = [('-', 3.6, 0.4), ('--', 1.8, 1.0)]
+LINE_STYLE_REFERENCE_1D = ('-', 1.1, 1.0)
 # =====================================================================================================================
 
 NAME = 'plot_simulation_results'
@@ -407,8 +423,10 @@ class Model:
         # 1d results
         self.vessels_1d = [name for name, row in self.vessels.items() if row['vessel_type'] == 'FV1D_vessel']
         self.results_1d = {} # vessel -> (t, {column: (units, values)}, length [cm] or None)
+        self.ini_1d = path_of('model_1d_config_path', None)
+        self.is_reference = False
         if self.coupled and self.vessels_1d:
-            self.read_1d(path_of('model_1d_config_path', None))
+            self.read_1d(self.ini_1d)
 
     def read_1d(self, ini_path):
         if ini_path is None or not os.path.isfile(ini_path):
@@ -434,7 +452,7 @@ class Model:
         except (OSError, ValueError, KeyError, configparser.Error) as e:
             warning(f"lengths of the 1d vessels not read from {input_fold} ({e}): their volumes are not plotted")
         if not os.path.isdir(self.results_1d_dir):
-            error(f"1d results folder {self.results_1d_dir} not found: run the hybrid model {self.prefix} first")
+            error(f"1d results folder {self.results_1d_dir} not found: run {self.prefix} first")
         files = os.listdir(self.results_1d_dir)
         for vessel in self.vessels_1d:
             matches = [f for f in files if re.fullmatch(r'sol1D_vessV?\d+_' + re.escape(vessel) + r'\.txt', f)]
@@ -594,6 +612,161 @@ class Model:
             ('' if module in self.vessels else ' (added at the generation)')
 
 
+class Reference1D(Model):
+    """Results of a fully 1D run of the Python 1d solver alone (input.ini): its 1d vessels, and its RCR terminals, named
+    after the 0d module at the outlet of their vessel in the models (terminal_names: vessel -> module)."""
+
+    def __init__(self, ini_path, settings, terminal_names):
+        self.settings = settings
+        self.user_inputs = ini_path
+        config = configparser.ConfigParser()
+        config.read(ini_path)
+        self.prefix = config.get('network', 'networkName', fallback=os.path.basename(os.path.dirname(ini_path)))
+        self.results_dir = os.path.dirname(ini_path)
+        self.external_modules_dir = None
+        self.coupled = False
+        self.is_reference = True
+        self.ini_1d = ini_path
+        self.tag = '1d ref'
+        self.period = settings.period if settings.period else config.getfloat('discretization', 'T0', fallback=None)
+        self.columns, self.derived, self.t0d = {}, {}, None
+        self.equivalences = Equivalences('', {})
+        test_fold = config.get('network', 'testFold', fallback=os.path.dirname(ini_path))
+        input_fold = config.get('network', 'inputFold', fallback='NA')
+        input_fold = os.path.join(test_fold if input_fold == 'NA' else input_fold,
+                                  config.get('network', 'inputFoldName', fallback='input_files'))
+        ids = {}
+        with open(os.path.join(input_fold, config.get('network', 'nameFile')), newline='') as f:
+            for row in csv.DictReader(f):
+                ids[int(row['vess_ID'])] = row['vess_name'].strip()
+        self.vessels = {name: {'BC_type': '', 'vessel_type': 'FV1D_vessel', 'inp_vessels': [], 'out_vessels': []}
+                        for _, name in sorted(ids.items())}
+        self.vessels_1d = list(self.vessels)
+        self.results_1d = {}
+        self.read_1d(ini_path)
+        if not self.results_1d:
+            error(f"no 1d results in {self.results_1d_dir}: run the fully 1D model {self.prefix} first")
+
+        # RCR terminals: pressure P (sol0D_RCRterm<vessel ID>.txt) and outflow (P - Pout)/R_T2, with R_T2 = (1 - R_T_frac)
+        # R_T (useImpedance 0) and Pout of [BCs] (Pv of [model] if absent), as in the 1d solver
+        vess = np.loadtxt(os.path.join(input_fold, config.get('network', 'vessFile')), comments='#', ndmin=2)
+        frac = config.getfloat('BCs', 'R_T_frac', fallback=0.1)
+        use_impedance = config.getint('calibration', 'useImpedance', fallback=1)
+        p_out = config.getfloat('BCs', 'Pout', fallback=config.getfloat('model', 'Pv', fallback=6666.))
+        self.terminals = {} # module -> (vessel, t, P [dyne/cm2], outflow [ml/s] or None)
+        for file_name in sorted(os.listdir(self.results_1d_dir)):
+            match = re.fullmatch(r'sol0D_RCRterm(\d+)\.txt', file_name)
+            if match is None or int(match.group(1)) not in ids:
+                continue
+            vessel = ids[int(match.group(1))]
+            names, units, data = read_columns(os.path.join(self.results_1d_dir, file_name))
+            rows = [r for r in vess if int(r[0]) == int(match.group(1))]
+            outflow = None
+            if use_impedance == 0 and rows and rows[0][6] > 0.:
+                outflow = (data[:, 1] - p_out)/((1. - frac)*rows[0][6])
+            module = terminal_names.get(vessel, f'RCR terminal of {vessel}')
+            self.terminals[module] = (vessel, data[:, 0], data[:, 1], outflow)
+            self.vessels[module] = {'BC_type': '', 'vessel_type': 'RCR', 'inp_vessels': [vessel], 'out_vessels': []}
+        # vessels, each followed by its terminal
+        order = []
+        for vessel in self.vessels_1d:
+            order += [vessel] + [m for m, t in self.terminals.items() if t[0] == vessel]
+        self.vessels = {name: self.vessels[name] for name in order}
+
+    def set_module_configs(self, configs, configs_by_type):
+        self.info = {name: (row['vessel_type'], row['BC_type'], None) for name, row in self.vessels.items()}
+        self.modules = list(self.vessels)
+
+    def entries(self, module):
+        if module in self.results_1d:
+            return self.entries_1d(module), []
+        if module in self.terminals:
+            vessel, t, pressure, outflow = self.terminals[module]
+            entries = [self.entry(module, 'P (RCR terminal)', 'inlet', 'dyne/cm2', pressure, t, kind='1d')]
+            if outflow is not None:
+                entries.append(self.entry(module, '(P - Pout)/R_T2 (RCR terminal)', 'outlet', 'ml/s', outflow, t,
+                                          kind='1d'))
+            return entries, []
+        return [], []
+
+    def describe(self, module):
+        if module in self.terminals:
+            return f"RCR terminal of the 1d solver at the outlet of {self.terminals[module][0]}"
+        return '1d vessel' if module in self.results_1d else 'not in the 1D reference'
+
+
+def find_reference_1d(setting, models):
+    """The input.ini of the fully 1D reference run, or None."""
+    if setting is None or str(setting).strip() in ('', 'None', 'none'):
+        return None
+    if str(setting).strip() != 'auto':
+        path = find_path(str(setting))
+        path = os.path.join(path, 'input.ini') if os.path.isdir(path) else path
+        if not os.path.isfile(path):
+            error(f"REFERENCE_1D: {path} not found")
+        return path
+    for m in models:
+        if m.coupled and m.ini_1d and 'hybrid' in m.prefix:
+            prefix_1d = m.prefix.replace('hybrid', '1d')
+            path = os.sep.join(prefix_1d if part == m.prefix else part for part in m.ini_1d.split(os.sep))
+            if path != m.ini_1d and os.path.isfile(path):
+                config = configparser.ConfigParser()
+                config.read(path)
+                res = os.path.join(config.get('network', 'testFold', fallback=os.path.dirname(path)),
+                                   config.get('results', 'outputFoldName', fallback='res'))
+                if os.path.isdir(res) and any(f.startswith('sol1D_') for f in os.listdir(res)):
+                    print(f"{NAME}: 1D reference {path} (REFERENCE_1D = 'auto', from {m.prefix})")
+                    return path
+                print(f"{NAME}: 1D reference {path} found, but it has no results in {res}: not plotted")
+    return None
+
+
+def line_style(model, models, settings):
+    """(style, width, opacity, z-order) of the curves of a model."""
+    models_ca = [m for m in models if not m.is_reference]
+    if len(models) == 1:
+        return settings.line_style_single + (3,)
+    if model.is_reference:
+        return settings.line_style_reference + (3,)
+    if len(models_ca) == 1: # a single model with the reference: drawn as the second model of a comparison
+        return settings.line_styles_compare[1] + (4,)
+    i = models_ca.index(model)
+    return settings.line_styles_compare[i] + (2 if i == 0 else 4,)
+
+
+def style_description(style):
+    names = {'-': 'solid', '--': 'dashed', ':': 'dotted', '-.': 'dash-dotted'}
+    return f"{names.get(style[0], style[0])}, {style[1]:g} pt, opacity {style[2]:g}"
+
+
+def differences(figures, models, windows):
+    """Differences between each model and the 1D reference, at the plotted times of the model: rows of (module,
+    quantity, label, model variable, reference variable, units, largest |difference|, RMS difference, range of the
+    reference curve)."""
+    rows = []
+    reference = [m for m in models if m.is_reference]
+    if not reference:
+        return rows
+    reference = reference[0]
+    for module, kind, entries in figures:
+        ref_entries = {(e['quantity'], e['label']): e for e in entries if e['model'] is reference}
+        for e in entries:
+            r = ref_entries.get((e['quantity'], e['label']))
+            if e['model'] is reference or r is None or e['units'] != r['units']:
+                continue
+            x, mask = windows[(id(e['model']), id(e['t']))]
+            xr, mask_r = windows[(id(reference), id(r['t']))]
+            xr, yr = xr[mask_r], r['y'][mask_r]
+            inside = mask & (x >= xr[0] - TOL) & (x <= xr[-1] + TOL)
+            if inside.sum() < 2:
+                continue
+            diff = e['y'][inside] - np.interp(x[inside], xr, yr)
+            rows.append((module, e['quantity'], e['label'], f"{e['model'].tag}: {e['variable']}", r['variable'],
+                         e['units'], float(np.max(np.abs(diff))), float(np.sqrt(np.mean(diff**2))),
+                         float(np.max(yr) - np.min(yr))))
+    return rows
+
+
 # ------------------------------------------------------ time axis ----------------------------------------------------
 def time_window(model, t, settings, label):
     """Plotted times and mask of the output times t of a run."""
@@ -727,8 +900,7 @@ def make_figure(plt, module, entries, models, settings, windows):
         members = sorted(members, key=lambda e: (rank[e['label']], models.index(e['model'])))
         for e in members:
             x, mask = windows[(id(e['model']), id(e['t']))]
-            i = models.index(e['model'])
-            style, width, opacity = LINE_STYLE_SINGLE if len(models) == 1 else LINE_STYLES_COMPARE[i]
+            style, width, opacity, zorder = line_style(e['model'], models, settings)
             if e['label'] == e['variable']:
                 legend = f"{e['model'].tag}: {e['variable']}"
             else:
@@ -736,8 +908,8 @@ def make_figure(plt, module, entries, models, settings, windows):
             if e['source']:
                 terms = e['source'].split(' + ')
                 legend += f" = {e['source']}" if len(terms) <= 2 else f" = {terms[0]} + ... ({len(terms)} terms)"
-            # the second model above all the curves of the first one
-            ax.plot(x[mask], e['y'][mask], style, color=colours[e['label']], lw=width, alpha=opacity, zorder=2 + i,
+            # the second model above all the curves of the first one, the 1D reference between them
+            ax.plot(x[mask], e['y'][mask], style, color=colours[e['label']], lw=width, alpha=opacity, zorder=zorder,
                     solid_capstyle='butt', label=legend)
         units = list(dict.fromkeys(e['units'] for e in members))
         ax.set_ylabel(f"{title} [{', '.join(units)}]" if units != ['dimensionless'] else f'{title} [-]')
@@ -759,16 +931,15 @@ def make_figure(plt, module, entries, models, settings, windows):
 def title_page(plt, models, settings, pages):
     fig = plt.figure(figsize=(11., 8.5))
     lines = [f"{NAME}: {' vs '.join(m.prefix for m in models)}", '']
-    for i, m in enumerate(models):
-        if len(models) == 1:
-            lines.append(f"{m.tag}: {m.prefix}")
-        else:
-            lines.append(f"{m.tag} ({['solid wide transparent', 'dashed narrow opaque'][i]} lines): {m.prefix}")
-        lines.append(f"    user inputs: {m.user_inputs}")
-        lines.append(f"    0d results: {m.results_dir}")
+    for m in models:
+        lines.append(f"{m.tag} ({style_description(line_style(m, models, settings))} lines): {m.prefix}")
+        lines.append(f"    {'1d input file' if m.is_reference else 'user inputs'}: {m.user_inputs}")
+        if not m.is_reference:
+            lines.append(f"    0d results: {m.results_dir}")
         if m.results_1d:
             lines.append(f"    1d results: {m.results_1d_dir}")
-        lines.append(f"    cardiac period: {m.period} s, outputs {m.t0d[0]:g}-{m.t0d[-1]:g} s")
+        t = m.t0d if m.t0d is not None else next(iter(m.results_1d.values()))[0]
+        lines.append(f"    cardiac period: {m.period} s, outputs {t[0]:g}-{t[-1]:g} s")
     lines += ['', f"time axis: {time_axis_label(settings)}; pressure in {settings.pressure_unit}, flow in ml/s, "
               f"volume in ml", '', 'pages:']
     lines += [f"  {i + 2}. {module} ({kind})" for i, (module, kind) in enumerate(pages)]
@@ -793,8 +964,13 @@ def parse_settings():
     parser.add_argument('--no-pdf', action='store_false', dest='save_pdf', default=SAVE_PDF)
     parser.add_argument('--no-png', action='store_false', dest='save_png', default=SAVE_PNG)
     parser.add_argument('--show', action='store_true', default=SHOW)
+    parser.add_argument('--reference-1d', default=REFERENCE_1D,
+                        help="fully 1D reference: 'auto', None, or the path of its input.ini (or run folder)")
     parser.add_argument('--list', action='store_true', help='print the modules and variables to plot, and stop')
     settings = parser.parse_args()
+    settings.line_style_single = tuple(LINE_STYLE_SINGLE)
+    settings.line_styles_compare = [tuple(s) for s in LINE_STYLES_COMPARE]
+    settings.line_style_reference = tuple(LINE_STYLE_REFERENCE_1D)
     settings.special_vessel_types = SPECIAL_VESSEL_TYPES
     settings.subplot_layouts = SUBPLOT_LAYOUTS
     settings.plot_unlisted_special_variables = PLOT_UNLISTED_SPECIAL_VARIABLES
@@ -823,6 +999,21 @@ def main():
             abs(models[0].period - models[1].period) > TOL:
         warning(f"the cardiac periods of {models[0].prefix} and {models[1].prefix} differ: "
                 f"{models[0].period} and {models[1].period} s")
+    reference_ini = find_reference_1d(settings.reference_1d, models)
+    if reference_ini is not None:
+        # name of the RCR terminal at the outlet of each 1d vessel: the 0d module there in the models
+        terminal_names = {}
+        for m in models:
+            for vessel, row in m.vessels.items():
+                for name in row['out_vessels']:
+                    other = m.vessels.get(name)
+                    if other is not None and other['vessel_type'] != 'FV1D_vessel' and \
+                            not other['vessel_type'].startswith(('volume_sum', 'sum_blood_vol')):
+                        terminal_names.setdefault(vessel, name)
+        models.append(Reference1D(reference_ini, settings, terminal_names))
+        if models[0].period and models[-1].period and abs(models[0].period - models[-1].period) > TOL:
+            warning(f"the cardiac periods of {models[0].prefix} and of the 1D reference {models[-1].prefix} differ: "
+                    f"{models[0].period} and {models[-1].period} s")
     configs, configs_by_type = read_module_configs([m.external_modules_dir for m in models])
     for m in models:
         m.set_module_configs(configs, configs_by_type)
@@ -851,7 +1042,7 @@ def main():
             entries += select(module, default, extra, patterns)
         if not entries:
             continue
-        # 0d, 1d, or the comparison 0d-0d or 0d-1d
+        # 0d, 1d, or the comparison 0d-0d, 0d-1d, ... (in the order of the models, the 1D reference last)
         kind = '-'.join(('1d' if module in m.results_1d else '0d') for m in models
                         if any(e['model'] is m for e in entries))
         figures.append((module, kind, entries))
@@ -881,10 +1072,11 @@ def main():
                 where = f"{e['model'].prefix} ({'1d' if e['kind'] == '1d' else '0d'} results)"
                 windows[key] = time_window(e['model'], e['t'], settings, where)
 
-    if not (settings.save_pdf or settings.save_png or settings.show):
+    has_reference = any(m.is_reference for m in models)
+    if not (settings.save_pdf or settings.save_png or settings.show or has_reference):
         warning("no PDF, no PNG and no figures shown (--no-pdf, --no-png, without --show): nothing to do")
         return
-    out_dir = settings.out or os.path.join(models[-1].results_dir, 'plots')
+    out_dir = settings.out or os.path.join([m for m in models if not m.is_reference][-1].results_dir, 'plots')
     out_dir = os.path.abspath(out_dir)
     os.makedirs(out_dir, exist_ok=True)
     name = '_vs_'.join(m.prefix for m in models)
@@ -897,6 +1089,8 @@ def main():
         pdf.savefig(fig)
         plt.close(fig)
     for i, (module, kind, entries) in enumerate(figures):
+        if not (settings.save_pdf or settings.save_png or settings.show):
+            break # only the differences from the 1D reference
         fig = make_figure(plt, module, entries, models, settings, windows)
         if pdf is not None:
             pdf.savefig(fig)
@@ -909,6 +1103,24 @@ def main():
         print(f"{NAME}: {len(figures)} figures written to {os.path.join(out_dir, name + '.pdf')}")
     if settings.save_png:
         print(f"{NAME}: {len(figures)} PNG files written to {png_dir}/")
+    rows = differences(figures, models, windows)
+    if rows:
+        path = os.path.join(out_dir, f'{name}_differences.csv')
+        with open(path, 'w', newline='') as f:
+            writer = csv.writer(f)
+            writer.writerow(['module', 'quantity', 'label', 'model variable', 'reference variable', 'units',
+                             'max abs difference', 'RMS difference', 'reference range', 'max abs difference / range',
+                             'RMS difference / range'])
+            for row in rows:
+                rel = [row[6]/row[8] if row[8] > 0. else float('nan'), row[7]/row[8] if row[8] > 0. else float('nan')]
+                writer.writerow(list(row[:6]) + [f'{v:.6g}' for v in list(row[6:]) + rel])
+        print(f"{NAME}: differences from the 1D reference ({len(rows)} pairs of curves, at the plotted times) written "
+              f"to {path}; for each model, the largest relative to the range of the reference curve:")
+        for tag in dict.fromkeys(r[3].split(':')[0] for r in rows):
+            own = [r for r in rows if r[3].split(':')[0] == tag]
+            for row in sorted(own, key=lambda r: -(r[6]/r[8] if r[8] > 0. else 0.))[:5]:
+                print(f"    {tag:>8s}  {row[0]:24s} {row[1]:8s} {row[2]:10s} max {row[6]:.4g} {row[5]} "
+                      f"({row[6]/row[8] if row[8] > 0. else float('nan'):.3g} of the range), RMS {row[7]:.4g} {row[5]}")
     if settings.show:
         plt.show()
 
