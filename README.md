@@ -16,12 +16,12 @@ BETA MODE: This AI-generated tutorial can be used to further understand the code
 
 # C++ models and coupled 1D–0D models
 
-> **Note:** this section documents the branch [`devel_1d0dcoupler_mpi`](https://github.com/beatriceghitti/circulatory_autogen/tree/devel_1d0dcoupler_mpi) of a fork of Circulatory Autogen (CA). It will move to the tutorial later.
+> **Note:** this section documents the branch [`devel_1d0dcoupler_mpi`](https://github.com/beatriceghitti/circulatory_autogen/tree/devel_1d0dcoupler_mpi) of a fork of Circulatory Autogen (CA). This branch will be merged with the official [circulatory_autogen release](https://github.com/physiomelinks/circulatory_autogen/tree/release/0.8.0) and this section will be integrated with the existing documentation (main / tutorial) later [TO DO].
 
 With `model_type: cpp`, CA generates a C++ version of a model, which runs without OpenCOR:
 
 - **Fully 0D model.** One C++ program integrates the 0D model, which is the CellML model translated into C++ by libCellML. It can use CVODE (SUNDIALS), PETSc or an explicit method.
-- **Coupled 1D–0D model (hybrid model).** Some vessels of the vessel array are 1D vessels, and the other modules form the 0D model. The 1D network is simulated by the Python 1D blood flow solver [`py-heterodim-hemo-solver`](https://github.com/beatriceghitti/py-heterodim-hemo-solver/tree/devel_coupler_mpi), folder `codes-1d-0d-varyng-params-tube-laws-CAcoupler`. The 0D model is simulated by a generated C++ program, the 0D solver `main0d`. A coupler relays the messages between the two solvers. The three programs run together as one MPI job.
+- **Coupled 1D–0D model (hybrid model).** Some vessels of the vessel array are 1D vessels, and the other modules form the 0D model. The 1D network is simulated by the Python 1D blood flow solver [`py-heterodim-hemo-solver`](https://github.com/beatriceghitti/py-heterodim-hemo-solver/tree/devel_coupler_mpi) [CHANGE THIS], folder `codes-1d-0d-varyng-params-tube-laws-CAcoupler`. The 0D model is simulated by a generated C++ program, the 0D solver `main0d`. A C++ coupler orchestrates the 1D-0D coupling and relays the messages between the two solvers. The three programs run together as one MPI job.
 
 **Contents**
 
@@ -39,36 +39,36 @@ The installation of everything below is described in [`requirements_cpp/REQUIREM
 
 | Software | Needed for |
 |---|---|
-| The Python of CA (see [Getting Started](tutorial/docs/getting-started.md)), with `libcellml` and `sympy` | generation |
-| C++17 compiler | all C++ models |
+| Python of CA (see [Getting Started](tutorial/docs/getting-started.md)), with `libcellml` and `sympy` | Generation |
+| C++17 compiler | All C++ models |
 | SUNDIALS (CVODES), version 7 or later, serial | `solver: CVODE`, and fully 0D models with an explicit solver |
 | PETSc | `solver: PETSC` |
-| MPI (Open MPI) | coupled models, and PETSc |
-| nlohmann-json | the coupler (coupled models) |
-| Python with `numpy`, `scipy`, `pandas`, `matplotlib` and `mpi4py` | the 1D solver (coupled models) |
-| The 1D solver, [`py-heterodim-hemo-solver`](https://github.com/beatriceghitti/py-heterodim-hemo-solver/tree/devel_coupler_mpi), branch `devel_coupler_mpi` | coupled models |
+| MPI (Open MPI) | Coupled models, and PETSc |
+| nlohmann-json | The coupler (coupled models) |
+| Python with `numpy`, `scipy`, `pandas`, `matplotlib` and `mpi4py` | The 1D solver (coupled models) |
+| The 1D solver, [`py-heterodim-hemo-solver`](https://github.com/beatriceghitti/py-heterodim-hemo-solver/tree/devel_coupler_mpi), branch `devel_coupler_mpi` | Coupled models |
 
-**One MPI for all the programs.** A coupled simulation is one MPI job. `mpirun`, the coupler, `main0d`, PETSc (if used) and `mpi4py` must all use the same MPI installation. Otherwise the job hangs or stops at start-up. On a cluster, load the same MPI module (e.g. `module load mpi/openmpi-x86_64` on the ABI HPC) before building and before every run. Build `mpi4py` from source against that MPI. `launch_coupled_mpi.bash` checks this before every coupled run.
+**One MPI for all the programs.** A coupled simulation is one MPI job. `mpirun`, the coupler, `main0d`, PETSc (if used) and `mpi4py` must all use the same MPI installation. Otherwise the job hangs or stops at start-up. On a cluster, load the same MPI module (e.g., `module load mpi/openmpi-x86_64` on the ABI HPC) before building and before every run. Build `mpi4py` from source against that MPI. `src/coupler/launch_coupled_mpi.bash` checks this before every coupled run.
 
 **Where the libraries are.** The Makefiles take the installation folders from the variables `SUNDIALS_DIR`, `NLOHMANN_JSON_DIR`, `PETSC_DIR` and `PETSC_ARCH`. Set each one in the environment (e.g. `export PETSC_DIR=/path/to/petsc-install` in `~/.bashrc`, or a module on a cluster), or change its default in the Makefile templates (`src/makefiles_cpp/`, `src/coupler/MakefileCoupler`). By default, SUNDIALS and nlohmann-json are taken from Spack, and PETSc from `$HOME/petsc-install`. Every build prints the folders it uses.
 
 ## User inputs
 
-These keys of `[file_prefix]_user_inputs.yaml` are specific to C++ models; the other keys are as for the other model types. A path can be absolute, or relative to the user inputs file where stated.
+These keys of `[file_prefix]_user_inputs.yaml` are specific to C++ models; the other keys are as for the other model types (e.g., CellML). A path can be absolute, or relative to the user inputs file where stated.
 
 | Key | Models | Meaning |
 |---|---|---|
 | `model_type` | all | `cpp` |
 | `solver` | all | ODE solver of the 0D model: `CVODE` or `PETSC`. Fully 0D models can also use the explicit `explEul`, `Heun`, `midpoint` or `RK4`. |
-| `solver_info: MaximumStep` | all | Maximum time step of the 0D solver [s]. In a coupled model, it is also the largest coupling time step. |
+| `solver_info: MaximumStep` | all | Maximum time step of the 0D solver [s]. In a coupled model, it sets also the largest coupling time step. |
 | `solver_info: MaximumNumberOfSteps` | all | Maximum number of internal steps of the 0D solver in one call. |
-| `solver_info: petsc_solver` | `PETSC` | PETSc scheme: `BDF1`, `CN` or `BDF2` (default). |
+| `solver_info: petsc_solver` | all | If `solver: PETSC`, set the PETSc scheme: `BDF1`, `CN` or `BDF2` (default). |
 | `dt` | all | Output time step [s]. |
 | `pre_time`, `sim_time` | all | The model runs from 0 to `pre_time + sim_time`, and its results are saved from `pre_time`. Both must be multiples of `dt`. |
 | `cpp_results_dir` | all | Results folder. Default: `simulation_outputs_cpp` next to `generated_models_dir`. |
 | `couple_to_1d` | coupled | `True`. |
 | `cpp_generated_models_dir` | coupled | Folder of the generated C++ files. Default: `[generated_models_dir]/[file_prefix]_cpp`. |
-| `create_main_0d` | coupled | `True` (default): write `main0d.cpp`, the main program of the 0D solver. `False` skips it, e.g. for a main program written by hand; the folder then cannot be built as generated. Fully 0D models do not use it: their main program is always in `[file_prefix].cc`. |
+| `create_main_0d` | coupled | `True` (default): write `main0d.cpp`, the main program of the 0D solver. `False` skips it, e.g., for a main program written by hand; the folder then cannot be built as generated. Fully 0D models do not use it: their main program is always in `[file_prefix].cc`. |
 | `solver_1d_type` | coupled | `py`, the Python 1D solver. A C++ 1D solver (`cpp`) is not implemented. |
 | `solver_1d_path` | coupled | Path of `run1DBFmodel.py` in `codes-1d-0d-varyng-params-tube-laws-CAcoupler` of the 1D solver (absolute, or relative to the user inputs file). |
 | `generate_1d` | coupled | `True`: write the 1D input files. |
@@ -97,7 +97,7 @@ Generation is run as for the other model types: `./run_autogeneration.sh` in `us
 
 A coupled model has one vessel array and one parameters file, as a fully 0D model:
 
-- **1D vessels.** A 1D vessel is a row of the vessel array with `vessel_type` `FV1D_vessel` (e.g. `BC_type` `nn`).
+- **1D vessels.** A 1D vessel is a row of the vessel array with `vessel_type: FV1D_vessel` and `BC_type: nn`.
 - **Parameters of a 1D vessel**, in SI units in the parameters file:
   - length `l_[vessel]`;
   - radius `r_0_[vessel]`, or `rProx_0_[vessel]` and `rDist_0_[vessel]` for a tapered vessel;
@@ -112,7 +112,7 @@ A coupled model has one vessel array and one parameters file, as a fully 0D mode
 
 At generation, the parser:
 
-- splits the vessel array into a 0D and a 1D vessel array;
+- splits the global vessel array into a 0D and a 1D vessel array;
 - finds the 1D–0D connections, and writes them in the connections file `[file_prefix]_coupler1d0d.json`. A connection is a node where one or more 1D vessel ends meet one port of a 0D module;
 - selects the variables each connection exchanges, from the ports of the 0D module, and fills in the parameters of the 0D model that the 1D solver sets;
 - replaces the boundary modules at 1D vessels (`inlet_flow`, `inlet_pressure`, `outlet_pressure`, `outlet_flow`) with boundary conditions of the 1D solver, whose values are written in `input.ini`;
@@ -150,10 +150,10 @@ In the folder of `model_1d_config_path` (the 1D run folder, `generate_1d: True`)
 | `ODEsolver`, `PETSc_solver` | The ODE solver of the 0D model, and the PETSc scheme. |
 | `T0` | The cardiac period, the parameter `T` of the model. |
 | `pre_time`, `sim_time` | The time window. |
-| `solver0d_path` | `main0d`. |
-| `python_path` | The Python that runs the 1D solver. By default, the Python of the OpenCOR used for the generation. Change it to use another Python, e.g. a conda environment. |
-| `solver1d_path` | `run1DBFmodel.py`. |
-| `initFile_sim1d_path` | `input.ini` of the 1D solver. |
+| `solver0d_path` | The path to `main0d`. |
+| `python_path` | The path to the Python that runs the 1D solver. By default, the Python of the OpenCOR used for the generation. Change it to use another Python, e.g., a conda environment. |
+| `solver1d_path` | The path to `run1DBFmodel.py`. |
+| `initFile_sim1d_path` | The path to the file `input.ini` for the run of the 1D solver. |
 | `initStatePath` | The folder of the initial state, or `None`. |
 
 ### Running
@@ -169,7 +169,7 @@ The script:
 2. builds the coupler in `src/coupler/` (`make -f MakefileCoupler`), only if needed (see "When the coupler is rebuilt" below);
 3. runs `src/coupler/launch_coupled_mpi.bash coupler_config.json`.
 
-`launch_coupled_mpi.bash` reads the configuration file. It then checks that the coupler and `main0d` were built from the current sources and that all the programs use the same MPI. Finally, it starts the three programs as one MPMD MPI job, with one rank each:
+`launch_coupled_mpi.bash` reads the configuration file. It then checks that the coupler and `main0d` were built from the current sources and that all the programs use the same MPI. Finally, it starts the three programs as one MPMD (Multiple Program, Multiple Data) MPI job, with one rank each:
 
 ```bash
 mpirun -np 1 coupler coupler_config.json \
@@ -199,12 +199,12 @@ mpirun -np 1 coupler coupler_config.json \
 
 - **0D**, in `[cpp_results_dir]/[file_prefix]/`:
   - `sol0D_states.txt` and `sol0D_variables.txt`, as for a fully 0D model;
-  - `sol0D_coupling.txt`: the 0D blood volume and the volume moved through each connection since the start.
+  - `sol0D_coupling.txt`: the 0D blood volume and the volume moved through each connection since the start (for diagnostic purposes).
 - **1D**, in `res/` of the 1D run folder, in CGS units:
-  - `sol1D_vess[ID]_[name].txt`: flow, pressure and area at the inlet, midpoint and outlet of each vessel, and their means over the vessel;
-  - `coupling_volumes.txt`: the volume checks of the 1D side.
+  - `sol1D_vess[ID]_[name].txt`: flow, pressure and area at the inlet, midpoint and outlet of each vessel, and their integral averages over the vessel;
+  - `coupling_volumes.txt`: the volume checks of the 1D side (for diagnostic purposes).
 - **Scripts** in `src/utilities/`, described in the tutorial ([Plotting the Results of C++ Models](tutorial/docs/model-generation-simulation.md#plotting-the-results-of-c-models), [Other Useful Scripts](tutorial/docs/other-features.md)):
-  - `plot_simulation_results.py` plots a hybrid model, alone or against its fully 0D model;
+  - `plot_simulation_results.py` plots a hybrid model, alone or against its fully 0D model (and/or against its fully 1D model, if open-loop network);
   - `plot_coupling_volume_checks.py` plots the mass conservation checks;
   - `make_fully_1d_reference.py` writes the fully 1D counterpart of an open-loop hybrid model, which `plot_simulation_results.py` can plot as a reference.
 
@@ -221,20 +221,20 @@ The three programs have separate roles:
 - the number of connections;
 - the cardiac period, `pre_time` and `sim_time`;
 - the time tolerance, and the save and end times;
-- the PETSc scheme;
+- the PETSc scheme (if applicable, `None` otherwise);
 - the protocol version.
 
-It then sends the table of the connections. Each solver checks these against its own files. On a mismatch, e.g. files from different generations or a coupler built from other sources, it stops the whole job with a message saying what to regenerate or rebuild.
+It then sends the table of the connections. Each solver checks these against its own files. On a mismatch (e.g., files from different generations or a coupler built from other sources), it stops the whole job with a message saying what to regenerate or rebuild.
 
-**Each coupling time step**, from tⁿ to tⁿ⁺¹:
+**Each coupling time step**, from $t^n$ to $t^{n+1}$:
 
 1. **Time step.** The 0D solver proposes its step (`MaximumStep`). The 1D solver takes the smaller of this step and its own CFL time step (shortened to end at the next output time). Both solvers use the step agreed.
-2. **Queries.** The 0D solver integrates from tⁿ to tⁿ⁺¹, with CVODE (stop time tⁿ⁺¹) or with one PETSc step. Every evaluation of its right-hand side is a query to the 1D solver: every internal step, every Newton iteration, and every column of the finite-difference Jacobian.
-    - The 0D solver sends the time t and, for each connection, the values of its port.
-    - The 1D solver solves the boundary problem of each connection, with the state of the vessel ends at t, and returns a flow or a pressure.
+2. **Queries.** The 0D solver integrates from $t^n$ to $t^{n+1}$, with CVODE (stop time $t^{n+1}$) or with one PETSc step. Every evaluation of its right-hand side is a query to the 1D solver: every internal step, every Newton iteration, and every column of the finite-difference Jacobian.
+    - The 0D solver sends the time $t$ and, for each connection, the values of its port.
+    - The 1D solver solves the boundary problem of each connection, with the state of the vessel ends at $t$, and returns a flow or a pressure.
     - The 1D solution itself is not changed by the queries.
-3. **Flux accumulators.** For each connection k, the 0D model integrates an extra state M_k: the volume moved through the connection. Its rate is the same flow that the volume equations of the 0D module use. At the end of the step, the 0D solver sends the increment ΔM_k.
-4. **1D update.** The 1D solver builds the boundary state of each coupled vessel end from the mean flow ΔM_k/Δt. It imposes ΔM_k exactly as the volume through the boundary face, and updates its vessels.
+3. **Flux accumulators.** For each connection k, the 0D model integrates an extra state $M_k$: the volume moved through the connection. Its rate is the same flow that the volume equations of the 0D module use. At the end of the step, the 0D solver sends the increment $\Delta M_k$.
+4. **1D update.** The 1D solver builds the boundary state of each coupled vessel end from the mean flow $\Delta M_k / \Delta t$. It imposes $\Delta M_k$ exactly as the volume through the boundary face to ensure mass conservation at each 1D-0D coupled interface, and updates its vessels.
 
    So, at every connection and every step, the volume that leaves the 0D model equals the volume that enters the 1D network, to round-off. This holds for every ODE solver of a coupled model.
 5. **Global connections.** If a volume sum includes 1D vessels, the 1D solver sends the total volume of the 1D network.
@@ -243,15 +243,15 @@ It then sends the table of the connections. Each solver checks these against its
 
 | 0D module at the node | 0D solver sends | 1D boundary problem | 1D solver returns |
 |---|---|---|---|
-| Receives a flow. Its pressure is sent through a resistance, or depends affinely on the received flow. | Its pressure P₀D and the resistance R ≥ 0, so that p = P₀D ± R·q. | The flow through R between P₀D and the vessel end, or an imposed pressure if R = 0. | Flow |
-| Receives a pressure, with one 1D vessel at the node. | Its flow Q₀D. | An imposed flow. | Pressure |
-| Receives a pressure, with two or more 1D vessels at the node. | Its flow Q₀D. | A junction of the 1D vessel ends with the 0D flow. | Pressure |
+| Receives a flow. Its pressure is sent through a resistance, or depends affinely on the received flow. | Its pressure $P^{0D}$ and the resistance $R \geq 0$, so that $p = P^{0D} \pm R\cdot q$. | The flow through $R$ between $P^{0D}$ and the vessel end, or an imposed pressure if $R = 0$. | Flow |
+| Receives a pressure, with one 1D vessel at the node. | Its flow $Q^{0D}$. | An imposed flow. | Pressure |
+| Receives a pressure, with two or more 1D vessels at the node. | Its flow $Q^{0D}$. | A junction of the 1D vessel ends with the 0D flow. | Pressure |
 
 - **Pressure-receiving modules whose flow depends affinely on the received pressure** are exchanged as flow-receiving ones (first row).
-- **Total pressure.** With `couplePtot_0d: 1` in `input.ini`, the pressure imposed or returned at a single vessel end without a resistance (R = 0, or the second row) is the total pressure p + ½ρu². The default, 0, uses the static pressure. At a junction of several vessels, `couplePtot` sets it, as at the 1D–1D junctions.
+- **Total pressure.** With `couplePtot_0d: 1` in `input.ini`, the pressure imposed or returned at a single vessel end without a resistance ($R = 0$, or the second row) is the total pressure $p + 0.5\rho u^2$. The default is `couplePtot_0d: 0` and uses the static pressure $p$. At a junction of several vessels, `couplePtot` sets it (default is 1), as at the fully 1D junctions.
 - **Units.** The 0D model uses SI units, and the 1D solver uses CGS units. The 1D solver converts the values.
 
-**ODE solvers.** A coupled model must use CVODE or PETSc (`BDF1`, `CN` or `BDF2`). The generator, the coupler and the 1D solver refuse the explicit solvers: the 0D parts of a coupled model are stiff, and an explicit method whose step is the coupling time step is unstable. `BDF2` is the default PETSc scheme because it damps the stiff modes of the 0D model, which `CN` does not. The CVODE tolerances are set in the generator (`REL_TOL`, `ABS_TOL` in `src/generators/CVSCppGenerator.py`).
+**ODE solvers.** A coupled model must use CVODE or PETSc (`BDF1`, `CN` or `BDF2`). The generator, the coupler and the 1D solver refuse the explicit solvers: the 0D parts of a coupled model are stiff, and an explicit method whose step is the coupling time step can be unstable in general. `BDF2` is the default PETSc scheme because it damps the stiff modes of the 0D model, which `CN` does not. The CVODE tolerances are set in the generator (`REL_TOL`, `ABS_TOL` in `src/generators/CVSCppGenerator.py`).
 
 **Time synchronisation and errors.**
 
@@ -265,12 +265,12 @@ It then sends the table of the connections. Each solver checks these against its
 
 **Volume checks.** `sol0D_coupling.txt` and `coupling_volumes.txt` give four checks, which `plot_coupling_volume_checks.py` plots:
 
-1. per connection, the volume received by the 1D vessels against M_k;
+1. per connection, the volume received by the 1D vessels against $M_k$;
 2. the volume balance of the 1D network;
 3. the volume of the 0D model plus the volumes moved through the connections;
 4. the total blood volume, constant for a closed-loop model.
 
-The balance of the 1D network (check 2) is exact apart from the 1D–1D junctions of the 1D solver. These conserve mass only to the accuracy of their numerical method, and the residual of check 2 measures that leak.
+The balance of the 1D network (check 2) is exact apart from the 1D junctions of the 1D solver. These conserve mass only to the accuracy of their numerical method, and the residual of check 2 measures that leak.
 
 ## Current limitations
 
