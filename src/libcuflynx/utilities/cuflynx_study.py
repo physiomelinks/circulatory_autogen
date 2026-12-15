@@ -67,6 +67,9 @@ are. Nothing re-runs a study from its manifest: :func:`read_study` resolves outp
 only to read their results, and :func:`generation_inputs` returns no output directory, so a study
 opened elsewhere never writes into the recorded path.
 
+:func:`working_dir_runs` lists the runs a working dir holds and :func:`prune_working_dir` deletes
+those not kept, with the input versions only they used, before an export.
+
 :func:`export_working_dir` is how a working dir is shared. ``<W>`` itself is not changed; in the
 zip, the archived user_inputs yamls name relative output directories (an outside one in the home
 the working dir has for that output, with a warning) and name each input by its stored copy, the
@@ -1472,3 +1475,252 @@ def export_working_dir(working_dir, zip_path):
                   f'unchanged.')
         left_behind.append({'original': path, 'relative': copy, 'input': True})
     return left_behind
+
+
+# -- pruning a working dir --------------------------------------------------------------------
+
+#: The step kinds whose values the target takes, so a workflow needs their runs while they are in it.
+VALUE_KINDS = ('calibration', 'set', 'combine', 'joint')
+
+
+def _manifests_in(root):
+    """The manifests under ``root`` (not in hidden folders), as absolute paths in sorted order."""
+    found = []
+    for folder, dirs, names in os.walk(root):
+        dirs[:] = sorted(d for d in dirs if not d.startswith('.'))
+        found += [os.path.join(folder, n) for n in sorted(names) if n.endswith(MANIFEST_SUFFIX)]
+    return found
+
+
+def _size(path):
+    """The bytes of every file under ``path`` (a file or a folder)."""
+    if os.path.isfile(path):
+        return os.path.getsize(path)
+    total = 0
+    for folder, _dirs, names in os.walk(path):
+        for name in names:
+            full = os.path.join(folder, name)
+            if not os.path.islink(full):
+                total += os.path.getsize(full)
+    return total
+
+
+def _relative(root, path):
+    return os.path.relpath(path, root).replace(os.sep, '/')
+
+
+def _within(path, folders):
+    """Whether ``path`` is one of ``folders`` or inside one."""
+    return any(path == f or _inside(path, f) for f in folders)
+
+
+def _workflow_needs(raw, here):
+    """``{step id: why the workflow needs its run}`` for the workflow a workflow manifest
+    ``raw`` (in the folder ``here``) records, or None when the workflow cannot be read."""
+    from libcuflynx.calibration_workflow.spec import load_workflow
+
+    record = raw.get('workflow') or {}
+    try:
+        workflow = load_workflow(os.path.join(here, record.get('file') or ''),
+                                 (raw.get('system') or {}).get('module_library_dirs'))
+    except Exception:
+        return None
+    needs = {}
+    for step in workflow.steps:
+        for ids in step.sources().values():
+            for source in ids:
+                needs.setdefault(source, f'step {step.id} takes from it')
+    for step in workflow.steps:
+        if step.kind in VALUE_KINDS and not getattr(step, 'point', False):
+            needs.setdefault(step.id, 'the target takes its values')
+    return {step.id: needs.get(step.id) for step in workflow.steps}
+
+
+def working_dir_runs(working_dir, in_use=None):
+    """The runs a working dir holds, newest first, for choosing which to keep.
+
+    A run is a ``runs`` or ``sensitivity`` entry of a manifest under ``working_dir`` (its output
+    directory) or the run folder of a calibration workflow (the folder of the manifest whose
+    ``workflow`` records its steps); a workflow step's run lies inside its workflow's folder.
+    An entry outside the working dir is left out: it does not travel with it.
+
+    A step's run is needed, and ``locked`` with a ``reason``, while the step is in its workflow
+    and a later step takes from it or the target takes its values; every run of a workflow that
+    cannot be read is locked. ``in_use`` (``{folder: reason}``, absolute or relative to
+    ``working_dir``) locks more, such as the run folder of a workflow open in an app.
+
+    Args:
+        working_dir: the working dir.
+        in_use: folders to lock, with the reason.
+
+    Returns:
+        ``[{'id', 'kind', 'label', 'method', 'status', 'updated', 'bytes', 'within', 'locked',
+        'reason'}]``: ``id`` the run's folder relative to the working dir (with ``/``),
+        ``kind`` ``workflow``, ``run`` or ``sensitivity``, and ``within`` the id of the
+        workflow run holding it, or None.
+    """
+    root = os.path.abspath(working_dir)
+    locks = {os.path.normpath(os.path.join(root, folder)): reason
+             for folder, reason in (in_use or {}).items()}
+    workflows, runs = {}, []
+    manifests = [(m, _read_raw(m)) for m in _manifests_in(root)]
+    for location, raw in manifests:
+        record = raw.get('workflow') or {}
+        if isinstance(record, dict) and 'steps' in record:
+            here = os.path.dirname(location)
+            workflows[here] = (record.get('name') or os.path.basename(here),
+                               _workflow_needs(raw, here))
+            runs.append({'path': here, 'kind': 'workflow', 'method': 'workflow',
+                         'label': f'workflow {record.get("name") or os.path.basename(here)}',
+                         'status': 'finished' if record.get('complete') else 'incomplete',
+                         'updated': raw.get('updated'), 'step': None})
+    for location, raw in manifests:
+        here = os.path.dirname(location)
+        record = raw.get('workflow') if isinstance(raw.get('workflow'), dict) else {}
+        for section in ENTRY_SECTIONS:
+            for entry in raw.get(section) or []:
+                if not isinstance(entry, dict) or not entry.get('dir') or entry.get('outside'):
+                    continue
+                path = os.path.normpath(os.path.join(here, entry['dir']))
+                if not _inside(path, root) or path == root or not os.path.exists(path):
+                    continue
+                kind = 'run' if section == 'runs' else 'sensitivity'
+                step = record.get('step')
+                runs.append({'path': path, 'kind': kind, 'method': entry.get('method'),
+                             'label': f'{step}: {entry["dir"]}' if step else entry['dir'],
+                             'status': entry.get('status'), 'updated': entry.get('updated'),
+                             'step': step})
+    out = []
+    for run in runs:
+        path = run.pop('path')
+        holders = [w for w in workflows if w != path and _inside(path, w)]
+        within = max(holders, key=len) if holders else None
+        reason = next((why for folder, why in locks.items() if path == folder), None)
+        if reason is None and within and run['step']:
+            name, needs = workflows[within]
+            if needs is None:
+                reason = f'workflow {name} could not be read, so what it needs is not known'
+            elif needs.get(run['step']):
+                reason = f'{needs[run["step"]]} (workflow {name})'
+        run.pop('step')
+        out.append({'id': _relative(root, path), **run, 'bytes': _size(path),
+                    'within': _relative(root, within) if within else None,
+                    'locked': reason is not None, 'reason': reason})
+    out.sort(key=lambda r: str(r.get('updated') or ''), reverse=True)
+    return out
+
+
+def _named_paths(raw, here, root, found):
+    """Add to ``found`` every existing path inside ``root`` that a manifest ``raw`` (in ``here``)
+    names, at any depth."""
+    if isinstance(raw, dict):
+        for item in raw.values():
+            _named_paths(item, here, root, found)
+    elif isinstance(raw, list):
+        for item in raw:
+            _named_paths(item, here, root, found)
+    elif isinstance(raw, str) and raw:
+        full = os.path.normpath(raw if os.path.isabs(raw) else os.path.join(here, raw))
+        if _inside(full, root) and os.path.exists(full):
+            found.add(full)
+
+
+def prune_working_dir(working_dir, keep, in_use=None, dry_run=False):
+    """Delete the runs of a working dir that are not kept, and what only they needed.
+
+    Every run :func:`working_dir_runs` lists is deleted unless it is in ``keep`` or locked; a
+    run inside a deleted workflow run goes with it, locked or not. Then:
+
+    - every manifest drops its entries for the deleted runs;
+    - each ``inputs/index.json`` under the working dir drops the deleted runs from its versions'
+      ``runs``, and an input version goes (its folder and its index entry) when every run that
+      used it is deleted and no manifest left names a file in it. A version that records no run
+      is kept, since nothing says who uses it.
+
+    Args:
+        working_dir: the working dir.
+        keep: the ids (from :func:`working_dir_runs`) of the runs to keep.
+        in_use: as for :func:`working_dir_runs`.
+        dry_run: say what would be deleted, and delete nothing.
+
+    Returns:
+        ``{'runs': [ids], 'inputs': [folders relative to the working dir], 'bytes': int}``:
+        what was (or would be) deleted and the bytes it frees.
+
+    Raises:
+        ValueError: ``keep`` names a run the working dir does not hold.
+    """
+    root = os.path.abspath(working_dir)
+    runs = working_dir_runs(root, in_use)
+    ids = {run['id'] for run in runs}
+    unknown = sorted(set(keep) - ids)
+    if unknown:
+        raise ValueError(f'{root} holds no run {", ".join(unknown)}')
+    kept = set(keep) | {run['id'] for run in runs if run['locked']}
+    doomed = [run['id'] for run in runs if run['id'] not in kept]
+    doomed = [i for i in doomed if not any(o != i and _inside(os.path.join(root, i),
+                                                               os.path.join(root, o))
+                                           for o in doomed)]
+    gone = [os.path.normpath(os.path.join(root, i)) for i in doomed]
+
+    manifests = [m for m in _manifests_in(root) if not _within(m, gone)]
+    named = set()
+    for location in manifests:
+        raw = _read_raw(location)
+        here = os.path.dirname(location)
+        for section in ENTRY_SECTIONS:
+            raw[section] = [e for e in raw.get(section) or [] if not (
+                isinstance(e, dict) and e.get('dir') and not e.get('outside')
+                and _within(os.path.normpath(os.path.join(here, e['dir'])), gone))]
+        _named_paths(raw, here, root, named)
+
+    removed, freed = [], sum(_size(path) for path in gone)
+    indexes, original = {}, {}
+    for location in [os.path.join(f, INPUTS_DIR, INDEX_FILE) for f in
+                     [os.path.dirname(m) for m in manifests] + [root]]:
+        base = os.path.dirname(os.path.dirname(location))
+        if os.path.isfile(location) and base not in indexes and not _within(base, gone):
+            indexes[base] = original[base] = read_index(base)
+    for base, versions in indexes.items():
+        left = []
+        for version in versions:
+            used = [r for r in version.get('runs') or []]
+            alive = [r for r in used if not _within(
+                os.path.normpath(r if os.path.isabs(r) else os.path.join(base, r)), gone)]
+            folder = os.path.normpath(os.path.join(base, version.get('folder') or ''))
+            if used and not alive and version.get('folder') and _inside(folder, base) \
+                    and not any(_within(p, [folder]) for p in named):
+                removed.append(folder)
+                continue
+            left.append({**version, 'runs': alive})
+        indexes[base] = left
+    freed += sum(_size(f) for f in removed if os.path.exists(f))
+    result = {'runs': doomed, 'inputs': [_relative(root, f) for f in removed], 'bytes': freed}
+    if dry_run:
+        return result
+
+    for path in gone + removed:
+        if os.path.isdir(path):
+            shutil.rmtree(path)
+        elif os.path.exists(path):
+            os.remove(path)
+    for location in manifests:
+        raw = _read_raw(location)
+        here = os.path.dirname(location)
+        changed = False
+        for section in ENTRY_SECTIONS:
+            entries = raw.get(section)
+            if not entries:
+                continue
+            left = [e for e in entries if not (
+                isinstance(e, dict) and e.get('dir') and not e.get('outside')
+                and _within(os.path.normpath(os.path.join(here, e['dir'])), gone))]
+            if len(left) != len(entries):
+                raw[section], changed = left, True
+        if changed:
+            _write_atomic(location, raw)
+    with _INDEX_LOCK:
+        for base, versions in indexes.items():
+            if versions != original[base]:
+                _write_index(base, versions)
+    return result

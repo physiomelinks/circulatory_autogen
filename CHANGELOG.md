@@ -7,6 +7,12 @@ next release; add to that section as you land a change.
 
 ### Added
 
+- `cuflynx_study.working_dir_runs` lists a working dir's runs (manifest `runs` and
+  `sensitivity` entries, and each calibration workflow's run folder) with their time, size and
+  status, locking a workflow step's run while a later step or the target takes from it, and
+  `cuflynx_study.prune_working_dir` deletes the runs not kept, the input versions only they
+  used and their manifest entries (`dry_run` says what it would delete), for preparing a
+  working dir for export (#878).
 - A calibration workflow step may write `"fixed_from": "all"`: every calibration, set and
   combine step listed before it whose values reach the target, in workflow order (not a point
   step, nor the inputs of an earlier combine step). A whole-model calibration after per-module
