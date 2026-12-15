@@ -1,22 +1,28 @@
 # PETSc configuration
-# Adjust PETSC_DIR and PETSC_ARCH as needed
-
-# THE LINE BELOW MUST BE CHANGED
-PETSC_DIR=/home/bghi639/petsc-install
+# PETSC_DIR: folder of the PETSc installation. PETSC_ARCH: PETSc build configuration, empty for an installation made
+# with 'make install' (configure --prefix), or e.g. arch-linux-c-opt for a build used from the PETSc source folder.
+# '?=' sets them only if they are not set yet, so they can be given in two ways:
+# - in the environment, e.g. 'export PETSC_DIR=/path/to/petsc-install' (in ~/.bashrc, or set by a PETSc module on a
+#   cluster): the values of the environment are used, and the lines below are ignored;
+# - otherwise, by changing the lines below.
+# (A value on the make command line, e.g. 'make -f MakefilePETSC PETSC_DIR=/path/to/petsc-install', is used in any case.)
+PETSC_DIR ?= /home/bghi639/petsc-install
 # The line below is for Docker container environment
-# PETSC_DIR=/opt/petsc-install
+# PETSC_DIR ?= /opt/petsc-install
 
-PETSC_ARCH=
-# PETSC_ARCH=""
-# PETSC_ARCH = arch-linux-c-opt
+PETSC_ARCH ?=
+# PETSC_ARCH ?= arch-linux-c-opt
+
+# Where PETSc is taken from (environment, file or command line), since a value in the environment replaces the lines above
+$(info MakefilePETSC :: PETSC_DIR = $(PETSC_DIR) ($(origin PETSC_DIR)), PETSC_ARCH = $(PETSC_ARCH) ($(origin PETSC_ARCH)))
 
 # Verify that the directory actually exists
 ifeq ($(wildcard $(PETSC_DIR)),)
-  $(error PETSC_DIR=$(PETSC_DIR) does not exist)
+  $(error PETSC_DIR = $(PETSC_DIR) ($(origin PETSC_DIR)) does not exist: set PETSC_DIR in the environment, or change it in this Makefile)
 endif
 
 ifeq ($(wildcard $(PETSC_DIR)/include/petsc.h),)
-  $(error PETSC_DIR=$(PETSC_DIR) does not contain petsc.h)
+  $(error PETSC_DIR = $(PETSC_DIR) ($(origin PETSC_DIR)) does not contain include/petsc.h)
 endif
 
 include $(PETSC_DIR)/lib/petsc/conf/variables
@@ -24,7 +30,9 @@ include $(PETSC_DIR)/lib/petsc/conf/variables
 # General compiler settings
 CXX      := mpicxx # PETSc is built with MPI
 CXXFLAGS := -std=c++17 -Wall -Wextra
-CXXFLAGS += -I$(PETSC_DIR)/include
+# include folders of PETSc (from lib/petsc/conf/variables): $(PETSC_DIR)/include, and also
+# $(PETSC_DIR)/$(PETSC_ARCH)/include for a build used from the PETSc source folder
+CXXFLAGS += $(PETSC_CC_INCLUDES)
 CXXFLAGS += -Iinclude
 LDFLAGS  += $(PETSC_LIB)
 
