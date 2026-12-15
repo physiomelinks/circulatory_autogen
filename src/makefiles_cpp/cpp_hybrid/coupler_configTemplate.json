@@ -2,13 +2,13 @@
     "inputFold": "./",
     "networkName": "model_hybrid",
     "ODEsolver": "CVODE",
-    "PETSc_solver": "CN",
+    "PETSc_solver": "BDF2",
     "T0": 1.0,
     "pre_time": 0.0,
     "sim_time": 3.0,
     "solver0d_path": "./main0d",
-    "python_path": "/home/bghi639/anaconda3/bin/python",
-    "solver1d_path": "<path of run1DBFmodel.py of the Python 1d solver>",
+    "python_path": "<path_to_OpenCOR>/python",
+    "solver1d_path": "<path_to_Python_1d_solver>/run1DBFmodel.py",
     "initFile_sim1d_path": "../../files_1d/model_hybrid/run000/input.ini",
     "initStatePath": "None"
 }
