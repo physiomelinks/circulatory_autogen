@@ -71,6 +71,32 @@ def refuse_grouped_entries(param_id_info):
         f"CVODE_myokit, whose gradients support them, or set do_ad: false.")
 
 
+def refuse_multi_segment_protocol(protocol_info):
+    """Raise for a protocol the AADC gradient cannot represent.
+
+    Every AADC gradient path -- the standard tape, ``bdf_newton`` and both strategies of
+    ``semi_implicit_signed`` -- integrates one straight-line segment and scores it against the
+    experiment-0 / sub-experiment-0 observables and weights. A protocol with several cost
+    experiments or sub-experiments resets the state and changes parameters per segment, so
+    using the first segment would silently differentiate (and, under do_ad, minimise) a different
+    cost. A prediction/validation-only experiment is not part of the cost and does not count.
+    Support is #258.
+    """
+    if not protocol_info:
+        return
+    num_experiments = protocol_info.get("num_experiments", 1)
+    num_sub_per_exp = list(protocol_info.get("num_sub_per_exp", [1]))
+    from libcuflynx.parsers.PrimitiveParsers import cost_experiment_idxs
+    if cost_experiment_idxs(protocol_info) == [0] and num_sub_per_exp[0] == 1:
+        return
+    if num_experiments > 1 or any(n > 1 for n in num_sub_per_exp):
+        raise NotImplementedError(
+            f'the AADC gradient cannot represent a protocol with {num_experiments} '
+            f'experiment(s) and sub-experiment counts {list(num_sub_per_exp)}: every AADC '
+            f'gradient method integrates a single straight-line segment. Use a '
+            f'single-experiment obs_data, or turn off do_ad.')
+
+
 def cost_and_grad(pid, param_vals):
     """Compute J(p) and ∇J(p) via AADC.
 
@@ -82,6 +108,9 @@ def cost_and_grad(pid, param_vals):
     This is the AADC analogue of CasADi's symbolic BDF with rootfinder + IFT.
     """
     refuse_grouped_entries(pid.param_id_info)
+    # Before the method dispatch, so bdf_newton and semi_implicit_signed refuse too: they read
+    # only the first segment's observables and weights (#258).
+    refuse_multi_segment_protocol(getattr(pid, 'protocol_info', None))
     # Common setup: resolve param names and set values
     param_names_raw = pid.param_id_info["param_names"]
     param_names = []
@@ -130,22 +159,8 @@ def cost_and_grad(pid, param_vals):
     cost_funcs = pid.cost_funcs_dict
     cost_types = pid.cost_type
 
-    # The tape records one straight-line integration, so it cannot express a protocol with
-    # several experiments / sub-experiments (each of which resets the state and changes
-    # parameters). Refuse rather than silently differentiate the wrong thing.
     num_experiments = pid.protocol_info["num_experiments"] if pid.protocol_info else 1
     num_sub_per_exp = pid.protocol_info["num_sub_per_exp"] if pid.protocol_info else [1]
-    # A prediction/validation-only experiment is not part of the cost, so it does not count;
-    # the tape then records experiment 0, which must be the (only) one the cost uses.
-    from libcuflynx.parsers.PrimitiveParsers import cost_experiment_idxs
-    cost_exps = cost_experiment_idxs(pid.protocol_info) if pid.protocol_info else [0]
-    if cost_exps == [0] and num_sub_per_exp[0] == 1:
-        pass
-    elif num_experiments > 1 or any(n > 1 for n in num_sub_per_exp):
-        raise NotImplementedError(
-            f'the AADC tape cannot represent a protocol with {num_experiments} experiment(s) '
-            f'and sub-experiment counts {list(num_sub_per_exp)}: it records a single '
-            f'straight-line integration. Use a single-experiment obs_data, or turn off do_ad.')
 
     # The tape cost (cost_on_tape below) reproduces observables whose operand is a state or an
     # algebraic variable (recomputed on the tape from the states), as a constant with operation

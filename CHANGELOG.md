@@ -201,6 +201,10 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- The AADC gradient (`model_type: aadc_python` with `do_ad`) refuses a protocol with several
+  sub-experiments or cost experiments on every method, not only on the standard tape:
+  `bdf_newton` and both `semi_implicit_signed` strategies (`tape`, `kernel`) returned the cost
+  and gradient of the first segment alone, without an error (#258).
 - A run whose launcher started several ranks but whose processes each see an MPI.COMM_WORLD of
   one (an mpiexec from another MPI implementation than mpi4py's, such as MPICH's Hydra with an
   Open MPI mpi4py) raises naming the mismatch before it writes anything. Each process used to
