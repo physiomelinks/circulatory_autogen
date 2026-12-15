@@ -45,8 +45,17 @@ $(TARGET): $(OBJS)
 DEPFLAGS = -MMD -MP
 DEPS := $(OBJS:.o=.d)
 
+# Build identity: what the coupler is built with, i.e. the MPI compiler wrapper (its path and the compile line it runs),
+# the version of mpirun, nlohmann-json and the flags. It is written to $(BUILD_ID_FILE) only when it changes, and every
+# object file depends on that file. So make rebuilds the coupler when it was built with another MPI (e.g. after loading
+# another MPI module, from another machine that shares this folder, or after an MPI upgrade) or with other settings, and
+# otherwise only when its sources change: 'make clean' is not needed.
+BUILD_ID_FILE = .build_id
+BUILD_ID := $(shell command -v $(CXX)) | $(shell $(CXX) --showme 2> /dev/null || $(CXX) -show 2> /dev/null) | $(shell mpirun --version 2>&1) | $(NLOHMANN_JSON_DIR) | $(CPPFLAGS) $(CXXFLAGS)
+$(shell printf '%s\n' '$(BUILD_ID)' | cmp -s - $(BUILD_ID_FILE) || printf '%s\n' '$(BUILD_ID)' > $(BUILD_ID_FILE))
+
 # Compile source files
-%.o: %.cpp %.d
+%.o: %.cpp %.d $(BUILD_ID_FILE)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(DEPFLAGS) -c $< -o $@
 
 # .d files: written by the compiler (no rule to make them), and read only if they exist
@@ -55,6 +64,6 @@ include $(wildcard $(DEPS))
 
 # Clean
 clean:
-	rm -f $(OBJS) $(DEPS) $(TARGET)
+	rm -f $(OBJS) $(DEPS) $(TARGET) $(BUILD_ID_FILE)
 
 .PHONY: all clean

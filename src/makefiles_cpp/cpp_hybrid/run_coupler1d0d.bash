@@ -32,8 +32,14 @@ fi
 
 cd "$FOLDERcoupler" || fail "cannot enter the coupler folder $FOLDERcoupler"
 
-make -f MakefileCoupler clean
-make -f MakefileCoupler || fail "the build of the coupler failed"
+# The coupler is shared by all the models (src/coupler of circulatory_autogen). make rebuilds it only when needed: when
+# its sources change, or when it was built with another MPI or other settings (see MakefileCoupler). 
+# No 'make clean', so that runs started at the same time do not delete it under each other; flock: one build at a time.
+if command -v flock > /dev/null; then
+    flock .build_lock make -f MakefileCoupler || fail "the build of the coupler failed"
+else
+    make -f MakefileCoupler || fail "the build of the coupler failed"
+fi
 
 
 echo "*** RUNNING THE COUPLER NOW ***"

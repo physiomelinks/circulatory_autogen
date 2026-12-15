@@ -51,7 +51,7 @@ A coupled simulation is one MPI job with three programs: the coupler, the 0D sol
 - PETSc, if used;
 - `mpi4py`, in the Python of the 1D solver.
 
-With different MPIs, the job hangs or stops in `MPI_Init`, or each program starts its own job. If you change MPI, rebuild all of them: PETSc, `mpi4py`, the coupler and `main0d`.
+With different MPIs, the job hangs or stops in `MPI_Init`, or each program starts its own job. If you change MPI, rebuild PETSc and `mpi4py` by hand. The run script of a coupled model rebuilds `main0d` at every run, and the coupler whenever it was built with another MPI (see "When the coupler is rebuilt" in the README).
 
 **Ubuntu.** Install Open MPI:
 
