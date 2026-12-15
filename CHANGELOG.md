@@ -11,7 +11,9 @@ next release; add to that section as you land a change.
   on its own model, obs_data and params_for_id, over the mean cost of all their observables.
   Each group of `tie` names target values that are one parameter of the fit, so separate
   module calibrations can share a constant the target holds once. It starts from the parts'
-  best fits, and its values replace theirs in later steps and in the target (#876).
+  best fits, and its values replace theirs in later steps and in the target. Each part is viewed
+  (`workflow_model(..., 'joint/part')`) as its own model with the values the joint fit gave it,
+  its outputs and the joint cost history beside them (#876).
 - A calibration workflow step may write `"fixed_from": "all"`: every calibration, set and
   combine step listed before it whose values reach the target, in workflow order (not a point
   step, nor the inputs of an earlier combine step). A whole-model calibration after per-module

@@ -1661,6 +1661,8 @@ class _Run:
                                       for slot in vector.entries],
                       'param_mins': vector.mins, 'param_maxs': vector.maxs}
         base = engines[0].param_id
+        from libcuflynx.param_id.run_history import save_param_bounds
+        self.on_root(lambda: save_param_bounds(joint_info, run_dir))
         optimiser = base.make_optimiser(cost, joint_info,
                                         Normalise_class(vector.mins, vector.maxs), run_dir)
         self._run_stage(step, 'joint fit', optimiser.run)
@@ -1678,6 +1680,10 @@ class _Run:
                 case_dir = engine.output_dir
                 save_npy_atomic(os.path.join(case_dir, 'best_param_vals'), values)
                 save_npy_atomic(os.path.join(case_dir, 'best_cost'), float(part_costs[i]))
+                # the cost the part was fitted under: the joint one
+                history = os.path.join(run_dir, 'best_cost_history.csv')
+                if os.path.isfile(history):
+                    shutil.copyfile(history, os.path.join(case_dir, 'best_cost_history.csv'))
                 try:
                     pid.save_all_outputs_per_experiment(values, suffix='')
                     engine._write_best_fit_errors()
@@ -2828,13 +2834,48 @@ def _steps_status(run):
 
 
 TARGET_VIEW = 'target'
+#: Between a joint step's id and one of its parts in a view's name (``joint/part``): step ids
+#: hold no ``/``.
+JOINT_PART = '/'
+
+
+def joint_part_view(joint_id, part_id):
+    '''The view of part ``part_id`` of joint step ``joint_id``: its own model, with the values
+    the joint fit gave it.'''
+    return f'{joint_id}{JOINT_PART}{part_id}'
+
+
+def _joint_part_result(result, joint, rs):
+    '''The joint step's ``result`` as its part ``rs`` (a resolved calibration step) sees it:
+    the part's values, named in its own model, its best cost and output directory, and the
+    joint fit's under ``joint``. A result not done is returned as it is.'''
+    if not result or result.get('status') != 'done':
+        return result
+    part = rs.step.id
+    info = (result.get('parts') or {}).get(part) or {}
+    by_target = {r['target_model_name']: r for r in result.get('calibrated') or []}
+    calibrated = []
+    for parameter in rs.parameters:
+        in_target = CalibratedParameter(rs.to_target(parameter.vessel), parameter.param)
+        record = by_target.get(in_target.model_name)
+        if record is not None:
+            calibrated.append(dict(record, module=parameter.vessel, param=parameter.param,
+                                   model_name=parameter.model_name))
+    return dict(result, calibrated=calibrated, best_cost=info.get('best_cost'),
+                param_id_output_dir=info.get('param_id_output_dir'),
+                joint={'step': joint.id, 'part': part, 'best_cost': result.get('best_cost'),
+                       'start_cost': info.get('start_cost'),
+                       'param_id_output_dir': result.get('param_id_output_dir')})
 
 
 def workflow_model(source, view, *, output_dir, work_dir, module_library_dirs=None,
                    with_own_results=True, validate=True):
     """Generate the model one tab of a workflow shows, from whatever results exist so far.
 
-    ``view`` is a step id, or ``'target'`` for the workflow's target. A step's model gets
+    ``view`` is a step id, ``'target'`` for the workflow's target, or ``joint/part``
+    (:func:`joint_part_view`) for a part of a joint step: the part's model, fixed as its own
+    view is, with the values the joint fit gave it, its result the joint step's as the part
+    sees it (``joint`` names the joint fit's). A step's model gets
     the values its ``fixed_from`` and ``result_from`` steps calibrated (those that have run
     into ``output_dir``) and, with ``with_own_results``, its own calibrated values once it has
     run. The target
@@ -2902,7 +2943,17 @@ def workflow_model(source, view, *, output_dir, work_dir, module_library_dirs=No
         place = ''
         own_result = run.step_result(own_step.id) if own_step else None
     else:
-        step = workflow.step(view)
+        step_id, _, part_id = view.partition(JOINT_PART)
+        step = workflow.step(step_id)
+        joint = None
+        if step.kind == 'joint':
+            if part_id not in step.joint_from:
+                raise WorkflowError(
+                    f'step "{step.id}" is a joint step: view one of its parts, '
+                    f'{[joint_part_view(step.id, p) for p in step.joint_from]}.')
+            joint, step = step, workflow.step(part_id)
+        elif part_id:
+            raise WorkflowError(f'step "{step.id}" is not a joint step, so it has no parts.')
         if step.model is None:
             raise WorkflowError(f'step "{step.id}" is a {step.kind} step, which has no model.')
         kind, model = 'step', step.model
@@ -2937,20 +2988,27 @@ def workflow_model(source, view, *, output_dir, work_dir, module_library_dirs=No
                 fixed.append({'model_name': name, 'value': record['value'],
                               'units': record.get('units', ''), 'from_step': origin})
         own_step = step
-        own_result = run.step_result(step.id)
+        if joint is None:
+            own_result = run.step_result(step.id)
+        else:
+            available(joint.id)
+            own_result = _joint_part_result(run.step_result(joint.id), joint, rs)
+        valued_by = step.id if joint is None else joint.id
         if own_result and own_result.get('status') == 'done':
             calibrated = [{'model_name': r['model_name'], 'value': r['value'],
-                           'units': r.get('units', ''), 'from_step': step.id}
+                           'units': r.get('units', ''), 'from_step': valued_by}
                           for r in own_result['calibrated']]
             if with_own_results:
                 for r, record in zip(own_result['calibrated'], calibrated):
                     overrides.setdefault(naming.host_row_name(r['module'], r['param']),
-                                         (record, step.id))
+                                         (record, valued_by))
     rows = [{'variable_name': name, 'units': rec.get('units', ''),
              'value': repr(float(rec['value'])),
              'data_reference': f'calibration workflow {workflow.name}, step {sid}'}
             for name, (rec, sid) in sorted(overrides.items())]
-    view_dir = os.path.join(os.path.abspath(work_dir), view)
+    # a joint part's view is a folder and a file name of its own, not one in its joint step's
+    view_name = view.replace(JOINT_PART, '__')
+    view_dir = os.path.join(os.path.abspath(work_dir), view_name)
     if os.path.isdir(view_dir):
         shutil.rmtree(view_dir)
     settings = workflow.step_settings(own_step) if kind == 'step' else workflow.settings
@@ -2962,11 +3020,11 @@ def workflow_model(source, view, *, output_dir, work_dir, module_library_dirs=No
             os.makedirs(view_dir)
             obs_data, params_for_id = write_step_inputs(view_dir, own_step, params_for_id,
                                                         rs.vessel_map, resolved.target.vessels)
-        generated = generate_step_model(rs, view_dir, view, under(base_rows, rows), obs_data,
+        generated = generate_step_model(rs, view_dir, view_name, under(base_rows, rows), obs_data,
                                         library_inputs, settings)
     else:
         generated = generate_model(
-            model, view_dir, view, rows, library_inputs=library_inputs,
+            model, view_dir, view_name, rows, library_inputs=library_inputs,
             model_type=settings.get('model_type', STEP_DEFAULTS['model_type']),
             solver=settings.get('solver'))
     if has_factors(obs_data):
@@ -2995,6 +3053,7 @@ def workflow_model(source, view, *, output_dir, work_dir, module_library_dirs=No
         'waiting_for': sorted(set(waiting)), 'stale': sorted(set(stale)),
         'result': own_result,
         'param_id_output_dir': (own_result or {}).get('param_id_output_dir'),
+        'joint': (own_result or {}).get('joint') if kind == 'step' and joint else None,
     }
 
 

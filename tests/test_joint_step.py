@@ -16,7 +16,8 @@ import pytest
 from libcuflynx.calibration_workflow import (WorkflowBuilder, WorkflowError, plan_workflow,
                                              resolve_workflow, run_calibration_workflow)
 from libcuflynx.calibration_workflow.joint import Entry, joint_vector
-from libcuflynx.calibration_workflow.runner import workflow_status
+from libcuflynx.calibration_workflow.runner import joint_part_view, workflow_model, workflow_status
+from libcuflynx.param_id.run_history import read_run_history
 from libcuflynx.calibration_workflow.spec import parse_workflow
 from libcuflynx.external_testing.workflow_library import (STD_A, STD_B, Y_A, Y_B,
                                                           build_workflow_library)
@@ -234,6 +235,36 @@ def test_a_tied_value_is_fitted_to_both_parts_data_and_reaches_the_target(librar
     assert not workflow_status(path, out)['steps']['both']['stale']
     run_calibration_workflow(path, output_dir=out, only='fit_b')
     assert workflow_status(path, out)['steps']['both']['stale']
+
+
+@pytest.mark.integration
+def test_a_part_of_a_joint_step_is_viewed_with_the_joint_fit_and_its_history(library, tmp_path):
+    path, out = _write(library, _raw(library, _joint())), str(tmp_path / 'out')
+    run_calibration_workflow(path, output_dir=out)
+    with open(os.path.join(out, 'both', 'step_result.json')) as f:
+        both = json.load(f)
+    tied = next(r['value'] for r in both['calibrated'] if r['target_parameterisation_name'] == 'B/p')
+
+    view = workflow_model(path, joint_part_view('both', 'fit_b'), output_dir=out,
+                          work_dir=str(tmp_path / 'views'))
+    assert (view['kind'], view['step_id']) == ('step', 'fit_b')
+    assert [(c['value'], c['from_step']) for c in view['calibrated']] == [(tied, 'both')]
+    assert view['param_id_output_dir'] == both['parts']['fit_b']['param_id_output_dir']
+    assert view['joint'] == {'step': 'both', 'part': 'fit_b', 'best_cost': both['best_cost'],
+                             'start_cost': both['parts']['fit_b']['start_cost'],
+                             'param_id_output_dir': both['param_id_output_dir']}
+    with open(view['parameters_path']) as f:
+        assert repr(tied) in f.read()
+
+    # the joint history reads as a calibration's, and each part carries its cost
+    joint = read_run_history(both['param_id_output_dir'])
+    assert joint['cost_history'] and len(joint['param_labels']) == 1
+    assert read_run_history(view['param_id_output_dir'])['cost_history'] == joint['cost_history']
+
+    with pytest.raises(WorkflowError, match='view one of its parts'):
+        workflow_model(path, 'both', output_dir=out, work_dir=str(tmp_path / 'views'))
+    with pytest.raises(WorkflowError, match='not a joint step'):
+        workflow_model(path, 'fit_a/fit_b', output_dir=out, work_dir=str(tmp_path / 'views'))
 
 
 @pytest.mark.integration
