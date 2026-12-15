@@ -6,7 +6,8 @@
 #   cluster): the values of the environment are used, and the lines below are ignored;
 # - otherwise, by changing the lines below.
 # (A value on the make command line, e.g. 'make -f MakefilePETSC PETSC_DIR=/path/to/petsc-install', is used in any case.)
-PETSC_DIR ?= /home/bghi639/petsc-install
+# See requirements_cpp/REQUIREMENTS_HOWTO.md.
+PETSC_DIR ?= $(HOME)/petsc-install
 # The line below is for Docker container environment
 # PETSC_DIR ?= /opt/petsc-install
 
@@ -18,7 +19,7 @@ $(info MakefilePETSC :: PETSC_DIR = $(PETSC_DIR) ($(origin PETSC_DIR)), PETSC_AR
 
 # Verify that the directory actually exists
 ifeq ($(wildcard $(PETSC_DIR)),)
-  $(error PETSC_DIR = $(PETSC_DIR) ($(origin PETSC_DIR)) does not exist: set PETSC_DIR in the environment, or change it in this Makefile)
+  $(error PETSC_DIR = $(PETSC_DIR) ($(origin PETSC_DIR)) does not exist: set PETSC_DIR in the environment, or change it in this Makefile (see requirements_cpp/REQUIREMENTS_HOWTO.md))
 endif
 # ifeq ($(wildcard $(PETSC_DIR)/include/petsc.h),)
 #   $(error PETSC_DIR=$(PETSC_DIR) does not contain petsc.h)

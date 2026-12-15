@@ -7,10 +7,23 @@ CXXFLAGS = -Wall -O2 -std=c++17 $(INC_DIR)
 # Skip the deprecated MPI C++ bindings (we use the C API; avoids header warnings)
 CPPFLAGS = -DOMPI_SKIP_MPICXX -DMPICH_SKIP_MPICXX
 
-# nlohmann-json paths from Spack
-JSON_PREFIX := $(shell spack location -i nlohmann-json)
-INC_DIR = -I$(JSON_PREFIX)/include
-# LIB_DIR = -L$(JSON_PREFIX)/lib
+# nlohmann-json (header-only library): NLOHMANN_JSON_DIR is the folder of its installation, with
+# include/nlohmann/json.hpp. It can be given in two ways:
+# - in the environment, e.g. 'export NLOHMANN_JSON_DIR=/path/to/nlohmann-json-install' (or set by a module on a cluster):
+#   the value of the environment is used, and the lines below are ignored;
+# - otherwise, the lines below: by default, the nlohmann-json installed with Spack ('spack location -i nlohmann-json'),
+#   or replace the Spack line with the path of the installation (e.g. /usr for the Ubuntu package nlohmann-json3-dev).
+# (A value on the make command line, e.g. 'make -f MakefileCoupler NLOHMANN_JSON_DIR=/usr', is used in any case.)
+# See requirements_cpp/REQUIREMENTS_HOWTO.md.
+ifndef NLOHMANN_JSON_DIR
+  NLOHMANN_JSON_DIR := $(shell spack location -i nlohmann-json 2> /dev/null)
+  # NLOHMANN_JSON_DIR := /usr
+endif
+$(info MakefileCoupler :: NLOHMANN_JSON_DIR = $(NLOHMANN_JSON_DIR) ($(origin NLOHMANN_JSON_DIR)))
+ifeq ($(wildcard $(NLOHMANN_JSON_DIR)/include/nlohmann/json.hpp),)
+  $(error NLOHMANN_JSON_DIR = '$(NLOHMANN_JSON_DIR)' ($(origin NLOHMANN_JSON_DIR)) does not contain include/nlohmann/json.hpp: set NLOHMANN_JSON_DIR to the folder of the nlohmann-json installation, in the environment or in this Makefile (see requirements_cpp/REQUIREMENTS_HOWTO.md))
+endif
+INC_DIR = -I$(NLOHMANN_JSON_DIR)/include
 
 # Source files
 SRCS = coupler.cpp coupler_auxFun.cpp

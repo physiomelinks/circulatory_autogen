@@ -6,12 +6,11 @@ fail() {
     exit "${2:-1}"
 }
 
-# spack load sundials
 make clean
 make || fail "the build of the 0d solver failed"
 
-export LD_LIBRARY_PATH=$(spack location -i sundials)/lib:$LD_LIBRARY_PATH
-# export LD_LIBRARY_PATH=$(spack location -i sundials~mpi)/lib:$LD_LIBRARY_PATH
+# The executable finds the SUNDIALS libraries by itself (their folder is stored in it at the build, see the Makefile):
+# LD_LIBRARY_PATH is not needed.
 
 ### With one of the lines ending with '&', the simulation runs in the background: this script does not wait for it,
 ### so it cannot check it, and prints STARTED instead of SUCCESS (check the end of the log).

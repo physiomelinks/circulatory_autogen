@@ -25,8 +25,8 @@ if [[ "$USE_PETSC" -eq 1 ]]; then
 else
     make -f Makefile clean
     make -f Makefile || fail "the build of the 0d solver failed"
-    export LD_LIBRARY_PATH=$(spack location -i sundials)/lib:$LD_LIBRARY_PATH
-    # export LD_LIBRARY_PATH=$(spack location -i sundials~mpi)/lib:$LD_LIBRARY_PATH
+    # main0d finds the SUNDIALS libraries by itself (their folder is stored in it at the build, see the Makefile):
+    # LD_LIBRARY_PATH is not needed.
 fi
 
 
