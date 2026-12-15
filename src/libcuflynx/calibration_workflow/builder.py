@@ -97,7 +97,7 @@ _MARKS = {'operation': [('series_to_constant', 'series_to_constant'),
 #: TARGET_DIR, cuflynx_study.INPUTS_DIR); the schema refuses them too
 _RESERVED_IDS = frozenset({'models', 'target', '_target', 'inputs'})
 #: the kinds of step that name no model (spec._NO_MODEL_KINDS)
-_NO_MODEL_KINDS = ('reduction', 'set', 'combine', 'figure')
+_NO_MODEL_KINDS = ('reduction', 'set', 'combine', 'joint', 'figure')
 #: the file formats plot_outputs saves a figure in
 PLOT_FORMATS = ('png', 'pdf', 'eps')
 #: the calibration method of a step whose settings name none (the parser's default)
@@ -109,7 +109,7 @@ _STEP_KEYS = ('id', 'kind', 'description', 'comment', 'model', 'obs_data', 'para
               'submodule', 'module', 'module_map', 'fixed_from', 'priors_from',
               'store_distribution', 'on_target', 'settings', 'emulator_from', 'emulator_dir',
               'result_from', 'start_from', 'sensitivity_from', 'params_for_id_from', 'set',
-              'point', 'combine_from', 'combine', 'sweep', 'simulate', 'function', 'inputs',
+              'point', 'combine_from', 'combine', 'joint_from', 'tie', 'sweep', 'simulate', 'function', 'inputs',
               'files')
 #: the keys of a model that are paths, relative to the workflow file when written
 _MODEL_PATH_KEYS = ('module_array', 'parameters', 'external_model_path', 'cellml_model_path')
@@ -822,6 +822,26 @@ class WorkflowBuilder:
         return self.add_step(id, kind='combine', combine_from=list(combine_from),
                              combine={'method': method},
                              **_given({'description': description, 'comment': comment}))
+
+    def add_joint(self, id, joint_from, *, tie=(), settings=None, description=None,
+                  comment=None):
+        """Add a joint step: refit calibration steps together, each on its own model, obs_data
+        and params_for_id, with the target values each group of ``tie`` names as one parameter.
+        Later steps and the target take its values in place of theirs.
+
+        Args:
+            id: the step's name (see :meth:`add_calibration`).
+            joint_from: the ids of the calibration steps refitted (two or more).
+            tie: groups of target values (``"SGLT1/K_Na_i"``) that are one parameter.
+            settings: its fit's settings (``param_id_method``, ``optimiser_options``).
+            description, comment: free text.
+
+        Returns ``id``.
+        """
+        return self.add_step(id, kind='joint', joint_from=list(joint_from),
+                             **_given({'tie': [list(group) for group in tie] or None,
+                                       'settings': settings, 'description': description,
+                                       'comment': comment}))
 
     def add_sweep(self, id, *, parameters, model=None, on_target=False, obs_data=None,
                   design=None, outputs=None, zip=None, fixed_from=(), result_from=None,

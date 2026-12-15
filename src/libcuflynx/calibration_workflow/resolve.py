@@ -401,8 +401,8 @@ def resolve_workflow(workflow, target_overlap='warn'):
         if step.kind == 'set':
             resolved[step.id] = _resolve_set_step(step, target, claimed)
             continue
-        if step.kind == 'combine':
-            continue      # after the steps it combines, below
+        if step.kind in ('combine', 'joint'):
+            continue      # after the steps it combines or refits, below
         if step.kind == 'figure':
             # reads other steps' results; its script is checked without importing it
             from libcuflynx.calibration_workflow.figures import check_script
@@ -483,6 +483,8 @@ def resolve_workflow(workflow, target_overlap='warn'):
     for step in workflow.topological_order():
         if step.kind == 'combine':
             resolved[step.id] = _resolve_combine_step(workflow, step, resolved, target, claimed)
+        if step.kind == 'joint':
+            resolved[step.id] = _resolve_joint_step(workflow, step, resolved, target, claimed)
     resolved = {step.id: resolved[step.id] for step in workflow.steps}
     overlap = check_given_once(workflow, claimed, f'the target {workflow.target.label()}',
                                on_clash=target_overlap)
@@ -711,6 +713,39 @@ def _resolve_combine_step(workflow, step, resolved, target, claimed):
     return out
 
 
+def joint_names(rs, parameter):
+    '''The names a joint step's ``tie`` may give ``parameter`` of the part ``rs`` (a resolved
+    calibration step), as the target names it: ``vessel/param`` and, for a library target,
+    its parameterisation's name.'''
+    host = naming.host_row_name(rs.to_target(parameter.vessel), parameter.param)
+    return {host, rs.target_parameterisation_name(parameter)} - {None}
+
+
+def _resolve_joint_step(workflow, step, resolved, target, claimed):
+    '''A joint step's parameters: every parameter its parts calibrate, named as the target names
+    them. Its map is the target's own. Each name a tie gives is one a part calibrates (checked
+    when it has run for a part fitting a reduction's choice).'''
+    out = ResolvedStep(step=step, model=None, parameters=[], target=target,
+                       vessel_map=naming.Renamed({}, target.vessels))
+    named = set()
+    for source in step.joint_from:
+        rs = resolved[source]
+        for parameter in rs.parameters:
+            in_target = CalibratedParameter(rs.to_target(parameter.vessel), parameter.param)
+            named |= joint_names(rs, parameter)
+            if in_target not in out.parameters:
+                out.parameters.append(in_target)
+                if not workflow.chosen_at_run(workflow.step(source)):
+                    claimed.setdefault(in_target.model_name, []).append(step.id)
+    if not any(workflow.chosen_at_run(workflow.step(s)) for s in step.joint_from):
+        unknown = sorted({n for group in step.tie for n in group} - named)
+        if unknown:
+            raise WorkflowError(
+                f'joint step "{step.id}" ties {unknown}, which none of {step.joint_from} '
+                f'calibrates; name each as the target names it ("vessel/param").')
+    return out
+
+
 def _left(workflow, givers):
     '''The steps of ``givers`` whose value is not replaced by a step that takes from them,
     directly or through other steps, in run order.'''
@@ -828,9 +863,9 @@ def check_merged_once(workflow, claimed, on_clash='error'):
     its inputs gave. ``on_clash`` as for :func:`check_given_once`.'''
     claimed = {name: list(ids) for name, ids in claimed.items()}
     for step in workflow.topological_order():
-        if step.kind == 'combine':
+        if step.kind in ('combine', 'joint'):
             for ids in claimed.values():
-                if step.id not in ids and set(ids) & set(step.combine_from):
+                if step.id not in ids and set(ids) & set(step.combine_from + step.joint_from):
                     ids.append(step.id)
     check_given_once(workflow, {
         name: ids for name, ids in claimed.items()

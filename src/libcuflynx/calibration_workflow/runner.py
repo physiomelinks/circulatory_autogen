@@ -67,7 +67,7 @@ from libcuflynx.calibration_workflow.distributions import (DISTRIBUTION_DIR,
 from libcuflynx.calibration_workflow.generate import (UnsetModelParameters, generate_model,
                                                       read_parameter_rows)
 from libcuflynx.calibration_workflow.protocol_factors import has_factors, resolve_factors
-from libcuflynx.calibration_workflow.resolve import (CalibratedParameter,
+from libcuflynx.calibration_workflow.resolve import (CalibratedParameter, joint_names,
                                                      read_calibrated_parameters,
                                                      resolve_workflow,
                                                      check_merged_once)
@@ -143,6 +143,7 @@ STEP_OUTPUTS = {'calibration': ('param_id_output_dir', 'distribution_dir', 'cali
                 'identifiability': ('laplace', 'profile_likelihood_dir'),
                 'set': (),
                 'combine': (),
+                'joint': ('param_id_output_dir',),
                 'sweep': ('sweep_dir', 'sweep_results'),
                 'uq': ('uq_output_dir', 'distribution_dir', 'posterior_predictive_dir',
                        'posterior_predictive_draws', 'posterior_predictive_coverage',
@@ -208,6 +209,9 @@ def step_settings_digest(workflow, step):
         return settings_digest(step.set_values + step.set_thetas)
     if step.kind == 'combine':
         return settings_digest({'combine_from': step.combine_from, 'combine': step.combine})
+    if step.kind == 'joint':
+        return settings_digest({'joint_from': step.joint_from, 'tie': step.tie,
+                                'settings': digest_settings(workflow.step_settings(step))})
     if step.kind == 'reduction':
         return settings_digest(step.reduction)
     settings = digest_settings(workflow.step_settings(step))
@@ -625,8 +629,8 @@ class _Run:
 
     def _model_free_inputs(self, step):
         '''The inputs of a reduction (its options; the rest are its sensitivity step's, or
-        the params_for_id a choice made by hand keeps entries of), a combine step (its inputs
-        and options), a set step (its entries, and the target's values when it scales them) or
+        the params_for_id a choice made by hand keeps entries of), a combine or joint step (its
+        inputs and options), a set step (its entries, and the target's values when it scales them) or
         a figure step (its declaration, its script and the files it lists).'''
         inputs = {SETTINGS_INPUT: {'path': self.workflow.path,
                                    'sha256': step_settings_digest(self.workflow, step)}}
@@ -778,7 +782,7 @@ class _Run:
         run = {'calibration': self._run_calibration, 'sensitivity': self._run_sensitivity,
                'reduction': self._run_reduction, 'emulation': self._run_emulation,
                'identifiability': self._run_identifiability, 'set': self._run_set,
-               'combine': self._run_combine,
+               'combine': self._run_combine, 'joint': self._run_joint,
                'sweep': self._run_sweep, 'uq': self._run_uq, 'simulate': self._run_sweep,
                'figure': self._run_figure}[step.kind]
         record = run(step, self.workflow.step_settings(step))
@@ -1590,6 +1594,128 @@ class _Run:
             records.append(combined)
         return dict(out, calibrated=records)
 
+    #: the settings of a joint step that are its fit's, not its parts'
+    JOINT_SETTINGS = ('param_id_method', 'optimiser_options', 'DEBUG')
+
+    def _run_joint(self, step, settings):
+        '''Refit the calibrations ``joint_from`` together (``joint.py``): each part runs the
+        model, obs_data and params_for_id its step ran, in ``param_id/parts/<step>`` of this
+        step's directory, and one optimiser calibrates the joint vector over the mean cost of
+        them all (``JointCost``), starting from their best fits.'''
+        from libcuflynx.calibration_workflow.joint import Entry, joint_vector
+        from libcuflynx.param_id.joint_cost import JointCost
+        from libcuflynx.param_id.optimisers import save_npy_atomic
+        from libcuflynx.parsers.PrimitiveParsers import ObsAndParamDataParser, param_entry_labels
+        from libcuflynx.parsers.PrimitiveParsers import YamlFileParser
+        from libcuflynx.scripts.param_id_run_script import _engine
+        from libcuflynx.utilities.utility_funcs import Normalise_class
+        where = f'joint step "{step.id}"'
+        step_dir = self.step_dir(step.id)
+        run_dir = os.path.join(step_dir, 'param_id')
+
+        def read_parts():
+            if os.path.isdir(step_dir):
+                shutil.rmtree(step_dir)
+            os.makedirs(run_dir)
+            return [self.require_current(source, step.id) for source in step.joint_from]
+
+        results = self.on_root(read_parts)
+        own = {k: settings[k] for k in self.JOINT_SETTINGS if k in settings}
+        engines, infos, parts = [], [], []
+        for source, result in zip(step.joint_from, results):
+            part = self.workflow.step(source)
+            params_for_id = result['params_for_id_used']
+            info = ObsAndParamDataParser(
+                modifier_funcs_external_path=self.workflow.step_settings(part).get(
+                    'modifier_funcs_external_path')).get_param_id_info(params_for_id)
+            if info.get('modifiers'):
+                raise WorkflowStepError(step.id, f'"{source}" has modifier entries, which a '
+                                                 f'joint step does not refit yet.')
+            inp = self._inp(part, dict(self.workflow.step_settings(part), **own),
+                            result['generated'], params_for_id)
+            inp.update(param_id_output_dir=os.path.join(run_dir, 'parts', source),
+                       do_uq=False, do_ia=False)
+            inp = YamlFileParser().parse_user_inputs_file(
+                inp, obs_path_needed=True, do_generation_with_fit_parameters=False)
+            engines.append(self._run_stage(step, 'param_id', _engine, inp, False))
+            infos.append(info)
+            rs = self.resolved.steps[source]
+            best = list(result.get('best_fit') or [])
+            entries = []
+            for j, (label, qnames) in enumerate(zip(param_entry_labels(info),
+                                                    info['param_names'])):
+                names = []
+                for qname in qnames:
+                    vessel, _, param = str(qname).partition('/')
+                    names.append(joint_names(rs, rs.in_model(CalibratedParameter(vessel, param))))
+                entries.append(Entry(part=source, label=label, names=names,
+                                     min=float(info['param_mins'][j]),
+                                     max=float(info['param_maxs'][j]),
+                                     start=float(best[j]) if j < len(best) else
+                                     0.5 * (info['param_mins'][j] + info['param_maxs'][j])))
+            parts.append(entries)
+        vector = joint_vector(parts, step.tie, where)
+        cost = JointCost([e.param_id for e in engines], vector.slots, vector.starts)
+        # each slot named by the target values it sets
+        joint_info = {'param_names': [[sorted(q)[0] for e in slot for q in e.names]
+                                      for slot in vector.entries],
+                      'param_mins': vector.mins, 'param_maxs': vector.maxs}
+        base = engines[0].param_id
+        optimiser = base.make_optimiser(cost, joint_info,
+                                        Normalise_class(vector.mins, vector.maxs), run_dir)
+        self._run_stage(step, 'joint fit', optimiser.run)
+        best = np.asarray(optimiser.best_param_vals, dtype=float)
+
+        def finish():
+            save_npy_atomic(os.path.join(run_dir, 'best_param_vals'), best)
+            save_npy_atomic(os.path.join(run_dir, 'best_cost'), float(optimiser.best_cost))
+            part_costs = cost.part_costs(best)
+            records = {}
+            for i, (source, result, engine) in enumerate(zip(step.joint_from, results, engines)):
+                values = cost.part_vals(best, i)
+                pid = engine.param_id
+                pid.best_param_vals = values
+                case_dir = engine.output_dir
+                save_npy_atomic(os.path.join(case_dir, 'best_param_vals'), values)
+                save_npy_atomic(os.path.join(case_dir, 'best_cost'), float(part_costs[i]))
+                try:
+                    pid.save_all_outputs_per_experiment(values, suffix='')
+                    engine._write_best_fit_errors()
+                except Exception as exc:
+                    warnings.warn(f'{where}: the outputs of "{source}" at the joint fit were '
+                                  f'not written: {exc}', UserWarning, stacklevel=2)
+                rs = self.resolved.steps[source]
+                units = {r['variable_name']: r.get('units', '') for r in
+                         read_parameter_rows(result['generated']['parameters_path'])}
+                for qnames, value in zip(infos[i]['param_names'], values):
+                    for qname in qnames:
+                        row = _value_row(rs, qname, value)
+                        name = row['target_model_name']
+                        if name in records:
+                            continue
+                        records[name] = dict(row, module=rs.to_target(row['module']),
+                                             model_name=name,
+                                             units=units.get(row['model_name'], ''),
+                                             joined_from=source)
+            return {
+                'method': self.workflow.step_settings(step).get('param_id_method'),
+                'best_cost': float(optimiser.best_cost), 'point_estimate': POINT_BEST_FIT,
+                'best_fit': [float(v) for v in best],
+                'calibrated': list(records.values()),
+                'joint_from': list(step.joint_from), 'tie': [list(g) for g in step.tie],
+                'tied': [[f'{e.part}: {e.label}' for e in vector.entries[slot]]
+                         for slot in vector.tied],
+                'parts': {source: {'best_cost': float(c), 'start_cost': result.get('best_cost'),
+                                   'param_id_output_dir': engine.output_dir,
+                                   'fixed': result.get('fixed') or []}
+                          for source, result, engine, c in
+                          zip(step.joint_from, results, engines, part_costs)},
+                'settings': settings,
+                'param_id_output_dir': run_dir,
+            }
+
+        return self.on_root(finish)
+
     def _run_sweep(self, step, settings):
         resolved = self.resolved.steps[step.id]
         where = f'{step.kind} step "{step.id}"'
@@ -2250,13 +2376,14 @@ def plan_workflow(source, module_library_dirs=None):
             'depends_on': list(step.depends_on),
             'obs_data': rs.obs_data_path,
             'params_for_id': step.params_for_id,
-            'calibrates': gives if step.kind == 'calibration' else [],
+            'calibrates': gives if step.kind in ('calibration', 'joint') else [],
             'estimates': gives if step.kind == 'uq' else [],
             'sets': gives if step.kind == 'set' else [],
             'fixed_from': fixed,
             'priors_from': [p.as_dict() for p in step.priors_from],
             'store_distribution': step.store_distribution,
-            'settings': workflow.step_settings(step) if step.model is not None else {},
+            'settings': (workflow.step_settings(step)
+                         if step.model is not None or step.kind == 'joint' else {}),
             'overwritten_by': replaced.get(step.id, []),
         }
         if step.kind == 'combine':
@@ -2265,6 +2392,9 @@ def plan_workflow(source, module_library_dirs=None):
                 {'target_model_name': rs.target_model_name(p),
                  'target_parameterisation_name': rs.target_parameterisation_name(p)}
                 for p in rs.parameters])
+        if step.kind == 'joint':
+            entry['joint_from'] = list(step.joint_from)
+            entry['tie'] = [list(group) for group in step.tie]
         for key in ('emulator_from', 'emulator_dir', 'result_from', 'start_from',
                     'sensitivity_from', 'params_for_id_from'):
             if getattr(step, key):
@@ -2445,7 +2575,7 @@ def _users(resolved):
         users = {}
         for step in resolved.workflow.topological_order():
             rs = resolved.steps[step.id]
-            if rs.model is None or step.kind in ('set', 'combine'):
+            if rs.model is None or step.kind in ('set', 'combine', 'joint'):
                 continue
             for name in _model_names(resolved, rs.model, rs.to_target, _kept_names(resolved, rs)
                                      if rs.model.kind in ('array', 'library') else None):

@@ -162,9 +162,10 @@ def model_line(model):
 _SOURCE_LABELS = {'fixed_from': 'fixed', 'priors_from': 'prior', 'emulator_from': 'emulator',
                   'result_from': 'at its fit', 'sensitivity_from': 'indices',
                   'params_for_id_from': 'parameters', 'scale_from': 'scaled from',
-                  'start_from': 'starts at its values', 'combine_from': 'combined'}
+                  'start_from': 'starts at its values', 'combine_from': 'combined',
+                  'joint_from': 'refitted'}
 #: the kinds whose values are merged into the target
-MERGED_KINDS = ('calibration', 'set', 'combine')
+MERGED_KINDS = ('calibration', 'set', 'combine', 'joint')
 #: what a combine step's method does, for its box
 COMBINE_LINES = {'best_fit': 'best fit of', 'mean': 'mean of'}
 
@@ -306,6 +307,9 @@ def workflow_graph(steps):
                 lines.append(POINT_ONLY)
         elif kind == 'combine':
             lines = [combine_line(s.get('combine'), s.get('combine_from'))]
+        elif kind == 'joint':
+            lines = [f'refits {", ".join(s.get("joint_from") or [])} together'] + [
+                'tied: ' + ', '.join(f'`{n}`' for n in group) for group in s.get('tie') or []]
         elif kind == 'figure':
             figure = s.get('figure') or {}
             lines = [f'`{figure.get("function", "")}`'] + [
@@ -324,7 +328,7 @@ def workflow_graph(steps):
         if s.get('store_distribution'):
             lines.append('then MCMC: posterior stored')
         nodes.append({'id': s['id'], 'title': s['id'], 'lines': lines,
-                      'kind': {'calibration': 'step', 'combine': 'step',
+                      'kind': {'calibration': 'step', 'combine': 'step', 'joint': 'step',
                                'set': 'values'}.get(kind, 'analysis')})
         if s.get('on_target'):
             # it runs on the merged target, which the merge edges already draw

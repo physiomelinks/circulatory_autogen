@@ -696,11 +696,12 @@
             "sweep",
             "uq",
             "combine",
+            "joint",
             "simulate",
             "figure"
           ],
           "default": "calibration",
-          "description": "calibration: a param_id run (MCMC with store_distribution). sensitivity: sensitivity analysis (settings.sa_options). reduction: chooses the parameters to calibrate from a Sobol sensitivity step (sensitivity_from, settings.param_reduction_options), for a calibration's or emulation's params_for_id_from. With method manual the choice is made by hand: the parameters named, of the step's own params_for_id, and no sensitivity_from. emulation: trains an emulator (settings.emulator_settings) for steps with emulator_from. identifiability: identifiability analysis (settings.ia_options) at the values of result_from, or at the model's own. uq: uncertainty quantification (settings.UQ_options, method mcmc or laplace) at the values of result_from, or at the model's own, with no fit of its own; it stores the distribution it finds, for priors_from. set: declares values or scales by hand (set), for fixed_from and the target. combine: gives one value per parameter from several calibration, set or combine steps (combine_from, combine), for fixed_from and the target in place of theirs. sweep: runs a model across chosen parameter values (sweep), feeding nothing forward. A step of any other kind than reduction, set, combine or sweep needs model, obs_data and params_for_id (a calibration or emulation may give params_for_id_from instead)."
+          "description": "calibration: a param_id run (MCMC with store_distribution). sensitivity: sensitivity analysis (settings.sa_options). reduction: chooses the parameters to calibrate from a Sobol sensitivity step (sensitivity_from, settings.param_reduction_options), for a calibration's or emulation's params_for_id_from. With method manual the choice is made by hand: the parameters named, of the step's own params_for_id, and no sensitivity_from. emulation: trains an emulator (settings.emulator_settings) for steps with emulator_from. identifiability: identifiability analysis (settings.ia_options) at the values of result_from, or at the model's own. uq: uncertainty quantification (settings.UQ_options, method mcmc or laplace) at the values of result_from, or at the model's own, with no fit of its own; it stores the distribution it finds, for priors_from. set: declares values or scales by hand (set), for fixed_from and the target. combine: gives one value per parameter from several calibration, set or combine steps (combine_from, combine), for fixed_from and the target in place of theirs. joint: refits two or more calibration steps together (joint_from), each on its own model, obs_data and params_for_id, with the target values each tie names as one parameter; its values replace theirs in later steps and in the target. sweep: runs a model across chosen parameter values (sweep), feeding nothing forward. A step of any other kind than reduction, set, combine, joint or sweep needs model, obs_data and params_for_id (a calibration or emulation may give params_for_id_from instead)."
         },
         "description": {
           "type": "string"
@@ -871,6 +872,29 @@
             }
           },
           "description": "a combine step: how it gives one value per parameter"
+        },
+        "joint_from": {
+          "type": "array",
+          "minItems": 2,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "a joint step: the calibration steps it refits together; it runs after them, starts from their best fits, and its values replace theirs in later steps and in the target"
+        },
+        "tie": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "minItems": 2,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "description": "a joint step: groups of target values (\"SGLT1/K_Na_i\", as the target names them) that are one parameter of the fit, bounded by the intersection of their entries' bounds. A target value two parts calibrate is one parameter without a tie"
         },
         "sweep": {
           "type": "object",
@@ -1141,6 +1165,51 @@
         },
         {
           "if": {
+            "properties": {
+              "kind": {
+                "const": "joint"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "joint_from"
+            ],
+            "description": "A joint step needs joint_from (the calibrations it refits)."
+          }
+        },
+        {
+          "if": {
+            "anyOf": [
+              {
+                "required": [
+                  "joint_from"
+                ]
+              },
+              {
+                "required": [
+                  "tie"
+                ]
+              }
+            ]
+          },
+          "then": {
+            "properties": {
+              "kind": {
+                "const": "joint"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "description": "joint_from and tie are for a joint step."
+          }
+        },
+        {
+          "if": {
             "anyOf": [
               {
                 "required": [
@@ -1301,6 +1370,7 @@
                   "reduction",
                   "set",
                   "combine",
+                  "joint",
                   "sweep",
                   "simulate",
                   "figure"
@@ -1334,7 +1404,7 @@
                 "params_for_id_from"
               ]
             },
-            "description": "A step that is not a reduction, set, combine, sweep, simulate or figure step names its model, obs_data and params_for_id (a calibration or emulation may take params_for_id from a reduction instead: params_for_id_from, not both)."
+            "description": "A step that is not a reduction, set, combine, joint, sweep, simulate or figure step names its model, obs_data and params_for_id (a calibration or emulation may take params_for_id from a reduction instead: params_for_id_from, not both)."
           }
         }
       ]
