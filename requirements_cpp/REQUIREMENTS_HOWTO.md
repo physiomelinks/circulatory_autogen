@@ -59,7 +59,7 @@ With different MPIs, the job hangs or stops in `MPI_Init`, or each program start
 sudo apt install openmpi-bin libopenmpi-dev
 ```
 
-Do not also install a second MPI, e.g. the MPICH development package `libmpich-dev`. Otherwise `mpicc`, `mpicxx` and `mpirun` can come from different MPIs.
+Do not also install a second MPI, e.g., the MPICH development package `libmpich-dev`. Otherwise `mpicc`, `mpicxx` and `mpirun` can come from different MPIs.
 
 **Cluster.** Load the Open MPI module of the cluster before you build anything (PETSc, `mpi4py`, the coupler, `main0d`), and before every run. For example, on the ABI HPC:
 
@@ -68,7 +68,7 @@ module load mpi/openmpi-x86_64
 ```
 
 - Load the same module in every shell and job script.
-- Do not load a second MPI module, e.g. the MPICH module that CA's parallel parameter identification uses.
+- Do not load a second MPI module, e.g., the MPICH module that CA's parallel parameter identification uses.
 
 **Spack.** Do not let Spack build its own MPI for the libraries of CA: install SUNDIALS without MPI (`sundials~mpi`, section 5).
 
@@ -79,16 +79,16 @@ module load mpi/openmpi-x86_64
 ```bash
 # prerequisites on Ubuntu
 sudo apt install bzip2 ca-certificates g++ gcc gfortran git gzip lsb-release patch python3 tar unzip xz-utils zstd
-# Spack, e.g. in $HOME/spack
+# Spack, e.g., in $HOME/spack
 git clone -c feature.manyFiles=true --depth=2 https://github.com/spack/spack.git $HOME/spack
 . $HOME/spack/share/spack/setup-env.sh
 ```
 
-To have Spack in every shell, add the last line to `~/.bashrc`.
+To have Spack in every shell, add the last line to `~/.bashrc` (or `~/.zshrc`).
 
 ## 5. SUNDIALS
 
-CA needs SUNDIALS version 7 or later (the library `libsundials_core`), serial, i.e. without MPI. The SUNDIALS packages of some systems are older: e.g. `libsundials-dev` of Ubuntu 24.04 is version 6.4.1, which does not work.
+CA needs SUNDIALS version 7 or later (the library `libsundials_core`), serial, i.e., without MPI. The SUNDIALS packages of some systems are older: e.g., `libsundials-dev` of Ubuntu 24.04 is version 6.4.1, which does not work.
 
 **With Spack:**
 
@@ -154,7 +154,7 @@ In a coupled run, the 1D solver runs with the Python given by `python_path` in `
 
 A Python that comes with its own `mpi4py`, such as OpenCOR's, needs this too: its `mpi4py` may have been built with another MPI.
 
-**Another Python,** e.g. a conda environment:
+**Another Python,** e.g., a conda environment:
 
 ```bash
 conda create -n ca-1d python numpy scipy pandas matplotlib
@@ -163,9 +163,9 @@ pip install --no-binary=mpi4py mpi4py
 which python                         # set python_path in coupler_config.json to this
 ```
 
-Do not install `mpi4py` with conda (`conda install mpi4py`): conda then also installs its own MPI.
+Do **not** install `mpi4py` with conda (`conda install mpi4py`): conda then also installs its own MPI.
 
-**The 1D solver.** Clone the repository [`py-heterodim-hemo-solver`](https://github.com/beatriceghitti/py-heterodim-hemo-solver/tree/devel_coupler_mpi), branch `devel_coupler_mpi`. Set `solver_1d_path` in the user inputs to its `codes-1d-0d-varyng-params-tube-laws-CAcoupler/run1DBFmodel.py`.
+**The 1D solver.** Clone the repository [`py-heterodim-hemo-solver`](https://github.com/beatriceghitti/py-heterodim-hemo-solver/tree/devel_coupler_mpi), branch `devel_coupler_mpi` [CHANGE THIS]. Set `solver_1d_path` in the user inputs to its `codes-1d-0d-varyng-params-tube-laws-CAcoupler/run1DBFmodel.py`.
 
 ## 9. How the Makefiles find the libraries
 
@@ -177,7 +177,7 @@ Do not install `mpi4py` with conda (`conda install mpi4py`): conda then also ins
 
 Each variable can be set in two ways:
 
-- **In the environment**, e.g. in `~/.bashrc`:
+- **In the environment**, e.g., in `~/.bashrc`:
 
   ```bash
   export SUNDIALS_DIR=/path/to/sundials-install
@@ -186,7 +186,7 @@ Each variable can be set in two ways:
   ```
 
   A module on a cluster may set them too. The values of the environment are then used.
-- **In the Makefile.** Change the default at the top of the Makefile templates, before generating a model; or change it in the Makefile of a generated model. For SUNDIALS and nlohmann-json, replace the Spack line with the path of the installation. If Spack has several builds of a library, you can instead give the one to use, e.g. `spack location -i sundials~mpi`.
+- **In the Makefile.** Change the default at the top of the Makefile templates, before generating a model; or change it in the Makefile of a generated model. For SUNDIALS and nlohmann-json, replace the Spack line with the path of the installation. If Spack has several builds of a library, you can instead give the one to use, e.g., `spack location -i sundials~mpi`.
 
 A value given on the `make` command line is used in any case.
 
