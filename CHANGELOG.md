@@ -12,7 +12,9 @@ next release; add to that section as you land a change.
   status, locking a workflow step's run while a later step or the target takes from it, and
   `cuflynx_study.prune_working_dir` deletes the runs not kept, the input versions only they
   used and their manifest entries (`dry_run` says what it would delete), for preparing a
-  working dir for export (#878).
+  working dir for export (#878). A packed calibration workflow that a later pack replaced and
+  no manifest names goes too. `export_working_dir(..., leave_out=)` can keep the traces of
+  sweep and simulate steps (`'traces'`) or every run (`'results'`) out of the zip.
 - A calibration workflow step may write `"fixed_from": "all"`: every calibration, set and
   combine step listed before it whose values reach the target, in workflow order (not a point
   step, nor the inputs of an earlier combine step). A whole-model calibration after per-module

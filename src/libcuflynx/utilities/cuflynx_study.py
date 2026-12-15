@@ -1377,8 +1377,15 @@ def _write_zip(zip_path, root, files, changed):
         raise
 
 
-def export_working_dir(working_dir, zip_path):
+def export_working_dir(working_dir, zip_path, leave_out='nothing'):
     """Write a zip of ``working_dir`` to ``zip_path`` to share it; ``working_dir`` is not changed.
+
+    ``leave_out`` (:data:`LEAVE_OUT`) keeps results out of the zip: ``'traces'`` the folders of
+    the sweep and simulate steps of every calibration workflow run (their time traces, which a
+    rerun of those steps makes again), ``'results'`` every run :func:`working_dir_runs` lists
+    that no workflow run holds, so the zip is the study's inputs. The zip's manifests and
+    ``inputs/index.json`` then drop the entries and runs left out, and a step left out reads as
+    not run.
 
     The zip's paths are relative to the working dir, in sorted order, without hidden files; an
     empty folder (a run's output directory that nothing has been written to) stays. Only
@@ -1422,9 +1429,11 @@ def export_working_dir(working_dir, zip_path):
                 if not name.startswith('.') and os.path.join(folder, name) != zip_path]
         files += [os.path.relpath(path, root) for path in held or ([folder] * (not dirs))]
     files.sort()
-    manifests = [f for f in files if f.endswith(MANIFEST_SUFFIX)]
-    if not manifests:
+    if not any(f.endswith(MANIFEST_SUFFIX) for f in files):
         raise FileNotFoundError(f'{root} holds no *{MANIFEST_SUFFIX}')
+    left_out = _left_out(root, leave_out)
+    files = [f for f in files if not _within(os.path.join(root, f), left_out)]
+    manifests = [f for f in files if f.endswith(MANIFEST_SUFFIX)]
 
     records = {}
     for relative in manifests:
@@ -1444,11 +1453,16 @@ def export_working_dir(working_dir, zip_path):
                 changed[relative] = text.encode('utf-8')
     for relative in manifests:
         record = _portable_manifest(records[relative], os.path.join(root, relative), moved, found)
+        _drop_entries(record, os.path.dirname(os.path.join(root, relative)), left_out)
         changed[relative] = (json.dumps(record, indent=2) + '\n').encode('utf-8')
     index = os.path.relpath(_index_path(root), root)
     if index in files:
         with open(_index_path(root), encoding='utf-8') as handle:
             record = _portable_index(json.load(handle), changed)
+        for version in record.get('versions') or []:
+            if isinstance(version, dict):
+                version['runs'] = [r for r in version.get('runs') or [] if not _within(
+                    os.path.normpath(os.path.join(root, r)), left_out)]
         changed[index] = (json.dumps(record, indent=2) + '\n').encode('utf-8')
     _write_zip(zip_path, root, files, changed)
 
@@ -1625,6 +1639,53 @@ def _named_paths(raw, here, root, found):
             found.add(full)
 
 
+def _superseded(version, versions):
+    """Whether ``version`` is a packed calibration workflow (kind ``workflows/<wf>``) that a
+    later version of the same workflow in ``versions`` replaced."""
+    kind = str(version.get('kind') or '')
+    same = [v for v in versions if v.get('kind') == kind]
+    return kind.startswith('workflows/') and same and same[-1] is not version
+
+
+#: What :func:`export_working_dir` can keep out of the zip.
+LEAVE_OUT = ('nothing', 'traces', 'results')
+
+#: The step kinds whose results are time traces a rerun of the step makes again.
+TRACE_KINDS = ('sweep', 'simulate')
+
+
+def _left_out(root, leave_out):
+    """The folders (absolute) a zip of the working dir ``root`` leaves out (:data:`LEAVE_OUT`)."""
+    if leave_out not in LEAVE_OUT:
+        raise ValueError(f'leave_out is one of {", ".join(LEAVE_OUT)}, not {leave_out!r}')
+    if leave_out == 'results':
+        return [os.path.join(root, run['id']) for run in working_dir_runs(root)
+                if run['within'] is None]
+    out = []
+    if leave_out == 'traces':
+        for location in _manifests_in(root):
+            record = _read_raw(location).get('workflow')
+            if not isinstance(record, dict):
+                continue
+            here = os.path.dirname(location)
+            for step in record.get('steps') or []:
+                if isinstance(step, dict) and step.get('kind') in TRACE_KINDS and step.get('id'):
+                    folder = os.path.normpath(os.path.join(here, step['id']))
+                    if os.path.isdir(folder) and _inside(folder, here):
+                        out.append(folder)
+    return out
+
+
+def _drop_entries(record, here, left_out):
+    """Drop from a manifest ``record`` (in ``here``) the ``runs`` and ``sensitivity`` entries
+    whose folders are in ``left_out``."""
+    for section in ENTRY_SECTIONS:
+        if record.get(section):
+            record[section] = [e for e in record[section] if not (
+                isinstance(e, dict) and e.get('dir') and not os.path.isabs(e['dir'])
+                and _within(os.path.normpath(os.path.join(here, e['dir'])), left_out))]
+
+
 def prune_working_dir(working_dir, keep, in_use=None, dry_run=False):
     """Delete the runs of a working dir that are not kept, and what only they needed.
 
@@ -1634,8 +1695,11 @@ def prune_working_dir(working_dir, keep, in_use=None, dry_run=False):
     - every manifest drops its entries for the deleted runs;
     - each ``inputs/index.json`` under the working dir drops the deleted runs from its versions'
       ``runs``, and an input version goes (its folder and its index entry) when every run that
-      used it is deleted and no manifest left names a file in it. A version that records no run
-      is kept, since nothing says who uses it.
+      used it is deleted and no manifest left names a file in it. A packed calibration workflow
+      (``workflows/<wf>``) that no manifest left names also goes once a later pack of the same
+      workflow replaced it, though the runs it lists remain: a rerun writes the same step
+      folders, so they are the later pack's now. A version that records no run is kept, since
+      nothing says who uses it.
 
     Args:
         working_dir: the working dir.
@@ -1688,8 +1752,9 @@ def prune_working_dir(working_dir, keep, in_use=None, dry_run=False):
             alive = [r for r in used if not _within(
                 os.path.normpath(r if os.path.isabs(r) else os.path.join(base, r)), gone)]
             folder = os.path.normpath(os.path.join(base, version.get('folder') or ''))
-            if used and not alive and version.get('folder') and _inside(folder, base) \
-                    and not any(_within(p, [folder]) for p in named):
+            unnamed = (version.get('folder') and _inside(folder, base)
+                       and not any(_within(p, [folder]) for p in named))
+            if unnamed and used and (not alive or _superseded(version, versions)):
                 removed.append(folder)
                 continue
             left.append({**version, 'runs': alive})

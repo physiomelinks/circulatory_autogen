@@ -52,11 +52,20 @@ def working(tmp_path):
     _write(str(out / 'wf_cuflynx_study.json'), {
         'schema': 1, 'updated': '2026-11-30T00:00:00',
         'workflow': {'name': 'wf', 'file': 'calibration_workflow.json', 'complete': True,
-                     'steps': [{'id': 'fit'}, {'id': 'sweep'}]}})
+                     'source': 'inputs/workflows/wf/new/calibration_workflow.json',
+                     'steps': [{'id': 'fit', 'kind': 'calibration'},
+                               {'id': 'sweep', 'kind': 'sweep'}]}})
+    for pack in ('old', 'named_by_step', 'new'):
+        _write(str(out / 'inputs' / 'workflows' / 'wf' / pack / 'calibration_workflow.json'), '{}')
+    _write(str(out / 'inputs' / 'index.json'), {'schema': 1, 'versions': [
+        {**_version(f'inputs/workflows/wf/{pack}', ['fit/param_id/CMA-ES_fit']),
+         'kind': 'workflows/wf', 'file': 'calibration_workflow.json'}
+        for pack in ('old', 'named_by_step', 'new')]})
     for step, case in (('fit', 'CMA-ES_fit'), ('sweep', 'sobol_sweep')):
         _write(str(out / step / 'param_id' / case / 'best_cost.npy'), 'x')
         _write(str(out / step / 'param_id' / f'{step}_cuflynx_study.json'), {
             'schema': 1, 'workflow': {'manifest': '../../wf_cuflynx_study.json', 'step': step},
+            'obs_data': '../../inputs/workflows/wf/named_by_step/calibration_workflow.json',
             'runs': [{'dir': case, 'method': 'CMA-ES', 'updated': '2026-11-29T00:00:00'}]})
     return w
 
@@ -153,3 +162,48 @@ def test_keeping_a_run_it_does_not_hold_is_refused(working, needs):
     with pytest.raises(ValueError, match='no run nowhere'):
         cuflynx_study.prune_working_dir(str(working), ['nowhere'])
     assert (working / 'CMA-ES_old').is_dir()
+
+
+def _zipped(path):
+    import zipfile
+    with zipfile.ZipFile(path) as zf:
+        return set(zf.namelist()), zf
+
+
+def test_a_replaced_workflow_pack_goes_unless_a_manifest_names_it(working, needs):
+    said = cuflynx_study.prune_working_dir(str(working), ['CMA-ES_new', 'workflow/wf/output'])
+    packs = working / 'workflow' / 'wf' / 'output' / 'inputs' / 'workflows' / 'wf'
+    assert 'workflow/wf/output/inputs/workflows/wf/old' in said['inputs']
+    assert {p.name for p in packs.iterdir()} == {'named_by_step', 'new'}
+
+
+def test_an_export_can_leave_out_the_traces_of_sweep_steps(working, needs, tmp_path):
+    import zipfile
+    target = tmp_path / 'study.zip'
+    cuflynx_study.export_working_dir(str(working), str(target), leave_out='traces')
+    with zipfile.ZipFile(target) as zf:
+        names = set(zf.namelist())
+    assert not any(n.startswith('workflow/wf/output/sweep/') for n in names)
+    assert 'workflow/wf/output/fit/param_id/CMA-ES_fit/best_cost.npy' in names
+    assert 'CMA-ES_old/best_cost.npy' in names
+    assert (working / 'workflow' / 'wf' / 'output' / 'sweep').is_dir()
+
+
+def test_an_export_can_leave_out_every_result(working, needs, tmp_path):
+    import zipfile
+    target = tmp_path / 'study.zip'
+    cuflynx_study.export_working_dir(str(working), str(target), leave_out='results')
+    with zipfile.ZipFile(target) as zf:
+        names = set(zf.namelist())
+        manifest = json.loads(zf.read('study_cuflynx_study.json'))
+        index = json.loads(zf.read('inputs/index.json'))
+    assert not any(n.startswith(('CMA-ES_', 'sensitivity/', 'workflow/wf/output')) for n in names)
+    assert 'inputs/obs_data/shared/obs.json' in names
+    assert manifest['runs'] == [] and manifest['sensitivity'] == []
+    assert all(v['runs'] == [] for v in index['versions'])
+    assert (working / 'CMA-ES_old').is_dir()
+
+
+def test_an_export_refuses_an_unknown_leave_out(working, tmp_path):
+    with pytest.raises(ValueError, match='leave_out'):
+        cuflynx_study.export_working_dir(str(working), str(tmp_path / 's.zip'), leave_out='all')
