@@ -617,12 +617,14 @@ class CVS0DCppGenerator(object):
                  solver='CVODE', dtSample=1e-3, dtSolver=1e-4, nMaxSteps=5000,
                  pre_time=None, sim_time=None, T0=None, petsc_solver=None,
                  couple_to_1d=False, cpp_generated_models_dir=None,
-                 model_1d_config_path=None, solver_1d_path=None, create_main_0d=False,
+                 model_1d_config_path=None, solver_1d_path=None, create_main_0d=True,
                  conn_1d_0d_info=None, results_dir=None, init_state_path=None, DEBUG=False):
         '''
         Constructor
         solver_1d_path: path of the Python 1d solver (run1DBFmodel.py, solver_1d_path in the user inputs), written into the
             coupler configuration file of a coupled model (solver1d_path)
+        create_main_0d: coupled model only: write main0d.cpp, the main program of the 0d solver (create_main_0d in the
+            user inputs, True by default). A fully 0d model always has its main program in <file_prefix>.cc.
         results_dir: folder of the results of the cpp models (cpp_results_dir in the user inputs): the results of this
             model are saved in <results_dir>/<file_prefix>/. By default, simulation_outputs_cpp next to the generated
             models folder (the parent folder of generated_model_subdir).

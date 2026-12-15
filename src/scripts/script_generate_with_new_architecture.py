@@ -84,10 +84,13 @@ def generate_with_new_architecture(do_generation_with_fit_parameters=False,
 
         if inp_data_dict['couple_to_1d']:
             # object from class CVS0DCppGenerator
+            # main0d.cpp, the main program of the 0d solver of a coupled model: written by default (without it, the
+            # 0d solver cannot be built); create_main_0d: False in the user inputs skips it, e.g. for a main written by
+            # hand. A fully 0d model always has its main program in <file_prefix>.cc, and does not use this input.
             if 'create_main_0d' in inp_data_dict:
                 create_main_0d = inp_data_dict['create_main_0d']
             else:
-                create_main_0d = False
+                create_main_0d = True
             if 'model_1d_config_path' in inp_data_dict:
                 model_1d_config_path = inp_data_dict['model_1d_config_path']
             else:
