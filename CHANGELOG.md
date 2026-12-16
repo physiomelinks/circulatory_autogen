@@ -222,6 +222,9 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- A trace plot's phase label no longer runs through a trace that is high under it: the y-axis
+  is raised until every label sits above the data under it (T-1087).
+
 - AADC's `semi_implicit_signed` tape strategy computes the rates at each sub-step's time, as
   the forward run does. It computed them at t = 0, so for a model whose rates depend on the
   time its cost and gradient were those of another model. `bdf_newton` and
