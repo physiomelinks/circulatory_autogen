@@ -811,6 +811,11 @@ def _constant_span(t, kwargs):
 
 #: the model's trace and the shading of a trace plot's alternate phases
 MODEL_COLOUR, PHASE_SHADE = '#2357a8', '#eef0f2'
+#: the first operands of a constant measured on no trace of its own: one combining other
+#: items (a subtraction, say: no operand) or a time (time_to_*): drawn on its own figure
+OFF_TRACE = ('', 'time')
+#: the font size of a phase label
+PHASE_LABEL_SIZE = 7
 
 
 def best_fit(fit, out_dir):
@@ -824,7 +829,8 @@ def draw_best_fit(fit, out_dir, formats=('png',)):
     experiment, by the trace-plot rules (``libcuflynx.param_id.trace_plot_rules``): the
     model's trace over the whole experiment, its sub-experiments as phases (alternate ones
     shaded, labelled when wide enough), and the experiment's controlled inputs
-    (``params_to_change``) on their own axes above it. Per item: a constant (``plot_type``
+    (``params_to_change``) that change in it on their own axes above it, those held in one
+    line under the title. Per item: a constant (``plot_type``
     horizontal) is a band of +-1 std over its subexperiment (or the part of it the operation
     reads) with a line at its value, and the calibrated model's value dotted; one measured
     from the trace's minimum (horizontal_from_min) is drawn from that minimum; vertical is a
@@ -832,7 +838,8 @@ def draw_best_fit(fit, out_dir, formats=('png',)):
     a placeholder std) says so in the legend and is drawn hatched, or not at all with a
     placeholder std. The legend names each item's source; the title the experiment and the
     sources. Constants whose ``plot_type`` is separate_vs_subexp or
-    separate_vs_params_to_change are drawn by ``_subexp_features`` instead (png).'''
+    separate_vs_params_to_change, or measured on no trace of their own (OFF_TRACE), are drawn
+    by ``_subexp_features`` instead. Returns every file written.'''
     from libcuflynx.param_id import trace_plot_rules as rules
     from libcuflynx.utilities.obs_data_helpers import SEPARATE_PLOT_TYPES
     items = [item for item in fit['items'] if item['data_type'] in ('constant', 'series')]
@@ -840,18 +847,28 @@ def draw_best_fit(fit, out_dir, formats=('png',)):
     for item in items:
         if item['plot_type'] in SEPARATE_PLOT_TYPES:
             separate.setdefault((item['item_name'], item['experiment_idx']), []).append(item)
+        elif item['trace_name'] in OFF_TRACE and item['data_type'] == 'constant':
+            separate.setdefault((item['data_item_name'], item['experiment_idx']), []).append(item)
         else:
             pages.setdefault((item['trace_name'], item['experiment_idx']), []).append(item)
     labels = fit.get('experiment_labels') or []
     protocol = fit.get('protocol_info') or {'params_to_change': fit.get('params_to_change')}
     sim_times = protocol.get('sim_times') or []
+    units = fit.get('input_units') or {}
     plt = _pyplot()
     paths = []
     for (trace, e), page in pages.items():
         factor, unit = DISPLAY_UNITS.get(page[0]['unit'], (1.0, page[0]['unit']))
         durations = sim_times[e] if e < len(sim_times) else [page[0]['window'][1]]
-        inputs = {name: rows[e] for name, rows in
-                  (protocol.get('params_to_change') or {}).items() if e < len(rows)}
+        inputs, held = {}, []
+        for name, rows in (protocol.get('params_to_change') or {}).items():
+            if e >= len(rows):
+                continue
+            if len({str(v) for v in rows[e]}) > 1:
+                inputs[name] = rows[e]
+            else:
+                held.append(rules.controlled_summary(name, rows[e], durations,
+                                                     units.get(name) or ''))
         figure, axes = plt.subplots(
             len(inputs) + 1, 1, sharex=True, squeeze=False,
             figsize=(6.4, 3.8 + 0.7 * len(inputs)),
@@ -859,20 +876,24 @@ def draw_best_fit(fit, out_dir, formats=('png',)):
         axes = list(axes[:, 0])
         ax = axes[-1]
         windows = rules.phase_windows(durations)
-        phases = rules.merged_phases(windows, rules.phase_labels(protocol, e))
+        phases = rules.merged_phases(windows, rules.phase_labels(protocol, e, units))
         for axis in axes:
             _draw_phases(axis, phases)
         for axis, (name, values) in zip(axes, inputs.items()):
-            _draw_input(axis, name, values, windows, durations)
+            _draw_input(axis, name, values, windows, durations, units.get(name) or '')
         drawn = _draw_page(ax, page, factor, rules)
         if not drawn:
             plt.close(figure)
             continue
         width = windows[-1][1] - windows[0][0] if windows else 0.0
+        # points across the axis; a label is drawn where it fits its phase
+        across = figure.get_figwidth() * ax.get_position().width * 72
         for start, end, label in phases:
-            if width and (end - start) / width >= rules.PHASE_LABEL_MIN_FRACTION:
+            share = (end - start) / width if width else 0.0
+            if (share >= rules.PHASE_LABEL_MIN_FRACTION
+                    and len(label) * PHASE_LABEL_SIZE * 0.6 <= share * across):
                 ax.text((start + end) / 2, 0.98, label, transform=ax.get_xaxis_transform(),
-                        ha='center', va='top', fontsize=7, color='#4a5560')
+                        ha='center', va='top', fontsize=PHASE_LABEL_SIZE, color='#4a5560')
         ax.set_xlabel('time [s]', fontsize=8)
         ax.set_ylabel(f'{trace} [{unit}]', fontsize=8)
         ax.tick_params(labelsize=7)
@@ -880,13 +901,14 @@ def draw_best_fit(fit, out_dir, formats=('png',)):
         label = labels[e] if e < len(labels) and labels[e] else f'experiment {e}'
         sources = [rules.data_source(item['data_reference']) for item in page
                    if rules.is_fitted(item.get('weight'), item['std'])]
-        figure.suptitle(rules.trace_title(label, sources), fontsize=9, x=0.01, ha='left')
+        title = rules.trace_title(label, sources)
+        if held:
+            title += '\nheld: ' + ', '.join(held)
+        figure.suptitle(title, fontsize=9, x=0.01, ha='left')
         figure.tight_layout()
-        stem = f'best_fit_{_stem(trace)}_exp_{e}'
-        for extension in formats[:-1]:
-            figure.savefig(os.path.join(out_dir, f'{stem}.{extension}'), dpi=DPI)
-        paths.append(_save(figure, out_dir, f'{stem}.{formats[-1]}'))
-    paths += _subexp_features(separate, labels, fit.get('params_to_change') or {}, out_dir)
+        paths += _save_formats(figure, out_dir, f'best_fit_{_stem(trace)}_exp_{e}', formats)
+    paths += _subexp_features(separate, labels, fit.get('params_to_change') or {}, out_dir,
+                              formats)
     if not paths:
         raise ValueError('no data_item of the calibration has a model trace or a value to '
                          'draw.')
@@ -902,17 +924,21 @@ def _draw_phases(ax, phases):
             ax.axvline(start, color='#7a8590', linestyle=':', linewidth=0.8, zorder=1)
 
 
-def _draw_input(ax, name, values, windows, durations):
-    '''A controlled input over the experiment: a number as steps, a protocol trace or shape
-    by name; its summary as the axis title.'''
+def _draw_input(ax, name, values, windows, durations, unit=''):
+    '''A controlled input over the experiment: numbers as one stepped line (so a short pulse
+    still shows as an edge), a protocol trace or shape by name; its summary as the axis
+    title.'''
     from libcuflynx.param_id import trace_plot_rules as rules
+    t, v = [], []
     for (start, end), value in zip(windows, values):
         if isinstance(value, str):
             ax.text((start + end) / 2, 0.5, value, transform=ax.get_xaxis_transform(),
                     ha='center', va='center', fontsize=6)
-        elif value is not None:
-            ax.plot([start, end], [float(value)] * 2, color='#4a5560', linewidth=1.2)
-    ax.set_title(rules.controlled_summary(name, values, durations), fontsize=7, loc='left',
+            value = None
+        t += [start, end]
+        v += [np.nan if value is None else float(value)] * 2
+    ax.plot(t, v, color='#4a5560', linewidth=1.2)
+    ax.set_title(rules.controlled_summary(name, values, durations, unit), fontsize=7, loc='left',
                  pad=2)
     ax.tick_params(labelsize=6)
 
@@ -939,7 +965,8 @@ def _draw_page(ax, page, factor, rules):
         if value is None:
             continue
         fitted = rules.is_fitted(item.get('weight'), std)
-        label = rules.legend_label(item['item_name'], rules.data_source(item['data_reference']),
+        label = rules.legend_label(item.get('legend_name') or item['data_item_name'],
+                                   rules.data_source(item['data_reference']),
                                    fitted)
         placeholder = std is not None and np.all(
             np.abs(np.asarray(std, dtype=float)) >= rules.NOT_FITTED_STD)
@@ -982,9 +1009,19 @@ def _draw_page(ax, page, factor, rules):
     return drawn
 
 
-def _subexp_features(groups, labels, params_to_change, out_dir):
-    '''``best_fit_<item>_exp_<e>.png`` per (item_name, experiment) of ``best_fit``'s constants
-    drawn on a figure of their own: per subexperiment, the data with a +-1 std bar and the
+def _save_formats(figure, out_dir, stem, formats):
+    '''Save ``figure`` as ``<stem>.<format>`` per format and close it; the paths.'''
+    paths = [os.path.join(out_dir, f'{stem}.{extension}') for extension in formats]
+    for path in paths[:-1]:
+        figure.savefig(path, dpi=DPI)
+    _save(figure, out_dir, os.path.basename(paths[-1]))
+    return paths
+
+
+def _subexp_features(groups, labels, params_to_change, out_dir, formats=('png',)):
+    '''``best_fit_<item>_exp_<e>.<format>`` per (item_name, experiment) of ``best_fit``'s
+    constants drawn on a figure of their own (and per data_item of a constant measured on no
+    trace of its own, OFF_TRACE): per subexperiment, the data with a +-1 std bar and the
     calibrated model's value beside it, against the subexperiment index or, for
     separate_vs_params_to_change, the value its params_to_change entry sets.'''
     from libcuflynx.utilities.obs_data_helpers import separate_feature_axis
@@ -1020,7 +1057,7 @@ def _subexp_features(groups, labels, params_to_change, out_dir):
         ax.set_title(labels[e] if e < len(labels) and labels[e] else f'experiment {e}',
                      fontsize=9)
         figure.tight_layout()
-        paths.append(_save(figure, out_dir, f'best_fit_{_stem(name)}_exp_{e}.png'))
+        paths += _save_formats(figure, out_dir, f'best_fit_{_stem(name)}_exp_{e}', formats)
     return paths
 
 

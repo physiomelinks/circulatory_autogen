@@ -14,7 +14,7 @@ import numpy as np
 NOT_FITTED_STD = 1e10
 #: a phase label is drawn only on a phase at least this fraction of the axis wide
 PHASE_LABEL_MIN_FRACTION = 0.08
-#: controlled-input summaries list the values when an input takes at most this many
+#: controlled-input summaries list the values when an input takes at most this many in turn
 SUMMARY_MAX_VALUES = 3
 
 
@@ -65,7 +65,8 @@ def phase_labels(protocol_info, e, units=None):
         values = list(rows[e]) if e < len(rows) else []
         if len(values) != count or len({str(v) for v in values}) < 2:
             continue
-        unit = (units or {}).get(name, '')
+        unit = (units or {}).get(name) or ''
+        unit = '' if unit == 'dimensionless' else unit
         for k, value in enumerate(values):
             if isinstance(value, str):
                 labels[k].append(f'{_variable(name)}: {value}')
@@ -118,10 +119,12 @@ def trace_title(experiment_label, sources):
 
 def controlled_summary(name, values, durations, unit='', t0=0.0):
     """One line about a controlled input over an experiment: ``"<var> v <unit>"`` when held,
-    ``"<var> a → b <unit> at t = x"`` for at most SUMMARY_MAX_VALUES distinct values (the
-    times it changes), else ``"<var> N steps, min–max <unit>"``. A protocol trace or shape
-    is ``"<var>: <name>"``."""
-    var, unit = _variable(name), f' {unit}' if unit else ''
+    ``"<var> a → b <unit> at t = x"`` when it takes at most SUMMARY_MAX_VALUES values in turn
+    (runs of equal values; the times it changes), else ``"<var> N steps, min–max <unit>"``
+    with N the changes. A protocol trace or shape is ``"<var>: <name>"``, its distinct names
+    joined by arrows. A unit of "dimensionless" is not written."""
+    var = _variable(name)
+    unit = f' {unit}' if unit and unit != 'dimensionless' else ''
     values = list(values)
     if any(isinstance(v, str) for v in values):
         return f'{var}: ' + ' → '.join(dict.fromkeys(str(v) for v in values))
@@ -132,7 +135,7 @@ def controlled_summary(name, values, durations, unit='', t0=0.0):
         return f'{var} {format_number(numbers[0])}{unit}'
     windows = phase_windows(durations, t0)
     changes = [k for k in range(1, len(values)) if values[k] != values[k - 1]]
-    if len(set(numbers)) <= SUMMARY_MAX_VALUES:
+    if len(changes) + 1 <= SUMMARY_MAX_VALUES:
         steps = ' → '.join(format_number(v) for v in [values[0]] + [values[k] for k in changes])
         times = ', '.join(format_number(windows[k][0]) for k in changes)
         return f'{var} {steps}{unit} at t = {times}'

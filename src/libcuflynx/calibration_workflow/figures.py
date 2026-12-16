@@ -219,7 +219,7 @@ def _resolve_output(name, outputs):
             'the best fit against its data, from the outputs a calibration saves per '
             'experiment it fits (all_outputs_with_best_param_vals_exp_<e>.npz) and its '
             'obs_data: "items", per data_item its data_item_name, trace_name (what its page is '
-            'about), item_name (its item_name_for_plotting), data_type, operation, operation_kwargs, plot_type (a constant without '
+            'about), item_name (its item_name_for_plotting), legend_name (item_name_for_plotting, else data_item_name), data_type, operation, operation_kwargs, plot_type (a constant without '
             'one: horizontal, as the calibration\'s plots read it; "None" is None), unit, '
             'experiment_idx, subexperiment_idx, window (its subexperiment\'s start and end '
             'times), value, std, data_reference, t and model (its first operand over its '
@@ -229,7 +229,8 @@ def _resolve_output(name, outputs):
             'experiment_model (its first operand over the whole experiment; None as model); '
             '"experiment_labels"; "params_to_change" (protocol_info\'s, which '
             'separate_vs_params_to_change reads); "protocol_info" (the obs_data\'s, for phases '
-            'and their labels)')
+            'and their labels); "input_units" (each params_to_change entry\'s unit in the '
+            'model)')
 def _load_best_fit(run_dir, step_id, result):
     from libcuflynx.param_id.plot_outputs import ERROR_VEC_FILES, UNIT_FACTORS_FILE
     from libcuflynx.parsers.PrimitiveParsers import default_item_name_for_plotting
@@ -296,6 +297,7 @@ def _load_best_fit(run_dir, step_id, result):
             'trace_name': trace_name,
             'item_name': str(entry.get('item_name_for_plotting') or
                              default_item_name_for_plotting(trace_name, entry.get('operation'))),
+            'legend_name': str(entry.get('item_name_for_plotting') or name),
             'data_type': data_type, 'operation': entry.get('operation'),
             'operation_kwargs': entry.get('operation_kwargs') or {},
             'plot_type': plot_type, 'unit': entry.get('unit', ''),
@@ -308,7 +310,20 @@ def _load_best_fit(run_dir, step_id, result):
         raise WorkflowError(f'step "{step_id}" fitted no data_item: its obs_data has none.')
     return {'items': items, 'experiment_labels': list(protocol.get('experiment_labels') or []),
             'params_to_change': dict(protocol.get('params_to_change') or {}),
-            'protocol_info': protocol}
+            'protocol_info': protocol,
+            'input_units': _input_units(protocol.get('params_to_change'),
+                                        result.get('model_path'))}
+
+
+def _input_units(params_to_change, model_path):
+    '''``{name: unit}`` of the controlled inputs, in the model's units; empty for a model with
+    no CellML file (an external_python one).'''
+    from libcuflynx.utilities.obs_units import ModelUnits, cellml_for
+    path = cellml_for(model_path)
+    if not params_to_change or path is None:
+        return {}
+    units = ModelUnits(path)
+    return {name: units.of(name) for name in params_to_change if units.of(name)}
 
 
 @input_kind('mcmc_chain', ('calibration',),
@@ -679,6 +694,30 @@ def call_figure(function, loaded, out_dir, where=''):
         raise WorkflowError(f'{where}: it returned no files; a figure function returns the paths '
                             f'of the files it wrote in out_dir.')
     return paths
+
+
+#: the formats a workflow run saves each calibration step's trace plots in
+TRACE_PLOT_FORMATS = ('png', 'pdf')
+#: where a calibration step's trace plots go, under its param_id output directory
+TRACE_PLOT_DIR = 'plots_param_id'
+
+
+def write_trace_plots(run_dir, step_id, formats=TRACE_PLOT_FORMATS, out_dir=None):
+    '''Draw the trace plots of the calibration step ``step_id`` of the run in ``run_dir``
+    (``standard_figures.draw_best_fit``: each trace against its data, the controlled inputs
+    above it, the sub-experiments as labelled phases) into ``out_dir``, by default the step's
+    ``param_id/plots_param_id``; the paths written. A workflow run does this for every
+    calibration step it ran; call it to redraw a finished run. Reads the run directory alone.'''
+    from libcuflynx.calibration_workflow.standard_figures import draw_best_fit
+    result = _step_result(run_dir, step_id)
+    if result.get('kind', 'calibration') != 'calibration':
+        raise WorkflowError(f'step "{step_id}" is a {result.get("kind")} step; trace plots are '
+                            f'drawn for a calibration.')
+    out_dir = out_dir or os.path.join(result.get('param_id_output_dir') or '', TRACE_PLOT_DIR)
+    os.makedirs(out_dir, exist_ok=True)
+    with _fresh_matplotlib():
+        return draw_best_fit(_load_best_fit(run_dir, step_id, result), out_dir,
+                             formats=tuple(formats))
 
 
 def run_figure(run_dir, step, out_dir):

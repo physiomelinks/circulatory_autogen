@@ -2542,6 +2542,18 @@ def _generate_target(resolved, work_dir, inputs):
                 raise
 
 
+def _write_trace_plots(output_dir, steps):
+    '''Draw the trace plots of each calibration step in ``steps`` that finished
+    (``figures.write_trace_plots``); a plot that cannot be drawn is a warning, not a failed run.'''
+    for step in steps:
+        if step.kind != 'calibration':
+            continue
+        try:
+            figures.write_trace_plots(output_dir, step.id)
+        except Exception as exc:
+            warnings.warn(f'step "{step.id}": its trace plots were not drawn: {exc}')
+
+
 def run_calibration_workflow(source, *, output_dir=None, module_library_dirs=None,
                              from_step=None, only=None, stale_only=False, dry_run=False,
                              write_calibrated=False, progress=None, comm=None):
@@ -2645,6 +2657,7 @@ def run_calibration_workflow(source, *, output_dir=None, module_library_dirs=Non
             figure_error = figure_error or exc
             continue
         run.record_study(order)
+    run.on_root(lambda: _write_trace_plots(output_dir, to_run))
     result = run.on_root(lambda: run.merge(order, write_calibrated=write_calibrated))
     run.record_study(order, workflow_result=result)
     run.on_root(run.write_provenance)
