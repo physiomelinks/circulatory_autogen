@@ -2544,9 +2544,10 @@ def _generate_target(resolved, work_dir, inputs):
 
 def _write_trace_plots(output_dir, steps):
     '''Draw the trace plots of each calibration step in ``steps`` that finished
-    (``figures.write_trace_plots``); a plot that cannot be drawn is a warning, not a failed run.'''
+    (``figures.write_trace_plots``); a plot that cannot be drawn is a warning, not a failed run.
+    A calibration on an emulator simulates no traces, so it has none.'''
     for step in steps:
-        if step.kind != 'calibration':
+        if step.kind != 'calibration' or step.emulator_from or step.emulator_dir:
             continue
         try:
             figures.write_trace_plots(output_dir, step.id)

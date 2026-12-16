@@ -23,6 +23,7 @@ import json
 import os
 import re
 import shutil
+import warnings
 
 import numpy as np
 import pandas as pd
@@ -1628,7 +1629,11 @@ def test_steps_on_an_emulator_run_the_emulation_steps_model(library, tmp_path):
     path = os.path.join(library['chain/rest'], 'emulated.json')
     _write_json(path, raw)
     out = str(tmp_path / 'run')
-    result = run_calibration_workflow(path, output_dir=out)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter('always')
+        result = run_calibration_workflow(path, output_dir=out)
+    # a calibration on an emulator simulates no traces: it draws no trace plots, quietly
+    assert not [w for w in caught if 'trace plots' in str(w.message)]
     step = lambda sid: _read_json(os.path.join(out, sid, 'step_result.json'))  # noqa: E731
     emulate = step('emulate')
     assert os.path.isdir(emulate['emulator_dir'])

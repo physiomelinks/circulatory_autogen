@@ -4126,6 +4126,7 @@ class ObsAndParamDataParser(object):
         protocol_defaults = {
             "params_to_change": {},
             "offline_pre_time": None,
+            "subexperiment_labels": None,
             "experiment_labels": None,
             "experiment_ids": None,
             "experiment_colors": None,
