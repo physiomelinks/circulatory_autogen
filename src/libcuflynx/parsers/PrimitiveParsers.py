@@ -4133,6 +4133,7 @@ class ObsAndParamDataParser(object):
         protocol_defaults = {
             "params_to_change": {},
             "offline_pre_time": None,
+            "subexperiment_labels": None,
             "experiment_labels": None,
             "experiment_ids": None,
             "experiment_colors": None,
@@ -4717,6 +4718,16 @@ class ObsAndParamDataParser(object):
             protocol["experiment_labels"] = [None] * N_exp
         elif len(protocol["experiment_labels"]) != N_exp:
             raise CAInputError('experiment_labels length does not match num_experiments')
+
+        sub_labels = protocol.get("subexperiment_labels")
+        if sub_labels is not None and (
+                len(sub_labels) != N_exp
+                or any(labels is not None and len(labels) != len(protocol["sim_times"][e])
+                       for e, labels in enumerate(sub_labels))):
+            raise CAInputError(
+                f'protocol_info subexperiment_labels needs one list per experiment ({N_exp}) of '
+                f'one label per sub-experiment (as many as its sim_times: '
+                f'{protocol["num_sub_per_exp"]}), not {sub_labels}')
         
         if "experiment_ids" not in protocol or protocol["experiment_ids"] is None:
             protocol["experiment_ids"] = [None] * N_exp

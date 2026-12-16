@@ -1264,6 +1264,22 @@
           ],
           "description": "One label per experiment, for plots. Default: none."
         },
+        "subexperiment_labels": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "description": "One list per experiment of one label per sub-experiment (as many as its sim_times), for plots: the phase labels of its trace plots. Default: each sub-experiment names the params_to_change inputs that change across the experiment and are set in it, or \"rest\"."
+        },
         "experiment_ids": {
           "type": [
             "array",

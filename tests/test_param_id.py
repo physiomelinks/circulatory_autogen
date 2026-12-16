@@ -1154,6 +1154,18 @@ def test_param_id_SN_simple_CVODE_myokit_ga_smoke(
             data = np.load(plot_npz)
             assert len(data.files) > 0, "Plot NPZ is empty"
 
+        # Both npz files hold the whole experiment, every sub-experiment on one time axis
+        # (0.35 s then 0.85 s after the warm-up), not just the last sub-experiment.
+        total = sum(plotter.param_id.protocol_info["sim_times"][0])
+        for suffix in ("", "_plot"):
+            with np.load(os.path.join(
+                    out_dir, f"all_outputs_with_best_param_vals_exp_0{suffix}.npz")) as data:
+                t = data["environment.time"]
+                assert np.isclose(t[0], 0.0) and np.isclose(t[-1], total), (t[0], t[-1])
+                assert np.all(np.diff(t) > 0)
+                for key in data.files:
+                    assert data[key].size in (1, t.size), (key, data[key].shape, t.shape)
+
         assert np.isclose(cost_before, saved_best_cost, rtol=0.0, atol=1e-6)
         assert np.isclose(cost_after, saved_best_cost, rtol=0.0, atol=1e-6)
         assert np.isclose(cost_before, cost_after, rtol=0.0, atol=1e-10)

@@ -909,6 +909,31 @@ def test_a_tab_shows_each_model_with_the_values_available_so_far(library, tmp_pa
 
 
 @pytest.mark.integration
+def test_a_steps_best_fit_npz_holds_the_whole_experiment(library, tmp_path):
+    """A calibration step run by the workflow saves every sub-experiment of an experiment in
+    its best-fit npz, on one time axis after the warm-up, not the last sub-experiment alone."""
+    from libcuflynx.calibration_workflow import workflow_model
+
+    obs_path = os.path.join(library['lin_a/fit_a'], 'fit_a_obs_data.json')
+    obs = _read_json(obs_path)
+    obs['protocol_info'].update({'pre_times': [5.0], 'sim_times': [[1.0, 2.0]]})
+    _write_json(obs_path, obs)
+    out = str(tmp_path / 'run')
+    run_calibration_workflow(library['chain_rest'], output_dir=out, only='fit_a')
+
+    fit_a = workflow_model(library['chain_rest'], 'fit_a', output_dir=out,
+                           work_dir=str(tmp_path / 'views'))
+    for suffix in ('', '_plot'):
+        with np.load(os.path.join(fit_a['param_id_output_dir'],
+                                  f'all_outputs_with_best_param_vals_exp_0{suffix}.npz')) as data:
+            t = data['environment.time']
+            assert t[0] == pytest.approx(0.0) and t[-1] == pytest.approx(3.0), (t[0], t[-1])
+            assert np.all(np.diff(t) > 0)
+            for key in data.files:
+                assert data[key].size in (1, t.size), (key, data[key].shape, t.shape)
+
+
+@pytest.mark.integration
 def test_the_target_waits_only_for_steps_that_give_it_values(library, tmp_path):
     """A sweep, or a point step, that has not run gives the target nothing: the target's tab
     does not list it among the steps it is waiting for."""
@@ -1631,7 +1656,11 @@ def test_steps_on_an_emulator_run_the_emulation_steps_model(library, tmp_path):
     path = os.path.join(library['chain/rest'], 'emulated.json')
     _write_json(path, raw)
     out = str(tmp_path / 'run')
-    result = run_calibration_workflow(path, output_dir=out)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter('always')
+        result = run_calibration_workflow(path, output_dir=out)
+    # a calibration on an emulator simulates no traces: it draws no trace plots, quietly
+    assert not [w for w in caught if 'trace plots' in str(w.message)]
     step = lambda sid: _read_json(os.path.join(out, sid, 'step_result.json'))  # noqa: E731
     emulate = step('emulate')
     assert os.path.isdir(emulate['emulator_dir'])

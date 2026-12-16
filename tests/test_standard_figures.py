@@ -637,6 +637,22 @@ def test_a_standard_figure_step_is_the_same_drawn_alone(finished, tmp_path, step
 
 
 @pytest.mark.integration
+def test_a_workflow_run_leaves_each_calibrations_trace_plots(finished, tmp_path):
+    """No figure step asks for them: the run draws them into each calibration step's
+    param_id/plots_param_id, in png and pdf, and write_trace_plots redraws them from the run."""
+    _, out = finished
+    for step_id in ('fit_a', 'rest'):
+        result = _read_json(os.path.join(out, step_id, 'step_result.json'))
+        plots = os.path.join(result['param_id_output_dir'], figures.TRACE_PLOT_DIR)
+        drawn = sorted(name for name in os.listdir(plots) if name.startswith('best_fit_'))
+        assert drawn and {os.path.splitext(name)[1] for name in drawn} == {'.png', '.pdf'}
+    redrawn = figures.write_trace_plots(out, 'rest', formats=('png',), out_dir=str(tmp_path))
+    assert [os.path.basename(path) for path in redrawn] == ['best_fit_mod__C_z_exp_0.png']
+    with pytest.raises(figures.WorkflowError, match='calibration'):
+        figures.write_trace_plots(out, 'scan')
+
+
+@pytest.mark.integration
 def test_the_simulation_gives_the_features_drawn(finished):
     _, out = finished
     loaded = figures.load_inputs(out, {'run': {'kind': 'sweep', 'step': 'run'}})['run']
@@ -810,3 +826,48 @@ def test_a_best_fit_separate_vs_params_to_change_item_is_drawn_against_the_input
     assert list(ax.get_xticks()) == [5.0, 15.0]
     (model,) = [line for line in ax.get_lines() if line.get_label() == 'model']
     np.testing.assert_allclose(model.get_xdata(), [6.0])
+
+
+@pytest.mark.unit
+def test_a_trace_plot_draws_changing_inputs_above_and_derived_items_on_their_own(
+        tmp_path, monkeypatch):
+    """A whole-cell-like experiment, rest then a 1 s inflow pulse: the input that changes has
+    its own axis above the trace, those held are one line under the title; a constant with no
+    trace of its own (a subtraction, no operand) gets its own figure; the legend names each
+    item by its data_item_name, its source and whether it is fitted."""
+    import matplotlib.pyplot as plt
+    from libcuflynx.calibration_workflow import standard_figures
+
+    def item(name, trace, k, value, std, weight=1.0):
+        return {'data_item_name': name, 'trace_name': trace, 'item_name': f'{trace} (mean)',
+                'data_type': 'constant', 'operation': 'mean', 'operation_kwargs': {},
+                'plot_type': 'horizontal', 'unit': 'mM', 'experiment_idx': 0,
+                'subexperiment_idx': k, 'window': [(0, 200), (200, 201), (201, 1100)][k],
+                'value': value, 'std': std, 'weight': weight,
+                'data_reference': 'Smith 2020; fig 2', 't': None, 'model': None,
+                'obs_t': None, 'fit': None, 'experiment_t': np.array([0.0, 1100.0]),
+                'experiment_model': np.array([14.0, 22.0])}
+
+    fit = {'items': [item('c_Na_rest', 'cell/c_Na', 0, 15.0, 4.0),
+                     item('c_Na_sugar', 'cell/c_Na', 2, 0.0, 1e15, weight=0.0),
+                     item('c_Na_rise', '', 2, 8.0, 3.0)],
+           'experiment_labels': ['whole cell'],
+           'protocol_info': {'sim_times': [[200.0, 1.0, 899.0]],
+                             'params_to_change': {'lumen/v_Glc': [[0.0, 1.5e4, 0.0]],
+                                                  'cell/c_K_init': [[127.0] * 3]}},
+           'input_units': {'lumen/v_Glc': 'mM_per_s', 'cell/c_K_init': 'mM'}}
+    kept = []
+    monkeypatch.setattr(plt, 'close', kept.append)
+    paths = standard_figures.draw_best_fit(fit, str(tmp_path), formats=('png', 'pdf'))
+    assert [os.path.basename(path) for path in paths] == [
+        'best_fit_cell_c_Na_exp_0.png', 'best_fit_cell_c_Na_exp_0.pdf',
+        'best_fit_c_Na_rise_exp_0.png', 'best_fit_c_Na_rise_exp_0.pdf']
+    page = kept[0]
+    inputs, trace = page.axes
+    assert inputs.get_title(loc='left') == 'v_Glc 0 → 1.5e4 → 0 mM_per_s at t = 200, 201'
+    assert page._suptitle.get_text() == ('whole cell against Smith 2020\n'
+                                         'held: c_K_init 127 mM')
+    assert [t.get_text() for t in trace.get_legend().get_texts()] == [
+        'Model', 'c_Na_rest (Smith 2020, fitted)', 'c_Na_sugar (Smith 2020, not fitted)']
+    # the 1 s pulse is too narrow for a label; the two rests are labelled
+    assert [t.get_text() for t in trace.texts] == ['rest', 'rest']
