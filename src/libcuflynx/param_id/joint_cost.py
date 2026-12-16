@@ -5,6 +5,11 @@ obs_data and params_for_id, with some of their entries tied to one value: the co
 sees is the mean over every weighted observable of them all, as one param_id's is over its own
 (``ParamID.get_cost_obs_and_pred_from_params``). The joint vector has one slot per tied group of
 entries and one per entry no tie names.
+
+Its log posterior is the sum of the parts' log likelihoods (each part's data are independent of
+the others') plus one prior term per slot: a tied slot's entries must have the same prior, and
+it is counted once, inside every entry's bounds. Built from parts that are ``MCMC`` objects
+(``MCMC.from_param_id``), each likelihood is the one that part's own MCMC samples.
 """
 import numpy as np
 
@@ -34,6 +39,30 @@ class JointCost:
                                  f'{self.num_params}.')
         self.weights = [float(part._total_weighted_obs_denominator()) for part in self.parts]
         self.best_param_vals = None
+        # each slot's entries, as (part, index in the part's params_for_id)
+        self.slot_entries = [[] for _ in range(self.num_params)]
+        for i, slot in enumerate(self.slots):
+            for j, k in enumerate(slot):
+                self.slot_entries[k].append((i, j))
+
+    def _check_priors(self):
+        """Raise unless each tied slot's entries have one prior, and no part's joint prior
+        (a stored posterior) is over a tied slot, which it would count once per part."""
+        if getattr(self, '_priors_checked', False):
+            return
+        for k, entries in enumerate(self.slot_entries):
+            if len(entries) < 2:
+                continue
+            specs = {self.parts[i].prior_spec(j) for i, j in entries}
+            if len(specs) > 1:
+                raise ValueError(f'joint slot {k} ties entries with different priors '
+                                 f'{sorted(specs, key=str)}; give them the same prior.')
+            for i, j in entries:
+                for indices, _ in getattr(self.parts[i], 'joint_priors', None) or []:
+                    if j in list(indices):
+                        raise ValueError(f'joint slot {k} is tied and under a joint prior of a '
+                                         f'part, which would count it once per part.')
+        self._priors_checked = True
 
     def part_vals(self, param_vals, index):
         """Part ``index``'s vector at the joint ``param_vals``."""
@@ -69,9 +98,33 @@ class JointCost:
     def get_cost_and_gradient(self, param_vals):
         return self.get_cost(param_vals), self.get_gradient(param_vals)
 
+    def get_lnprior_from_params(self, param_vals):
+        """One prior term per slot (its first entry's), -inf outside any entry's bounds, plus
+        each part's joint priors."""
+        self._check_priors()
+        param_vals = np.asarray(param_vals, dtype=float).ravel()
+        lnprior = 0.0
+        for k, entries in enumerate(self.slot_entries):
+            terms = [self.parts[i].lnprior_term(j, param_vals[k]) for i, j in entries]
+            if not np.all(np.isfinite(terms)):
+                return -np.inf
+            lnprior += terms[0]
+        for i, part in enumerate(self.parts):
+            term = part.joint_lnprior(self.part_vals(param_vals, i))
+            if not np.isfinite(term):
+                return -np.inf
+            lnprior += term
+        return lnprior
+
+    def get_lnlikelihood_from_params(self, param_vals):
+        return float(sum(part.get_lnlikelihood_from_params(self.part_vals(param_vals, i))
+                         for i, part in enumerate(self.parts)))
+
     def get_lnlikelihood_lnprior_from_params(self, param_vals):
-        raise NotImplementedError('a joint calibration has no posterior to sample: its '
-                                  'optimiser calibrates it, and an MCMC is run on one model.')
+        lnprior = self.get_lnprior_from_params(param_vals)
+        if not np.isfinite(lnprior):
+            return -np.inf
+        return lnprior + self.get_lnlikelihood_from_params(param_vals)
 
     def set_best_param_vals(self, param_vals):
         self.best_param_vals = np.asarray(param_vals, dtype=float)

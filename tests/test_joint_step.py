@@ -191,8 +191,48 @@ def test_the_joint_cost_is_the_mean_over_every_observable():
     assert cost.get_cost_from_params(x) == pytest.approx((1 * 1.0 + 3 * 1.0) / 4)
     # the tied slot's gradient collects both parts': (1 * 2(2-1) + 3 * 2(2-3)) / 4
     assert cost.get_gradient(x).tolist() == pytest.approx([-1.0, 0.0])
-    with pytest.raises(NotImplementedError):
-        cost.get_lnlikelihood_lnprior_from_params(x)
+
+
+class _BayesPart(_Part):
+    '''A _Part with a normal prior per entry (mean, std) inside [lo, hi], and
+    lnlikelihood = -cost * n.'''
+
+    def __init__(self, centre, n, priors, lo=-10.0, hi=10.0):
+        super().__init__(centre, n)
+        self.priors, self.lo, self.hi = priors, lo, hi
+
+    def prior_spec(self, j):
+        return ('normal', tuple(self.priors[j]))
+
+    def lnprior_term(self, j, value):
+        if not self.lo <= value <= self.hi:
+            return -np.inf
+        mean, std = self.priors[j]
+        return -0.5 * ((value - mean) / std) ** 2
+
+    def joint_lnprior(self, x):
+        return 0.0
+
+    def get_lnlikelihood_from_params(self, x):
+        return -self.get_cost_from_params(x) * self.n
+
+
+@pytest.mark.unit
+def test_the_joint_posterior_sums_the_likelihoods_and_counts_a_tied_prior_once():
+    one = _BayesPart([1.0, 5.0], n=1, priors=[(0.0, 2.0), (4.0, 1.0)])
+    two = _BayesPart([3.0], n=3, priors=[(0.0, 2.0)], hi=2.5)
+    cost = JointCost([one, two], [[0, 1], [0]], [0.0, 0.0])
+    x = np.array([2.0, 5.0])
+    lnlike = -(1.0 * 1) - (1.0 * 3)
+    lnprior = -0.5 * (2.0 / 2.0) ** 2 - 0.5 * (1.0 / 1.0) ** 2   # the tied slot once
+    assert cost.get_lnlikelihood_from_params(x) == pytest.approx(lnlike)
+    assert cost.get_lnlikelihood_lnprior_from_params(x) == pytest.approx(lnlike + lnprior)
+    # inside one part's bounds but not the other's: outside the tied slot's
+    assert cost.get_lnlikelihood_lnprior_from_params(np.array([2.6, 5.0])) == -np.inf
+
+    other = _BayesPart([3.0], n=3, priors=[(1.0, 2.0)])
+    with pytest.raises(ValueError, match='different priors'):
+        JointCost([one, other], [[0, 1], [0]], [0.0, 0.0]).get_lnprior_from_params(x)
 
 
 # --------------------------------------------------------------------------------------------
@@ -288,3 +328,45 @@ def test_the_builder_adds_a_joint_step(library):
         'joint_from': ['fit_a', 'fit_b'], 'tie': [['A/p', 'B/p']]}
     with pytest.raises(WorkflowError):
         wf.add_joint('one', ['fit_a'])
+
+
+@pytest.mark.integration
+def test_a_joint_step_samples_its_parts_posterior_under_mcmc(library, tmp_path, monkeypatch):
+    '''The joint step's cost, on its parts' MCMC likelihoods (obs_data weights flattened, as
+    each part's own MCMC has them), is the sum of the parts' log posteriors with the tied p's
+    uniform prior once, and emcee sampling it centres on the tied p.'''
+    emcee = pytest.importorskip('emcee')
+    import libcuflynx.param_id.joint_cost as joint_cost
+    from libcuflynx.param_id.paramID import MCMC
+
+    built = []
+
+    class Recorded(joint_cost.JointCost):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            built.append(self)
+
+    monkeypatch.setattr(joint_cost, 'JointCost', Recorded)
+    path, out = _write(library, _raw(library, _joint())), str(tmp_path / 'out')
+    run_calibration_workflow(path, output_dir=out)
+    (fit,) = built
+    parts = [MCMC.from_param_id(part, UQ_options={'num_steps': 1, 'num_walkers': 2})
+             for part in fit.parts]
+    posterior = JointCost(parts, fit.slots, fit.param_init)
+
+    for p in (_tied_p(), 0.99 * _tied_p(), 2.2):
+        x = np.array([p])
+        separate = [part.get_lnlikelihood_lnprior_from_params(posterior.part_vals(x, i))
+                    for i, part in enumerate(parts)]
+        assert posterior.get_lnlikelihood_lnprior_from_params(x) == pytest.approx(sum(separate))
+        assert posterior.get_lnprior_from_params(x) == 0.0    # uniform, inside the bounds
+
+    np.random.seed(0)
+    walkers = _tied_p() * (1 + 1e-3 * np.random.randn(8, 1))
+    sampler = emcee.EnsembleSampler(8, 1, posterior.get_lnlikelihood_lnprior_from_params)
+    sampler.run_mcmc(walkers, 300)
+    samples = sampler.get_chain(discard=100, flat=True)[:, 0]
+    assert np.all(np.isfinite(sampler.get_log_prob()))
+    assert samples.mean() == pytest.approx(_tied_p(), abs=3 * samples.std())
+    assert samples.std() < 0.01 * _tied_p()
+

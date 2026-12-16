@@ -14,6 +14,13 @@ next release; add to that section as you land a change.
   best fits, and its values replace theirs in later steps and in the target. Each part is viewed
   (`workflow_model(..., 'joint/part')`) as its own model with the values the joint fit gave it,
   its outputs and the joint cost history beside them (#876).
+
+- A joint step's cost (`JointCost`) has a log posterior, which MCMC or the `likelihood`
+  objective can use: the sum of its parts' log likelihoods plus one prior term per slot, so a
+  tied value's prior counts once and must be the same in every part. Built on parts made with
+  `MCMC.from_param_id`, each likelihood is the one that part's own MCMC samples (weights
+  flattened). `ParamID.lnprior_term`, `prior_spec` and `joint_lnprior` give a part's prior
+  term by term (T-1080).
 - A calibration workflow step may write `"fixed_from": "all"`: every calibration, set and
   combine step listed before it whose values reach the target, in workflow order (not a point
   step, nor the inputs of an earlier combine step). A whole-model calibration after per-module

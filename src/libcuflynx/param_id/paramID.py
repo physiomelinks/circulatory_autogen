@@ -3044,64 +3044,83 @@ class ParamID():
     def get_lnprior_from_params(self, param_vals):
         lnprior = 0
         for idx, param_val in enumerate(param_vals):
-            if self.param_id_info["param_prior_types"] is not None:
-                prior_dist = self.param_id_info["param_prior_types"][idx]
+            term = self.lnprior_term(idx, param_val)
+            if not np.isfinite(term):
+                return -np.inf
+            lnprior += term
+        return lnprior + self.joint_lnprior(param_vals)
+
+    def prior_spec(self, idx):
+        """Entry ``idx``'s prior as ``(type, its resolved parameters)``: two entries with equal
+        specs give the same prior term inside their bounds."""
+        types = self.param_id_info["param_prior_types"]
+        prior_dist = (types[idx] if types is not None else None) or 'uniform'
+        names = [spec['name'] for spec in PARAM_PRIOR_TYPES[prior_dist]['params']]
+        return (prior_dist, tuple(self._resolved_prior_param(idx, prior_dist, name)
+                                  for name in names))
+
+    def lnprior_term(self, idx, param_val):
+        """Entry ``idx``'s log prior at ``param_val``: -inf outside its bounds (unless it is
+        unbounded). ``get_lnprior_from_params`` sums these and adds the joint priors."""
+        if self.param_id_info["param_prior_types"] is not None:
+            prior_dist = self.param_id_info["param_prior_types"][idx]
+        else:
+            prior_dist = None
+
+        # An unbounded parameter has no range of its own -- the range in
+        # param_id_info was derived from this very prior, purely so the
+        # optimiser and the normalisation have a finite box. Truncating the
+        # prior at it would re-impose the bounds the user said were absent.
+        bounded = not self._is_unbounded(idx)
+
+        if not prior_dist or prior_dist == 'uniform':
+            if bounded and (param_val < self.param_id_info["param_mins"][idx] or param_val > self.param_id_info["param_maxs"][idx]):
+                return -np.inf
+            return 0.0
+
+        elif prior_dist == 'exponential':
+            if bounded and (param_val < self.param_id_info["param_mins"][idx] or param_val > self.param_id_info["param_maxs"][idx]):
+                return -np.inf
             else:
-                prior_dist = None
+                # -(x - origin)/scale. With both left blank this is exactly the
+                # original -lambda*x/max: origin defaults to 0 and scale to
+                # max/lambda. Stating a scale gives the decay a size in the
+                # parameter's own units, which is what makes an unbounded
+                # exponential meaningful -- the original rate is defined
+                # *relative to max*, and an unbounded parameter has no max.
+                origin = self._resolved_prior_param(idx, 'exponential', 'prior_origin')
+                scale = self._resolved_prior_param(idx, 'exponential', 'prior_scale')
+                return -(param_val - origin) / scale
 
-            # An unbounded parameter has no range of its own -- the range in
-            # param_id_info was derived from this very prior, purely so the
-            # optimiser and the normalisation have a finite box. Truncating the
-            # prior at it would re-impose the bounds the user said were absent.
-            bounded = not self._is_unbounded(idx)
-
-            if not prior_dist or prior_dist == 'uniform':
-                if bounded and (param_val < self.param_id_info["param_mins"][idx] or param_val > self.param_id_info["param_maxs"][idx]):
-                    return -np.inf
-                else:
-                    #prior += 0
-                    pass
-            
-            elif prior_dist == 'exponential':
-                if bounded and (param_val < self.param_id_info["param_mins"][idx] or param_val > self.param_id_info["param_maxs"][idx]):
-                    return -np.inf
-                else:
-                    # -(x - origin)/scale. With both left blank this is exactly the
-                    # original -lambda*x/max: origin defaults to 0 and scale to
-                    # max/lambda. Stating a scale gives the decay a size in the
-                    # parameter's own units, which is what makes an unbounded
-                    # exponential meaningful -- the original rate is defined
-                    # *relative to max*, and an unbounded parameter has no max.
-                    origin = self._resolved_prior_param(idx, 'exponential', 'prior_origin')
-                    scale = self._resolved_prior_param(idx, 'exponential', 'prior_scale')
-                    lnprior += -(param_val - origin) / scale
-
-            elif prior_dist == 'normal':
-                if bounded and (param_val < self.param_id_info["param_mins"][idx] or param_val > self.param_id_info["param_maxs"][idx]):
-                    return -np.inf
-                else:
-                    # Defaults when the user states neither: the centre of the range, and a
-                    # sixth of it, which puts [min, max] at +/- 3 sigma. Both are now
-                    # params_for_id columns (prior_mean / prior_std), because a prior whose
-                    # centre is fixed to the middle of the bounds cannot express most of
-                    # what a prior is for.
-                    # Both defaults come from the schema's default_expr, so the
-                    # number used here and the one a UI shows in the blank field
-                    # are the same statement rather than two copies of it.
-                    std = self._resolved_prior_param(idx, 'normal', 'prior_std')
-                    mean = self._resolved_prior_param(idx, 'normal', 'prior_mean')
-                    lnprior += -0.5*((param_val - mean)/std)**2
-
+        elif prior_dist == 'normal':
+            if bounded and (param_val < self.param_id_info["param_mins"][idx] or param_val > self.param_id_info["param_maxs"][idx]):
+                return -np.inf
             else:
-                # Unreachable via params_for_id, which validates the column against
-                # PARAM_PRIOR_TYPES. Kept because falling through silently is what made a
-                # mis-spelled prior drop this parameter's range check -- the walker then
-                # left [min, max] with a finite lnprior instead of -inf, and nothing said so.
-                raise ValueError(
-                    f"unknown prior '{prior_dist}' for parameter index {idx}. "
-                    f"Valid priors are: {', '.join(sorted(PARAM_PRIOR_TYPES))}."
-                )
+                # Defaults when the user states neither: the centre of the range, and a
+                # sixth of it, which puts [min, max] at +/- 3 sigma. Both are now
+                # params_for_id columns (prior_mean / prior_std), because a prior whose
+                # centre is fixed to the middle of the bounds cannot express most of
+                # what a prior is for.
+                # Both defaults come from the schema's default_expr, so the
+                # number used here and the one a UI shows in the blank field
+                # are the same statement rather than two copies of it.
+                std = self._resolved_prior_param(idx, 'normal', 'prior_std')
+                mean = self._resolved_prior_param(idx, 'normal', 'prior_mean')
+                return -0.5*((param_val - mean)/std)**2
 
+        else:
+            # Unreachable via params_for_id, which validates the column against
+            # PARAM_PRIOR_TYPES. Kept because falling through silently is what made a
+            # mis-spelled prior drop this parameter's range check -- the walker then
+            # left [min, max] with a finite lnprior instead of -inf, and nothing said so.
+            raise ValueError(
+                f"unknown prior '{prior_dist}' for parameter index {idx}. "
+                f"Valid priors are: {', '.join(sorted(PARAM_PRIOR_TYPES))}."
+            )
+
+    def joint_lnprior(self, param_vals):
+        """The joint priors' log densities at ``param_vals`` (``set_joint_priors``)."""
+        lnprior = 0
         for indices, logpdf in getattr(self, 'joint_priors', None) or []:
             term = logpdf(np.asarray(param_vals, dtype=float)[indices])
             if not np.isfinite(term):
