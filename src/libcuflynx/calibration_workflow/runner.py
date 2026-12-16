@@ -1150,11 +1150,12 @@ class _Run:
     def _calibration_outputs(self, step, outcome, generated):
         '''Rank 0: what a calibration step leaves after its fit, with CA's own writers -- the
         error vectors of its best fit (written by the calibration as it ends, in the run
-        directory; no figure: ``WorkflowBuilder.plot_step`` draws them), the best fit against the obs_data's held-out prediction items
-        (``save_prediction_data``: ``validation_results.json`` in the run directory, and each
-        item's statistics under ``validation``), and, when its model has a CellML, that model
-        with the best fit (``<step>_calibrated.cellml`` in the step directory). A failure is a
-        warning: the fit stands without them.'''
+        directory; no figure: ``WorkflowBuilder.plot_step`` draws them), the best fit against
+        the obs_data's held-out prediction items (``save_prediction_data``:
+        ``validation_results.json`` in the run directory, and each item's statistics under
+        ``validation``), and, when its model has a CellML, that model with the best fit
+        (``<step>_calibrated.cellml`` in the step directory). A failure is a warning: the fit
+        stands without them.'''
         param_id = outcome.get('param_id')
         out = {'percent_error_vec': None, 'error_vec_names': None, 'calibrated_model': None,
                'validation_results': None, 'validation': [], 'derived': []}
