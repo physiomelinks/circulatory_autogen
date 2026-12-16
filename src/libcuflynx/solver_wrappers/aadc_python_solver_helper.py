@@ -347,6 +347,7 @@ class SimulationHelper(ExperimentTimeMixin):
                 return [y_next[i] - _y_n[i] - _dt * rates[i] for i in range(n)]
 
             result = aadc.least_squares(residual, list(y), ftol=1e-12, xtol=1e-12)
+            self._check_implicit_euler_step(result, y, vars_rec, t_step, float(dt), step)
             y = list(result.x)
 
             # Clamp zeta to [0, 1]
@@ -358,6 +359,46 @@ class SimulationHelper(ExperimentTimeMixin):
 
         self._unpatch_math_functions()
         return traj[self.pre_steps:]
+
+    # The largest residual, relative to the state's own scale, that implicit_euler_ift accepts
+    # as a solved implicit Euler step.
+    IMPLICIT_EULER_IFT_RTOL = 1e-6
+
+    def _check_implicit_euler_step(self, result, y_n, variables, t, dt, step):
+        """Raise unless ``result`` solves y - y_n - dt f(t, y) = 0 for every state (#348).
+
+        aadc.least_squares (MINPACK Levenberg-Marquardt) stops on xtol as well as on a small
+        residual. xtol is relative to the norm of the whole state vector, which the largest
+        state (a pressure, ~1e4-1e5) dominates, so on a stiff model it reports success while
+        the small states (valve openings, volumes) are far from solved: 3compartment's first
+        step stops with status 3 and a residual of 110 % of zeta_aov_pre. The trace then looks
+        smooth and is wrong (u_lv mean -42 %, max -57 % against Radau at rtol 1e-9 over 0.2 s
+        at dt 1e-3), and the IFT gradient is that of a point that is not a step. Raising
+        stops a calibration from converging onto it.
+        """
+        def value(v):
+            return v.val() if hasattr(v, 'val') else float(v)
+        n = self.STATE_COUNT
+        y = np.array([value(v) for v in result.x], dtype=float)
+        y0 = np.array([value(v) for v in y_n[:n]], dtype=float)
+        rates = [0.0] * n
+        self.model.compute_rates(float(t), list(y), rates, [value(v) for v in variables])
+        f = np.array(rates, dtype=float)
+        resid = np.abs(y - y0 - dt * f)
+        scale = np.maximum(np.maximum(np.abs(y), np.abs(y0)), dt * np.abs(f))
+        bad = resid > self.IMPLICIT_EULER_IFT_RTOL * scale + 1e-300
+        if not np.any(bad):
+            return
+        worst = int(np.argmax(np.where(bad, resid / np.maximum(scale, 1e-300), 0.0)))
+        name = self.model.STATE_INFO[worst].get('name', str(worst))
+        raise RuntimeError(
+            f"implicit_euler_ift did not solve step {step} (t={t:g}, dt={dt:g}): "
+            f"aadc.least_squares stopped with status {getattr(result, 'status', '?')} but the "
+            f"implicit Euler residual of state '{name}' is "
+            f"{resid[worst] / max(scale[worst], 1e-300):.3g} of its scale (tolerance "
+            f"{self.IMPLICIT_EULER_IFT_RTOL:g}). The step, the trace and the gradient would be "
+            f"wrong. Use method 'implicit_newton' or 'bdf_newton' for a stiff model, or a "
+            f"smaller dt.")
 
     def _integrate_implicit_euler_ift_on_tape(self, st, vars_rec, total_steps, dt, n):
         """Implicit Euler on AADC tape — same algorithm as forward, but with idouble.
@@ -379,6 +420,7 @@ class SimulationHelper(ExperimentTimeMixin):
                 return [y_next[i] - _y_n[i] - _dt * rates[i] for i in range(self.STATE_COUNT)]
 
             result = aadc.least_squares(residual, list(st), ftol=1e-12, xtol=1e-12)
+            self._check_implicit_euler_step(result, st, vars_rec, t_step, float(dt), step)
             st = list(result.x)
 
             for z in zeta_indices:
