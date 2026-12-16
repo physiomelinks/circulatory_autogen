@@ -20,6 +20,9 @@ next release; add to that section as you land a change.
   `MCMC.from_param_id`, each likelihood is the one that part's own MCMC samples (weights
   flattened). `ParamID.lnprior_term`, `prior_spec` and `joint_lnprior` give a part's prior
   term by term.
+- A `uq` workflow step with no model, whose `result_from` is a joint step, samples the joint
+  posterior of its parts with MCMC from the joint fit, and stores it as its distribution, one
+  parameter per joint value (`joint_cost.joint_mcmc`; builder `add_uq(id, result_from=...)`).
 - A calibration workflow step may write `"fixed_from": "all"`: every calibration, set and
   combine step listed before it whose values reach the target, in workflow order (not a point
   step, nor the inputs of an earlier combine step). A whole-model calibration after per-module

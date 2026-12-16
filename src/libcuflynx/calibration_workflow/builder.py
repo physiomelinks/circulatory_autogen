@@ -763,7 +763,7 @@ class WorkflowBuilder:
         given['settings'] = dict(settings or {}, ia_options=dict(ia_options))
         return self.add_step(id, kind='identifiability', **given)
 
-    def add_uq(self, id, *, obs_data, params_for_id, uq_options={}, result_from=None,
+    def add_uq(self, id, *, obs_data=None, params_for_id=None, uq_options={}, result_from=None,
                model=None, fixed_from=(), emulator_from=None, emulator_dir=None, module=None,
                submodule=None, module_map=None, settings=None, description=None, comment=None):
         """Add an uncertainty quantification of ``params_for_id`` at a step's values, with
@@ -775,7 +775,8 @@ class WorkflowBuilder:
                 ``'laplace'``), written into the step's settings (copied, never changed).
                 Default ``{}``: the workflow's, else MCMC with the engine's defaults.
             result_from: the calibration or set step whose values it is at. Default: the
-                model's own values.
+                model's own values. A joint step, with no ``obs_data``, ``params_for_id`` or
+                ``model``: MCMC samples the joint posterior of its parts from the joint fit.
 
         The other arguments, what is returned and when files are written are as for
         :meth:`add_calibration`.
@@ -936,7 +937,10 @@ class WorkflowBuilder:
         for key, value in raw.items():
             if value is not None:
                 step[key] = copy.deepcopy(value)
-        if 'model' not in step and kind not in _NO_MODEL_KINDS and not step.get('on_target'):
+        # a uq step with no obs_data samples the joint step its result_from names
+        joint_uq = kind == 'uq' and 'obs_data' not in step
+        if 'model' not in step and kind not in _NO_MODEL_KINDS and not step.get('on_target') \
+                and not joint_uq:
             step['model'] = copy.deepcopy(self._head['target'])
         if 'obs_data' in step:
             step['obs_data'] = self._obs_data(id, step['obs_data'])

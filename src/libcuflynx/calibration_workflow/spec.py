@@ -816,6 +816,8 @@ def _step(value, where, base_dir, fixed_entries=()):
         raise WorkflowError(f'{label}: a step that uses an emulator ("emulator_from") runs on '
                             f'the emulation step\'s model, with the values that step was given; '
                             f'it has no "fixed_from" or "result_from" of its own.')
+    if kind == 'uq' and 'model' not in value:
+        return _joint_uq_step(value, step_id, label, refs['result_from'], base_dir)
     model = _model(value['model'], base_dir)
     submodule, module = value.get('submodule'), value.get('module')
     if kind in SWEEP_KINDS and model.kind == 'selection':
@@ -847,6 +849,25 @@ def _step(value, where, base_dir, fixed_entries=()):
                 params_for_id_from=refs['params_for_id_from'],
                 start_from=refs['start_from'], emulator_dir=emulator_path,
                 sweep=_step_sweep(value) if kind in SWEEP_KINDS else {},
+                settings=_settings(value.get('settings', {}), base_dir),
+                description=value.get('description', '') or '')
+
+
+def _joint_uq_step(value, step_id, label, result_from, base_dir):
+    '''A uq step with no model: it samples the joint step ``result_from`` names, on its parts'
+    models, obs_data and params_for_id (that it is a joint step: ``_check_uq_step``).'''
+    if not result_from:
+        raise WorkflowError(f'{label}: a uq step with no model samples a joint step; give '
+                            f'"result_from" naming it, or a "model".')
+    named = sorted(k for k in ('obs_data', 'params_for_id', 'params_for_id_from', 'fixed_from',
+                               'priors_from', 'emulator_from', 'emulator_dir', 'start_from',
+                               'submodule', 'module', 'module_map') if k in value)
+    if named:
+        raise WorkflowError(f'{label}: a uq step with no model samples the joint step '
+                            f'"{result_from}" on its parts\' models and data, so it names no '
+                            f'{named}.')
+    return Step(id=step_id, model=None, obs_data=None, params_for_id=None, kind='uq',
+                depends_on=[result_from], result_from=result_from,
                 settings=_settings(value.get('settings', {}), base_dir),
                 description=value.get('description', '') or '')
 
@@ -1070,6 +1091,15 @@ def _check_uq_step(workflow, step):
                             f'workflow\'s): its method, and for mcmc num_steps and num_walkers; '
                             f'{{}} for MCMC with the defaults.')
     method = uq_method(settings)
+    if step.model is None:
+        source = workflow.step(step.result_from)
+        if source.kind != 'joint':
+            raise WorkflowError(f'uq step "{step.id}" with no model samples a joint step; '
+                                f'"{source.id}" is a {source.kind} step (name the model to '
+                                f'sample one).')
+        if method != 'mcmc':
+            raise WorkflowError(f'uq step "{step.id}" samples the joint step "{source.id}" '
+                                f'with MCMC; UQ_options.method is {method!r}.')
     if method not in UQ_METHODS:
         raise WorkflowError(f'uq step "{step.id}": UQ_options.method is {method!r}; one of '
                             f'{list(UQ_METHODS)}.')

@@ -1364,21 +1364,40 @@
         },
         {
           "if": {
-            "properties": {
-              "kind": {
-                "enum": [
-                  "reduction",
-                  "set",
-                  "combine",
-                  "joint",
-                  "sweep",
-                  "simulate",
-                  "figure"
+            "anyOf": [
+              {
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "reduction",
+                      "set",
+                      "combine",
+                      "joint",
+                      "sweep",
+                      "simulate",
+                      "figure"
+                    ]
+                  }
+                },
+                "required": [
+                  "kind"
                 ]
+              },
+              {
+                "properties": {
+                  "kind": {
+                    "const": "uq"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "not": {
+                  "required": [
+                    "model"
+                  ]
+                }
               }
-            },
-            "required": [
-              "kind"
             ]
           },
           "else": {
@@ -1404,7 +1423,7 @@
                 "params_for_id_from"
               ]
             },
-            "description": "A step that is not a reduction, set, combine, joint, sweep, simulate or figure step names its model, obs_data and params_for_id (a calibration or emulation may take params_for_id from a reduction instead: params_for_id_from, not both)."
+            "description": "A step that is not a reduction, set, combine, joint, sweep, simulate or figure step names its model, obs_data and params_for_id (a calibration or emulation may take params_for_id from a reduction instead: params_for_id_from, not both). A uq step with no model samples the joint step its result_from names."
           }
         }
       ]

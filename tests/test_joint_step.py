@@ -370,3 +370,66 @@ def test_a_joint_step_samples_its_parts_posterior_under_mcmc(library, tmp_path, 
     assert samples.mean() == pytest.approx(_tied_p(), abs=3 * samples.std())
     assert samples.std() < 0.01 * _tied_p()
 
+
+
+def _joint_uq(**more):
+    return dict({'id': 'both_uq', 'kind': 'uq', 'result_from': 'both',
+                 'settings': {'UQ_options': {'num_steps': 300, 'num_walkers': 4,
+                                             'burn_in': 0.5,
+                                             'posterior_predictive': False}}}, **more)
+
+
+@pytest.mark.unit
+def test_a_uq_step_on_a_joint_step_names_no_model(library):
+    workflow = parse_workflow(_raw(library, _joint(), _joint_uq()), path=library['twin_split'])
+    uq = workflow.step('both_uq')
+    assert (uq.kind, uq.model, uq.obs_data, uq.result_from) == ('uq', None, None, 'both')
+    assert [s.id for s in workflow.topological_order()][-1] == 'both_uq'
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize('step, match', [
+    (_joint_uq(result_from='fit_a'), 'with no model samples a joint step'),
+    ({'id': 'both_uq', 'kind': 'uq', 'settings': {'UQ_options': {}}},
+     'with no model samples a joint step'),
+    (_joint_uq(obs_data='x.json'), 'samples the joint step "both" on its parts'),
+    (_joint_uq(fixed_from=['fit_a']), 'samples the joint step "both" on its parts'),
+])
+def test_a_uq_step_with_no_model_is_refused_unless_on_a_joint_step(library, step, match):
+    with pytest.raises(WorkflowError, match=match):
+        parse_workflow(_raw(library, _joint(), step), path=library['twin_split'])
+
+
+@pytest.mark.integration
+def test_a_uq_step_samples_a_joint_steps_posterior(library, tmp_path):
+    '''A uq step whose result_from is the joint step samples the joint posterior of its parts
+    from the joint fit (MCMC) and stores it under the tied target value: centred on the tied p,
+    with the joint step's names and bounds.'''
+    pytest.importorskip('emcee')
+    from libcuflynx.calibration_workflow.distributions import StoredDistribution
+    path = _write(library, _raw(library, _joint(), _joint_uq()))
+    out = str(tmp_path / 'out')
+    np.random.seed(0)
+    run_calibration_workflow(path, output_dir=out)
+    with open(os.path.join(out, 'both_uq', 'step_result.json')) as f:
+        result = json.load(f)
+    with open(os.path.join(out, 'both', 'step_result.json')) as f:
+        both = json.load(f)
+    assert result['method'] == 'mcmc' and result['at_source'] == 'both'
+    assert result['at'] == pytest.approx(both['best_fit'])
+    stored = StoredDistribution.load(result['distribution_dir'])
+    assert len(stored.parameters) == 1
+    samples = stored.samples[:, 0]
+    assert samples.mean() == pytest.approx(_tied_p(), abs=3 * samples.std())
+    assert samples.std() < 0.01 * _tied_p()
+    assert os.path.isfile(os.path.join(result['uq_output_dir'], 'mcmc_chain.npy'))
+
+
+@pytest.mark.unit
+def test_the_builder_adds_a_uq_step_on_a_joint_step(library):
+    wf = WorkflowBuilder.load(library['twin_split'])
+    wf.add_joint('both', ['fit_a', 'fit_b'], tie=[['A/p', 'B/p']])
+    wf.add_uq('both_uq', result_from='both', uq_options={'num_steps': 10})
+    assert wf.to_dict()['steps'][-1] == {
+        'id': 'both_uq', 'kind': 'uq', 'result_from': 'both',
+        'settings': {'UQ_options': {'num_steps': 10}}}

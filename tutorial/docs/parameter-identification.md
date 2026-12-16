@@ -1752,7 +1752,7 @@ step's `model` (an external Python model).
 | `reduction` | keeps the parameters a Sobol step found most influential, or those chosen by hand (`"method": "manual"`) | `sensitivity_from`, `param_reduction_options` in its settings; no model or files (chosen by hand: `params_for_id`, and no `sensitivity_from`) | |
 | `emulation` | trains an emulator of the observables | `emulator_settings` (optional) | `fixed_from`, `params_for_id_from` |
 | `identifiability` | Identifiability analysis (Laplace or a profile likelihood) at a step's values, or at the model's own | `ia_options` | `fixed_from`, `result_from` |
-| `uq` | MCMC or a Laplace approximation at a step's values, or at the model's own, with no fit of its own; stores the distribution | `UQ_options` with `method` `mcmc` (default) or `laplace` | `fixed_from`, `result_from`, `emulator_from` |
+| `uq` | MCMC or a Laplace approximation at a step's values, or at the model's own, with no fit of its own; stores the distribution. With no model, MCMC of a joint step's parts ([below](#values-several-calibrations-share)) | `UQ_options` with `method` `mcmc` (default) or `laplace` | `fixed_from`, `result_from`, `emulator_from` |
 | `set` | declares values or scales by hand, each with a reason; with `"point": true` they are only a point for other steps and never reach the target | `set`; no model or files | the calibration or set steps it scales |
 | `combine` | gives one value per parameter from several steps: the values of the calibration with the lowest cost (`best_fit`), or each parameter's mean (`mean`). Its values are used in place of theirs, in later steps and in the target ([below](#one-value-per-parameter)) | `combine_from`, `combine`; no model or files | the calibration, set or combine steps it combines |
 | `joint` | refits calibration steps together, each on its own model, obs_data and params_for_id, with values tied to one parameter. Its values are used in place of theirs, in later steps and in the target ([below](#values-several-calibrations-share)) | `joint_from`, optionally `tie` and `settings`; no model or files | the calibrations it refits |
@@ -2183,6 +2183,21 @@ workflow's). Its parts are plain calibrations: not on an emulator, with no `prio
 and `parts` each part's cost before and after, and its run directory
 (`param_id/parts/<step>`, with its outputs at the joint fit). The target and later steps take
 its values in place of its parts'. The builder's `add_joint(id, joint_from, tie=, settings=)`.
+
+A `uq` step with no `model`, `obs_data` or `params_for_id`, whose `result_from` is a joint step,
+samples the joint posterior of its parts with MCMC, starting from the joint fit:
+
+```json
+{"id": "both_uq", "kind": "uq", "result_from": "both",
+ "settings": {"UQ_options": {"num_steps": 2000, "num_walkers": 8}}}
+```
+
+The log posterior is the sum of the parts' log likelihoods (each part's data are independent)
+plus one prior per joint value, so a tied value's prior counts once; tied entries must have the
+same prior. Each part runs on its own model, obs_data and params_for_id (in `uq/parts/<step>`),
+and the chain is stored as the step's distribution, one parameter per joint value, named by the
+target values it sets. Only `mcmc` is supported here, and there is no posterior predictive check
+yet. The builder's `add_uq(id, result_from=<joint step>, uq_options=...)`.
 
 #### Overwritten values and different values on one path
 

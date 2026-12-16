@@ -410,6 +410,11 @@ def resolve_workflow(workflow, target_overlap='warn'):
             resolved[step.id] = ResolvedStep(step=step, model=None, vessel_map=None,
                                              parameters=[], target=target)
             continue
+        if step.model is None:
+            # a uq step on a joint step: samples its parts, on their models
+            resolved[step.id] = ResolvedStep(step=step, model=None, vessel_map=None,
+                                             parameters=[], target=target)
+            continue
         selection = None
         if step.model.kind == 'selection':
             selection = resolve_selection(step, target, components, supermodules)
@@ -494,6 +499,8 @@ def resolve_workflow(workflow, target_overlap='warn'):
                               components=components, supermodules=supermodules,
                               target_overlap=overlap)
     for step in workflow.steps:
+        if step.model is None:
+            continue      # a uq step on a joint step takes its parts' models as they ran
         flows = step.fixed_from + [p.step for p in step.priors_from] + \
             [s for s in (step.result_from, step.start_from) if s]
         for source in flows:
@@ -845,8 +852,10 @@ def _check_steps_given_once(result):
         return out
 
     for step in workflow.topological_order():
-        if step.on_target:
-            continue        # given what the target is, which is checked as the target
+        if step.on_target or step.model is None and step.kind == 'uq':
+            # given what the target is, which is checked as the target; or a uq step on a
+            # joint step, which runs its parts as they ran
+            continue
         given = {key: owners for key, owners in received(step).items()
                  if key not in own.get(step.id, ())}
         if step.kind in spec.VALUE_KINDS:

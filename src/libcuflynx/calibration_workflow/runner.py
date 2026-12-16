@@ -1380,6 +1380,8 @@ class _Run:
         from libcuflynx.parsers.PrimitiveParsers import ObsAndParamDataParser
         from libcuflynx.scripts.param_id_run_script import run_uq
 
+        if step.model is None:
+            return self._run_joint_uq(step, settings)
         generated, params_for_id, _, fixed, _ = self.on_root(
             lambda: self._prepare(step, settings))
         info = ObsAndParamDataParser().get_param_id_info(params_for_id)
@@ -1433,6 +1435,48 @@ class _Run:
             return record
         checked = self._posterior_predictive(step, options, outcome, drawn.get('samples'))
         return self.on_root(lambda: dict(record, **checked))
+
+    def _run_joint_uq(self, step, settings):
+        '''A uq step with no model: MCMC over the joint posterior of the joint step
+        ``result_from`` (``joint_cost.joint_mcmc``: the sum of its parts' log likelihoods, one
+        prior per slot), started at the joint fit, each part on the model, obs_data and
+        params_for_id its step ran (in ``uq/parts/<step>``). The chain is stored as the step's
+        distribution under the joint step's slots, each named by the target values it sets.'''
+        from libcuflynx.param_id import paramID
+        from libcuflynx.param_id.joint_cost import joint_mcmc
+        joint = self.workflow.step(step.result_from)
+        step_dir = self.step_dir(step.id)
+        out_dir = os.path.join(step_dir, UQ_DIR)
+
+        def read():
+            if os.path.isdir(step_dir):
+                shutil.rmtree(step_dir)
+            os.makedirs(out_dir)
+            return (self.require_current(joint.id, step.id),
+                    [self.require_current(source, step.id) for source in joint.joint_from])
+
+        fit, results = self.on_root(read)
+        engines, _, vector, joint_info, inps = self._joint_parts(
+            step, joint, results, dict(self.workflow.step_settings(joint), **settings),
+            os.path.join(out_dir, 'parts'))
+        for engine, inp in zip(engines, inps):
+            paramID.ensure_mle_cost_type_for_bayesian_inner(engine.param_id, inp)
+        at = [float(v) for v in fit['best_fit']]
+        options = {k: v for k, v in _uq_options(settings).items()
+                   if k not in ('method', 'posterior_predictive', 'posterior_predictive_samples')}
+        paramID.mcmc_object = joint_mcmc([e.param_id for e in engines], vector.slots, at,
+                                         joint_info, options, out_dir,
+                                         calibration_output_dir=fit['param_id_output_dir'])
+        self._run_stage(step, 'mcmc uncertainty quantification', paramID.mcmc_object.run)
+
+        def finish():
+            return {'method': 'mcmc', 'parameters': [n[0] for n in joint_info['param_names']],
+                    'at': at, 'at_source': joint.id, 'uq_output_dir': out_dir,
+                    'joint_from': list(joint.joint_from), 'settings': settings,
+                    'distribution_dir': self._store_distribution(step, out_dir, joint_info,
+                                                                 settings)}
+
+        return self.on_root(finish)
 
     def _posterior_predictive(self, step, options, outcome, samples):
         '''The posterior predictive check of a uq step (``param_id.posterior_predictive``), on
@@ -1597,32 +1641,20 @@ class _Run:
     #: the settings of a joint step that are its fit's, not its parts'
     JOINT_SETTINGS = ('param_id_method', 'optimiser_options', 'DEBUG')
 
-    def _run_joint(self, step, settings):
-        '''Refit the calibrations ``joint_from`` together (``joint.py``): each part runs the
-        model, obs_data and params_for_id its step ran, in ``param_id/parts/<step>`` of this
-        step's directory, and one optimiser calibrates the joint vector over the mean cost of
-        them all (``JointCost``), starting from their best fits.'''
+    def _joint_parts(self, step, joint, results, settings, parts_dir):
+        '''The parts of the joint step ``joint`` (``results``: its ``joint_from`` steps'
+        results), each built as an engine on the model, obs_data and params_for_id its step ran,
+        with output in ``parts_dir/<step>``, for ``step`` (the joint step, or a uq step on it):
+        ``(engines, infos, vector, joint_info, inps)``, ``vector`` the joint vector
+        (``joint.joint_vector``) and ``joint_info`` its slots as a params_for_id info, each slot
+        named by the target values it sets.'''
         from libcuflynx.calibration_workflow.joint import Entry, joint_vector
-        from libcuflynx.param_id.joint_cost import JointCost
-        from libcuflynx.param_id.optimisers import save_npy_atomic
         from libcuflynx.parsers.PrimitiveParsers import ObsAndParamDataParser, param_entry_labels
         from libcuflynx.parsers.PrimitiveParsers import YamlFileParser
         from libcuflynx.scripts.param_id_run_script import _engine
-        from libcuflynx.utilities.utility_funcs import Normalise_class
-        where = f'joint step "{step.id}"'
-        step_dir = self.step_dir(step.id)
-        run_dir = os.path.join(step_dir, 'param_id')
-
-        def read_parts():
-            if os.path.isdir(step_dir):
-                shutil.rmtree(step_dir)
-            os.makedirs(run_dir)
-            return [self.require_current(source, step.id) for source in step.joint_from]
-
-        results = self.on_root(read_parts)
+        engines, infos, parts, inps = [], [], [], []
         own = {k: settings[k] for k in self.JOINT_SETTINGS if k in settings}
-        engines, infos, parts = [], [], []
-        for source, result in zip(step.joint_from, results):
+        for source, result in zip(joint.joint_from, results):
             part = self.workflow.step(source)
             params_for_id = result['params_for_id_used']
             info = ObsAndParamDataParser(
@@ -1633,10 +1665,11 @@ class _Run:
                                                  f'joint step does not refit yet.')
             inp = self._inp(part, dict(self.workflow.step_settings(part), **own),
                             result['generated'], params_for_id)
-            inp.update(param_id_output_dir=os.path.join(run_dir, 'parts', source),
+            inp.update(param_id_output_dir=os.path.join(parts_dir, source),
                        do_uq=False, do_ia=False)
             inp = YamlFileParser().parse_user_inputs_file(
                 inp, obs_path_needed=True, do_generation_with_fit_parameters=False)
+            inps.append(inp)
             engines.append(self._run_stage(step, 'param_id', _engine, inp, False))
             infos.append(info)
             rs = self.resolved.steps[source]
@@ -1654,12 +1687,34 @@ class _Run:
                                      start=float(best[j]) if j < len(best) else
                                      0.5 * (info['param_mins'][j] + info['param_maxs'][j])))
             parts.append(entries)
-        vector = joint_vector(parts, step.tie, where)
-        cost = JointCost([e.param_id for e in engines], vector.slots, vector.starts)
-        # each slot named by the target values it sets
+        vector = joint_vector(parts, joint.tie, f'joint step "{joint.id}"')
         joint_info = {'param_names': [[sorted(q)[0] for e in slot for q in e.names]
                                       for slot in vector.entries],
                       'param_mins': vector.mins, 'param_maxs': vector.maxs}
+        return engines, infos, vector, joint_info, inps
+
+    def _run_joint(self, step, settings):
+        '''Refit the calibrations ``joint_from`` together (``joint.py``): each part runs the
+        model, obs_data and params_for_id its step ran, in ``param_id/parts/<step>`` of this
+        step's directory, and one optimiser calibrates the joint vector over the mean cost of
+        them all (``JointCost``), starting from their best fits.'''
+        from libcuflynx.param_id.joint_cost import JointCost
+        from libcuflynx.param_id.optimisers import save_npy_atomic
+        from libcuflynx.utilities.utility_funcs import Normalise_class
+        where = f'joint step "{step.id}"'
+        step_dir = self.step_dir(step.id)
+        run_dir = os.path.join(step_dir, 'param_id')
+
+        def read_parts():
+            if os.path.isdir(step_dir):
+                shutil.rmtree(step_dir)
+            os.makedirs(run_dir)
+            return [self.require_current(source, step.id) for source in step.joint_from]
+
+        results = self.on_root(read_parts)
+        engines, infos, vector, joint_info, _ = self._joint_parts(step, step, results, settings,
+                                                                  os.path.join(run_dir, 'parts'))
+        cost = JointCost([e.param_id for e in engines], vector.slots, vector.starts)
         base = engines[0].param_id
         from libcuflynx.param_id.run_history import save_param_bounds
         self.on_root(lambda: save_param_bounds(joint_info, run_dir))
@@ -1810,8 +1865,8 @@ class _Run:
         distribution = StoredDistribution.from_chain(
             chain, parameters, burn_in_index=start,
             source={'workflow': self.workflow.name, 'step': step.id,
-                    'model': step.model.as_dict(),
-                    'obs_data_sha256': sha256(step.obs_data),
+                    'model': step.model.as_dict() if step.model else None,
+                    'obs_data_sha256': sha256(step.obs_data) if step.obs_data else None,
                     'chain': chain_path, 'created': _now()})
         return distribution.save(os.path.join(self.step_dir(step.id), DISTRIBUTION_DIR),
                                  chain=chain)

@@ -11,6 +11,8 @@ the others') plus one prior term per slot: a tied slot's entries must have the s
 it is counted once, inside every entry's bounds. Built from parts that are ``MCMC`` objects
 (``MCMC.from_param_id``), each likelihood is the one that part's own MCMC samples.
 """
+import contextlib
+
 import numpy as np
 
 
@@ -128,3 +130,48 @@ class JointCost:
 
     def set_best_param_vals(self, param_vals):
         self.best_param_vals = np.asarray(param_vals, dtype=float)
+
+
+def joint_mcmc(engines, slots, at, param_id_info, UQ_options, output_dir,
+               calibration_output_dir=None):
+    """An MCMC over the joint posterior of the param_ids ``engines`` (each part an ``MCMC``
+    built from its engine, so each likelihood is the one its own MCMC samples), started at the
+    joint vector ``at``. ``param_id_info`` names the joint slots (``param_names``,
+    ``param_mins``, ``param_maxs``); the chain and statistics go in ``output_dir``, and
+    ``calibration_output_dir`` holds the joint fit's ``best_cost.npy``."""
+    from libcuflynx.param_id.paramID import MCMC
+    from libcuflynx.utilities.utility_funcs import Normalise_class
+
+    class JointMCMC(MCMC):
+        """``MCMC``'s sampling, chain and statistics, with the joint posterior ``self.joint``
+        in place of one param_id's."""
+
+        def get_lnlikelihood_lnprior_from_params(self, param_vals, reset=True):
+            return self.joint.get_lnlikelihood_lnprior_from_params(param_vals)
+
+        def can_batch_costs(self):
+            return False
+
+        def get_cost_and_obs_from_params(self, param_vals, reset=True):
+            return np.array([self.joint.get_cost_from_params(param_vals)]), None
+
+        @contextlib.contextmanager
+        def calibration_weighting(self):
+            with contextlib.ExitStack() as stack:
+                for part in self.joint.parts:
+                    stack.enter_context(part.calibration_weighting())
+                yield
+
+    parts = [MCMC.from_param_id(engine, dict(UQ_options)) for engine in engines]
+    at = np.asarray(at, dtype=float)
+    obj = JointMCMC.__new__(JointMCMC)
+    obj.__dict__.update(parts[0].__dict__)
+    obj.joint = JointCost(parts, slots, at)
+    obj.num_params = len(at)
+    obj.param_id_info = param_id_info
+    obj.param_norm_obj = Normalise_class(param_id_info['param_mins'],
+                                         param_id_info['param_maxs'])
+    obj.best_param_vals, obj.best_cost = at, np.inf
+    obj.output_dir, obj.calibration_output_dir = output_dir, calibration_output_dir
+    obj._init_mcmc(dict(UQ_options), DEBUG=getattr(parts[0], 'DEBUG', False))
+    return obj
