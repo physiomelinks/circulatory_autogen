@@ -7,6 +7,16 @@ next release; add to that section as you land a change.
 
 ### Added
 
+- A calibration workflow run ends by drawing the trace plots of every calibration step it ran
+  into the step's `plots_param_id/` (png and pdf), with no figure step; a plot that cannot be
+  drawn is a warning. Each is the model's trace over the whole experiment with the inputs that
+  change in it on strips above, its subexperiments as labelled phases, each target's ±1 std
+  band, a legend naming each target's source and whether it is fitted (weight 0 or a std of
+  1e10 or more is not), and a title naming the data: the rules CUFLynx's trace view uses
+  (`libcuflynx.param_id.trace_plot_rules`). `figures.write_trace_plots(run_dir, step_id)`
+  redraws a finished run's; the `best_fit` standard figure draws the same pictures. obs_data
+  `protocol_info.subexperiment_labels` names the phases (T-1070).
+
 - A calibration workflow's selection step of one instance may name a `parameterisation` of the
   instance's module (`{"select": ["Kir"], "parameterisation": "hansen2002"}`; the builder's
   `selection(..., parameterisation=)`), found where that module keeps its parameterisations.
