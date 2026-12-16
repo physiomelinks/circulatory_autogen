@@ -27,13 +27,15 @@ A (module_type, module_subtype) defined in more than one source is taken from th
 
 The others' config entries for it are left out (``ModuleSources.excluded_entries``; the
 generator writes a component only from the CellML file of a config entry a module uses), and one
-``ModuleShadowWarning`` lists every type that more than one source defines, and which source
-won. Defining a type twice within one source is an error: that is a broken source, not a
+``ModuleShadowWarning`` counts the types that more than one source defines differently, and
+which sources won (the debug log lists every copy; an identical copy is not warned about).
+Defining a type twice within one source is an error: that is a broken source, not a
 choice between two. One file reached through several sources (a directory listed twice, or
 one inside another) is one definition, read from the most specific of them.
 '''
 
 import json
+import logging
 import os
 import re
 import warnings
@@ -42,6 +44,8 @@ import xml.etree.ElementTree as ET
 from libcuflynx.errors import CAInputError
 from libcuflynx.utilities.package_resources import generator_resource_path
 from libcuflynx.utilities.paths import default_module_config_user_dir
+
+logger = logging.getLogger(__name__)
 
 CELLML_1_1_NS = 'http://www.cellml.org/cellml/1.1#'
 
@@ -179,15 +183,52 @@ def resolve_duplicate_types(config_files, source_of, precedence):
         shadowed[key] = (ranked[0][0], losers)
 
     if shadowed:
-        listed = '; '.join(f'{key[0]}/{key[1]}: {source_of[winner]} ({winner}) over '
-                           + ', '.join(f'{source_of[p]} ({p})' for p in losers)
-                           for key, (winner, losers) in sorted(shadowed.items()))
-        warnings.warn(ModuleShadowWarning(
-            f'{len(shadowed)} module type(s) are defined in more than one module source; each '
-            f'is taken from the most specific (external_modules_dir, then module_library_dirs '
-            f'in order, then the pinned release, then module_config_user): {listed}. Remove '
-            f'the copies you do not mean to use.', shadowed), stacklevel=3)
+        _warn_shadowed(shadowed, source_of, {key: dict(definitions[key]) for key in shadowed})
     return excluded
+
+
+_SHADOW_TYPES_NAMED = 5
+
+
+def _same_definition(winner, loser, entry_of):
+    '''Whether two config files define a type the same way: equal entries and the same bytes
+    in the component file each names.'''
+    if entry_of[winner] != entry_of[loser]:
+        return False
+    name = entry_of[winner].get('component_file')
+    if not name:
+        return True
+    files = [os.path.join(os.path.dirname(path), name) for path in (winner, loser)]
+    try:
+        with open(files[0], 'rb') as a, open(files[1], 'rb') as b:
+            return a.read() == b.read()
+    except OSError:
+        return False
+
+
+def _warn_shadowed(shadowed, source_of, entry_of):
+    '''One-line ``ModuleShadowWarning`` for the shadowed types whose copies differ: their count
+    and the sources they are taken from (the types themselves when few). The full list goes to
+    the debug log and the warning's ``shadowed``.'''
+    differing = {key: (winner, losers) for key, (winner, losers) in shadowed.items()
+                 if not all(_same_definition(winner, p, entry_of[key]) for p in losers)}
+    for key, (winner, losers) in sorted(shadowed.items()):
+        logger.debug('module %s/%s: %s (%s) over %s', key[0], key[1], source_of[winner], winner,
+                     ', '.join(f'{source_of[p]} ({p})' for p in losers))
+    if not differing:
+        return
+    by_winner = {}
+    for key, (winner, _) in sorted(differing.items()):
+        by_winner.setdefault(source_of[winner], []).append(f'{key[0]}/{key[1]}')
+    if len(differing) <= _SHADOW_TYPES_NAMED:
+        taken = '; '.join(f'{", ".join(keys)} from {label}' for label, keys in by_winner.items())
+    else:
+        taken = '; '.join(f'{len(keys)} from {label}' for label, keys in by_winner.items())
+    warnings.warn(ModuleShadowWarning(
+        f'{len(differing)} module type(s) are defined differently in more than one module '
+        f'source; each is taken from the most specific (external_modules_dir, then '
+        f'module_library_dirs in order, then the pinned release, then module_config_user): '
+        f'{taken}. The debug log lists every copy.', differing), stacklevel=4)
 
 
 def refuse_use_builtin_modules(inputs, where='user_inputs'):
