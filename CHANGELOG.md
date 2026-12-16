@@ -7,6 +7,26 @@ next release; add to that section as you land a change.
 
 ### Added
 
+- A calibration workflow run ends by drawing the trace plots of every calibration step it ran
+  into the step's `plots_param_id/` (png and pdf), with no figure step; a plot that cannot be
+  drawn is a warning. Each is the model's trace over the whole experiment with the inputs that
+  change in it on strips above, its subexperiments as labelled phases, each target's ±1 std
+  band, a legend naming each target's source and whether it is fitted (weight 0 or a std of
+  1e10 or more is not), and a title naming the data: the rules CUFLynx's trace view uses
+  (`libcuflynx.param_id.trace_plot_rules`). `figures.write_trace_plots(run_dir, step_id)`
+  redraws a finished run's; the `best_fit` standard figure draws the same pictures. obs_data
+  `protocol_info.subexperiment_labels` names the phases (T-1070).
+
+- A calibration workflow's selection step of one instance may name a `parameterisation` of the
+  instance's module (`{"select": ["Kir"], "parameterisation": "hansen2002"}`; the builder's
+  `selection(..., parameterisation=)`), found where that module keeps its parameterisations.
+  The step starts from its values in place of the target's for that instance, for that step
+  only; its calibrated values reach the target as a selection's do (#848).
+- A calibration workflow step may write `"fixed_from": "all"`: every calibration, set and
+  combine step listed before it whose values reach the target, in workflow order (not a point
+  step, nor the inputs of an earlier combine step). A whole-model calibration after per-module
+  ones then needs no new `fixed_from` entry for each new module step. The plan, the workflow
+  view and the methods report list the steps it names (#849).
 - A module array naming a module version that a module library's `version_renames.json`
   renamed raises `CAInputError` naming the type and version it is now (following renames of
   renames) and the reasons given, instead of saying only that the combination doesn't exist.
@@ -114,6 +134,12 @@ next release; add to that section as you land a change.
 
 ### Changed
 
+- `ModuleShadowWarning` is one line: how many module types more than one source defines
+  differently, and how many are taken from each source (the types named when five or fewer).
+  It was one line per type with both config paths, about 490 KB for a physiome-modules
+  checkout listed in `module_library_dirs`. The debug log (`libcuflynx.utilities.module_library`)
+  lists every copy, and the warning's `shadowed` maps each type it counts to its copies. A copy
+  whose config entry and CellML file match the one it shadows gives no warning.
 - The 3compartment starter model comes from the module library: `cuflynx-init` copies the
   pinned release's `3compartment` system model (module array JSON, parameters, obs_data,
   params_for_id) into `resources/`, and `cuflynx-modules system-model NAME [--into DIR]
@@ -202,6 +228,10 @@ next release; add to that section as you land a change.
   `gradient_strategy: kernel`, which record the rates once with no time input, raise
   `NotImplementedError` for such a model. Generated models drive time through a clock state and
   are unaffected (#359).
+- `all_outputs_with_best_param_vals_exp_<e>.npz` (and its `_plot` copy) holds the whole
+  experiment: every sub-experiment's outputs joined, with `environment.time` the experiment's
+  time after its warm-up. It held only the last sub-experiment, so the trace plots stretched
+  that over the whole experiment (`ProtocolExecutor.run_experiment_all_outputs`).
 - AADC's `implicit_euler_ift` raises, naming the state, when the solve of a step stops before
   the step is solved; each state's residual is checked against its own scale. On a stiff model
   the solve stopped with the small states unsolved and the run returned a smooth, wrong trace
@@ -217,6 +247,9 @@ next release; add to that section as you land a change.
   recorded once and then replayed those first values: `bdf_newton`'s forward run simulated its
   first parameter set on every later run, and its gradient failed with an `IndexError` after a
   forward run (#265).
+- A test that runs Myokit's CVODE (`CVODE_myokit`) skips where Myokit finds no SUNDIALS, with a
+  reason that names SUNDIALS, instead of failing on the compiler not finding its headers. A job
+  with `sundials` in `CUFLYNX_REQUIRED_BACKENDS` fails it as before (`tests/_myokit_sundials.py`).
 - The AADC gradient (`model_type: aadc_python` with `do_ad`) refuses a protocol with several
   sub-experiments or cost experiments on every method, not only on the standard tape:
   `bdf_newton` and both `semi_implicit_signed` strategies (`tape`, `kernel`) returned the cost
