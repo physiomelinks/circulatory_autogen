@@ -1237,6 +1237,28 @@ class SimulationHelper(ExperimentTimeMixin):
         self._rhs_r_rates = r_rates
         self._rhs_workers = aadc.ThreadPool(1)
 
+    def _state_set_by_init_param(self, var_idx):
+        """The state a ``<state>_init`` variable sets the initial value of, or None."""
+        var_name = self.var_idx_to_name.get(var_idx, "")
+        var_part = var_name.split("/")[-1]
+        if not var_part.endswith("_init"):
+            return None
+        kind, state_idx = self._resolve_name(var_part[:-5])
+        return state_idx if kind == "state" else None
+
+    def _states_off_initial_values(self, variables_all):
+        """Indices of the states whose current value is not the one initialise_variables
+        gives for ``variables_all`` -- set by an offline warm-up or by a state override."""
+        s0 = self.model.create_states_array()
+        r0 = self.model.create_states_array()
+        v0 = list(variables_all)
+        self.model.initialise_variables(s0, r0, v0)
+        for idx, val in computed_initial_states(self.model, v0).items():
+            s0[idx] = val
+        cold = np.array(s0, dtype=float)
+        now = np.array(self.states[:self.STATE_COUNT], dtype=float)
+        return [int(i) for i in np.where(~np.isclose(now, cold, rtol=1e-12, atol=0.0))[0]]
+
     def compute_gradient_tape(self, cost_func_idouble):
         """dJ/dp only. See compute_cost_and_gradient_tape, which this delegates to.
 
@@ -1279,13 +1301,14 @@ class SimulationHelper(ExperimentTimeMixin):
         dt = self.dt
 
         # Record full ODE integration on tape -- again whenever what it bakes in changed: the
-        # non-AD variables (which also fix the initial state it seeds through
-        # initialise_variables), the times, the method or the observed variables. Recorded once
-        # and never invalidated, it replayed an earlier protocol's values (#265).
+        # non-AD variables, the times, the method, the observed variables (#265), or the states
+        # seeded as floats below -- a warm state or a state override (#267).
+        warm_seed = self._states_off_initial_values(variables_all)
+        warm_seed = (tuple(warm_seed), tuple(float(self.states[i]) for i in warm_seed))
         tape_key = recording_key(
             variables_all, self._ad_param_var_indices, float(dt), int(self.pre_steps),
             int(self.n_steps), str(self.solver_info.get('method', 'adaptive_rk45')),
-            [int(i) for i in getattr(self, '_needed_var_indices', [])])
+            [int(i) for i in getattr(self, '_needed_var_indices', [])], list(warm_seed))
         if getattr(self, '_tape_funcs', None) is None or getattr(self, '_tape_key', None) != tape_key:
             self._patch_math_functions()
 
@@ -1313,6 +1336,25 @@ class SimulationHelper(ExperimentTimeMixin):
             st = [aadc.idouble(0.0) for _ in range(n)]
             rates_seed = [aadc.idouble(0.0) for _ in range(n)]
             self.model.initialise_variables(st, rates_seed, list(vars_rec))
+            # ...except where the forward solve starts somewhere else (#267): an offline
+            # warm-up's end state, or a state set by params_to_change. Those states are
+            # constants with respect to the AD parameters (apply_offline_pre_time refuses a
+            # parameter that sets an initial state), so they are seeded as floats. Seeding all
+            # of them from initialise_variables made the tape integrate from the cold initial
+            # values while the forward cost started from the warmed state.
+            for i, value in zip(*warm_seed):
+                st[i] = aadc.idouble(value)
+            # A calibrated <state>_init parameter seeds its state from the tape input itself.
+            # initialise_variables does not do it: the generated code assigns the parameter's
+            # literal default to the variable before copying it into the state (3compartment:
+            # q_lv_init = 0.001; q_lv = q_lv_init), so on the copy of vars_rec it reads its own
+            # literal and the state did not depend on the input -- cost and gradient were both
+            # blind to the parameter (dJ/dq_lv_init = 0 against a finite difference of the
+            # forward cost of 7.6e6). Same <state>_init convention as set_param_vals.
+            for k, var_idx in enumerate(self._ad_param_var_indices):
+                state_idx = self._state_set_by_init_param(var_idx)
+                if state_idx is not None:
+                    st[state_idx] = id_p[k]
 
             if tape_method == 'implicit_euler_ift':
                 st = self._integrate_implicit_euler_ift_on_tape(
@@ -1809,7 +1851,7 @@ class SimulationHelper(ExperimentTimeMixin):
         self._do_ad = False
         self._aad_funcs = None  # kernel recorded by _record_rhs_aad
         self._rk_data = None    # trajectory stored by _integrate
-        self._init_state()
+        self._reset_keeping_offline_warm_state()
 
     def reset_states(self):
         self.states = list(self.default_state_inits)
