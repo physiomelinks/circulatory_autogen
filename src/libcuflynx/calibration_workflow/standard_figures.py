@@ -888,12 +888,14 @@ def draw_best_fit(fit, out_dir, formats=('png',)):
         width = windows[-1][1] - windows[0][0] if windows else 0.0
         # points across the axis; a label is drawn where it fits its phase
         across = figure.get_figwidth() * ax.get_position().width * 72
+        phase_texts = []
         for start, end, label in phases:
             share = (end - start) / width if width else 0.0
             if (share >= rules.PHASE_LABEL_MIN_FRACTION
                     and len(label) * PHASE_LABEL_SIZE * 0.6 <= share * across):
-                ax.text((start + end) / 2, 0.98, label, transform=ax.get_xaxis_transform(),
-                        ha='center', va='top', fontsize=PHASE_LABEL_SIZE, color='#4a5560')
+                phase_texts.append(ax.text(
+                    (start + end) / 2, 0.98, label, transform=ax.get_xaxis_transform(),
+                    ha='center', va='top', fontsize=PHASE_LABEL_SIZE, color='#4a5560'))
         ax.set_xlabel('time [s]', fontsize=8)
         ax.set_ylabel(f'{trace} [{unit}]', fontsize=8)
         ax.tick_params(labelsize=7)
@@ -906,6 +908,7 @@ def draw_best_fit(fit, out_dir, formats=('png',)):
             title += '\nheld: ' + ', '.join(held)
         figure.suptitle(title, fontsize=9, x=0.01, ha='left')
         figure.tight_layout()
+        _raise_above(ax, phase_texts)
         paths += _save_formats(figure, out_dir, f'best_fit_{_stem(trace)}_exp_{e}', formats)
     paths += _subexp_features(separate, labels, fit.get('params_to_change') or {}, out_dir,
                               formats)
@@ -913,6 +916,52 @@ def draw_best_fit(fit, out_dir, formats=('png',)):
         raise ValueError('no data_item of the calibration has a model trace or a value to '
                          'draw.')
     return paths
+
+
+def _raise_above(ax, texts, gap=0.02):
+    '''Raise the top of ``ax``'s y-axis until nothing drawn in data coordinates (lines,
+    bands, error bars) reaches into any of ``texts`` (labels placed in axes-fraction height,
+    such as the phase labels), leaving ``gap`` (axes fraction) between them.'''
+    if not texts:
+        return
+    renderer = ax.figure.canvas.get_renderer()
+    to_axes = ax.transAxes.inverted()
+    to_data = ax.transData.inverted()
+    curves = [line.get_xydata() for line in ax.lines if line.get_transform() == ax.transData]
+    curves += [path.vertices for collection in ax.collections
+               if collection.get_transform() == ax.transData
+               for path in collection.get_paths()]
+    low, high = ax.get_ylim()
+    top = high
+    for text in texts:
+        box = text.get_window_extent(renderer)
+        (left, _), (right, _) = to_data.transform([[box.x0, box.y0], [box.x1, box.y0]])
+        floor = to_axes.transform([[box.x0, box.y0]])[0, 1] - gap
+        highest = max((_highest_between(xy, left, right) for xy in curves), default=-np.inf)
+        if highest > low and floor > 0:
+            top = max(top, low + (highest - low) / floor)
+    if top > high:
+        ax.set_ylim(low, top)
+
+
+def _highest_between(xy, left, right):
+    '''The highest y of the polyline ``xy`` (n x 2) between ``left`` and ``right``;
+    -inf if it has no point there.'''
+    xy = np.asarray(xy, dtype=float)
+    xy = xy[np.isfinite(xy).all(axis=1)]
+    if not len(xy):
+        return -np.inf
+    x, y = xy[:, 0], xy[:, 1]
+    inside = (x >= left) & (x <= right)
+    best = y[inside].max() if inside.any() else -np.inf
+    x0, x1, y0, y1 = x[:-1], x[1:], y[:-1], y[1:]
+    crosses = (np.minimum(x0, x1) <= right) & (np.maximum(x0, x1) >= left) & (x0 != x1)
+    for edge in (left, right):
+        at = crosses & (np.minimum(x0, x1) <= edge) & (np.maximum(x0, x1) >= edge)
+        if at.any():
+            share = (edge - x0[at]) / (x1[at] - x0[at])
+            best = max(best, (y0[at] + share * (y1[at] - y0[at])).max())
+    return best
 
 
 def _draw_phases(ax, phases):

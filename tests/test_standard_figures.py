@@ -871,3 +871,33 @@ def test_a_trace_plot_draws_changing_inputs_above_and_derived_items_on_their_own
         'Model', 'c_Na_rest (Smith 2020, fitted)', 'c_Na_sugar (Smith 2020, not fitted)']
     # the 1 s pulse is too narrow for a label; the two rests are labelled
     assert [t.get_text() for t in trace.texts] == ['rest', 'rest']
+
+
+@pytest.mark.unit
+def test_a_phase_label_sits_clear_of_a_trace_that_ends_high(tmp_path, monkeypatch):
+    """A trace that rises to its maximum and stays there (c_Na in a glucose phase) would run
+    through the phase label at the top of the axes: the y-axis is raised until every label
+    is above the data under it."""
+    import matplotlib.pyplot as plt
+    from libcuflynx.calibration_workflow import standard_figures
+
+    t, model = np.array([0.0, 300.0, 1100.0]), np.array([14.0, 22.0, 22.0])
+    item = {'data_item_name': 'c_Na_rest', 'trace_name': 'cell/c_Na',
+            'item_name': 'cell/c_Na (mean)', 'data_type': 'constant', 'operation': 'mean',
+            'operation_kwargs': {}, 'plot_type': 'horizontal', 'unit': 'mM',
+            'experiment_idx': 0, 'subexperiment_idx': 0, 'window': (0, 200), 'value': 15.0,
+            'std': 1.0, 'weight': 1.0, 'data_reference': None, 't': None, 'model': None,
+            'obs_t': None, 'fit': None, 'experiment_t': t, 'experiment_model': model}
+    fit = {'items': [item], 'experiment_labels': ['glucose'],
+           'protocol_info': {'sim_times': [[200.0, 900.0]],
+                             'params_to_change': {'lumen/glucose': [[0.0, 15.0]]}},
+           'input_units': {'lumen/glucose': 'mM'}}
+    kept = []
+    monkeypatch.setattr(plt, 'close', kept.append)
+    standard_figures.draw_best_fit(fit, str(tmp_path))
+    trace = kept[0].axes[-1]
+    (label,) = [text for text in trace.texts if text.get_text() == 'glucose 15 mM']
+    box = label.get_window_extent(kept[0].canvas.get_renderer())
+    to_data = trace.transData.inverted()
+    (left, bottom), (right, _) = to_data.transform([[box.x0, box.y0], [box.x1, box.y0]])
+    assert np.interp([left, right], t, model).max() < bottom
