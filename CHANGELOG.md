@@ -134,6 +134,12 @@ next release; add to that section as you land a change.
 
 ### Changed
 
+- `ModuleShadowWarning` is one line: how many module types more than one source defines
+  differently, and how many are taken from each source (the types named when five or fewer).
+  It was one line per type with both config paths, about 490 KB for a physiome-modules
+  checkout listed in `module_library_dirs`. The debug log (`libcuflynx.utilities.module_library`)
+  lists every copy, and the warning's `shadowed` maps each type it counts to its copies. A copy
+  whose config entry and CellML file match the one it shadows gives no warning.
 - The 3compartment starter model comes from the module library: `cuflynx-init` copies the
   pinned release's `3compartment` system model (module array JSON, parameters, obs_data,
   params_for_id) into `resources/`, and `cuflynx-modules system-model NAME [--into DIR]
@@ -220,6 +226,10 @@ next release; add to that section as you land a change.
   experiment: every sub-experiment's outputs joined, with `environment.time` the experiment's
   time after its warm-up. It held only the last sub-experiment, so the trace plots stretched
   that over the whole experiment (`ProtocolExecutor.run_experiment_all_outputs`).
+- AADC's `implicit_euler_ift` raises, naming the state, when the solve of a step stops before
+  the step is solved; each state's residual is checked against its own scale. On a stiff model
+  the solve stopped with the small states unsolved and the run returned a smooth, wrong trace
+  (3compartment: `u_lv` 42 % off on average), which a calibration would fit (#348).
 - The python, casadi_python and aadc_python helpers keep an offline warm-up
   (`offline_pre_time`) on every evaluation; after the first one the cost started from the
   model's cold initial values. The AADC gradient starts from the state the forward cost starts

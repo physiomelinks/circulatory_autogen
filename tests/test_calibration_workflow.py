@@ -522,9 +522,9 @@ def test_an_ambiguous_submodule_must_be_named(library):
 @pytest.mark.unit
 def test_a_type_in_two_libraries_resolves_to_the_one_generation_uses(library, tmp_path):
     """A (module_type, version) defined in two module sources is taken from the most specific
-    one (the first module_library_dir), as generation takes it, with a ModuleShadowWarning. The
-    workflow read every config file into one registry before, so the copy it resolved could
-    differ from the copy generation used."""
+    one (the first module_library_dir), as generation takes it. The workflow read every config
+    file into one registry before, so the copy it resolved could differ from the copy generation
+    used. The copies here are identical, so no ModuleShadowWarning is given."""
     import shutil
     first = str(tmp_path / 'first' / 'modules')
     shutil.copytree(library['modules'], first)
@@ -532,8 +532,10 @@ def test_a_type_in_two_libraries_resolves_to_the_one_generation_uses(library, tm
         raw = json.load(f)
     raw['module_library_dirs'] = [first, library['modules']]
     from libcuflynx.utilities.module_library import ModuleShadowWarning
-    with pytest.warns(ModuleShadowWarning):
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter('always')
         resolved = resolve_workflow(parse_workflow(raw, path=library['twin_split']))
+    assert not [w for w in caught if isinstance(w.message, ModuleShadowWarning)]
     assert resolved.target.entry['config_path'].startswith(first)
     assert all(step.model.entry['config_path'].startswith(first)
                for step in resolved.steps.values())
