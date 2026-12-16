@@ -134,9 +134,9 @@ next release; add to that section as you land a change.
 
 ### Changed
 
-- A calibration workflow's calibration step saves no reconstruction or error-bar figure: these
-  were about 100 files a step (each page as eps, pdf and png), which filled a study of many runs
-  with thousands of files. The step keeps its data and error vectors, and the run still draws its
+- A calibration workflow's calibration step saves no reconstruction or error-bar figure: each page
+  was three files (eps, pdf and png) per observable and experiment, which filled a study of many
+  runs with thousands of files. The step keeps its data and error vectors, and the run still draws its
   trace plots; `WorkflowBuilder.plot_step(id)` draws the other figures of a finished step.
   `cuflynx-calibration-workflow --no-trace-plots` (`run_calibration_workflow(...,
   trace_plots=False)`) leaves out the trace plots too, for an app that draws its own. The
