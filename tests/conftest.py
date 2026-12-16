@@ -285,6 +285,10 @@ def pytest_configure(config):
     import _required_backends
     if not config.pluginmanager.is_registered(_required_backends):
         config.pluginmanager.register(_required_backends, 'cuflynx_required_backends')
+    # A Myokit CVODE test skips where Myokit finds no SUNDIALS (tests/_myokit_sundials.py).
+    import _myokit_sundials
+    if not config.pluginmanager.is_registered(_myokit_sundials):
+        config.pluginmanager.register(_myokit_sundials, 'cuflynx_myokit_sundials')
 
 
 def pytest_report_header(config):

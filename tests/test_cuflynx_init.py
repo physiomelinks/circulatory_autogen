@@ -1,5 +1,6 @@
 """``cuflynx-init`` writes a starter study that the stage commands run from unchanged."""
 import fnmatch
+import json
 import os
 import pathlib
 import re
@@ -13,36 +14,32 @@ _STARTER_DIR = _REPO_ROOT / 'src' / 'libcuflynx' / 'scripts' / 'starter'
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize('name', [n for n, _ in init_script.STARTER_FILES
-                                  if n != 'user_inputs.yaml'])
-@pytest.mark.parametrize('copy', ['src/libcuflynx/scripts/starter', 'tests/test_inputs/resources'])
-def test_the_3compartment_copies_are_the_repository_s_resources(name, copy):
-    """The starter and the tests' 3compartment are resources/'s: a change there must be copied to both."""
-    assert (_REPO_ROOT / copy / name).read_bytes() == (_REPO_ROOT / 'resources' / name).read_bytes(), (
-        f'{copy}/{name} differs from resources/{name}: copy it across')
-
-
-@pytest.mark.unit
-def test_every_starter_file_ships_in_the_wheel():
-    """Each file must match a [tool.setuptools.package-data] pattern of libcuflynx.scripts."""
+def test_the_starter_yaml_ships_in_the_wheel_and_nothing_else():
+    """The model comes from the pinned library; the package ships only the user inputs, matched
+    by a [tool.setuptools.package-data] pattern of libcuflynx.scripts."""
     text = (_REPO_ROOT / 'pyproject.toml').read_text()
     entry = re.search(r'^"libcuflynx\.scripts" = \[(.*?)\]', text, re.S | re.M).group(1)
     patterns = re.findall(r'"([^"]+)"', entry)
-    names = sorted(p.name for p in _STARTER_DIR.iterdir())
-    assert names == sorted(n for n, _ in init_script.STARTER_FILES)
-    for name in names:
-        assert any(fnmatch.fnmatch(f'starter/{name}', pat) for pat in patterns), name
+    assert sorted(p.name for p in _STARTER_DIR.iterdir()) == ['user_inputs.yaml']
+    assert any(fnmatch.fnmatch('starter/user_inputs.yaml', pat) for pat in patterns)
 
 
 @pytest.mark.unit
-def test_init_writes_the_yaml_and_resources(tmp_path):
+def test_init_writes_the_yaml_and_the_library_s_3compartment(tmp_path):
     written = init_script.write_starter(tmp_path)
     assert sorted(pathlib.Path(p).relative_to(tmp_path).as_posix() for p in written) == [
-        'resources/3compartment_module_array.csv', 'resources/3compartment_obs_data.json',
+        'resources/3compartment_module_array.json', 'resources/3compartment_obs_data.json',
         'resources/3compartment_parameters.json', 'resources/3compartment_params_for_id.json',
         'user_run_files/user_inputs.yaml']
     assert (tmp_path / 'user_run_files' / 'user_inputs.yaml').read_bytes() == \
         (_STARTER_DIR / 'user_inputs.yaml').read_bytes()
+    # the library's model: a heart supermodule, its parameters named by instance
+    parameters = json.loads((tmp_path / 'resources' / '3compartment_parameters.json').read_text())
+    assert 'q_init' in parameters['heart']['lv']
+    targets = [t for entry in json.loads(
+        (tmp_path / 'resources' / '3compartment_params_for_id.json').read_text())['params']
+        for t in entry['targets']]
+    assert 'heart/lv/q_init' in targets
 
 
 @pytest.mark.unit

@@ -32,7 +32,8 @@ import os
 import textwrap
 from xml.sax.saxutils import escape, quoteattr
 
-from libcuflynx.calibration_workflow.spec import INHERITED_BASE, raw_sweep, scale_sources
+from libcuflynx.calibration_workflow.spec import (INHERITED_BASE, fixed_from_entries, raw_sweep,
+                                                  scale_sources)
 from libcuflynx.reporting import flowchart
 from libcuflynx.utilities import parameters_file
 from libcuflynx.utilities.parameters_file import (CALIBRATED, DERIVED, INHERITED, MEASURED,
@@ -84,11 +85,13 @@ _EDGE_DASHES = {'prior': '7 4', 'merge': '2 4', 'given': '7 4', 'writes': '2 3',
                 'reads': '2 3'}
 
 
-def _sources(raw_step):
-    '''``{source key: [step ids]}`` of a step as the workflow file writes it.'''
+def _sources(raw_steps, index):
+    '''``{source key: [step ids]}`` of step ``raw_steps[index]`` as the workflow file writes it,
+    ``"fixed_from": "all"`` read as the steps it names.'''
+    raw_step = raw_steps[index]
     out = {}
     for key in _SOURCE_KEYS:
-        value = raw_step.get(key)
+        value = fixed_from_entries(raw_steps, index) if key == 'fixed_from' else raw_step.get(key)
         if value:
             items = value if isinstance(value, list) else [value]
             out[key] = [item['step'] if isinstance(item, dict) else item for item in items]
@@ -156,9 +159,9 @@ def _graph_steps(run):
     '''The steps of a run as :func:`flowchart.workflow_graph` takes them.'''
     workflow = run['workflow']
     steps = []
-    for raw in workflow.get('steps', []):
+    for index, raw in enumerate(workflow.get('steps', [])):
         result = run['steps'].get(raw.get('id'))
-        sources = _sources(raw)
+        sources = _sources(workflow['steps'], index)
         if raw.get('on_target'):
             # given every calibration's, set step's and combine step's values, as the target is
             sources['fixed_from'] = [s['id'] for s in workflow.get('steps', [])

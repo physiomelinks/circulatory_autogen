@@ -66,6 +66,24 @@ def _emit_third_party_notice():
         _notice_emitted = True
 
 
+def recording_key(variables_all, ad_indices, *extra):
+    """Content key of what an AADC recording bakes in as constants (#265).
+
+    A recording (the replay tape, the bdf_newton Jacobian kernel, the aadc-ode kernel) marks
+    only the calibrated parameters as inputs. Every other variable -- a params_to_change value,
+    a parameter fixed by a profile, a constant set by set_param_vals -- is captured as a float
+    when it is recorded, so replaying it after one of them changed answers for the old value.
+    The key is the AD index set, the values of every non-AD variable, and whatever else the
+    caller bakes in (``extra``: times, initial states, method settings). Re-record when it
+    changes; replay while it does not, which keeps record-once for the usual calibration.
+    """
+    from libcuflynx.param_id.casadi_backend import content_hash
+    ad = [int(i) for i in ad_indices]
+    baked = np.array(variables_all, dtype=float)
+    baked[ad] = 0.0  # inputs, not constants: replay takes their values
+    return content_hash([ad, baked, list(extra)])
+
+
 class SimulationHelper(ExperimentTimeMixin):
     """
     AADC-based solver for libCellML-generated Python modules.
@@ -329,6 +347,7 @@ class SimulationHelper(ExperimentTimeMixin):
                 return [y_next[i] - _y_n[i] - _dt * rates[i] for i in range(n)]
 
             result = aadc.least_squares(residual, list(y), ftol=1e-12, xtol=1e-12)
+            self._check_implicit_euler_step(result, y, vars_rec, t_step, float(dt), step)
             y = list(result.x)
 
             # Clamp zeta to [0, 1]
@@ -340,6 +359,46 @@ class SimulationHelper(ExperimentTimeMixin):
 
         self._unpatch_math_functions()
         return traj[self.pre_steps:]
+
+    # The largest residual, relative to the state's own scale, that implicit_euler_ift accepts
+    # as a solved implicit Euler step.
+    IMPLICIT_EULER_IFT_RTOL = 1e-6
+
+    def _check_implicit_euler_step(self, result, y_n, variables, t, dt, step):
+        """Raise unless ``result`` solves y - y_n - dt f(t, y) = 0 for every state (#348).
+
+        aadc.least_squares (MINPACK Levenberg-Marquardt) stops on xtol as well as on a small
+        residual. xtol is relative to the norm of the whole state vector, which the largest
+        state (a pressure, ~1e4-1e5) dominates, so on a stiff model it reports success while
+        the small states (valve openings, volumes) are far from solved: 3compartment's first
+        step stops with status 3 and a residual of 110 % of zeta_aov_pre. The trace then looks
+        smooth and is wrong (u_lv mean -42 %, max -57 % against Radau at rtol 1e-9 over 0.2 s
+        at dt 1e-3), and the IFT gradient is that of a point that is not a step. Raising
+        stops a calibration from converging onto it.
+        """
+        def value(v):
+            return v.val() if hasattr(v, 'val') else float(v)
+        n = self.STATE_COUNT
+        y = np.array([value(v) for v in result.x], dtype=float)
+        y0 = np.array([value(v) for v in y_n[:n]], dtype=float)
+        rates = [0.0] * n
+        self.model.compute_rates(float(t), list(y), rates, [value(v) for v in variables])
+        f = np.array(rates, dtype=float)
+        resid = np.abs(y - y0 - dt * f)
+        scale = np.maximum(np.maximum(np.abs(y), np.abs(y0)), dt * np.abs(f))
+        bad = resid > self.IMPLICIT_EULER_IFT_RTOL * scale + 1e-300
+        if not np.any(bad):
+            return
+        worst = int(np.argmax(np.where(bad, resid / np.maximum(scale, 1e-300), 0.0)))
+        name = self.model.STATE_INFO[worst].get('name', str(worst))
+        raise RuntimeError(
+            f"implicit_euler_ift did not solve step {step} (t={t:g}, dt={dt:g}): "
+            f"aadc.least_squares stopped with status {getattr(result, 'status', '?')} but the "
+            f"implicit Euler residual of state '{name}' is "
+            f"{resid[worst] / max(scale[worst], 1e-300):.3g} of its scale (tolerance "
+            f"{self.IMPLICIT_EULER_IFT_RTOL:g}). The step, the trace and the gradient would be "
+            f"wrong. Use method 'implicit_newton' or 'bdf_newton' for a stiff model, or a "
+            f"smaller dt.")
 
     def _integrate_implicit_euler_ift_on_tape(self, st, vars_rec, total_steps, dt, n):
         """Implicit Euler on AADC tape — same algorithm as forward, but with idouble.
@@ -361,6 +420,7 @@ class SimulationHelper(ExperimentTimeMixin):
                 return [y_next[i] - _y_n[i] - _dt * rates[i] for i in range(self.STATE_COUNT)]
 
             result = aadc.least_squares(residual, list(st), ftol=1e-12, xtol=1e-12)
+            self._check_implicit_euler_step(result, st, vars_rec, t_step, float(dt), step)
             st = list(result.x)
 
             for z in zeta_indices:
@@ -587,8 +647,13 @@ class SimulationHelper(ExperimentTimeMixin):
         max_newton = 4
         newton_tol = 1e-10
 
-        # Build VFJ kernel if not already done
-        if not hasattr(self, '_bdf_vfj') or self._bdf_vfj is None:
+        # Build the VFJ kernel, or rebuild it when what it bakes in changed: every variable but
+        # the AD parameters is a constant on it, so a kernel recorded at other parameter values
+        # (an earlier forward run, a gradient-free calibration's previous point) would replay
+        # those values (#265).
+        ad_idx = list(getattr(self, '_ad_param_var_indices', None) or [])
+        vfj_key = recording_key(vars_all, ad_idx, n)
+        if getattr(self, '_bdf_vfj', None) is None or getattr(self, '_bdf_vfj_key', None) != vfj_key:
             rhs_f = aadc.Functions()
             rhs_f.start_recording()
             id_x = [aadc.idouble(float(x[i])) for i in range(n)]
@@ -610,6 +675,7 @@ class SimulationHelper(ExperimentTimeMixin):
             rhs_f.stop_recording()
             self._bdf_vfj = aadc.VectorFunctionWithJacobian(
                 rhs_f, a_x, a_p_inner, r_r)
+            self._bdf_vfj_key = vfj_key
             self._bdf_rhs_f = rhs_f
             self._bdf_a_x = a_x
             self._bdf_a_p = a_p_inner
@@ -1213,6 +1279,28 @@ class SimulationHelper(ExperimentTimeMixin):
         self._rhs_r_rates = r_rates
         self._rhs_workers = aadc.ThreadPool(1)
 
+    def _state_set_by_init_param(self, var_idx):
+        """The state a ``<state>_init`` variable sets the initial value of, or None."""
+        var_name = self.var_idx_to_name.get(var_idx, "")
+        var_part = var_name.split("/")[-1]
+        if not var_part.endswith("_init"):
+            return None
+        kind, state_idx = self._resolve_name(var_part[:-5])
+        return state_idx if kind == "state" else None
+
+    def _states_off_initial_values(self, variables_all):
+        """Indices of the states whose current value is not the one initialise_variables
+        gives for ``variables_all`` -- set by an offline warm-up or by a state override."""
+        s0 = self.model.create_states_array()
+        r0 = self.model.create_states_array()
+        v0 = list(variables_all)
+        self.model.initialise_variables(s0, r0, v0)
+        for idx, val in computed_initial_states(self.model, v0).items():
+            s0[idx] = val
+        cold = np.array(s0, dtype=float)
+        now = np.array(self.states[:self.STATE_COUNT], dtype=float)
+        return [int(i) for i in np.where(~np.isclose(now, cold, rtol=1e-12, atol=0.0))[0]]
+
     def compute_gradient_tape(self, cost_func_idouble):
         """dJ/dp only. See compute_cost_and_gradient_tape, which this delegates to.
 
@@ -1254,8 +1342,16 @@ class SimulationHelper(ExperimentTimeMixin):
         total_steps = self.pre_steps + self.n_steps
         dt = self.dt
 
-        # Record full ODE integration on tape
-        if not hasattr(self, '_tape_funcs') or self._tape_funcs is None:
+        # Record full ODE integration on tape -- again whenever what it bakes in changed: the
+        # non-AD variables, the times, the method, the observed variables (#265), or the states
+        # seeded as floats below -- a warm state or a state override (#267).
+        warm_seed = self._states_off_initial_values(variables_all)
+        warm_seed = (tuple(warm_seed), tuple(float(self.states[i]) for i in warm_seed))
+        tape_key = recording_key(
+            variables_all, self._ad_param_var_indices, float(dt), int(self.pre_steps),
+            int(self.n_steps), str(self.solver_info.get('method', 'adaptive_rk45')),
+            [int(i) for i in getattr(self, '_needed_var_indices', [])], list(warm_seed))
+        if getattr(self, '_tape_funcs', None) is None or getattr(self, '_tape_key', None) != tape_key:
             self._patch_math_functions()
 
             tape_method = self.solver_info.get('method', 'adaptive_rk45')
@@ -1282,6 +1378,25 @@ class SimulationHelper(ExperimentTimeMixin):
             st = [aadc.idouble(0.0) for _ in range(n)]
             rates_seed = [aadc.idouble(0.0) for _ in range(n)]
             self.model.initialise_variables(st, rates_seed, list(vars_rec))
+            # ...except where the forward solve starts somewhere else (#267): an offline
+            # warm-up's end state, or a state set by params_to_change. Those states are
+            # constants with respect to the AD parameters (apply_offline_pre_time refuses a
+            # parameter that sets an initial state), so they are seeded as floats. Seeding all
+            # of them from initialise_variables made the tape integrate from the cold initial
+            # values while the forward cost started from the warmed state.
+            for i, value in zip(*warm_seed):
+                st[i] = aadc.idouble(value)
+            # A calibrated <state>_init parameter seeds its state from the tape input itself.
+            # initialise_variables does not do it: the generated code assigns the parameter's
+            # literal default to the variable before copying it into the state (3compartment:
+            # q_lv_init = 0.001; q_lv = q_lv_init), so on the copy of vars_rec it reads its own
+            # literal and the state did not depend on the input -- cost and gradient were both
+            # blind to the parameter (dJ/dq_lv_init = 0 against a finite difference of the
+            # forward cost of 7.6e6). Same <state>_init convention as set_param_vals.
+            for k, var_idx in enumerate(self._ad_param_var_indices):
+                state_idx = self._state_set_by_init_param(var_idx)
+                if state_idx is not None:
+                    st[state_idx] = id_p[k]
 
             if tape_method == 'implicit_euler_ift':
                 st = self._integrate_implicit_euler_ift_on_tape(
@@ -1521,6 +1636,7 @@ class SimulationHelper(ExperimentTimeMixin):
             self._tape_funcs = funcs
             self._tape_a_p = a_p
             self._tape_r_cost = r_cost
+            self._tape_key = tape_key
 
         # Evaluate
         p_vals = [float(variables_all[idx]) for idx in self._ad_param_var_indices]
@@ -1777,7 +1893,7 @@ class SimulationHelper(ExperimentTimeMixin):
         self._do_ad = False
         self._aad_funcs = None  # kernel recorded by _record_rhs_aad
         self._rk_data = None    # trajectory stored by _integrate
-        self._init_state()
+        self._reset_keeping_offline_warm_state()
 
     def reset_states(self):
         self.states = list(self.default_state_inits)

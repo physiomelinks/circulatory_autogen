@@ -1360,7 +1360,7 @@ class SimulationHelper(ExperimentTimeMixin):
     def reset_and_clear(self, only_one_exp=-1):
         self._do_ad = False
         self._traces = {}
-        self._init_state()
+        self._reset_keeping_offline_warm_state()
 
     def reset_states(self):
         self.states = copy.copy(self.default_state_inits)

@@ -119,8 +119,8 @@ def _existing(path, what, step_id):
 
 @input_kind('sweep', ('sweep', 'simulate'),
             'the arrays of sweep_results.npz, as a dict: points, failed, parameters, outputs, '
-            'features, feature_values, and time_<e> / trace_<e> per experiment; and manifest, '
-            'sweep_manifest.json as its JSON document')
+            'features, feature_values, and time_<e> / trace_<e> per experiment; manifest, '
+            'sweep_manifest.json as its JSON document; and model_path, the model it ran')
 def _load_sweep(run_dir, step_id, result):
     from libcuflynx.calibration_workflow.sweep import MANIFEST_FILE, RESULTS_FILE, SWEEP_DIR
     directory = os.path.join(run_dir, step_id, SWEEP_DIR)
@@ -129,6 +129,7 @@ def _load_sweep(run_dir, step_id, result):
         loaded = {name: arrays[name] for name in arrays.files}
     with open(_existing(os.path.join(directory, MANIFEST_FILE), 'sweep manifest', step_id)) as f:
         loaded['manifest'] = json.load(f)
+    loaded['model_path'] = result.get('model_path')
     return loaded
 
 
@@ -218,16 +219,19 @@ def _resolve_output(name, outputs):
             'the best fit against its data, from the outputs a calibration saves per '
             'experiment it fits (all_outputs_with_best_param_vals_exp_<e>.npz) and its '
             'obs_data: "items", per data_item its data_item_name, trace_name (what its page is '
-            'about), item_name (its item_name_for_plotting), data_type, operation, operation_kwargs, plot_type (the list of plot '
+            'about), item_name (its item_name_for_plotting), legend_name (item_name_for_plotting, else data_item_name), data_type, operation, operation_kwargs, plot_type (the list of plot '
             'types the calibration\'s plots draw, a missing one its default; [] for null), unit, '
             'experiment_idx, subexperiment_idx, window (its subexperiment\'s start and end '
             'times), value, std, data_reference, t and model (its first operand over its '
             'subexperiment, in the item\'s unit; None when the solver did not log it), obs_t (a series: '
             'the times of its values) and fit (a constant: the calibrated model\'s value, '
-            'from the best fit\'s std_error; None without one) and plot_vs; '
-            '"experiment_labels"; "params_to_change" (protocol_info\'s, which pooled figures '
-            'read); "model_params", per experiment fitted, each params_to_change key\'s value '
-            'in its best-fit outputs (pooled figures place a null entry there)')
+            'from the best fit\'s std_error; None without one), plot_vs, weight, and '
+            'experiment_t and experiment_model (its first operand over the whole experiment; '
+            'None as model); "experiment_labels"; "params_to_change" (protocol_info\'s, which '
+            'pooled figures read); "model_params", per experiment fitted, each '
+            'params_to_change key\'s value in its best-fit outputs (pooled figures place a null '
+            'entry there); "protocol_info" (the obs_data\'s, for phases and their labels); '
+            '"input_units" (each params_to_change entry\'s unit in the model)')
 def _load_best_fit(run_dir, step_id, result):
     from libcuflynx.param_id.plot_outputs import ERROR_VEC_FILES, UNIT_FACTORS_FILE
     from libcuflynx.parsers.PrimitiveParsers import default_item_name_for_plotting
@@ -266,17 +270,23 @@ def _load_best_fit(run_dir, step_id, result):
         start, end = sum(durations[:k]), sum(durations[:k + 1])
         operands = list(entry.get('operands') or [])
         key = _resolve_output(operands[0], outputs[e]) if operands else None
-        t = model = None
+        t = model = whole_t = whole = None
         if key is not None:
             trace = outputs[e][key]
             if trace.size == 1:
                 # a constant: not logged over time, so drawn flat over the subexperiment
                 t, model = np.array([start, end]), np.full(2, float(trace.ravel()[0]))
+                whole_t = np.array([0.0, sum(durations)])
+                whole = np.full(2, float(trace.ravel()[0])) / factor
             else:
-                time = np.linspace(0.0, sum(durations), trace.size)
-                inside = (time >= start - 1e-9 * (end or 1.0)) & (
-                    time <= end + 1e-9 * (end or 1.0))
-                t, model = time[inside], trace[inside]
+                # the file's own time after the warm-up; a file without one (written before
+                # it held the whole experiment) is spread over the experiment
+                whole_t = outputs[e].get('environment.time')
+                if whole_t is None or whole_t.size != trace.size:
+                    whole_t = np.linspace(0.0, sum(durations), trace.size)
+                inside = (whole_t >= start - 1e-9 * (end or 1.0)) & (
+                    whole_t <= end + 1e-9 * (end or 1.0))
+                t, model, whole = whole_t[inside], trace[inside], trace / factor
             model = model / factor
         name = str(entry['data_item_name'])
         value, std = entry.get('value'), entry.get('std')
@@ -294,13 +304,15 @@ def _load_best_fit(run_dir, step_id, result):
             'trace_name': trace_name,
             'item_name': str(entry.get('item_name_for_plotting') or
                              default_item_name_for_plotting(trace_name, entry.get('operation'))),
+            'legend_name': str(entry.get('item_name_for_plotting') or name),
             'data_type': data_type, 'operation': entry.get('operation'),
             'operation_kwargs': entry.get('operation_kwargs') or {},
             'plot_type': plot_type, 'unit': entry.get('unit', ''),
             'experiment_idx': e, 'subexperiment_idx': k, 'window': (start, end),
             'value': value, 'std': std,
             'data_reference': entry.get('data_reference'), 't': t, 'model': model,
-            'obs_t': obs_t, 'fit': fit, 'plot_vs': entry.get('plot_vs')})
+            'obs_t': obs_t, 'fit': fit, 'plot_vs': entry.get('plot_vs'),
+            'weight': entry.get('weight'), 'experiment_t': whole_t, 'experiment_model': whole})
     if not items:
         raise WorkflowError(f'step "{step_id}" fitted no data_item: its obs_data has none.')
     params_to_change = dict(protocol.get('params_to_change') or {})
@@ -312,7 +324,21 @@ def _load_best_fit(run_dir, step_id, result):
             if key is not None and arrays[key].size:
                 model_params[e][name] = float(arrays[key].ravel()[0])
     return {'items': items, 'experiment_labels': list(protocol.get('experiment_labels') or []),
-            'params_to_change': params_to_change, 'model_params': model_params}
+            'params_to_change': params_to_change, 'model_params': model_params,
+            'protocol_info': protocol,
+            'input_units': _input_units(protocol.get('params_to_change'),
+                                        result.get('model_path'))}
+
+
+def _input_units(params_to_change, model_path):
+    '''``{name: unit}`` of the controlled inputs, in the model's units; empty for a model with
+    no CellML file (an external_python one).'''
+    from libcuflynx.utilities.obs_units import ModelUnits, cellml_for
+    path = cellml_for(model_path)
+    if not params_to_change or path is None:
+        return {}
+    units = ModelUnits(path)
+    return {name: units.of(name) for name in params_to_change if units.of(name)}
 
 
 @input_kind('mcmc_chain', ('calibration',),
@@ -683,6 +709,30 @@ def call_figure(function, loaded, out_dir, where=''):
         raise WorkflowError(f'{where}: it returned no files; a figure function returns the paths '
                             f'of the files it wrote in out_dir.')
     return paths
+
+
+#: the formats a workflow run saves each calibration step's trace plots in
+TRACE_PLOT_FORMATS = ('png', 'pdf')
+#: where a calibration step's trace plots go, under its param_id output directory
+TRACE_PLOT_DIR = 'plots_param_id'
+
+
+def write_trace_plots(run_dir, step_id, formats=TRACE_PLOT_FORMATS, out_dir=None):
+    '''Draw the trace plots of the calibration step ``step_id`` of the run in ``run_dir``
+    (``standard_figures.draw_best_fit``: each trace against its data, the controlled inputs
+    above it, the sub-experiments as labelled phases) into ``out_dir``, by default the step's
+    ``param_id/plots_param_id``; the paths written. A workflow run does this for every
+    calibration step it ran; call it to redraw a finished run. Reads the run directory alone.'''
+    from libcuflynx.calibration_workflow.standard_figures import draw_best_fit
+    result = _step_result(run_dir, step_id)
+    if result.get('kind', 'calibration') != 'calibration':
+        raise WorkflowError(f'step "{step_id}" is a {result.get("kind")} step; trace plots are '
+                            f'drawn for a calibration.')
+    out_dir = out_dir or os.path.join(result.get('param_id_output_dir') or '', TRACE_PLOT_DIR)
+    os.makedirs(out_dir, exist_ok=True)
+    with _fresh_matplotlib():
+        return draw_best_fit(_load_best_fit(run_dir, step_id, result), out_dir,
+                             formats=tuple(formats))
 
 
 def run_figure(run_dir, step, out_dir):

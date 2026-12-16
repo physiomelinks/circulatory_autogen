@@ -34,8 +34,10 @@ def _write(path, obj):
     return str(path)
 
 
-def test_a_module_config_is_converted(tmp_path):
-    path = _write(tmp_path / 'm_modules_config.json', [OLD_COMPONENT, OLD_SUPERMODULE])
+@pytest.mark.parametrize('name', ['m_modules_config.json', 'heart_wCont_2port.json'])
+def test_a_module_config_is_converted(tmp_path, name):
+    """A module config is converted whatever its file is called."""
+    path = _write(tmp_path / name, [OLD_COMPONENT, OLD_SUPERMODULE])
     (tmp_path / 'pair_defaults.csv').write_text('variable_name,units,value,data_reference\n'
                                                 'a/v,m3_per_s,1,r\n')
     with pytest.raises(ValueError, match='cuflynx-upgrade module-config'):
@@ -143,6 +145,61 @@ def test_an_obs_data_without_protocol_info_is_converted(tmp_path, doc):
     assert parsed['protocol_info']['pre_times'] == [20.0]
     assert parsed['protocol_info']['sim_times'] == [[2.0]]
     assert len(parsed['gt_df']) == 1
+
+
+def _old_item(variable, exp, sub, **extra):
+    return dict({'variable': variable, 'name_for_plotting': f'a/{variable}', 'data_type': 'constant',
+                 'unit': 'm', 'operands': ['a/x'], 'value': 1.0, 'std': 0.1, 'experiment_idx': exp,
+                 'subexperiment_idx': sub}, **extra)
+
+
+OLD_KEYED_OBS_DATA = {
+    'protocol_info': {'pre_times': [1.0, 1.0], 'sim_times': [[1.0, 1.0], [1.0]],
+                      'params_to_change': {}},
+    'data_items': [_old_item('x', 0, 0), _old_item('x', 0, 1), _old_item('x', 1, 0),
+                   _old_item('x sub0', 1, 0), _old_item('y', 0, 0),
+                   _old_item('s', 0, 0, data_type='series', value=[1.0, 2.0], std=[0.1, 0.1],
+                             dt=0.5)],
+    'prediction_items': [{'variable': 'a/x', 'unit': 'm', 'experiment_idx': 0}],
+}
+
+
+def test_an_obs_data_with_older_item_keys_is_converted(tmp_path, capsys):
+    """variable/name_for_plotting/dt become data_item_name (unique)/trace_name_for_plotting/
+    obs_dt; the file has protocol_info, so no times are needed."""
+    path = _write(tmp_path / 'm_obs_data.json', OLD_KEYED_OBS_DATA)
+    with pytest.raises(ValueError, match=r'older keys name_for_plotting, variable.*'
+                                         r'cuflynx-upgrade obs-data \S+m_obs_data.json$'):
+        ObsAndParamDataParser().parse_obs_data_json(param_id_obs_path=path)
+    assert upgrade(['obs-data', path, '--dry-run']) == 0
+    assert json.load(open(path)) == OLD_KEYED_OBS_DATA
+    assert upgrade(['obs-data', path]) == 0
+    doc = json.load(open(path))
+    items = doc['data_items']
+    assert [i['data_item_name'] for i in items] == [
+        'x exp0 sub0', 'x sub1', 'x exp1 sub0', 'x sub0', 'y', 's']
+    assert [i['trace_name_for_plotting'] for i in items] == [
+        'a/x', 'a/x', 'a/x', 'a/x sub0', 'a/y', 'a/s']
+    assert items[5]['obs_dt'] == 0.5 and 'dt' not in items[5]
+    assert all('variable' not in i and 'name_for_plotting' not in i for i in items)
+    assert doc['prediction_items'] == [{'data_item_name': 'a/x', 'unit': 'm', 'experiment_idx': 0,
+                                        'operands': ['a/x']}]
+    parsed = ObsAndParamDataParser().parse_obs_data_json(param_id_obs_path=path)
+    assert parsed['gt_df']['data_item_name'].tolist() == [i['data_item_name'] for i in items]
+    capsys.readouterr()
+    assert upgrade(['obs-data', path]) == 0
+    assert '0 of 1 file(s) changed' in capsys.readouterr().out
+
+
+def test_an_obs_data_item_with_dt_and_obs_dt_keeps_dt(tmp_path):
+    """dt is metadata where obs_dt is set: a current file is left as it is."""
+    doc = {'protocol_info': {'pre_times': [1.0], 'sim_times': [[1.0]], 'params_to_change': {}},
+           'data_items': [{'data_item_name': 's', 'data_type': 'series', 'unit': 'm',
+                           'operands': ['a/x'], 'value': [1.0], 'std': [0.1], 'obs_dt': 0.5,
+                           'dt': 0.1}]}
+    path = _write(tmp_path / 'm_obs_data.json', doc)
+    assert upgrade(['obs-data', path]) == 0
+    assert json.load(open(path)) == doc
 
 
 def test_obs_data_needs_the_times(tmp_path):
@@ -269,8 +326,7 @@ def test_each_instance_s_values_are_written_to_the_template(tmp_path):
     _csv_parameters(directory / 'parameterisations' / 'base' / 'base_parameters.csv',
                     [('c/k', '9'), ('T', '305')])
     _csv_parameters(directory / 'parameterisations' / 'alt' / 'alt_parameters.csv', [('a/k', '8')])
-    assert upgrade(['module-config', path, '--module-library-dir', library,
-                    '--no-builtin-modules']) == 0
+    assert upgrade(['module-config', path, '--module-library-dir', library]) == 0
     entry = json.loads(open(path).read())[0]
     assert entry['submodule_versions'] == [{'module_type': 'src', 'module_subtype': 'v1'}]
     assert entry['default_parameterisation'] == 'base'
@@ -296,8 +352,7 @@ def test_each_instance_s_values_are_written_to_the_template(tmp_path):
 def test_a_supermodule_without_parameterisations_gets_a_default_one(tmp_path):
     library = _library(tmp_path / 'lib')
     path, directory = _supermodule(tmp_path, [_sub('a', parameterisation='fast')])
-    assert upgrade(['module-config', path, '--module-library-dir', library,
-                    '--no-builtin-modules']) == 0
+    assert upgrade(['module-config', path, '--module-library-dir', library]) == 0
     entry = json.loads(open(path).read())[0]
     assert entry['default_parameterisation'] == 'default'
     assert _template(directory) == {'a': {'k': '5'}}
@@ -308,8 +363,7 @@ def test_a_supermodule_without_parameterisations_gets_a_default_one(tmp_path):
 def test_a_submodule_at_its_default_is_written_with_its_default_s_values(tmp_path):
     library = _library(tmp_path / 'lib')
     path, directory = _supermodule(tmp_path, [_sub('a', parameterisation='default')])
-    assert upgrade(['module-config', path, '--module-library-dir', library,
-                    '--no-builtin-modules']) == 0
+    assert upgrade(['module-config', path, '--module-library-dir', library]) == 0
     entry = json.loads(open(path).read())[0]
     assert entry['default_parameterisation'] == 'default'
     assert 'parameterisation' not in read_module_array_records(
@@ -323,8 +377,7 @@ def test_a_nested_supermodule_s_values_are_paths_into_it(tmp_path):
     library = _library(tmp_path / 'lib')
     path, directory = _supermodule(
         tmp_path, [_sub('in', module_type='inner', parameterisation='p'), _sub('s')])
-    assert upgrade(['module-config', path, '--module-library-dir', library,
-                    '--no-builtin-modules']) == 0
+    assert upgrade(['module-config', path, '--module-library-dir', library]) == 0
     assert json.loads(open(path).read())[0]['submodule_versions'] == [
         {'module_type': 'inner', 'module_subtype': 'v1'},
         {'module_type': 'src', 'module_subtype': 'v1'}]
@@ -339,7 +392,7 @@ def test_a_submodule_version_without_its_library_is_refused_and_nothing_written(
     before = open(path).read()
     with pytest.raises(SystemExit, match=r'submodule "a" is of '
                                          r"\('src', 'v1'\).*pass --module-library-dir"):
-        upgrade(['module-config', path, '--no-builtin-modules'])
+        upgrade(['module-config', path])
     assert open(path).read() == before
     assert sorted(os.listdir(directory)) == ['sup_v1_modules_config.json']
 
@@ -356,8 +409,7 @@ def test_a_dry_run_writes_no_module_array(tmp_path):
     library = _library(tmp_path / 'lib')
     path, directory = _supermodule(tmp_path, [_sub('a', parameterisation='fast')])
     before = open(path).read()
-    assert upgrade(['module-config', path, '--dry-run', '--module-library-dir', library,
-                    '--no-builtin-modules']) == 0
+    assert upgrade(['module-config', path, '--dry-run', '--module-library-dir', library]) == 0
     assert open(path).read() == before
     assert sorted(os.listdir(directory)) == ['sup_v1_modules_config.json']
 
@@ -372,16 +424,14 @@ def _model_library(tmp_path):
     path, directory = _supermodule(tmp_path, [_sub('a', parameterisation='fast'),
                                               _sub('in', module_type='inner', parameterisation='p')])
     _parameters(directory / 'parameterisations' / 'alt' / 'alt_parameters.json', [('a/k', '8')])
-    assert upgrade(['module-config', path, '--module-library-dir', library,
-                    '--no-builtin-modules']) == 0
+    assert upgrade(['module-config', path, '--module-library-dir', library]) == 0
     model = tmp_path / 'model'
     model.mkdir()
     array = _write(model / 'm_module_array.json', [
         {'name': 'S', 'module_type': 'sup', 'module_subtype': 'v1'},
         {'name': 'S2', 'module_type': 'sup', 'module_subtype': 'v1', 'parameterisation': 'alt'},
         {'name': 'k', 'module_type': 'src', 'module_subtype': 'v1'}])
-    return array, ['--module-library-dir', library, '--module-library-dir', str(tmp_path / 'sup'),
-                   '--no-builtin-modules']
+    return array, ['--module-library-dir', library, '--module-library-dir', str(tmp_path / 'sup')]
 
 
 def _instance_values(model, name):

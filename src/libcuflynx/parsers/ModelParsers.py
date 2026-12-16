@@ -134,7 +134,7 @@ class CSV0DModelParser(object):
             self.obs_data_path = None
         self.external_modules_dir = inp_data_dict['external_modules_dir']
         self.parameter_id_dir = parameter_id_dir
-        # Built-in, module_config_user, external_modules_dir and module_library_dirs configs;
+        # The pinned release, module_config_user, external_modules_dir and module_library_dirs configs;
         # the CellML generator resolves its module files from the same ModuleSources.
         self.module_sources = ModuleSources(inp_data_dict)
         self.csv_parser = CSVFileParser()
@@ -552,7 +552,8 @@ class CSV0DModelParser(object):
         validate_module_config_apis(module_df)
 
         # add module info to each row of module array
-        self.json_parser.append_module_config_info_to_vessel_df(vessels_df, module_df)
+        self.json_parser.append_module_config_info_to_vessel_df(
+            vessels_df, module_df, self.module_sources.version_renames())
 
         ports_columns = ["entrance_ports", "exit_ports", "general_ports"]
         for col in ports_columns:
@@ -605,7 +606,8 @@ class CSV0DModelParser(object):
         model_0D.all_parameters_array = parameters_array_orig
         # {model name: the name the model's parameters file gives it}
         model_0D.parameter_file_names = self.parameter_file_names
-        model_0D.embedded_derivations = embedding if embedding and embedding.embedded else None
+        model_0D.embedded_derivations = embedding if embedding and (embedding.embedded or embedding.python) \
+            else None
 
         # get the allowable types from the modules_config.json file
         model_0D.possible_module_type_subtypes = list(set(list(zip(module_df["module_type"].to_list(), module_df["module_subtype"].to_list()))))

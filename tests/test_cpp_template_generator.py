@@ -19,7 +19,8 @@ import pytest
 import yaml
 
 from libcuflynx.generators.cpp.api import APIConfigError, resolve_process_apis, validate_api_block, unit_factor
-from libcuflynx.utilities.package_resources import builtin_modules_dir
+
+import _module_library as module_library
 
 
 # ---------------------------------------------------------------------------------------------
@@ -27,10 +28,9 @@ from libcuflynx.utilities.package_resources import builtin_modules_dir
 # ---------------------------------------------------------------------------------------------
 
 def _coupling_entries(resolved=True):
-    """The built-in coupling module configs; with resolved=True each consumer that names a
-    process carries that process's channels, as after the configs load."""
-    with open(os.path.join(builtin_modules_dir(), 'coupling_modules_config.json')) as f:
-        entries = json.load(f)
+    """The module library's coupling module configs; with resolved=True each consumer that names
+    a process carries that process's channels, as after the configs load."""
+    entries = module_library.library_config_entries('coupling')
     if resolved:
         resolve_process_apis([((e['module_type'], e['module_subtype']), e['api']) for e in entries if 'api' in e])
     return entries
@@ -136,9 +136,8 @@ def _load_output(path):
 # ---------------------------------------------------------------------------------------------
 
 @pytest.mark.unit
-def test_builtin_fv1d_api_blocks_are_valid():
-    with open(os.path.join(builtin_modules_dir(), 'coupling_modules_config.json')) as f:
-        entries = json.load(f)
+def test_library_fv1d_api_blocks_are_valid():
+    entries = module_library.library_config_entries('coupling')
     apis = [e for e in entries if 'api' in e]
     assert {(e['module_type'], e['module_subtype']) for e in apis} >= {('FV1D_vessel', 'vp'), ('FV1D_volume_sum', 'nn'),
                                                                 ('FV1D_solver', 'nn')}

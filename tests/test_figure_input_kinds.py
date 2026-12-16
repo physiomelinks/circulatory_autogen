@@ -79,6 +79,20 @@ def test_a_profile_likelihood_is_loaded_with_its_sweeps(tmp_path):
     np.testing.assert_array_equal(profile['costs'], [4.0, 1.0, 5.0])
 
 
+def test_a_profile_record_names_each_profile_as_its_entry_is_written(tmp_path):
+    from libcuflynx.calibration_workflow.runner import _profile_record
+    # the analysis names a nested vessel's parameter by the model's heart__lv/E (#844)
+    for index, name in ((0, 'heart__lv/E'), (1, ['a/x', 'b/x'])):
+        with open(os.path.join(tmp_path, f'param_{index}_p.json'), 'w') as f:
+            json.dump({'param_name': name, 'best_val': 1.0, 'best_cost': 0.5,
+                       'ci_95': None}, f)
+    summary = os.path.join(tmp_path, 'summary.json')
+    with open(summary, 'w') as f:
+        json.dump({'num_points': 5, 'range_factor': 0.1, 'nll_threshold_95': 1.92}, f)
+    record = _profile_record(summary, ['heart/lv/E', 'a/x+b/x'])
+    assert [p['parameter'] for p in record['profiles']] == ['heart/lv/E', 'a/x+b/x']
+
+
 def test_a_step_with_no_profile_likelihood_says_so():
     with pytest.raises(WorkflowError, match='no profile likelihood'):
         figures.INPUT_KINDS['profile_likelihood'].load('run', 'ia', {})

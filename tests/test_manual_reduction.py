@@ -100,7 +100,7 @@ def test_a_manual_reduction_keeps_the_entries_named_and_reads_no_sobol_run(libra
     reduction = ParamReduction.from_options(options)
     assert isinstance(reduction, ManualReduction) and reduction.as_dict() == options
     out = tmp_path / 'kept' / 'reduced.json'
-    assert reduction.reduce(None, source, str(out)) == [{'parameter': 'mod__C/q'}]
+    assert reduction.reduce(None, source, str(out)) == [{'parameter': 'mod/C/q'}]
     assert [e['targets'] for e in params_for_id_entries(str(out))] == [['mod/C/q']]
     report = _read_json(tmp_path / 'kept' / 'param_reduction.json')
     assert report['reduction'] == options and report['params_for_id'] == source
@@ -109,7 +109,10 @@ def test_a_manual_reduction_keeps_the_entries_named_and_reads_no_sobol_run(libra
     kept = run_param_reduction({'sa_options': {'output_dir': str(tmp_path / 'sa')},
                                 'params_for_id_path': source,
                                 'param_reduction_options': options})
-    assert kept == [{'parameter': 'mod__C/q'}]
+    assert kept == [{'parameter': 'mod/C/q'}]
+    # the name as the params_for_id writes it is taken too
+    assert ManualReduction(['mod/C/q'], REASON).reduce(None, source, str(out)) == \
+        [{'parameter': 'mod/C/q'}]
 
     with pytest.raises(ValueError, match="has no parameter \\['mod__C/k'\\]"):
         ManualReduction(['mod__C/k'], REASON).reduce(None, source, str(out))
@@ -195,6 +198,7 @@ def test_the_names_chosen_are_checked_against_the_params_for_id(library):
     with pytest.raises(WorkflowError, match=r'step "reduce": .*screened_params_for_id.json has '
                                             r"no entry for \['mod__C/k'\] \(its parameters: "):
         resolve_workflow(_parse(library, raw))
+    resolve_workflow(_parse(library, _by_hand(library, parameters=['mod/C/q'])))  # as written
     raw = _by_hand(library)
     _reduce(raw)['params_for_id'] = 'missing_params_for_id.json'
     with pytest.raises(WorkflowError, match='step "reduce": its params_for_id file .* does not '
@@ -230,7 +234,7 @@ def test_a_workflow_calibrates_what_was_chosen_by_hand(library, tmp_path):
     step = lambda sid: _read_json(os.path.join(out, sid, 'step_result.json'))  # noqa: E731
 
     reduce = step('reduce')
-    assert reduce['selected'] == [{'parameter': 'mod__C/q'}]
+    assert reduce['selected'] == [{'parameter': 'mod/C/q'}]
     assert reduce['reduction'] == {'method': 'manual', 'parameters': ['mod__C/q'],
                                    'reason': REASON}
     assert [e['targets'] for e in params_for_id_entries(reduce['params_for_id'])] == [

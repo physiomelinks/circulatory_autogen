@@ -71,6 +71,59 @@ def refuse_grouped_entries(param_id_info):
         f"CVODE_myokit, whose gradients support them, or set do_ad: false.")
 
 
+def refuse_multi_segment_protocol(protocol_info):
+    """Raise for a protocol the AADC gradient cannot represent.
+
+    Every AADC gradient path -- the standard tape, ``bdf_newton`` and both strategies of
+    ``semi_implicit_signed`` -- integrates one straight-line segment and scores it against the
+    experiment-0 / sub-experiment-0 observables and weights. A protocol with several cost
+    experiments or sub-experiments resets the state and changes parameters per segment, so
+    using the first segment would silently differentiate (and, under do_ad, minimise) a different
+    cost. A prediction/validation-only experiment is not part of the cost and does not count.
+    Support is #258.
+    """
+    if not protocol_info:
+        return
+    num_experiments = protocol_info.get("num_experiments", 1)
+    num_sub_per_exp = list(protocol_info.get("num_sub_per_exp", [1]))
+    from libcuflynx.parsers.PrimitiveParsers import cost_experiment_idxs
+    if cost_experiment_idxs(protocol_info) == [0] and num_sub_per_exp[0] == 1:
+        return
+    if num_experiments > 1 or any(n > 1 for n in num_sub_per_exp):
+        raise NotImplementedError(
+            f'the AADC gradient cannot represent a protocol with {num_experiments} '
+            f'experiment(s) and sub-experiment counts {list(num_sub_per_exp)}: every AADC '
+            f'gradient method integrates a single straight-line segment. Use a '
+            f'single-experiment obs_data, or turn off do_ad.')
+
+
+def prepare_first_segment(sim_helper, protocol_info):
+    """Put the helper at the start of the segment the AADC gradient integrates (#267).
+
+    Every AADC gradient path reads the horizon (``pre_steps``/``n_steps``), the initial state
+    (``states``) and the constants straight off the helper, so they have to be the ones the
+    forward cost uses. The forward path sets them per experiment (ProtocolExecutor: reset_states,
+    update_times, then the first sub-experiment's params_to_change); the gradient used whatever
+    the helper last held -- after an offline warm-up that was the warm-up's horizon (130 steps
+    instead of 500 on Lotka-Volterra with offline_pre_time 1.3 s and sim_time 5 s), and after a
+    forward run the defaults without params_to_change. Same steps as ProtocolExecutor, for the
+    one cost experiment's first segment; a protocol without times (hand-built) is left alone.
+    """
+    if not protocol_info or not protocol_info.get('sim_times') or \
+            protocol_info.get('pre_times') is None:
+        return
+    from libcuflynx.parsers.PrimitiveParsers import cost_experiment_idxs
+    exp_idx = (cost_experiment_idxs(protocol_info) or [0])[0]
+    sim_helper.reset_states()
+    sim_helper.update_times(sim_helper.dt, 0.0, float(protocol_info['sim_times'][exp_idx][0]),
+                            float(protocol_info['pre_times'][exp_idx]))
+    params_to_change = protocol_info.get('params_to_change') or {}
+    if params_to_change:
+        sim_helper.set_param_vals(list(params_to_change.keys()),
+                                  [params_to_change[k][exp_idx][0] for k in params_to_change],
+                                  change_states=True)
+
+
 def cost_and_grad(pid, param_vals):
     """Compute J(p) and ∇J(p) via AADC.
 
@@ -82,6 +135,9 @@ def cost_and_grad(pid, param_vals):
     This is the AADC analogue of CasADi's symbolic BDF with rootfinder + IFT.
     """
     refuse_grouped_entries(pid.param_id_info)
+    # Before the method dispatch, so bdf_newton and semi_implicit_signed refuse too: they read
+    # only the first segment's observables and weights (#258).
+    refuse_multi_segment_protocol(getattr(pid, 'protocol_info', None))
     # Common setup: resolve param names and set values
     param_names_raw = pid.param_id_info["param_names"]
     param_names = []
@@ -92,6 +148,7 @@ def cost_and_grad(pid, param_vals):
             param_names.append(pn)
 
     pid.sim_helper.set_param_vals(param_names_raw, param_vals)
+    prepare_first_segment(pid.sim_helper, getattr(pid, 'protocol_info', None))
     pid.sim_helper._ad_param_names = list(param_names)
 
     ad_indices = []
@@ -130,22 +187,8 @@ def cost_and_grad(pid, param_vals):
     cost_funcs = pid.cost_funcs_dict
     cost_types = pid.cost_type
 
-    # The tape records one straight-line integration, so it cannot express a protocol with
-    # several experiments / sub-experiments (each of which resets the state and changes
-    # parameters). Refuse rather than silently differentiate the wrong thing.
     num_experiments = pid.protocol_info["num_experiments"] if pid.protocol_info else 1
     num_sub_per_exp = pid.protocol_info["num_sub_per_exp"] if pid.protocol_info else [1]
-    # A prediction/validation-only experiment is not part of the cost, so it does not count;
-    # the tape then records experiment 0, which must be the (only) one the cost uses.
-    from libcuflynx.parsers.PrimitiveParsers import cost_experiment_idxs
-    cost_exps = cost_experiment_idxs(pid.protocol_info) if pid.protocol_info else [0]
-    if cost_exps == [0] and num_sub_per_exp[0] == 1:
-        pass
-    elif num_experiments > 1 or any(n > 1 for n in num_sub_per_exp):
-        raise NotImplementedError(
-            f'the AADC tape cannot represent a protocol with {num_experiments} experiment(s) '
-            f'and sub-experiment counts {list(num_sub_per_exp)}: it records a single '
-            f'straight-line integration. Use a single-experiment obs_data, or turn off do_ad.')
 
     # The tape cost (cost_on_tape below) reproduces observables whose operand is a state or an
     # algebraic variable (recomputed on the tape from the states), as a constant with operation
@@ -1027,8 +1070,14 @@ def _cost_and_grad_bdf_kernel(pid, param_vals):
             "gradient_strategy 'kernel' needs the model's compute_variables to put an "
             "algebraic-variable observable on the tape, and this model has none.")
 
-    # ---- Record compute_rates as Kernel (once, cached) ----
-    if not hasattr(pid, '_aadc_ode_kernel'):
+    # ---- Record compute_rates as Kernel: once, and again when what it bakes in changed ----
+    # Every variable but the AD parameters is a float constant on the kernel, so a kernel kept
+    # across a change of one (a params_to_change value, another parameter subset) would replay
+    # the old values (#265).
+    from libcuflynx.solver_wrappers.aadc_python_solver_helper import recording_key
+    kernel_key = recording_key(variables_all, ad_indices, n)
+    if getattr(pid, '_aadc_ode_kernel', None) is None or \
+            getattr(pid, '_aadc_ode_kernel_key', None) != kernel_key:
         kernel = aadc_ode.Kernel()
         k_states, k_params = kernel.begin(n_states=n, n_params=n_p)
         vars_k = list(variables_all)
@@ -1038,6 +1087,7 @@ def _cost_and_grad_bdf_kernel(pid, param_vals):
         model.compute_rates(0.0, list(k_states), rates_k, vars_k)
         kernel.end(rates_k)
         pid._aadc_ode_kernel = kernel
+        pid._aadc_ode_kernel_key = kernel_key
     kernel = pid._aadc_ode_kernel
 
     # ---- Record tape: bdf_solve pre-steps + call_kernel sim-steps ----

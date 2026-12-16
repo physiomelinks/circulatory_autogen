@@ -43,8 +43,10 @@ class ModelUnits:
         self.model = model
 
     def of(self, name):
-        """The units name of the variable ``component/variable``; None when the model has none."""
-        component, _, variable = str(name).rpartition('/')
+        """The units name of the variable ``component/variable`` (a nested vessel by its path,
+        ``SN/soma/membrane/V``); None when the model has none."""
+        from libcuflynx.utilities.parameter_names import output_model_name
+        component, _, variable = output_model_name(name).rpartition('/')
         found = self.model.component(component, True) if component else None
         var = found.variable(variable) if found is not None else None
         return var.units().name() if var is not None and var.units() is not None else None

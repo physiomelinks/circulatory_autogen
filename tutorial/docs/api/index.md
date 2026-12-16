@@ -86,10 +86,10 @@ pid.plot_outputs()
 ```
 
 `resources_dir` is a directory of your own holding the model's inputs:
-`{file_prefix}_module_array.csv` (or `.json`) and the parameters file `input_param_file`
-(`{file_prefix}_parameters.json`). The package installs no example models: copy one from the
-repository's [`resources/`](https://github.com/physiomelinks/circulatory_autogen/tree/master/resources)
-directory (for example `3compartment_module_array.csv`, `3compartment_parameters.json`,
+`{file_prefix}_module_array.json` (or `.csv`) and the parameters file `input_param_file`
+(`{file_prefix}_parameters.json`). The package installs no example models: copy one of the
+module library's system models with `cuflynx-modules system-model 3compartment --into
+resources` (it writes `3compartment_module_array.json`, `3compartment_parameters.json`,
 `3compartment_obs_data.json` and `3compartment_params_for_id.json`), or write your own (see
 [Designing a model](../design-model.md)). Generated models and results go under the current
 directory unless `generated_models_dir` and `param_id_output_dir` say otherwise.
