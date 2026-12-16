@@ -222,6 +222,12 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- AADC's `semi_implicit_signed` tape strategy computes the rates at each sub-step's time, as
+  the forward run does. It computed them at t = 0, so for a model whose rates depend on the
+  time its cost and gradient were those of another model. `bdf_newton` and
+  `gradient_strategy: kernel`, which record the rates once with no time input, raise
+  `NotImplementedError` for such a model. Generated models drive time through a clock state and
+  are unaffected (#359).
 - `all_outputs_with_best_param_vals_exp_<e>.npz` (and its `_plot` copy) holds the whole
   experiment: every sub-experiment's outputs joined, with `environment.time` the experiment's
   time after its warm-up. It held only the last sub-experiment, so the trace plots stretched
