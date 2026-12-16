@@ -631,5 +631,9 @@ def fill_protocol_info(
         kept = existing.get(key)
         if isinstance(kept, list) and len(kept) == n:
             merged[key] = kept
+    kept = existing.get("subexperiment_labels")
+    if isinstance(kept, list) and [len(labels or []) for labels in kept] == [
+            len(times) for times in protocol_info.get("sim_times", [])]:
+        merged["subexperiment_labels"] = kept
     out["protocol_info"] = merged
     return out

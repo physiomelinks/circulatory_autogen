@@ -225,8 +225,11 @@ def _resolve_output(name, outputs):
             'times), value, std, data_reference, t and model (its first operand over its '
             'subexperiment, in the item\'s unit; None when the solver did not log it), obs_t (a series: '
             'the times of its values) and fit (a constant: the calibrated model\'s value, '
-            'from the best fit\'s std_error; None without one); "experiment_labels"; '
-            '"params_to_change" (protocol_info\'s, which separate_vs_params_to_change reads)')
+            'from the best fit\'s std_error; None without one), weight, and experiment_t and '
+            'experiment_model (its first operand over the whole experiment; None as model); '
+            '"experiment_labels"; "params_to_change" (protocol_info\'s, which '
+            'separate_vs_params_to_change reads); "protocol_info" (the obs_data\'s, for phases '
+            'and their labels)')
 def _load_best_fit(run_dir, step_id, result):
     from libcuflynx.param_id.plot_outputs import ERROR_VEC_FILES, UNIT_FACTORS_FILE
     from libcuflynx.parsers.PrimitiveParsers import default_item_name_for_plotting
@@ -260,17 +263,19 @@ def _load_best_fit(run_dir, step_id, result):
         start, end = sum(durations[:k]), sum(durations[:k + 1])
         operands = list(entry.get('operands') or [])
         key = _resolve_output(operands[0], outputs[e]) if operands else None
-        t = model = None
+        t = model = whole_t = whole = None
         if key is not None:
             trace = outputs[e][key]
             if trace.size == 1:
                 # a constant: not logged over time, so drawn flat over the subexperiment
                 t, model = np.array([start, end]), np.full(2, float(trace.ravel()[0]))
+                whole_t = np.array([0.0, sum(durations)])
+                whole = np.full(2, float(trace.ravel()[0])) / factor
             else:
-                time = np.linspace(0.0, sum(durations), trace.size)
-                inside = (time >= start - 1e-9 * (end or 1.0)) & (
-                    time <= end + 1e-9 * (end or 1.0))
-                t, model = time[inside], trace[inside]
+                whole_t = np.linspace(0.0, sum(durations), trace.size)
+                inside = (whole_t >= start - 1e-9 * (end or 1.0)) & (
+                    whole_t <= end + 1e-9 * (end or 1.0))
+                t, model, whole = whole_t[inside], trace[inside], trace / factor
             model = model / factor
         name = str(entry['data_item_name'])
         value, std = entry.get('value'), entry.get('std')
@@ -297,11 +302,13 @@ def _load_best_fit(run_dir, step_id, result):
             'experiment_idx': e, 'subexperiment_idx': k, 'window': (start, end),
             'value': value, 'std': std,
             'data_reference': entry.get('data_reference'), 't': t, 'model': model,
-            'obs_t': obs_t, 'fit': fit})
+            'obs_t': obs_t, 'fit': fit, 'weight': entry.get('weight'),
+            'experiment_t': whole_t, 'experiment_model': whole})
     if not items:
         raise WorkflowError(f'step "{step_id}" fitted no data_item: its obs_data has none.')
     return {'items': items, 'experiment_labels': list(protocol.get('experiment_labels') or []),
-            'params_to_change': dict(protocol.get('params_to_change') or {})}
+            'params_to_change': dict(protocol.get('params_to_change') or {}),
+            'protocol_info': protocol}
 
 
 @input_kind('mcmc_chain', ('calibration',),
