@@ -220,7 +220,12 @@ next release; add to that section as you land a change.
   experiment: every sub-experiment's outputs joined, with `environment.time` the experiment's
   time after its warm-up. It held only the last sub-experiment, so the trace plots stretched
   that over the whole experiment (`ProtocolExecutor.run_experiment_all_outputs`).
-
+- The python, casadi_python and aadc_python helpers keep an offline warm-up
+  (`offline_pre_time`) on every evaluation; after the first one the cost started from the
+  model's cold initial values. The AADC gradient starts from the state the forward cost starts
+  from (the warm state, a state override, a calibrated `<state>_init`), with the first
+  sub-experiment's horizon and `params_to_change`. Its tape ignored a calibrated
+  `<state>_init` and gave it a gradient of 0 (#267).
 - An AADC tape or kernel is recorded again when a value it holds as a constant changes (a
   parameter that is not calibrated, the times, the method, the observed variables). Each was
   recorded once and then replayed those first values: `bdf_newton`'s forward run simulated its
