@@ -29,6 +29,7 @@ With `model_type: cpp`, CA generates a C++ version of a model, which runs withou
 - [User inputs](#user-inputs)
 - [Fully 0D C++ models](#fully-0d-c-models)
 - [Coupled 1D–0D models](#coupled-1d0d-models)
+- [Changing or moving a generated model](#changing-or-moving-a-generated-model)
 - [How the coupling works](#how-the-coupling-works)
 - [Current limitations](#current-limitations)
 - [Tests](#tests)
@@ -54,7 +55,7 @@ The installation of everything below is described in [`requirements_cpp/REQUIREM
 
 ## User inputs
 
-These keys of `[file_prefix]_user_inputs.yaml` are specific to C++ models; the other keys are as for the other model types (e.g., CellML). A path can be absolute, or relative to the user inputs file where stated.
+These keys of `[file_prefix]_user_inputs.yaml` are specific to C++ models; the other keys are as for the other model types (e.g., CellML). The paths (`cpp_results_dir`, `cpp_generated_models_dir`, `solver_1d_path`, `model_1d_config_path`, `init_state_path`) can be absolute, or relative to the user inputs file.
 
 | Key | Models | Meaning |
 |---|---|---|
@@ -208,6 +209,27 @@ mpirun -np 1 coupler coupler_config.json \
   - `plot_coupling_volume_checks.py` plots the mass conservation checks;
   - `make_fully_1d_reference.py` writes the fully 1D counterpart of an open-loop hybrid model, which `plot_simulation_results.py` can plot as a reference.
 
+## Changing or moving a generated model
+
+- **Parameters and user inputs.** The generated files hold the values of the parameters and of the user inputs at generation:
+  - the parameter values are compiled into the 0D model (`[file_prefix].cc` or `model0d.cc`);
+  - the parameters of the 1D vessels are written into the 1D input files (`vess_[file_prefix].txt`, `input.ini`).
+
+  After a change of the parameters file, of the vessel array or of the user inputs, generate the model again. The run scripts then rebuild the executables. If a coupled model starts from a fully 0D run (`init_state_path`), also generate and run the fully 0D model again, so that the initial state corresponds to the new parameters.
+- **Absolute paths.** The generated files contain absolute paths:
+  - `coupler_config.json`: all its paths;
+  - `run_coupler1d0d.bash`: the folder of the coupler (`FOLDERcoupler`);
+  - `input.ini`: the 1D run folder (`testFold`);
+  - the executables (`main0d`, and that of a fully 0D model): the results folder, compiled in.
+
+  After moving CA, the 1D solver or the folders of a model, or to run a model on another machine (e.g., a model generated on a laptop and run on a cluster), generate the model again where it runs.
+- **Numerical settings of the 1D solver.** No user input sets them. The generator writes them into `input.ini`:
+  - `FVord` (`[numerics]`): the order of the finite-volume scheme, `1` with PETSc `BDF1` and `2` otherwise, so that it is not higher than the order of the ODE solver of the 0D model;
+  - `CFL` (`[numerics]`): the CFL number, `0.9`;
+  - `dxMax` (`[discretization]`): the largest cell size, `1.0` cm.
+
+  To change them, edit `input.ini` after generation. Generating the model again with `generate_1d: True` overwrites `input.ini`. With `generate_1d: False`, the generator keeps the 1D input files as they are, with these edits, but does not update them either (e.g., after a change of the parameters).
+
 ## How the coupling works
 
 The three programs have separate roles:
@@ -218,7 +240,7 @@ The three programs have separate roles:
 
 **Start-up.** The coupler sends both solvers a handshake:
 
-- the number of connections;
+- the numbers of connections: in total, global (e.g., volume sum) and one-to-one;
 - the cardiac period, `pre_time` and `sim_time`;
 - the time tolerance, and the save and end times;
 - the PETSc scheme (if applicable, `None` otherwise);
@@ -280,6 +302,7 @@ The balance of the 1D network (check 2) is exact apart from the 1D junctions of 
 - **Explicit ODE solvers** are available for fully 0D models only.
 - **Artery or vein type.** The type of a 1D vessel comes from its name only.
 - **Parallelism.** The coupler and the two solvers each run on one MPI rank.
+- **Parameter identification and sensitivity analysis** are currently not available for C++ models, fully 0D or coupled: they run the CellML or Python models only.
 - **C++ 1D solver.** `solver_1d_type: cpp` is not implemented.
 
 ## Tests

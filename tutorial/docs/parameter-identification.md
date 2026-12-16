@@ -151,7 +151,7 @@ Before doing calibration, a solver for the model needs to be chosen
 - **solver** defines the solver family. Options depend on `model_type`:
     - CellML (`model_type: cellml_only`): `CVODE` (OpenCOR) or `CVODE_myokit` (Myokit).
     - Python (`model_type: python`): `solve_ivp` with `solver_info.method` set to `RK45`, `BDF`, etc.
-    - C++ (`model_type: cpp`): `CVODE`, `RK4`, or `PETSC`. A C++ model coupled to the 1D solver (`couple_to_1d: True`) needs `CVODE` or `PETSC` (the explicit solvers are unstable with its stiff 0D model, and the generation stops with an error).
+    - C++ (`model_type: cpp`): `CVODE`, `RK4`, or `PETSC`, for the generation and simulation of C++ models only: parameter identification is not yet available for C++ models. A C++ model coupled to the 1D solver (`couple_to_1d: True`) needs `CVODE` or `PETSC` (the explicit solvers are unstable with its stiff 0D model, and the generation stops with an error).
 - **solver_info** defines settings for the chosen solver:
     - **dt_solver**: solver time step (for CVODE this sets `MaximumStep` when provided)
     - **petsc_solver**: time integration scheme of the `PETSC` solver of C++ models: `CN` (Crank-Nicolson), `BDF1` (backward Euler) or `BDF2`. Default: `BDF2`. In a coupled model, the 0D and 1D solvers use the same scheme, which the coupler checks at start-up.
