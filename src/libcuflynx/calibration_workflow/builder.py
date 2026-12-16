@@ -60,9 +60,9 @@ import time
 import warnings
 from pathlib import Path
 
-from libcuflynx.calibration_workflow.spec import (ALLOWED_SETTINGS, PATH_SETTINGS,
-                                                  WORKFLOW_FILE_NAME, WorkflowError,
-                                                  parse_workflow)
+from libcuflynx.calibration_workflow.spec import (ALLOWED_SETTINGS, FIXED_FROM_ALL,
+                                                  PATH_SETTINGS, WORKFLOW_FILE_NAME,
+                                                  WorkflowError, parse_workflow)
 from libcuflynx.utilities.mpi_utils import launcher_environment
 from libcuflynx.utilities.user_funcs_file import (FUNCS_SETTINGS, HEADER_NAMES,
                                                   funcs_file_source, is_unedited,
@@ -588,7 +588,8 @@ class WorkflowBuilder:
                 :func:`library_module` or :func:`selection`. Default: the target.
             fixed_from: calibration or set step ids, or :func:`fixed` entries for only some
                 of a step's values (one, or a list), whose values are fixed in this step's
-                model; this step runs after them.
+                model; this step runs after them. ``'all'``: every calibration, set and combine
+                step added before this one whose values reach the target.
             priors_from: step ids or :func:`prior` entries whose stored distributions become
                 this step's priors (those steps set ``store_distribution``).
             store_distribution: after the fit, sample the posterior by MCMC (needs the
@@ -932,7 +933,7 @@ class WorkflowBuilder:
         if 'model' in step:
             step['model'] = self._abs_model(step['model'])
         for key in ('fixed_from', 'priors_from'):
-            if isinstance(step.get(key), (str, dict)):
+            if isinstance(step.get(key), (str, dict)) and step[key] != FIXED_FROM_ALL:
                 step[key] = [step[key]]
         if 'settings' in step and kind != 'reduction':
             step['settings'] = self._abs_settings(step['settings'])

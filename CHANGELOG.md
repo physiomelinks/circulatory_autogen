@@ -12,6 +12,11 @@ next release; add to that section as you land a change.
   `selection(..., parameterisation=)`), found where that module keeps its parameterisations.
   The step starts from its values in place of the target's for that instance, for that step
   only; its calibrated values reach the target as a selection's do (#848).
+- A calibration workflow step may write `"fixed_from": "all"`: every calibration, set and
+  combine step listed before it whose values reach the target, in workflow order (not a point
+  step, nor the inputs of an earlier combine step). A whole-model calibration after per-module
+  ones then needs no new `fixed_from` entry for each new module step. The plan, the workflow
+  view and the methods report list the steps it names (#849).
 - A module array naming a module version that a module library's `version_renames.json`
   renamed raises `CAInputError` naming the type and version it is now (following renames of
   renames) and the reasons given, instead of saying only that the combination doesn't exist.
@@ -201,6 +206,18 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- An AADC tape or kernel is recorded again when a value it holds as a constant changes (a
+  parameter that is not calibrated, the times, the method, the observed variables). Each was
+  recorded once and then replayed those first values: `bdf_newton`'s forward run simulated its
+  first parameter set on every later run, and its gradient failed with an `IndexError` after a
+  forward run (#265).
+- A test that runs Myokit's CVODE (`CVODE_myokit`) skips where Myokit finds no SUNDIALS, with a
+  reason that names SUNDIALS, instead of failing on the compiler not finding its headers. A job
+  with `sundials` in `CUFLYNX_REQUIRED_BACKENDS` fails it as before (`tests/_myokit_sundials.py`).
+- The AADC gradient (`model_type: aadc_python` with `do_ad`) refuses a protocol with several
+  sub-experiments or cost experiments on every method, not only on the standard tape:
+  `bdf_newton` and both `semi_implicit_signed` strategies (`tape`, `kernel`) returned the cost
+  and gradient of the first segment alone, without an error (#258).
 - A run whose launcher started several ranks but whose processes each see an MPI.COMM_WORLD of
   one (an mpiexec from another MPI implementation than mpi4py's, such as MPICH's Hydra with an
   Open MPI mpi4py) raises naming the mismatch before it writes anything. Each process used to

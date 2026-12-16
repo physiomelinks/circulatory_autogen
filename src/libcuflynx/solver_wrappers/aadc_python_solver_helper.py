@@ -66,6 +66,24 @@ def _emit_third_party_notice():
         _notice_emitted = True
 
 
+def recording_key(variables_all, ad_indices, *extra):
+    """Content key of what an AADC recording bakes in as constants (#265).
+
+    A recording (the replay tape, the bdf_newton Jacobian kernel, the aadc-ode kernel) marks
+    only the calibrated parameters as inputs. Every other variable -- a params_to_change value,
+    a parameter fixed by a profile, a constant set by set_param_vals -- is captured as a float
+    when it is recorded, so replaying it after one of them changed answers for the old value.
+    The key is the AD index set, the values of every non-AD variable, and whatever else the
+    caller bakes in (``extra``: times, initial states, method settings). Re-record when it
+    changes; replay while it does not, which keeps record-once for the usual calibration.
+    """
+    from libcuflynx.param_id.casadi_backend import content_hash
+    ad = [int(i) for i in ad_indices]
+    baked = np.array(variables_all, dtype=float)
+    baked[ad] = 0.0  # inputs, not constants: replay takes their values
+    return content_hash([ad, baked, list(extra)])
+
+
 class SimulationHelper(ExperimentTimeMixin):
     """
     AADC-based solver for libCellML-generated Python modules.
@@ -587,8 +605,13 @@ class SimulationHelper(ExperimentTimeMixin):
         max_newton = 4
         newton_tol = 1e-10
 
-        # Build VFJ kernel if not already done
-        if not hasattr(self, '_bdf_vfj') or self._bdf_vfj is None:
+        # Build the VFJ kernel, or rebuild it when what it bakes in changed: every variable but
+        # the AD parameters is a constant on it, so a kernel recorded at other parameter values
+        # (an earlier forward run, a gradient-free calibration's previous point) would replay
+        # those values (#265).
+        ad_idx = list(getattr(self, '_ad_param_var_indices', None) or [])
+        vfj_key = recording_key(vars_all, ad_idx, n)
+        if getattr(self, '_bdf_vfj', None) is None or getattr(self, '_bdf_vfj_key', None) != vfj_key:
             rhs_f = aadc.Functions()
             rhs_f.start_recording()
             id_x = [aadc.idouble(float(x[i])) for i in range(n)]
@@ -610,6 +633,7 @@ class SimulationHelper(ExperimentTimeMixin):
             rhs_f.stop_recording()
             self._bdf_vfj = aadc.VectorFunctionWithJacobian(
                 rhs_f, a_x, a_p_inner, r_r)
+            self._bdf_vfj_key = vfj_key
             self._bdf_rhs_f = rhs_f
             self._bdf_a_x = a_x
             self._bdf_a_p = a_p_inner
@@ -1254,8 +1278,15 @@ class SimulationHelper(ExperimentTimeMixin):
         total_steps = self.pre_steps + self.n_steps
         dt = self.dt
 
-        # Record full ODE integration on tape
-        if not hasattr(self, '_tape_funcs') or self._tape_funcs is None:
+        # Record full ODE integration on tape -- again whenever what it bakes in changed: the
+        # non-AD variables (which also fix the initial state it seeds through
+        # initialise_variables), the times, the method or the observed variables. Recorded once
+        # and never invalidated, it replayed an earlier protocol's values (#265).
+        tape_key = recording_key(
+            variables_all, self._ad_param_var_indices, float(dt), int(self.pre_steps),
+            int(self.n_steps), str(self.solver_info.get('method', 'adaptive_rk45')),
+            [int(i) for i in getattr(self, '_needed_var_indices', [])])
+        if getattr(self, '_tape_funcs', None) is None or getattr(self, '_tape_key', None) != tape_key:
             self._patch_math_functions()
 
             tape_method = self.solver_info.get('method', 'adaptive_rk45')
@@ -1521,6 +1552,7 @@ class SimulationHelper(ExperimentTimeMixin):
             self._tape_funcs = funcs
             self._tape_a_p = a_p
             self._tape_r_cost = r_cost
+            self._tape_key = tape_key
 
         # Evaluate
         p_vals = [float(variables_all[idx]) for idx in self._ad_param_var_indices]
