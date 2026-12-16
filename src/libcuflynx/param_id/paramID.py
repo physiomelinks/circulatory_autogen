@@ -2698,10 +2698,14 @@ class ParamID():
         # plot against; its traces are saved by save_prediction_data instead.
         for exp_idx in cost_experiment_idxs(self.protocol_info):
             try:
-                self.simulate_once(
-                    param_vals, reset=True, only_one_exp=exp_idx
+                # The whole experiment, every sub-experiment joined on one time axis.
+                all_outputs_dict = self._protocol_executor.run_experiment_all_outputs(
+                    self.protocol_info, exp_idx,
+                    id_param_names=self.param_id_info["param_names"],
+                    id_param_vals=expand_modifier_param_vals(self.param_id_info, param_vals),
                 )
-                all_outputs_dict = self.sim_helper.get_all_results_dict()
+                if all_outputs_dict is None:
+                    raise RuntimeError("simulation failed")
                 path = os.path.join(
                     self.output_dir,
                     f"all_outputs_with_best_param_vals_exp_{exp_idx}{suffix}.npz",

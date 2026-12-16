@@ -216,6 +216,11 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- `all_outputs_with_best_param_vals_exp_<e>.npz` (and its `_plot` copy) holds the whole
+  experiment: every sub-experiment's outputs joined, with `environment.time` the experiment's
+  time after its warm-up. It held only the last sub-experiment, so the trace plots stretched
+  that over the whole experiment (`ProtocolExecutor.run_experiment_all_outputs`).
+
 - An AADC tape or kernel is recorded again when a value it holds as a constant changes (a
   parameter that is not calibrated, the times, the method, the observed variables). Each was
   recorded once and then replayed those first values: `bdf_newton`'s forward run simulated its

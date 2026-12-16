@@ -273,7 +273,11 @@ def _load_best_fit(run_dir, step_id, result):
                 whole_t = np.array([0.0, sum(durations)])
                 whole = np.full(2, float(trace.ravel()[0])) / factor
             else:
-                whole_t = np.linspace(0.0, sum(durations), trace.size)
+                # the file's own time after the warm-up; a file without one (written before
+                # it held the whole experiment) is spread over the experiment
+                whole_t = outputs[e].get('environment.time')
+                if whole_t is None or whole_t.size != trace.size:
+                    whole_t = np.linspace(0.0, sum(durations), trace.size)
                 inside = (whole_t >= start - 1e-9 * (end or 1.0)) & (
                     whole_t <= end + 1e-9 * (end or 1.0))
                 t, model, whole = whole_t[inside], trace[inside], trace / factor
