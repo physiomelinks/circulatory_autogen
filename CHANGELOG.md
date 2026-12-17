@@ -7,20 +7,23 @@ next release; add to that section as you land a change.
 
 ### Added
 
-- A `shared_fit` calibration workflow step refits calibration steps together (`parts`), each
-  on its own model, obs_data and params_for_id, over the mean cost of all their observables.
-  Each group of `tie` names target values that are one parameter of the fit, so separate
-  module calibrations can share a constant the target holds once. It starts from the parts'
-  best fits, and its values replace theirs in later steps and in the target. Each part is viewed
-  (`workflow_model(..., 'shared fit/part')`) as its own model with the values the shared fit gave it,
-  its outputs and the shared fit cost history beside them (#876).
+- A `shared_fit` calibration workflow step fits two or more `parts` together in one fit, each
+  a model with its own obs_data and params_for_id given inline in the step, over the mean cost
+  of all their observables. The parts are not steps and are not fitted on their own first: the
+  fit starts from each part's model values and shows as one step in the workflow. Each group of
+  `tie` names target values that are one parameter of the fit, so separate module models can
+  share a constant the target holds once. Its values pass to later steps and the target as a
+  calibration's. Part `p` writes to `<step>/parts/p` and is viewed
+  (`workflow_model(..., '<step>/p')`) as its own model with the values the shared fit gave it,
+  its outputs and the shared fit cost history beside them; builder
+  `add_shared_fit(id, parts, tie=, fixed_from=, settings=)` (#882).
 - A shared fit step's cost (`SharedFitCost`) has a log posterior, which MCMC or the `likelihood`
   objective can use: the sum of its parts' log likelihoods plus one prior term per slot, so a
   tied value's prior counts once and must be the same in every part. Built on parts made with
   `MCMC.from_param_id`, each likelihood is the one that part's own MCMC samples (weights
   flattened). `ParamID.lnprior_term`, `prior_spec` and `joint_lnprior` give a part's prior
   term by term.
-- A `uq` workflow step with no model, whose `result_from` is a shared fit step, samples the shared fit
+- A `uq` workflow step with no model, whose `result_from` is a shared fit step, samples the joint
   posterior of its parts with MCMC from the shared fit, and stores it as its distribution, one
   parameter per shared fit value (`shared_fit_cost.shared_fit_mcmc`; builder `add_uq(id, result_from=...)`).
 - A calibration workflow step may write `"fixed_from": "all"`: every calibration, set and

@@ -2916,7 +2916,7 @@ def _steps_status(run):
 
 
 TARGET_VIEW = 'target'
-#: Between a shared fit step's id and one of its parts in a view's name (``shared fit/part``): step ids
+#: Between a shared fit step's id and one of its parts in a view's name (``step/part``): step ids
 #: hold no ``/``.
 SHARED_FIT_PART = PART_SEP
 
