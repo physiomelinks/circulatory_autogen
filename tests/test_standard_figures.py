@@ -847,7 +847,9 @@ def test_a_best_fit_separate_vs_subexp_item_is_drawn_against_the_subexperiment(t
     assert sorted(os.path.basename(path) for path in paths) == [
         'best_fit_T_period_exp_0.png', 'best_fit_z_exp_0.png']
     (trace_ax,) = [ax for ax in axes if ax.get_xlabel() == 'time [s]']
-    assert [line.get_label() for line in trace_ax.get_lines()].count('period data') == 2
+    data = [line for line in trace_ax.get_lines()
+            if line.get_linestyle() == '--' and len(line.get_ydata())]
+    assert [line.get_ydata()[0] for line in data] == [1.0, 2.0]
 
 
 @pytest.mark.unit
