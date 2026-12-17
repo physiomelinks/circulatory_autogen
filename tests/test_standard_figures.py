@@ -920,9 +920,10 @@ def test_a_trace_plot_draws_changing_inputs_above_and_derived_items_on_their_own
 @pytest.mark.unit
 def test_a_helper_item_draws_the_models_value_and_names_the_item_it_feeds(tmp_path, monkeypatch):
     """u_e_with_sugar (weight 0, std 1e15) only feeds the fitted derived item
-    u_e_depolarisation = u_e_with_sugar - u_e_rest: its model value is drawn dotted over its
-    window, labelled with the item it feeds, never as an empty 'not fitted' entry; one legend
-    key says the dotted lines are the calibrated model's values."""
+    u_e_depolarisation = u_e_with_sugar - u_e_rest: its model value is drawn solid over its
+    window, labelled with the item it feeds, never as an empty 'not fitted' entry; a fitted
+    item's model value is solid too, and one legend key says the solid lines are the
+    calibrated model's values."""
     import matplotlib.pyplot as plt
     from libcuflynx.calibration_workflow import standard_figures
 
@@ -951,10 +952,13 @@ def test_a_helper_item_draws_the_models_value_and_names_the_item_it_feeds(tmp_pa
     assert [t.get_text() for t in trace.get_legend().get_texts()] == [
         'Model', 'u_e_rest (Smith 2020, fitted)',
         'u_e_with_sugar (model, feeds u_e_depolarisation)',
-        'dashed: data, shaded: 80% interval', "dotted: calibrated model's value"]
+        'dashed: data, shaded: 80% interval', "solid: calibrated model's value"]
     (helper,) = [line for line in trace.get_lines()
                  if line.get_label().startswith('u_e_with_sugar')]
-    assert helper.get_linestyle() == ':'
+    assert helper.get_linestyle() == '-'
+    rest_fit = {line.get_linestyle() for line in trace.get_lines()
+                if len(line.get_ydata()) and np.allclose(line.get_ydata(), -37.5)}
+    assert rest_fit == {'-'}
     # above the model's trace, which is flat under it
     (model,) = [line for line in trace.get_lines() if line.get_label() == 'Model']
     assert helper.get_zorder() > model.get_zorder()

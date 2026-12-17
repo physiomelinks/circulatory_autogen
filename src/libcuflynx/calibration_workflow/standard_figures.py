@@ -834,15 +834,15 @@ def draw_best_fit(fit, out_dir, formats=('png',)):
     (``params_to_change``) that change in it on their own axes above it, those held in one
     line under the title. Per item, the data are dashed with their 80% likelihood interval
     (``trace_plot_rules.likelihood_interval``, from the item's cost_type) shaded, and the
-    calibrated model's value dotted: a constant (``plot_type`` horizontal) over its
+    calibrated model's value as a solid line: a constant (``plot_type`` horizontal) over its
     subexperiment (or the part of it the operation reads); one measured from the trace's
     minimum (horizontal_from_min) from that minimum; vertical is a time. A series is its
     values with interval bars. A cost with no interval draws the data alone and says "no
     interval" in the legend. An item that is not fitted says so in the legend ("weight=0",
     or "not fitted" for a placeholder std) and is drawn hatched; with a placeholder std (a
     helper item, read by a later item's operation_kwargs) only the model's value is drawn,
-    dotted, its legend naming the items it feeds. Legend keys say what the dashed, shaded and
-    dotted marks are. The legend names each item's source; the title the experiment and the
+    solid, its legend naming the items it feeds. Legend keys say what the dashed, shaded and
+    solid marks are. The legend names each item's source; the title the experiment and the
     sources. Constants whose ``plot_type`` is separate_vs_subexp or
     separate_vs_params_to_change, or measured on no trace of their own (OFF_TRACE), are drawn
     by ``_subexp_features`` instead. Returns every file written.'''
@@ -1002,8 +1002,8 @@ def _draw_input(ax, name, values, windows, durations, unit=''):
 
 #: the data's interval, as its legend names it
 INTERVAL_LABEL = f'{trace_plot_rules.INTERVAL_LEVEL:.0%}'
-#: the model's values are dotted above its trace (zorder 3), which is often flat under them
-DOTTED_Z = 4
+#: the model's values are drawn above its trace (zorder 3), which is often flat under them
+VALUE_Z = 4
 
 
 def _feeds(items):
@@ -1020,7 +1020,7 @@ def _feeds(items):
 
 def _draw_page(ax, page, factor, rules, feeds=None, cost_funcs=None):
     '''The model's trace and each item of one trace plot; whether anything was drawn.'''
-    drawn = dotted = data = False
+    drawn = model_value = data = False
     whole = next((item for item in page if item.get('experiment_model') is not None), None)
     if whole is not None:
         ax.plot(whole['experiment_t'], factor * whole['experiment_model'], color=MODEL_COLOUR,
@@ -1062,8 +1062,8 @@ def _draw_page(ax, page, factor, rules, feeds=None, cost_funcs=None):
             ax.axvline(value, color=colour, linestyle='--', label=label)
             data = True
             if item['fit'] is not None:
-                ax.axvline(item['fit'], color=colour, linestyle=':', zorder=DOTTED_Z)
-                dotted = True
+                ax.axvline(item['fit'], color=colour, linestyle='-', zorder=VALUE_Z)
+                model_value = True
             drawn = True
             continue
         if plot_type == 'horizontal':
@@ -1078,9 +1078,9 @@ def _draw_page(ax, page, factor, rules, feeds=None, cost_funcs=None):
                 fed = (feeds or {}).get(item['data_item_name'])
                 name = item.get('legend_name') or item['data_item_name']
                 ax.plot(span, factor * np.full(2, base + item['fit']), color=colour,
-                        linestyle=':', linewidth=1.0, zorder=DOTTED_Z,
+                        linestyle='-', linewidth=1.0, zorder=VALUE_Z,
                         label=f"{name} (model{', feeds ' + ', '.join(fed) if fed else ''})")
-                drawn = dotted = True
+                drawn = model_value = True
             continue
         if bars is not None:
             ax.fill_between(span, factor * (base + value - bars[0][0]),
@@ -1093,15 +1093,15 @@ def _draw_page(ax, page, factor, rules, feeds=None, cost_funcs=None):
         data = True
         if item['fit'] is not None:
             ax.plot(span, factor * np.full(2, base + item['fit']), color=colour,
-                    linestyle=':', linewidth=1.0, zorder=DOTTED_Z)
-            dotted = True
+                    linestyle='-', linewidth=1.0, zorder=VALUE_Z)
+            model_value = True
         drawn = True
     if data:
         ax.plot([], [], color='0.4', linestyle='--', linewidth=1.0,
                 label=f'dashed: data, shaded: {INTERVAL_LABEL} interval')
-    if dotted:
-        ax.plot([], [], color='0.4', linestyle=':', linewidth=1.0,
-                label="dotted: calibrated model's value")
+    if model_value:
+        ax.plot([], [], color='0.4', linestyle='-', linewidth=1.0,
+                label="solid: calibrated model's value")
     return drawn
 
 
