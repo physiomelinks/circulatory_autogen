@@ -162,8 +162,7 @@ def model_line(model):
 _SOURCE_LABELS = {'fixed_from': 'fixed', 'priors_from': 'prior', 'emulator_from': 'emulator',
                   'result_from': 'at its fit', 'sensitivity_from': 'indices',
                   'params_for_id_from': 'parameters', 'scale_from': 'scaled from',
-                  'start_from': 'starts at its values', 'combine_from': 'combined',
-                  'parts': 'refitted'}
+                  'start_from': 'starts at its values', 'combine_from': 'combined'}
 #: the kinds whose values are merged into the target
 MERGED_KINDS = ('calibration', 'set', 'combine', 'shared_fit')
 #: what a combine step's method does, for its box
@@ -308,7 +307,9 @@ def workflow_graph(steps):
         elif kind == 'combine':
             lines = [combine_line(s.get('combine'), s.get('combine_from'))]
         elif kind == 'shared_fit':
-            lines = [f'refits {", ".join(s.get("parts") or [])} together'] + [
+            parts = s.get('parts') or []
+            lines = [f'fits {", ".join(part["id"] for part in parts)} in one fit'] + [
+                f'{part["id"]}: {model_line(part["model"])}' for part in parts] + [
                 'tied: ' + ', '.join(f'`{n}`' for n in group) for group in s.get('tie') or []]
         elif kind == 'figure':
             figure = s.get('figure') or {}

@@ -72,7 +72,7 @@ DRAWN_VALUES = 6
 DRAWN_STEP_VALUES = 4
 
 _SOURCE_KEYS = ('fixed_from', 'priors_from', 'emulator_from', 'result_from', 'sensitivity_from',
-                'params_for_id_from', 'start_from', 'combine_from', 'parts')
+                'params_for_id_from', 'start_from', 'combine_from')
 _MARK_LABELS = {CALIBRATED: 'calibrated', MEASURED: 'measured', DERIVED: 'derived',
                 INHERITED: 'inherited', SET_BY_HAND: 'set by hand', UNCLASSIFIED: 'unclassified',
                 MIXED: 'mixed'}
@@ -171,7 +171,7 @@ def _graph_steps(run):
         observables, helpers = _data_item_counts(result) if _done(result) else (0, 0)
         steps.append({
             **{key: (ids if key in ('fixed_from', 'priors_from', 'scale_from', 'combine_from',
-                                    'parts', 'inputs_from')
+                                    'inputs_from')
                      else ids[0])
                for key, ids in sources.items()},
             'id': raw['id'], 'kind': raw.get('kind', 'calibration'),
@@ -186,7 +186,7 @@ def _graph_steps(run):
             'reduction': (raw.get('settings') or {}).get('param_reduction_options'),
             'by_hand': _chosen_by_hand(raw),
             'set': raw.get('set'), 'sweep': raw_sweep(raw), 'combine': raw.get('combine'),
-            'tie': raw.get('tie'),
+            'parts': raw.get('parts'), 'tie': raw.get('tie'),
             'figure': _figure(raw) if raw.get('kind') == 'figure' else None,
             'on_target': bool(raw.get('on_target')), 'point': bool(raw.get('point')),
             'protocol_factors': (result or {}).get('protocol_factors') or []})

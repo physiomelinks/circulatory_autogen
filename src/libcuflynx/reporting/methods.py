@@ -657,10 +657,11 @@ def _step_intro(step):
                      f'(cost {_number(result["best_cost"])}).')
         return text
     if _kind(step) == 'shared_fit':
-        parts = _join([escape(s) for s in step['parts']])
-        text = (f'This step refits steps {parts} together, each on its own model and '
-                f'observations, minimising the mean cost over all of them; its values replace '
-                f'theirs in later steps and in the target.')
+        parts = _join([escape(part['id']) for part in step['parts']])
+        text = (f'This step fits parts {parts} in one fit, each on its own model and '
+                f'observations, minimising the mean cost over all of them, from their models\' '
+                f'values; its values pass on to later steps and the target as a '
+                f'calibration\'s do.')
         if step.get('tie'):
             ties = '; '.join(', '.join(_tt(n) for n in group) for group in step['tie'])
             text += f' These values are one parameter: {ties}.'
@@ -767,7 +768,8 @@ def workflow_methods_latex(workflow_path, run_dir=None, mapping=None, module_lib
             'set': step.set_values + step.set_thetas, 'sweep': step.sweep,
             'on_target': step.on_target,
             'combine': step.combine, 'combine_from': list(step.combine_from),
-            'parts': list(step.parts), 'tie': [list(g) for g in step.tie],
+            'parts': [{'id': part.part_id, 'model': part.model.as_dict()}
+                      for part in step.parts], 'tie': [list(g) for g in step.tie],
             'figure': _figure_declaration(step),
             'hand_sources': [s for s in step.fixed_from if workflow.step(s).kind == 'set'],
         }
