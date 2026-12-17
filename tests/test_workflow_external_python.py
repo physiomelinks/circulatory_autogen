@@ -244,7 +244,9 @@ def test_the_user_input_reaches_the_helper_through_solver_info(base_user_inputs,
                   external_model_path=os.path.join(_EXAMPLE_DIR, 'heat1d_model.py'),
                   external_parameters_file=values, resources_dir=str(tmp_path),
                   generated_models_dir=str(tmp_path / 'generated'),
-                  param_id_output_dir=str(tmp_path / 'out'))
+                  param_id_output_dir=str(tmp_path / 'out'),
+                  # no obs_data to time the run: a dict built in code sets the times
+                  pre_time=0.0, sim_time=1.0)
     parsed = YamlFileParser().parse_user_inputs_file(config, obs_path_needed=False)
     assert parsed['solver_info']['external_parameters_file'] == values
     from libcuflynx.solver_wrappers import get_simulation_helper_from_inp_data_dict

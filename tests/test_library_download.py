@@ -11,6 +11,7 @@ import os
 import pathlib
 import re
 import tarfile
+import warnings
 import zipfile
 
 import pytest
@@ -196,8 +197,11 @@ def test_a_library_listed_takes_precedence_over_the_pinned_release(tmp_path, mon
     _pin(monkeypatch, _release(_library_archive(tmp_path)))
     mine = tmp_path / 'mine'
     _write_module(str(mine), 'decay', 'decay', 'decay_type')
-    with pytest.warns(ModuleShadowWarning, match='pinned physiome-modules release'):
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter('always')
         sources = ModuleSources({'module_library_dirs': [str(mine)]})
+    # the release's copy is identical, so it is left out without a warning
+    assert not [w for w in caught if isinstance(w.message, ModuleShadowWarning)]
     decay = [p for p in sources.config_files if p.endswith('decay_modules_config.json')]
     kept = [p for p in decay
             if not any(e[0] == p for e in sources.excluded_entries)]

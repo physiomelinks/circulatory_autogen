@@ -15,6 +15,29 @@ next release; add to that section as you land a change.
   working dir for export (#878). A packed calibration workflow that a later pack replaced and
   no manifest names goes too. `export_working_dir(..., leave_out=)` can keep the traces of
   sweep and simulate steps (`'traces'`) or every run (`'results'`) out of the zip.
+
+- `optimiser_options` `save_all_outputs` (default true) turns off the best fit's
+  `all_outputs_with_best_param_vals_exp_<e>.npz` (and its `_plot` copy), and
+  `all_outputs_variables` keeps only the variables it names besides time and the obs_data
+  operands. Every `param_id_method` reads both, and `PARAM_ID_METHODS` lists them. A `best_fit`
+  workflow figure of a step that saved no npz says why (#858).
+
+- A calibration workflow run ends by drawing the trace plots of every calibration step it ran
+  into the step's `plots_param_id/` (png and pdf), with no figure step; a plot that cannot be
+  drawn is a warning. Each is the model's trace over the whole experiment with the inputs that
+  change in it on strips above, its subexperiments as labelled phases, each target's ±1 std
+  band, a legend naming each target's source and whether it is fitted (weight 0 or a std of
+  1e10 or more is not), and a title naming the data: the rules CUFLynx's trace view uses
+  (`libcuflynx.param_id.trace_plot_rules`). `figures.write_trace_plots(run_dir, step_id)`
+  redraws a finished run's; the `best_fit` standard figure draws the same pictures. obs_data
+  `protocol_info.subexperiment_labels` names the phases (T-1070).
+
+- A calibration workflow's selection step of one instance may name a `parameterisation` of the
+  instance's module (`{"select": ["Kir"], "parameterisation": "hansen2002"}`; the builder's
+  `selection(..., parameterisation=)`), found where that module keeps its parameterisations.
+  The step starts from its values in place of the target's for that instance, for that step
+  only; its calibrated values reach the target as a selection's do (#848).
+
 - A calibration workflow step may write `"fixed_from": "all"`: every calibration, set and
   combine step listed before it whose values reach the target, in workflow order (not a point
   step, nor the inputs of an earlier combine step). A whole-model calibration after per-module
@@ -127,6 +150,27 @@ next release; add to that section as you land a change.
 
 ### Changed
 
+- **Breaking:** `user_inputs.yaml` no longer holds `pre_time` or `sim_time`. Every run, a plain
+  simulation too, takes its times from the `protocol_info` of the obs_data that
+  `param_id_obs_path` names (a plain simulation runs experiment 0's first sub-experiment; its
+  obs_data may have no data items). A user_inputs file that sets them is refused;
+  `cuflynx-upgrade user-inputs <user_inputs.yaml>` moves them into that obs_data's
+  `protocol_info` when it has none, warns when it has different times, and removes them from
+  the file. A configuration dict built in code may still set them. (#597)
+- A calibration workflow's calibration step saves no reconstruction or error-bar figure: each page
+  was three files (eps, pdf and png) per observable and experiment, which filled a study of many
+  runs with thousands of files. The step keeps its data and error vectors, and the run still draws its
+  trace plots; `WorkflowBuilder.plot_step(id)` draws the other figures of a finished step.
+  `cuflynx-calibration-workflow --no-trace-plots` (`run_calibration_workflow(...,
+  trace_plots=False)`) leaves out the trace plots too, for an app that draws its own. The
+  `all_outputs_with_best_param_vals_exp_<e>_plot.npz` copies are no longer written in a step. A
+  step's result names its error vectors also when an item's label could not be drawn.
+- `ModuleShadowWarning` is one line: how many module types more than one source defines
+  differently, and how many are taken from each source (the types named when five or fewer).
+  It was one line per type with both config paths, about 490 KB for a physiome-modules
+  checkout listed in `module_library_dirs`. The debug log (`libcuflynx.utilities.module_library`)
+  lists every copy, and the warning's `shadowed` maps each type it counts to its copies. A copy
+  whose config entry and CellML file match the one it shadows gives no warning.
 - The 3compartment starter model comes from the module library: `cuflynx-init` copies the
   pinned release's `3compartment` system model (module array JSON, parameters, obs_data,
   params_for_id) into `resources/`, and `cuflynx-modules system-model NAME [--into DIR]
@@ -209,6 +253,40 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- A trace plot's phase label no longer runs through a trace that is high under it: the y-axis
+  is raised until every label sits above the data under it (T-1087).
+- A trace plot no longer lists an empty "(not fitted)" legend entry for a helper item (a std
+  of 1e10 or more, read by a later item's `operation_kwargs`): it draws the calibrated model's
+  value over the item's window, solid, labelled with the items it feeds
+  (`u_e_with_sugar (model, feeds u_e_depolarisation)`). A legend key says the solid lines
+  are the calibrated model's values; they are drawn above the model's trace (T-1108).
+- A trace plot draws each target's data dashed with its 80% likelihood interval shaded, in
+  place of a ±1 std band, so a target scored by any likelihood gets the right interval:
+  `trace_plot_rules.likelihood_interval` gives value ± 1.28 std for `gaussian_MLE` and `MSE`,
+  ± ln 5 std for `AE`, and for any other `@is_MLE` cost the 10th and 90th percentiles of its
+  likelihood on a grid. A cost that is not a likelihood says `no interval`; an item with
+  weight 0 says `weight=0` in the legend (T-1108).
+
+- AADC's `semi_implicit_signed` tape strategy computes the rates at each sub-step's time, as
+  the forward run does. It computed them at t = 0, so for a model whose rates depend on the
+  time its cost and gradient were those of another model. `bdf_newton` and
+  `gradient_strategy: kernel`, which record the rates once with no time input, raise
+  `NotImplementedError` for such a model. Generated models drive time through a clock state and
+  are unaffected (#359).
+- `all_outputs_with_best_param_vals_exp_<e>.npz` (and its `_plot` copy) holds the whole
+  experiment: every sub-experiment's outputs joined, with `environment.time` the experiment's
+  time after its warm-up. It held only the last sub-experiment, so the trace plots stretched
+  that over the whole experiment (`ProtocolExecutor.run_experiment_all_outputs`).
+- AADC's `implicit_euler_ift` raises, naming the state, when the solve of a step stops before
+  the step is solved; each state's residual is checked against its own scale. On a stiff model
+  the solve stopped with the small states unsolved and the run returned a smooth, wrong trace
+  (3compartment: `u_lv` 42 % off on average), which a calibration would fit (#348).
+- The python, casadi_python and aadc_python helpers keep an offline warm-up
+  (`offline_pre_time`) on every evaluation; after the first one the cost started from the
+  model's cold initial values. The AADC gradient starts from the state the forward cost starts
+  from (the warm state, a state override, a calibrated `<state>_init`), with the first
+  sub-experiment's horizon and `params_to_change`. Its tape ignored a calibrated
+  `<state>_init` and gave it a gradient of 0 (#267).
 - An AADC tape or kernel is recorded again when a value it holds as a constant changes (a
   parameter that is not calibrated, the times, the method, the observed variables). Each was
   recorded once and then replayed those first values: `bdf_newton`'s forward run simulated its

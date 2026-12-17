@@ -140,7 +140,7 @@ external_model_path: <CA_dir>/funcs_user/heat_fenics/heat_fenics_model.py
 resources_dir: <CA_dir>/funcs_user/heat_fenics
 param_id_obs_path: <CA_dir>/funcs_user/heat_fenics/heat_fenics_obs_data.json
 
-# No pre_time/sim_time here: the run window lives in heat_fenics_obs_data.json's
+# The run window lives in heat_fenics_obs_data.json's
 # protocol_info (pre_times: [0.0], sim_times: [[2.0]]), because it is the window the six
 # target values were computed on. dt is still a yaml setting.
 dt: 0.02
@@ -194,8 +194,7 @@ The file opens with the window they belong to, so the two travel together:
 `pre_times` holds one entry per experiment and `sim_times` one list per experiment, one entry
 per subexperiment — here a single experiment of a single 2 s stretch, run from `t = 0` with no
 spin-up. That protocol is what CA drives the model with, and what the CUFLynx GUI reads to know
-the window; a `pre_time`/`sim_time` in `user_inputs.yaml` is only the fallback for an obs_data
-that has no `protocol_info` at all.
+the window; `user_inputs.yaml` holds no times.
 
 The six values are the model's own output at the default parameters `k = 0.05`,
 `u_D = 0.25` on that `dt = 0.02` / `sim_time = 2.0` grid — **estimates**, computed

@@ -1148,13 +1148,14 @@ class _Run:
                 for name, (value, units) in sorted(param_id.derived_values().items())]
 
     def _calibration_outputs(self, step, outcome, generated):
-        '''Rank 0: what a calibration step writes after its fit, with CA's own writers -- the
-        observables at the best fit and their error vectors (``plot_outputs``, in the run
-        directory), the best fit against the obs_data's held-out prediction items
-        (``save_prediction_data``: ``validation_results.json`` in the run directory, and each
-        item's statistics under ``validation``), and, when its model has a CellML, that model
-        with the best fit (``<step>_calibrated.cellml`` in the step directory). A failure is a
-        warning: the fit stands without them.'''
+        '''Rank 0: what a calibration step leaves after its fit, with CA's own writers -- the
+        error vectors of its best fit (written by the calibration as it ends, in the run
+        directory; no figure: ``WorkflowBuilder.plot_step`` draws them), the best fit against
+        the obs_data's held-out prediction items (``save_prediction_data``:
+        ``validation_results.json`` in the run directory, and each item's statistics under
+        ``validation``), and, when its model has a CellML, that model with the best fit
+        (``<step>_calibrated.cellml`` in the step directory). A failure is a warning: the fit
+        stands without them.'''
         param_id = outcome.get('param_id')
         out = {'percent_error_vec': None, 'error_vec_names': None, 'calibrated_model': None,
                'validation_results': None, 'validation': [], 'derived': []}
@@ -1166,16 +1167,13 @@ class _Run:
             warnings.warn(f'step "{step.id}": the values its python derivations give at the '
                           f'best fit were not taken: {exc}', UserWarning, stacklevel=2)
         case_dir = outcome['output_dir']
-        try:
-            param_id.simulate_with_best_param_vals()
-            param_id.plot_outputs()
-            for name in ERROR_VECTOR_FILES:
-                path = os.path.join(case_dir, name)
-                out[name[:-len('.npy')]] = path if os.path.isfile(path) else None
-        except (Exception, SystemExit) as exc:
-            # plot_outputs exits on a label it cannot draw
-            warnings.warn(f'step "{step.id}": the observables at its best fit were not written: '
-                          f'{exc}', UserWarning, stacklevel=2)
+        for name in ERROR_VECTOR_FILES:
+            path = os.path.join(case_dir, name)
+            if os.path.isfile(path):
+                out[name[:-len('.npy')]] = path
+            else:
+                warnings.warn(f'step "{step.id}": the errors of its best fit were not written '
+                              f'({name}); its log says why.', UserWarning, stacklevel=2)
         try:
             from libcuflynx.param_id.validation import VALIDATION_RESULTS_FILE
             param_id.save_prediction_data()
@@ -2542,9 +2540,23 @@ def _generate_target(resolved, work_dir, inputs):
                 raise
 
 
+def _write_trace_plots(output_dir, steps):
+    '''Draw the trace plots of each calibration step in ``steps`` that finished
+    (``figures.write_trace_plots``); a plot that cannot be drawn is a warning, not a failed run.
+    A calibration on an emulator simulates no traces, so it has none.'''
+    for step in steps:
+        if step.kind != 'calibration' or step.emulator_from or step.emulator_dir:
+            continue
+        try:
+            figures.write_trace_plots(output_dir, step.id)
+        except Exception as exc:
+            warnings.warn(f'step "{step.id}": its trace plots were not drawn: {exc}')
+
+
 def run_calibration_workflow(source, *, output_dir=None, module_library_dirs=None,
                              from_step=None, only=None, stale_only=False, dry_run=False,
-                             write_calibrated=False, progress=None, comm=None):
+                             write_calibrated=False, trace_plots=True, progress=None,
+                             comm=None):
     '''Run the calibration workflow ``source`` (a calibration_workflow.json path or its dict).
 
     Args:
@@ -2560,6 +2572,9 @@ def run_calibration_workflow(source, *, output_dir=None, module_library_dirs=Non
         dry_run: resolve and check everything, run nothing; returns :func:`plan_workflow`.
         write_calibrated: write the merged set as the target parameterisation's
             ``<parameterisation>_calibrated_parameters.json`` (complete runs only).
+        trace_plots: draw the trace plots of each calibration step it ran. False leaves the
+            calibration steps with their data and no figure, for a caller that draws its own;
+            ``figures.write_trace_plots`` draws them later from the finished run.
         progress: ``callable(event_dict)``, called on rank 0 with ``event`` in
             ``workflow_started``, ``step_started``, ``step_finished``, ``step_failed``,
             ``step_skipped`` (with ``has_result``, and ``current`` True for a step
@@ -2645,6 +2660,8 @@ def run_calibration_workflow(source, *, output_dir=None, module_library_dirs=Non
             figure_error = figure_error or exc
             continue
         run.record_study(order)
+    if trace_plots:
+        run.on_root(lambda: _write_trace_plots(output_dir, to_run))
     result = run.on_root(lambda: run.merge(order, write_calibrated=write_calibrated))
     run.record_study(order, workflow_result=result)
     run.on_root(run.write_provenance)
