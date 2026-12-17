@@ -1740,6 +1740,24 @@ PARAM_ID_METHODS = {
     },
 }
 
+#: What a calibration saves of its best fit, read by every method: the best fit's every model
+#: variable per experiment it fits (all_outputs_with_best_param_vals_exp_<e>.npz), which a long
+#: protocol makes hundreds of MB (#858).
+OUTPUT_OPTIONS = [
+    {'name': 'save_all_outputs', 'type': 'bool', 'default': True, 'required': False,
+     'description': ('Save the best fit\'s model variables per experiment '
+                     '(all_outputs_with_best_param_vals_exp_<e>.npz, and its _plot copy when '
+                     'the results are plotted). false saves neither; the calibration\'s plots '
+                     'do not need them, but a workflow figure of the best fit does.')},
+    {'name': 'all_outputs_variables', 'type': 'list', 'default': None, 'required': False,
+     'description': ('The model variables that file keeps ("<vessel>/<variable>" or '
+                     '"<component>/<variable>"), besides time and the obs_data operands, which '
+                     'it always keeps so the best-fit figures can be drawn. Omitted, it keeps '
+                     'every variable.')},
+]
+for _meta in PARAM_ID_METHODS.values():
+    _meta['options'] = _meta['options'] + OUTPUT_OPTIONS
+
 
 def valid_param_id_methods():
     """All accepted `param_id_method` strings: canonical names plus their aliases."""

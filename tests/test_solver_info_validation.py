@@ -77,8 +77,14 @@ def test_param_id_method_options_match_optimiser_reads():
     """The advertised options must be the ones the optimiser classes actually read from
     optimiser_options -- otherwise a tool would offer settings that do nothing (or omit real
     ones). Guards against PARAM_ID_METHODS drifting from optimisers.py."""
+    # Every method also reads OUTPUT_OPTIONS, through ParamID.save_all_outputs_per_experiment.
+    output = {'save_all_outputs', 'all_outputs_variables'}
+
     def names(method):
-        return {opt['name'] for opt in param_id_method_options(method)}
+        return {opt['name'] for opt in param_id_method_options(method)} - output
+
+    for method in PARAM_ID_METHODS:
+        assert output <= {opt['name'] for opt in param_id_method_options(method)}, method
 
     # Keys each optimiser reads from optimiser_options (see param_id/optimisers.py).
     # `seed` joined the two population methods with #344: unseeded, the number of evaluations a
