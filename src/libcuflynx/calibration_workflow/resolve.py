@@ -23,8 +23,13 @@ from libcuflynx.calibration_workflow.select import resolve_selection
 from libcuflynx.utilities.parameter_names import flat_name
 from libcuflynx.calibration_workflow.spec import SWEEP_KINDS, WorkflowError
 from libcuflynx.parsers.PrimitiveParsers import ObsAndParamDataParser, written_entry_labels
-from libcuflynx.utilities.config_schemas import is_supermodule_entry, read_module_array_records
-from libcuflynx.utilities.parameterisations import parameterisations_dir
+from libcuflynx.derivations.core import derivations_file_for
+from libcuflynx.utilities.config_schemas import (is_supermodule_entry, read_module_array_records,
+                                                supermodule_array_path)
+from libcuflynx.utilities.parameterisations import (DEFAULT_PARAMETERISATION_KEY,
+                                                   PARAMETERISATION_KEY,
+                                                   parameterisation_parameters_path,
+                                                   parameterisations_dir)
 from libcuflynx.utilities.supermodules import submodule_path_parts
 from libcuflynx.utilities.module_library import ModuleSources
 from libcuflynx.utilities.parameters_file import refuse_csv
@@ -338,6 +343,36 @@ class ResolvedWorkflow:
         ``receiver_id``'s model, None where that model has no such vessel.'''
         source, receiver = self.steps[source_id].vessel_map, self.steps[receiver_id].vessel_map
         return lambda vessel: naming.between(source, receiver, vessel)
+
+    def library_files(self, model):
+        '''The module files a resolved ``model`` is generated from, sorted: for each of its
+        modules, submodules included, the config, the CellML or the supermodule's module array,
+        and the parameterisation it uses with its derivations. Units files are not listed: they
+        are looked up across the whole library. None for a model that is a file.'''
+        files = set()
+
+        def add(record):
+            key = (record['module_type'], record['module_subtype'])
+            entry = self.components.get(key) or self.supermodules.get(key) or {}
+            config = entry.get('config_path')
+            if not config:
+                return
+            files.update([config, supermodule_array_path(config, entry)])
+            if entry.get('component_file'):
+                files.add(os.path.join(os.path.dirname(config), entry['component_file']))
+            used = record.get(PARAMETERISATION_KEY) or entry.get(DEFAULT_PARAMETERISATION_KEY)
+            if used:
+                parameters = parameterisation_parameters_path(config, used)
+                files.update([parameters, derivations_file_for(parameters)])
+            for sub in entry.get('submodules', []):
+                add(sub)
+
+        if model.kind == 'library':
+            add({'module_type': model.target.module_type, 'module_subtype': model.target.version,
+                 PARAMETERISATION_KEY: model.target.parameterisation})
+        for record in getattr(model, 'records', []):
+            add(record)
+        return sorted(os.path.abspath(f) for f in files if os.path.isfile(f))
 
     def module_configs(self):
         '''The module config files of every module in the target.'''

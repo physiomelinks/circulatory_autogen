@@ -95,6 +95,10 @@ FUNCS_INPUTS = {'operation_funcs': 'operation_funcs_external_path',
                 'cost_funcs': 'cost_funcs_external_path',
                 'modifier_funcs': 'modifier_funcs_external_path'}
 LIBRARY_INPUT = 'module_library'
+#: the input that is the library files a step's model is generated from (``files``)
+MODULES_INPUT = 'library_modules'
+#: what ``changed_inputs`` calls a step whose model, or its place in the target, is another
+MODEL_INPUT = 'model'
 #: the files of a module library a model is generated from
 LIBRARY_FILE_SUFFIXES = ('.cellml', '_modules_config.json', '_parameters.json')
 #: the inputs that may be a parameters file (utilities/parameters_file.py): their digest covers
@@ -120,6 +124,8 @@ UQ_DIR = 'uq'
 EMULATOR_INPUT = 'emulator'
 #: the input that is a CellML model's file with the files it imports
 CELLML_INPUT = 'cellml_model'
+#: the inputs that are the model itself: a result from another model gives the target nothing
+MODEL_INPUTS = (MODEL_INPUT, MODULES_INPUT, 'module_array', 'external_model', CELLML_INPUT)
 #: the samples a uq step's Laplace approximation stores, unless UQ_options.num_samples says
 LAPLACE_SAMPLES = 2000
 #: where a uq step's posterior predictive check is written, in its step directory
@@ -179,6 +185,10 @@ def sha256(path):
         for block in iter(lambda: f.read(1 << 20), b''):
             digest.update(block)
     return digest.hexdigest()
+
+
+#: the keys of a model's ``as_dict`` that are paths
+MODEL_PATH_KEYS = ('module_array', 'parameters', 'external_model_path', 'cellml_model_path')
 
 
 def workflow_digest(path):
@@ -322,6 +332,22 @@ def module_library_digest(library_dirs):
                     digest.update(os.path.relpath(path, directory).encode('utf-8'))
                     digest.update(content.encode('ascii'))
     return digest.hexdigest()
+
+
+def files_digest(files):
+    '''The sha256 of ``files`` by name and content, wherever they are and in any order, a
+    parameters file's values only (:func:`parameters_digest`).'''
+    return settings_digest(sorted(
+        [os.path.basename(path), None if not os.path.isfile(path) else
+         parameters_digest(path) if path.endswith('_parameters.json') else sha256(path)]
+        for path in files))
+
+
+def model_identity(model):
+    '''``model`` (a spec model's ``as_dict``) without the paths of its files, whose contents are
+    inputs of their own: what says a step runs another model.'''
+    return {key: None if key in MODEL_PATH_KEYS else value
+            for key, value in (model or {}).items()}
 
 
 def _now():
@@ -631,6 +657,10 @@ class _Run:
             inputs[EMULATOR_INPUT] = {'path': rs.step.emulator_dir,
                                       'sha256': input_digest(EMULATOR_INPUT,
                                                              rs.step.emulator_dir)}
+        modules = self.resolved.library_files(rs.model)
+        if modules:
+            inputs[MODULES_INPUT] = {'path': os.pathsep.join(self.workflow.module_library_dirs),
+                                     'files': modules, 'sha256': files_digest(modules)}
         return {**inputs, SETTINGS_INPUT: settings, **self.library_input()}
 
     def _model_free_inputs(self, step):
@@ -668,10 +698,31 @@ class _Run:
         return inputs
 
     def changed_inputs(self, step_id, result):
-        '''The keys of the inputs in ``result`` that differ from the step's inputs now.'''
+        '''The keys of the inputs in ``result`` that differ from the step's inputs now, after
+        ``MODEL_INPUT`` when the step (or a shared fit's part) runs another model, or sits
+        elsewhere in the target.'''
         current = self.inputs(step_id)
-        return [key for key, info in result.get('inputs', {}).items()
-                if key in current and current[key]['sha256'] != info.get('sha256')]
+        now = self.model_record(self.workflow.step(step_id))
+        moved = any(
+            key in was and (model_identity(was[key]) != model_identity(value) if key == 'model'
+                            else was[key] != value)
+            for was, record in [(result, now)] + [
+                (result.get('part_models', {}).get(part, {}), record)
+                for part, record in now.get('part_models', {}).items()]
+            for key, value in record.items() if key != 'part_models')
+        return [MODEL_INPUT] * moved + [
+            key for key, info in result.get('inputs', {}).items()
+            if key in current and current[key]['sha256'] != info.get('sha256')]
+
+    def model_record(self, step):
+        '''What a result records of the model its step ran: ``model``, ``place`` (where it sits
+        in the target) and, for a shared fit, ``part_models``, the same of each part.'''
+        record = {'model': step.model.as_dict() if step.model is not None else None,
+                  'place': self.resolved.steps[step.id].place if step.model else ''}
+        if step.parts:
+            record['part_models'] = {part.part_id: self.model_record(part)
+                                     for part in step.parts}
+        return record
 
     def require_current(self, step_id, needed_by):
         '''The result of ``step_id``, which ``needed_by`` takes something from. A WorkflowError
@@ -689,7 +740,9 @@ class _Run:
                 warnings.warn(f'the module library has changed since "{step_id}" ran; its result '
                               f'may no longer match it.', UserWarning, stacklevel=2)
                 continue
-            changed = 'its settings' if key == SETTINGS_INPUT else result['inputs'][key]['path']
+            changed = {SETTINGS_INPUT: 'its settings', MODEL_INPUT: 'its model',
+                       MODULES_INPUT: 'a library module its model uses'}.get(key) or \
+                result['inputs'][key]['path']
             raise WorkflowError(
                 f'step "{needed_by}" needs the result of "{step_id}", but {changed} has changed '
                 f'since "{step_id}" ran. Run the workflow from "{step_id}": '
@@ -801,9 +854,7 @@ class _Run:
         def finish():
             result = dict({'step': step.id, 'step_dir': self.step_dir(step.id),
                            'kind': step.kind, 'status': 'done',
-                           'model': step.model.as_dict() if step.model is not None else None,
-                           'place': self.resolved.steps[step.id].place if step.model else '',
-                           'started': started, 'finished': _now(),
+                           **self.model_record(step), 'started': started, 'finished': _now(),
                            'duration_s': round(time.time() - t0, 3),
                            'calibrated': [], 'fixed': [], 'inputs': self.inputs(step.id)},
                           **record)
@@ -2023,11 +2074,22 @@ class _Run:
                           UserWarning, stacklevel=2)
 
     def merge(self, order, generate_target=True, write_calibrated=False):
+        '''The merged parameter set and the target generated with it. A result from a model its
+        step no longer runs (``model_changed`` in :func:`workflow_status`) gives it nothing: a
+        warning names those steps, and they are the result's ``left_out``.'''
         results = {s.id: self.step_result(s.id) for s in self.workflow.steps}
+        status = _steps_status(self)
+        left_out = [s.id for s in order if status[s.id]['model_changed']]
+        if left_out:
+            warnings.warn(
+                f'the target takes nothing from {left_out}: the model of each, or of a step it '
+                f'took something from, has changed since it ran. Run the workflow from '
+                f'"{left_out[0]}": {_from_step_hint(left_out[0])}.', UserWarning, stacklevel=2)
+        current = {sid: None if sid in left_out else r for sid, r in results.items()}
         merged = {}
         claimed = {}
         for step in order:
-            result = results.get(step.id)
+            result = current.get(step.id)
             if not result or result.get('status') != 'done':
                 continue
             for record in target_values(step, result):
@@ -2042,7 +2104,7 @@ class _Run:
         # what a calibration's python derivations gave at its fit, under every value a step
         # calibrated or set: the target, generated without obs_data, has the fitted model's
         for step in order:
-            result = results.get(step.id)
+            result = current.get(step.id)
             if step.point or not result or result.get('status') != 'done':
                 continue
             for record in result.get('derived', []):
@@ -2053,9 +2115,9 @@ class _Run:
                         'parameterisation_name': record['target_parameterisation_name'],
                         'value': record['value'], 'units': record.get('units', ''),
                         'from_step': step.id, 'origin': DERIVED_ORIGIN}
-        complete = all(r and r.get('status') == 'done' for r in results.values())
+        complete = all(r and r.get('status') == 'done' for r in current.values())
         # a figure passes no value on, so the calibrated parameters do not wait for one
-        values_complete = all(r and r.get('status') == 'done' for sid, r in results.items()
+        values_complete = all(r and r.get('status') == 'done' for sid, r in current.items()
                               if self.workflow.step(sid).kind != 'figure')
         target = self.resolved.target
         workflow_result = {
@@ -2066,6 +2128,7 @@ class _Run:
             'target': self.workflow.target.as_dict(),
             'order': [s.id for s in order],
             'complete': complete,
+            'left_out': left_out,
             'finished': _now(),
             'libcuflynx_version': _libcuflynx_version(),
             'libcuflynx_git': git_state(repo_root()),
@@ -2115,7 +2178,8 @@ class _Run:
         if write_calibrated and merged:
             if not values_complete:
                 raise WorkflowError('the calibrated parameters file is written only for a '
-                                    'complete workflow run; some steps have no result.')
+                                    'complete workflow run; some steps have no result, or '
+                                    'one from a model they no longer run.')
             generated_path = (workflow_result['target_model'] or {}).get('parameters_path')
             workflow_result['calibrated_parameters_file'] = write_calibrated_parameters(
                 target, workflow_result['merged_parameters'], self.workflow.name,
@@ -2892,11 +2956,14 @@ def workflow_status(source, output_dir, module_library_dirs=None):
     """Where each step of a workflow stands in ``output_dir``, cheaply (no generation).
 
     Returns ``{'workflow_name', 'order', 'complete', 'steps': {id: {'status', 'stale',
-    'library_changed', 'best_cost', 'finished', 'point_estimate'}}}`` with ``status`` ``'done'``
-    or ``'not_run'``; ``stale`` is True when the step's obs_data, params_for_id, parameters or
-    settings changed since it ran, or a step it takes values from is stale or was rerun after
-    it. ``library_changed`` says the module library changed; a library holds far more than a
-    model uses, so that alone does not make a step stale.
+    'model_changed', 'library_changed', 'best_cost', 'finished', 'point_estimate'}}}`` with
+    ``status`` ``'done'`` or ``'not_run'``; ``stale`` is True when the step's model, obs_data,
+    params_for_id, parameters or settings changed since it ran, or a step it takes values from
+    is stale or was rerun after it. ``model_changed`` says it is stale for its model, or for
+    that of a step it takes values from: another model, another place in the target, or a
+    change to a file it is generated from, a library module's included. Such a result gives the
+    target nothing. ``library_changed`` says the module library changed; a library holds far
+    more than a model uses, so that alone does not make a step stale.
     """
     workflow = source if hasattr(source, 'steps') else load_workflow(source, module_library_dirs)
     resolved = resolve_workflow(workflow)
@@ -2913,18 +2980,20 @@ def _steps_status(run):
     for step in workflow.topological_order():
         result = run.step_result(step.id)
         done = bool(result) and result.get('status') == 'done'
-        stale = library_changed = False
+        stale = library_changed = model_changed = False
         if done:
             changed = run.changed_inputs(step.id, result)
             library_changed = LIBRARY_INPUT in changed
             stale = bool(set(changed) - {LIBRARY_INPUT})
+            model_changed = any(key.rpartition(PART_SEP)[2] in MODEL_INPUTS for key in changed)
             for source_id in step.depends_on:
                 upstream = steps.get(source_id, {})
+                model_changed = model_changed or upstream.get('model_changed', False)
                 if upstream.get('stale') or upstream.get('status') != 'done' or \
                         (upstream.get('finished') or '') > (result.get('started') or ''):
                     stale = True
         steps[step.id] = {'status': 'done' if done else 'not_run', 'stale': stale,
-                          'library_changed': library_changed,
+                          'model_changed': model_changed, 'library_changed': library_changed,
                           'best_cost': (result or {}).get('best_cost') if done else None,
                           'finished': (result or {}).get('finished') if done else None,
                           'point_estimate': (result or {}).get('point_estimate') if done else None}
@@ -3020,11 +3089,14 @@ def workflow_model(source, view, *, output_dir, work_dir, module_library_dirs=No
     if view == TARGET_VIEW:
         kind, model = 'target', workflow.target
         latest = {}
+        status = _steps_status(run)
         # only steps that give the target values: a sweep or a point step not run is not awaited
         for step in workflow.topological_order():
             if step.kind not in TARGET_SOURCE_KINDS or step.point:
                 continue
             result = available(step.id)
+            if status[step.id]['model_changed']:
+                continue
             for record in target_values(step, result) if result else []:
                 latest[record['target_model_name']] = (record, step.id)
         overrides = {rec['target_host_name']: (rec, sid) for rec, sid in latest.values()}

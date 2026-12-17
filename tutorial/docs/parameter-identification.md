@@ -1539,10 +1539,13 @@ When every step is done and current it says so and runs nothing. To run every st
 current or not, use `wf.run(force=True)` (on the command line, leave out `--stale-only`);
 `wf.run(from_step='<id>')` runs one step and every step after it.
 
-A step is stale when something it ran with has changed: its obs_data, its params_for_id, its
-model's parameters file, its settings, or the workflow's functions file (any function in it,
+A step is stale when something it ran with has changed: its model (another model, another place
+in the target, or an edited file it is generated from, such as a library module it uses), its
+obs_data, its params_for_id, its model's parameters file, its settings, or the workflow's functions file (any function in it,
 whether or not the step uses it), or when a step it takes values from is stale or ran again.
-`wf.status()` shows which.
+`wf.status()` shows which. A result from a model the step no longer runs, or one that took values
+from such a result, gives the target nothing: a run that leaves it there warns and lists it in
+`workflow_result.json`'s `left_out`, and the run is not `complete`.
 
 - **To change a step, change what you pass and add it again with the same id.** A dict is
   copied when it is added, so editing the dict afterwards changes nothing until
@@ -2369,8 +2372,8 @@ libCellML version. A commit is null outside a repository.
 Each step's inputs show as `current`, `stale` or `missing`. A step's result is stale when its
 files or settings changed since it ran, or when a step it took something from is stale or ran
 again after it, and a later step refuses to reuse it (`Run the workflow from ...`). A changed
-module library is shown and warned about but does not make a step stale, because a library holds
-far more than one model uses. A build before the workflow is not tracked.
+module library is shown and warned about, but makes a step stale only when a module its model uses
+changed (its `library_modules` input), because a library holds far more than one model uses. A build before the workflow is not tracked.
 
 A figure step is a box like any other step, with a dotted arrow from each step it reads, labelled
 with what it reads, and one box under it naming the files it wrote. Its inputs in the graph are
