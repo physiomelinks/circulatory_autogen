@@ -142,6 +142,13 @@ next release; add to that section as you land a change.
 
 ### Changed
 
+- **Breaking:** `user_inputs.yaml` no longer holds `pre_time` or `sim_time`. Every run, a plain
+  simulation too, takes its times from the `protocol_info` of the obs_data that
+  `param_id_obs_path` names (a plain simulation runs experiment 0's first sub-experiment; its
+  obs_data may have no data items). A user_inputs file that sets them is refused;
+  `cuflynx-upgrade user-inputs <user_inputs.yaml>` moves them into that obs_data's
+  `protocol_info` when it has none, warns when it has different times, and removes them from
+  the file. A configuration dict built in code may still set them. (#597)
 - A calibration workflow's calibration step saves no reconstruction or error-bar figure: each page
   was three files (eps, pdf and png) per observable and experiment, which filled a study of many
   runs with thousands of files. The step keeps its data and error vectors, and the run still draws its
