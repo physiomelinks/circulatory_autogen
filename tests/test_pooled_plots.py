@@ -186,3 +186,18 @@ def test_draw_pooled_draws_a_points_own_bars_in_place_of_its_std():
     (bar,) = [c for c in ax.collections if len(c.get_segments())]
     assert sorted(bar.get_segments()[0][:, 1]) == [pytest.approx(0.5), pytest.approx(3.0)]
     plt.close(fig)
+
+
+@pytest.mark.parametrize("bars, bar_label, expected", [
+    ((0.5, 2.0), "80% interval", "data (80% interval)"),
+    ((0.5, 2.0), None, "data"),
+    (None, "80% interval", "data"),   # no bar drawn, none named
+])
+def test_draw_pooled_names_the_bars_it_draws(bars, bar_label, expected):
+    import matplotlib.pyplot as plt
+    points = [dict(_points((0, 0))[0], bars=bars)]
+    layout = pooled_layout("pooled_vs_exp_name", points, None, _no_model, ["a"])
+    fig, ax = plt.subplots()
+    assert draw_pooled(ax, points, layout, "b", bar_label=bar_label)
+    assert [t.get_text() for t in ax.get_legend().get_texts()] == [expected, "model"]
+    plt.close(fig)

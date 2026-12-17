@@ -862,7 +862,7 @@ def test_best_fit_pooled_items_are_one_figure_per_label_across_experiments(tmp_p
 @pytest.mark.unit
 def test_best_fit_pooled_data_bars_are_the_likelihood_interval(tmp_path):
     '''A pooled figure's data bar is the item's 80% likelihood interval, as on its trace plot,
-    not +-1 std: for a gaussian cost, +-1.2816 std.'''
+    not +-1 std: for a gaussian cost, +-1.2816 std. The legend says so.'''
     from libcuflynx.param_id import trace_plot_rules
     fit = {'items': [_period_item('T_0', 0, 0, 'pooled', 1.0, 1.2)], 'experiment_labels': []}
     _, axes = _best_fit_axes(fit, tmp_path)
@@ -873,6 +873,7 @@ def test_best_fit_pooled_data_bars_are_the_likelihood_interval(tmp_path):
                                                     trace_plot_rules.INTERVAL_LEVEL)
     assert (low, high) == (pytest.approx(interval[0]), pytest.approx(interval[1]))
     assert high - 1.0 == pytest.approx(1.2816 * 0.1, rel=1e-3)
+    assert [t.get_text() for t in ax.get_legend().get_texts()] == ['data (80% interval)', 'model']
 
 
 @pytest.mark.unit
