@@ -7,6 +7,12 @@ next release; add to that section as you land a change.
 
 ### Added
 
+- `optimiser_options` `save_all_outputs` (default true) turns off the best fit's
+  `all_outputs_with_best_param_vals_exp_<e>.npz` (and its `_plot` copy), and
+  `all_outputs_variables` keeps only the variables it names besides time and the obs_data
+  operands. Every `param_id_method` reads both, and `PARAM_ID_METHODS` lists them. A `best_fit`
+  workflow figure of a step that saved no npz says why (#858).
+
 - A calibration workflow run ends by drawing the trace plots of every calibration step it ran
   into the step's `plots_param_id/` (png and pdf), with no figure step; a plot that cannot be
   drawn is a warning. Each is the model's trace over the whole experiment with the inputs that

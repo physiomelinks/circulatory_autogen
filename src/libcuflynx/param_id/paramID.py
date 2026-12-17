@@ -2688,6 +2688,11 @@ class ParamID():
                 "from. Re-run with use_emulator: false for simulated outputs."
             )
             return
+        options = self.optimiser_options or {}
+        if options.get('save_all_outputs', True) is False:
+            print("[param_id] not saving the all-outputs npz: optimiser_options "
+                  "save_all_outputs is false")
+            return
         if self.output_dir is None or self.protocol_info is None:
             print(
                 "[param_id] WARNING: cannot save all-outputs npz "
@@ -2706,6 +2711,9 @@ class ParamID():
                 )
                 if all_outputs_dict is None:
                     raise RuntimeError("simulation failed")
+                if options.get('all_outputs_variables') is not None:
+                    all_outputs_dict = self._kept_outputs(
+                        all_outputs_dict, options['all_outputs_variables'])
                 path = os.path.join(
                     self.output_dir,
                     f"all_outputs_with_best_param_vals_exp_{exp_idx}{suffix}.npz",
@@ -2717,6 +2725,25 @@ class ParamID():
                     f"[param_id] WARNING: failed to write exp {exp_idx} npz "
                     f"(suffix={suffix!r}): {e}"
                 )
+
+    def _kept_outputs(self, all_outputs, variables):
+        """The entries of ``all_outputs`` (an experiment's all-outputs dict) that
+        optimiser_options all_outputs_variables keeps: time, every obs_data operand and each of
+        ``variables``. A variable the model does not have is named in a warning."""
+        from libcuflynx.solver_wrappers.name_resolver import output_key
+        operands = [name for item in (self.obs_info or {}).get('operands', [])
+                    for name in (item if isinstance(item, (list, tuple)) else [item]) if name]
+        kept = {'environment.time'} | {output_key(name, all_outputs) for name in operands}
+        missing = []
+        for name in variables:
+            key = output_key(name, all_outputs)
+            if key is None:
+                missing.append(name)
+            kept.add(key)
+        if missing:
+            print(f"[param_id] WARNING: all_outputs_variables {missing} are not model "
+                  f"outputs; not saved")
+        return {key: value for key, value in all_outputs.items() if key in kept}
 
     def make_optimiser(self, cost_obj, param_id_info, param_norm_obj, output_dir,
                        optimiser_options=None):

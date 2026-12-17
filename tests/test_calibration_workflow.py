@@ -2065,3 +2065,36 @@ def test_debug_without_debug_uq_options_falls_back_to_uq_options():
     settings['debug_UQ_options'] = {'num_steps': 2}
     assert select_uq_options(settings, True) == {'num_steps': 2}
     assert select_uq_options(settings, False) == {'num_steps': 7}
+
+
+@pytest.mark.integration
+def test_a_calibration_can_skip_its_best_fit_npz(library, tmp_path):
+    """optimiser_options save_all_outputs false writes no all-outputs npz, and a best-fit
+    figure of the step says why it has none (#858)."""
+    from libcuflynx.calibration_workflow import figures, workflow_model
+
+    raw = _read_json(library['chain_rest'])
+    _steps(raw)['fit_a']['settings'] = {'optimiser_options': {
+        **OPTIMISER_SETTINGS['optimiser_options'], 'save_all_outputs': False}}
+    _write_json(library['chain_rest'], raw)
+    out = str(tmp_path / 'run')
+    run_calibration_workflow(library['chain_rest'], output_dir=out, only='fit_a')
+    output_dir = workflow_model(library['chain_rest'], 'fit_a', output_dir=out,
+                                work_dir=str(tmp_path / 'views'))['param_id_output_dir']
+    assert os.path.isfile(os.path.join(output_dir, 'best_param_vals.npy'))
+    assert not glob.glob(os.path.join(output_dir, 'all_outputs_*.npz'))
+    with pytest.raises(WorkflowError, match='step "fit_a" saved no best-fit outputs .*'
+                                            'save_all_outputs is false'):
+        figures.load_inputs(out, {'f': {'kind': 'best_fit', 'step': 'fit_a'}})
+
+
+@pytest.mark.unit
+def test_all_outputs_variables_names_a_variable_the_model_lacks(capsys):
+    """The kept variables resolve as obs_data operands do; one the model lacks is named."""
+    from types import SimpleNamespace
+    from libcuflynx.param_id.paramID import ParamID
+    outputs = {'environment.time': 1, 'mod.y': 2, 'mod.p': 3, 'mod.q': 4}
+    pid = SimpleNamespace(obs_info={'operands': [['mod/y'], 'mod/y']})
+    kept = ParamID._kept_outputs(pid, outputs, ['mod/q', 'mod/nope'])
+    assert kept == {'environment.time': 1, 'mod.y': 2, 'mod.q': 4}
+    assert "all_outputs_variables ['mod/nope'] are not model outputs" in capsys.readouterr().out

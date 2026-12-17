@@ -204,15 +204,14 @@ def _load_fit_errors(run_dir, step_id, result):
 BEST_FIT_OUTPUTS = 'all_outputs_with_best_param_vals_exp_{}.npz'
 
 
-def _resolve_output(name, outputs):
-    '''The key of ``outputs`` (a backend's all-outputs dict: Myokit qnames or
-    ``component/variable``) that ``name``, as an obs_data operand, names; None if none does.'''
-    from libcuflynx.solver_wrappers.name_resolver import VariableNameResolver
-    for separator in ('.', '/'):
-        _, key = VariableNameResolver.resolve_key(name, [('output', outputs)], separator)
-        if key is not None:
-            return key
-    return None
+def _skips_all_outputs(result):
+    '''Whether a calibration step ran with optimiser_options save_all_outputs false (under
+    DEBUG, as debug_optimiser_options overrides it), so saved no all-outputs npz.'''
+    settings = result.get('settings') or {}
+    options = dict(settings.get('optimiser_options') or {})
+    if settings.get('DEBUG'):
+        options.update(settings.get('debug_optimiser_options') or {})
+    return options.get('save_all_outputs', True) is False
 
 
 @input_kind('best_fit', ('calibration',),
@@ -236,6 +235,7 @@ def _resolve_output(name, outputs):
 def _load_best_fit(run_dir, step_id, result):
     from libcuflynx.param_id.plot_outputs import ERROR_VEC_FILES, UNIT_FACTORS_FILE
     from libcuflynx.parsers.PrimitiveParsers import default_item_name_for_plotting
+    from libcuflynx.solver_wrappers.name_resolver import output_key
     from libcuflynx.utilities.obs_data_helpers import get_default_cost_type
     obs = _load_obs_data(run_dir, step_id, result)
     protocol = obs.get('protocol_info') or {}
@@ -258,15 +258,20 @@ def _load_best_fit(run_dir, step_id, result):
         e = int(entry.get('experiment_idx', 0))
         k = int(entry.get('subexperiment_idx', 0))
         if e not in outputs:
-            path = _existing(os.path.join(output_dir, BEST_FIT_OUTPUTS.format(e)),
-                             f'best-fit outputs of experiment {e}', step_id)
+            path = os.path.join(output_dir, BEST_FIT_OUTPUTS.format(e))
+            if not os.path.isfile(path) and _skips_all_outputs(result):
+                raise WorkflowError(
+                    f'step "{step_id}" saved no best-fit outputs ({os.path.basename(path)}): '
+                    f'its optimiser_options save_all_outputs is false. Set it true (or leave '
+                    f'it out) and run the step again to draw this figure.')
+            path = _existing(path, f'best-fit outputs of experiment {e}', step_id)
             with np.load(path) as arrays:
                 outputs[e] = {name: np.asarray(arrays[name], dtype=float)
                               for name in arrays.files}
         durations = [float(d) for d in sim_times[e]]
         start, end = sum(durations[:k]), sum(durations[:k + 1])
         operands = list(entry.get('operands') or [])
-        key = _resolve_output(operands[0], outputs[e]) if operands else None
+        key = output_key(operands[0], outputs[e]) if operands else None
         t = model = whole_t = whole = None
         if key is not None:
             trace = outputs[e][key]
