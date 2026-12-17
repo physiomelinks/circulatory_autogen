@@ -25,7 +25,7 @@ from libcuflynx.reporting.model_latex import format_number, format_units
 from libcuflynx.reporting.variable_mapping import VariableMappingError
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-RESOURCES = os.path.join(REPO_ROOT, 'resources')
+RESOURCES = os.path.join(REPO_ROOT, 'tests', 'test_inputs', 'resources')
 GOODWIN = os.path.join(RESOURCES, 'Goodwin.cellml')
 # Goodwin.cellml is not a generated model: a parameters file with no parameters stands in for
 # the one generation writes
@@ -346,8 +346,8 @@ def test_methods_of_a_workflow_with_analyses_describe_each_kind(tmp_path):
 
     run_calibration_workflow(library['chain_analysed'], output_dir=run_dir)
     text = workflow_methods_latex(library['chain_analysed'], run_dir=run_dir)
-    assert 'It kept \\texttt{mod\\_\\_C/q} (' in text
-    assert 'The standard deviations of the Laplace approximation: mod\\_\\_C/q: ' in text
+    assert 'It kept \\texttt{mod/C/q} (' in text
+    assert 'The standard deviations of the Laplace approximation: mod/C/q: ' in text
     # only the calibrations' values are the target's; q is fit's
     assert r'Calibrated in step \texttt{fit} (Section~\ref{sec:step:fit})' in text
     if shutil.which('pdflatex'):

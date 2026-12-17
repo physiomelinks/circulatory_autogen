@@ -10,6 +10,7 @@ import math as math
 import time
 import matplotlib
 from libcuflynx.errors import CAInputError
+from libcuflynx.utilities.obs_units import to_model_units
 from libcuflynx.utilities.mpl_backend import use_agg_unless_interactive
 use_agg_unless_interactive()
 import matplotlib.pyplot as plt
@@ -67,6 +68,7 @@ import csv
 import shutil
 from datetime import date, datetime
 # from skopt import gp_minimize, Optimizer
+from libcuflynx.derivations.runtime import fd_entries
 from libcuflynx.parsers.PrimitiveParsers import (CSVFileParser, ObsAndParamDataParser, PARAM_ID_METHODS,
                                       PARAM_PRIOR_TYPES, prior_param_default,
                                       check_dt_solver_and_max_step)
@@ -414,7 +416,7 @@ class CVS0DParamID():
                 model_type=model_type,
                 method=(solver_info or {}).get('method'),
             )
-            self.gt_df = parsed_data["gt_df"]
+            self.gt_df = to_model_units(parsed_data["gt_df"], self.model_path)
             self.protocol_info = parsed_data["protocol_info"]
             self.prediction_info = parsed_data["prediction_info"]
             self.prediction_plots = parsed_data["prediction_plots"]
@@ -446,6 +448,8 @@ class CVS0DParamID():
                                            self.protocol_info, self.prediction_info, self.solver_info, dt=self.dt,
                                            UQ_options=self.UQ_options,
                                            DEBUG=self.DEBUG, model_type=self.model_type,
+                                           operation_funcs_external_path=self.operation_funcs_external_path,
+                                           cost_funcs_external_path=self.cost_funcs_external_path,
                                            use_emulator=self.use_emulator,
                                            emulator_dir=self.emulator_dir,
                                            emulator_settings=self.emulator_settings)
@@ -913,7 +917,7 @@ class CVS0DParamID():
             obs_data_dict=obs_data_dict,
             model_type=self.model_type,
         )
-        self.gt_df = parsed_data["gt_df"]
+        self.gt_df = to_model_units(parsed_data["gt_df"], self.model_path)
         self.protocol_info = parsed_data["protocol_info"]
         self.prediction_info = parsed_data["prediction_info"]
         self.prediction_plots = parsed_data["prediction_plots"]
@@ -997,13 +1001,14 @@ class CVS0DParamID():
         return None
 
     def plot_outputs(self):
-        """Generate and save calibration result plots (under ``output_dir/plots_param_id``)."""
-        if self.rank == 0:
-            param_vals = self._resolve_best_param_vals_for_outputs()
-            if param_vals is not None and not self.mcmc_instead:
-                self.param_id.save_all_outputs_per_experiment(
-                    param_vals, suffix="_plot"
-                )
+        """Generate and save calibration result plots (under ``output_dir/plots_param_id``).
+
+        Rank 0 plots; the other ranks return, as they have no output directories."""
+        if self.rank != 0:
+            return
+        param_vals = self._resolve_best_param_vals_for_outputs()
+        if param_vals is not None and not self.mcmc_instead:
+            self.param_id.save_all_outputs_per_experiment(param_vals, suffix="_plot")
         ParamIDPlotOutputs(self).plot_outputs()
 
     def get_mcmc_samples(self):
@@ -1501,18 +1506,25 @@ class CVS0DParamID():
         return values
 
     def _predictive_value(self, obs_proc, obs_idx):
-        """One observable's scalar out of a simulated obs dict, by its data_type."""
+        """One observable's scalar out of a simulated obs dict, by its data_type, in the item's
+        own unit (``unit_factors``)."""
         data_type = self.obs_info['data_types'][obs_idx]
+        f = self._unit_factor(obs_idx)
         try:
             if data_type == 'constant':
-                return obs_proc['const'][obs_idx]
+                return obs_proc['const'][obs_idx] / f
             if data_type == 'series':
-                return np.max(obs_proc['series'][obs_idx])
+                return np.max(obs_proc['series'][obs_idx]) / f
             if data_type == 'frequency':
-                return obs_proc['amp'][obs_idx]
+                return obs_proc['amp'][obs_idx] / f
         except (IndexError, KeyError, TypeError):
             return None
         return None
+
+    def _unit_factor(self, obs_idx):
+        """Value in the model's units / value in the item's unit (utilities.obs_units)."""
+        factors = self.obs_info.get('unit_factors')
+        return factors[obs_idx] if factors else 1.0
 
     def _add_measured_values(self, values):
         """Add the measured data each feature is answerable to, under 'exp_data'."""
@@ -1527,8 +1539,9 @@ class CVS0DParamID():
                 if isinstance(params, dict) and 'data_points' in params:
                     measured.extend(np.asarray(params['data_points'], dtype=float))
                 else:
-                    mean = self.obs_info['ground_truth_const'][obs_idx]
-                    std = self.obs_info['std_const_vec'][obs_idx]
+                    f = self._unit_factor(obs_idx)
+                    mean = self.obs_info['ground_truth_const'][obs_idx] / f
+                    std = self.obs_info['std_const_vec'][obs_idx] / f
                     if np.isfinite(mean):           # NaN: an item with no data
                         measured.extend(np.random.normal(mean, std, 20))
 
@@ -1721,7 +1734,8 @@ class CVS0DParamID():
         return predict_on(self.param_id._protocol_executor, self.protocol_info,
                           self.prediction_info, self.param_id.operation_funcs_dict,
                           id_param_names=info['param_names'],
-                          id_param_vals=expand_modifier_param_vals(info, best))
+                          id_param_vals=expand_modifier_param_vals(info, best),
+                          model_path=self.model_path)
 
     def _data_item_feature_values(self, plots):
         """``{data_item_name: value}`` at the best fit for the data_items in ``plots``' groups,
@@ -1861,8 +1875,35 @@ class CVS0DParamID():
         else:
             return self.param_id.best_param_vals
 
+    def _best_fit_or_none(self):
+        """The best fit in memory, else the calibration's ``best_param_vals.npy``, else None."""
+        best = self.get_best_param_vals()
+        saved = os.path.join(self.calibration_output_dir, 'best_param_vals.npy')
+        if best is None and os.path.isfile(saved):
+            best = np.load(saved)
+        return best
+
+    def derived_values(self):
+        """``{parameter: (value, units)}`` of every parameter a python derivation of the model
+        sets and the calibration does not, with the derivations run at the best fit
+        (``derivations.runtime.PythonDerivations.evaluate``); a parameter is named as the
+        simulation helper takes it (``lung/k_w``). Empty without python derivations or a best
+        fit."""
+        from libcuflynx.param_id.calibrated_model import calibrated_parameter_values
+        engine = mcmc_object if self.mcmc_instead else self.param_id
+        runtime = getattr(getattr(engine, 'sim_helper', None), 'python_derivations', None)
+        best = self._best_fit_or_none()
+        if runtime is None or best is None:
+            return {}
+        names, values = calibrated_parameter_values(engine.param_id_info, best)
+        calibrated = {runtime.key(name) for name in names}
+        return {name: (value, runtime.output_units.get(runtime.key(name), ''))
+                for name, value in runtime.evaluate(names, values).items()
+                if runtime.key(name) not in calibrated}
+
     def write_calibrated_model(self, cellml_path=None, output_dir=None, flatten=None):
-        """Write the model with this calibration's best fit, on rank 0.
+        """Write the model with this calibration's best fit, on rank 0, with the values its
+        python derivations give at that fit (:meth:`derived_values`).
 
         Writes ``<output_dir>/<file_prefix>_calibrated.cellml``, ``output_dir`` defaulting to
         ``param_id_output_dir`` (the study's working dir, where the study manifest finds it as
@@ -1884,10 +1925,7 @@ class CVS0DParamID():
         if not cellml_path or not str(cellml_path).endswith('.cellml'):
             print('[param_id] no CellML model given, so no calibrated model is written')
             return None
-        best = self.get_best_param_vals()
-        saved = os.path.join(self.calibration_output_dir, 'best_param_vals.npy')
-        if best is None and os.path.isfile(saved):
-            best = np.load(saved)
+        best = self._best_fit_or_none()
         if best is None:
             print('[param_id] no best fit yet, so no calibrated model is written')
             return None
@@ -1895,7 +1933,8 @@ class CVS0DParamID():
         path = os.path.join(output_dir or self.param_id_output_dir,
                             calibrated_model_name(self.file_name_prefix))
         self.calibrated_model_report = write_calibrated_model(
-            cellml_path, engine.param_id_info, best, path, flatten=flatten, return_report=True)
+            cellml_path, engine.param_id_info, best, path, flatten=flatten, return_report=True,
+            derived={name: value for name, (value, _) in self.derived_values().items()})
         if self._study_inp:
             cuflynx_study.update_study(self._study_inp)
         print(f'calibrated model saved in {path}')
@@ -2649,6 +2688,11 @@ class ParamID():
                 "from. Re-run with use_emulator: false for simulated outputs."
             )
             return
+        options = self.optimiser_options or {}
+        if options.get('save_all_outputs', True) is False:
+            print("[param_id] not saving the all-outputs npz: optimiser_options "
+                  "save_all_outputs is false")
+            return
         if self.output_dir is None or self.protocol_info is None:
             print(
                 "[param_id] WARNING: cannot save all-outputs npz "
@@ -2659,10 +2703,17 @@ class ParamID():
         # plot against; its traces are saved by save_prediction_data instead.
         for exp_idx in cost_experiment_idxs(self.protocol_info):
             try:
-                self.simulate_once(
-                    param_vals, reset=True, only_one_exp=exp_idx
+                # The whole experiment, every sub-experiment joined on one time axis.
+                all_outputs_dict = self._protocol_executor.run_experiment_all_outputs(
+                    self.protocol_info, exp_idx,
+                    id_param_names=self.param_id_info["param_names"],
+                    id_param_vals=expand_modifier_param_vals(self.param_id_info, param_vals),
                 )
-                all_outputs_dict = self.sim_helper.get_all_results_dict()
+                if all_outputs_dict is None:
+                    raise RuntimeError("simulation failed")
+                if options.get('all_outputs_variables') is not None:
+                    all_outputs_dict = self._kept_outputs(
+                        all_outputs_dict, options['all_outputs_variables'])
                 path = os.path.join(
                     self.output_dir,
                     f"all_outputs_with_best_param_vals_exp_{exp_idx}{suffix}.npz",
@@ -2674,6 +2725,25 @@ class ParamID():
                     f"[param_id] WARNING: failed to write exp {exp_idx} npz "
                     f"(suffix={suffix!r}): {e}"
                 )
+
+    def _kept_outputs(self, all_outputs, variables):
+        """The entries of ``all_outputs`` (an experiment's all-outputs dict) that
+        optimiser_options all_outputs_variables keeps: time, every obs_data operand and each of
+        ``variables``. A variable the model does not have is named in a warning."""
+        from libcuflynx.solver_wrappers.name_resolver import output_key
+        operands = [name for item in (self.obs_info or {}).get('operands', [])
+                    for name in (item if isinstance(item, (list, tuple)) else [item]) if name]
+        kept = {'environment.time'} | {output_key(name, all_outputs) for name in operands}
+        missing = []
+        for name in variables:
+            key = output_key(name, all_outputs)
+            if key is None:
+                missing.append(name)
+            kept.add(key)
+        if missing:
+            print(f"[param_id] WARNING: all_outputs_variables {missing} are not model "
+                  f"outputs; not saved")
+        return {key: value for key, value in all_outputs.items() if key in kept}
 
     def make_optimiser(self, cost_obj, param_id_info, param_norm_obj, output_dir,
                        optimiser_options=None):
@@ -2761,8 +2831,8 @@ class ParamID():
         # taken as a scale factor.
         self.param_init = apply_modifier_identity_nominals(
             self.param_id_info,
-            np.array([v[0] if isinstance(v, (list, tuple)) else v for v in raw_init],
-                     dtype=float))
+            self._derived_start(np.array([v[0] if isinstance(v, (list, tuple)) else v
+                                          for v in raw_init], dtype=float)))
 
         # The param_modifiers.json written at parse time has baselines: None -- no simulation
         # helper existed yet. Re-save now they are resolved; without baselines the recorded
@@ -3138,11 +3208,38 @@ class ParamID():
         if usable.size == 0:
             return out
 
-        self.sim_helper.predict_ensemble(ensemble[usable])
-        for position, walker in enumerate(usable):
+        out[usable] = lnpriors[usable] + self._evaluate_predicted_ensemble(
+            ensemble[usable], self.get_lnlikelihood_from_params)
+        return out
+
+    def can_batch_costs(self):
+        """Whether a population of parameter vectors can be predicted in one call.
+
+        True when the forward model is an emulator: a fitted surrogate costs almost the same
+        at a whole population as at one point, where a solver integrates each one anyway.
+        The population optimisers (genetic algorithm, CMA-ES) and the MCMC ensemble then use
+        :meth:`get_costs_from_ensemble` and :meth:`get_lnlikelihood_lnprior_from_ensemble`.
+        """
+        return (self.emulates_features
+                and callable(getattr(getattr(self, 'sim_helper', None), 'predict_ensemble',
+                                     None)))
+
+    def get_costs_from_ensemble(self, ensemble):
+        """``get_cost_from_params`` for each row of ``ensemble``, with one emulator call."""
+        ensemble = np.atleast_2d(np.asarray(ensemble, dtype=float))
+        return self._evaluate_predicted_ensemble(ensemble, self.get_cost_from_params)
+
+    def _evaluate_predicted_ensemble(self, ensemble, evaluate):
+        """Predict every row of ``ensemble`` at once, then ``evaluate(row)`` each in turn.
+
+        ``evaluate`` runs the usual per-vector path (protocol loop, cost reduction), which
+        finds its features already predicted.
+        """
+        self.sim_helper.predict_ensemble(ensemble)
+        out = np.empty(len(ensemble))
+        for position, theta in enumerate(ensemble):
             self.sim_helper.select_from_ensemble(position)
-            out[walker] = (lnpriors[walker]
-                           + self.get_lnlikelihood_from_params(ensemble[walker]))
+            out[position] = evaluate(theta)
         return out
 
     def get_lnlikelihood_from_params(self, param_vals):
@@ -4021,7 +4118,43 @@ A caller that steps through the segments in order does so inside
         return float(self.get_cost_from_params(param_vals))
 
     def get_gradient(self, param_vals):
-        """Compute gradient ∇J(p), dispatching to the emulator, CasADi, AADC, or Myokit FSA."""
+        """Compute gradient ∇J(p), dispatching to the emulator, CasADi, AADC, or Myokit FSA.
+        An entry a python derivation reads takes finite differences instead
+        (``_python_derivation_gradient``)."""
+        return self._python_derivation_gradient(param_vals, self._backend_gradient(param_vals))
+
+    def _derived_start(self, init):
+        """``init`` (one start value per entry) with each entry whose parameter a python
+        derivation of the model sets starting at the value the derivation gave it
+        (``derivations.runtime.PythonDerivations.start_value``), clipped to the entry's bounds."""
+        runtime = getattr(self.sim_helper, 'python_derivations', None)
+        if runtime is None:
+            return init
+        for j, names in enumerate(self.param_id_info['param_names']):
+            first = names[0] if isinstance(names, (list, tuple)) else names
+            value = runtime.start_value(first, None)
+            if value is not None:
+                init[j] = min(max(value, self.param_id_info['param_mins'][j]),
+                              self.param_id_info['param_maxs'][j])
+        return init
+
+    def _python_derivation_gradient(self, param_vals, gradient):
+        """``gradient`` with the entries a python derivation of the model reads (one of their
+        parameters is its input or constant; ``derivations.runtime.fd_entries``) replaced by
+        central finite differences on ``get_cost``: the derivation runs outside the model's
+        equations, so no backend differentiates through it."""
+        entries = fd_entries(self.param_id_info,
+                             getattr(self.sim_helper, 'python_derivations', None))
+        if not entries:
+            return gradient
+        gradient = np.array(gradient, dtype=float).reshape(-1)
+        fd = fd_backend.cost_gradient(self, param_vals,
+                                      h=float(self._use_time_setting('fd_rel_step', 1e-3)),
+                                      entries=entries, cost=self.get_cost)
+        gradient[entries] = fd[entries]
+        return gradient
+
+    def _backend_gradient(self, param_vals):
         if self.emulates_features:
             # Finite differences on the emulator's own cost -- the same function get_cost
             # returns, which the analytic arms (all of which differentiate the real model)
@@ -4190,7 +4323,8 @@ A caller that steps through the segments in order does so inside
         """
         if self.model_type not in ('casadi_python', 'aadc_python') \
                 and self.fsa_gradient_available():
-            return self.get_cost_and_jac_fsa(param_vals)
+            cost, gradient = self.get_cost_and_jac_fsa(param_vals)
+            return cost, self._python_derivation_gradient(param_vals, gradient)
         return float(self.get_cost(param_vals)), self.get_gradient(param_vals)
 
     # ---- AADC tape backend (param_id/aadc_backend.py) ----
@@ -4479,10 +4613,15 @@ class MCMC(ParamID):
     def __init__(self, model_path,
                  obs_info, param_id_info, protocol_info, prediction_info, solver_info,
                  dt=0.01, UQ_options=None, DEBUG=False, model_type=None,
+                 operation_funcs_external_path=None, cost_funcs_external_path=None,
                  use_emulator=False, emulator_dir=None, emulator_settings=None):
+        # the user's operation and cost funcs, as the calibration's ParamID takes them: an
+        # obs_data naming one of theirs is otherwise a KeyError at the chain's first likelihood
         super().__init__(model_path, "MCMC",
                 obs_info, param_id_info, protocol_info, prediction_info, solver_info,
                 dt=dt, DEBUG=DEBUG, model_type=model_type,
+                operation_funcs_external_path=operation_funcs_external_path,
+                cost_funcs_external_path=cost_funcs_external_path,
                 use_emulator=use_emulator, emulator_dir=emulator_dir,
                 emulator_settings=emulator_settings)
         self._init_mcmc(UQ_options, DEBUG=DEBUG)
@@ -4689,6 +4828,10 @@ class MCMC(ParamID):
             self._sample(init_param_vals, progress=True, tune=True)
             print(f'mcmc time = {time.time() - start_time}')
             pool.close()
+            # schwimmbad registers pool.close at exit too, which sends to the workers again.
+            # A console command has called MPI.Finalize by then (scripts._cli.run_stage), and
+            # that send aborts the job with exit 1. With no workers left it sends nothing.
+            pool.workers = set()
 
         elif num_procs > 1:
             # Every rank samples its own chains and they are gathered at the end, so no rank is
@@ -4746,9 +4889,7 @@ class MCMC(ParamID):
           log-probability. emcee and zeus both do; pyMC has no such hook and parallelises
           in the opposite direction, by giving each rank chains of its own.
         """
-        if not getattr(self, 'emulates_features', False):
-            return False
-        if not getattr(getattr(self, 'sim_helper', None), 'predict_ensemble', None):
+        if not self.can_batch_costs():
             return False
         return (self.UQ_options or {}).get('library', 'emcee') in ('emcee', 'zeus')
 
@@ -4781,8 +4922,7 @@ class MCMC(ParamID):
 
         A gaussian ball of relative width ``ball_scale`` around the calibrated fit, in
         normalised space, or a uniform draw over the prior box when there is no fit to start
-        from. Was written out twice, once per branch of ``run``, with the two copies differing
-        only in ``ball_scale`` -- a third branch is not worth a third copy.
+        from. Walkers the ball puts outside the box are reflected back into it.
         """
         num_walkers = self.UQ_options['num_walkers']
         if self.best_param_vals is not None:
@@ -4790,7 +4930,14 @@ class MCMC(ParamID):
             # create initial params in gaussian ball around best_param_vals estimate
             init_param_vals_norm = (np.ones((num_walkers, self.num_params))*best_param_vals_norm).T + \
                                ball_scale*np.random.randn(self.num_params, num_walkers)
-            init_param_vals_norm = np.clip(init_param_vals_norm, 0.001, 0.999)
+            # Reflect, not clip, into the box: clipped, the walkers past a bound the fit sits
+            # on share one value, and when all do emcee refuses the ensemble as dependent.
+            lo, hi = 0.001, 0.999
+            init_param_vals_norm = np.where(init_param_vals_norm > hi,
+                                            2*hi - init_param_vals_norm, init_param_vals_norm)
+            init_param_vals_norm = np.where(init_param_vals_norm < lo,
+                                            2*lo - init_param_vals_norm, init_param_vals_norm)
+            init_param_vals_norm = np.clip(init_param_vals_norm, lo, hi)
         else:
             init_param_vals_norm = np.random.rand(self.num_params, num_walkers)
         return self.param_norm_obj.unnormalise(init_param_vals_norm).T

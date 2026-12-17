@@ -36,11 +36,9 @@ from libcuflynx.utilities import mpi_utils
 def _run(body, env=None):
     """Run `body` in a fresh interpreter with CA's src importable."""
     code = 'import sys; sys.path.insert(0, %r)\n' % SRC + textwrap.dedent(body)
-    full_env = dict(os.environ)
     # A test runner may itself be under mpiexec; start from a clean slate so the
     # cases below control the answer.
-    for var in mpi_utils.LAUNCHER_ENV_VARS:
-        full_env.pop(var, None)
+    full_env = mpi_utils.launcher_environment(os.environ)
     full_env.update(env or {})
     proc = subprocess.run([sys.executable, '-c', code], capture_output=True,
                           text=True, timeout=300, env=full_env)
@@ -62,6 +60,67 @@ def test_every_launcher_variable_is_recognised(var):
     HYDRA_CONTROL_FD. Missing one would make a real multi-rank run look serial
     and skip a finalise that is doing actual work."""
     assert mpi_utils.launched_by_mpiexec({var: '0'}) is True
+
+
+# ---------------------------------------------------------------------------
+# A launch whose ranks each came up alone
+#
+# Hydra's mpiexec with an mpi4py built against Open MPI: Open MPI finds no PMIx server and
+# starts every process as a singleton, so N copies of the run each work as rank 0 of 1 in the
+# same output directories.
+# ---------------------------------------------------------------------------
+class _FakeComm(object):
+    def __init__(self, size):
+        self._size = size
+
+    def Get_size(self):
+        return self._size
+
+
+@pytest.mark.parametrize('env', [{'PMI_SIZE': '6'}, {'OMPI_COMM_WORLD_SIZE': '2'},
+                                 {'PMIX_SIZE': '3'}, {'MPI_LOCALNRANKS': '4'},
+                                 {'SLURM_STEP_ID': '0', 'SLURM_NTASKS': '4'}],
+                         ids=['hydra', 'openmpi', 'pmix', 'hydra-local', 'srun'])
+def test_several_launched_ranks_that_each_see_one_are_refused(env):
+    with pytest.raises(RuntimeError, match='different MPI implementations') as info:
+        mpi_utils.refuse_lone_singleton(_FakeComm(1), env)
+    assert 'Get_library_version()' in str(info.value)
+    assert 'one core' in str(info.value)
+
+
+@pytest.mark.parametrize('env', [{}, {'PMI_SIZE': '1'}, {'OMPI_COMM_WORLD_SIZE': '1'},
+                                 {'SLURM_NTASKS': '4'},
+                                 {'SLURM_STEP_ID': 'batch', 'SLURM_NTASKS': '4'},
+                                 {'SLURM_STEP_ID': '4294967291', 'SLURM_NTASKS': '4'},
+                                 {'SLURM_STEP_ID': '0', 'SLURM_NTASKS': '4',
+                                  'SLURM_STEP_NUM_TASKS': '1'}],
+                         ids=['no-launcher', 'mpiexec-n-1', 'openmpi-n-1', 'sbatch',
+                              'sbatch-batch-step', 'sbatch-batch-step-id', 'srun-n-1'])
+def test_a_one_rank_launch_is_not_refused(env):
+    assert mpi_utils.refuse_lone_singleton(_FakeComm(1), env) is None
+
+
+def test_a_communicator_holding_every_launched_rank_is_not_refused():
+    assert mpi_utils.refuse_lone_singleton(_FakeComm(6), {'PMI_SIZE': '6'}) is None
+
+
+def test_get_mpi_refuses_lone_singletons_before_handing_back_mpi(monkeypatch):
+    """get_MPI is where every runner first reaches MPI, so the refusal comes before any of
+    them touches a file."""
+    fake_mpi = type('MPI', (), {'COMM_WORLD': _FakeComm(1)})
+    monkeypatch.setitem(sys.modules, 'mpi4py', type(sys)('mpi4py'))
+    sys.modules['mpi4py'].MPI = fake_mpi
+    monkeypatch.setitem(sys.modules, 'mpi4py.MPI', fake_mpi)
+    monkeypatch.setattr(mpi_utils, 'require_mpi4py', lambda: None)
+    monkeypatch.setattr(mpi_utils, 'mpi_is_live', lambda MPI: True)
+    with pytest.raises(RuntimeError, match='started 6 ranks'):
+        mpi_utils.get_MPI({'PMI_RANK': '0', 'PMI_SIZE': '6'})
+    assert mpi_utils.get_MPI({'PMI_RANK': '0', 'PMI_SIZE': '1'}) is fake_mpi
+
+
+def test_the_serial_stub_is_never_refused(monkeypatch):
+    monkeypatch.delitem(sys.modules, 'mpi4py.MPI', raising=False)
+    assert mpi_utils.get_MPI({'SLURM_NTASKS': '4'}) is mpi_utils._SerialMPI
 
 
 def test_rank_and_size_answer_without_opening_mpi():
@@ -134,7 +193,7 @@ def test_a_launcher_started_run_gets_the_real_mpi():
         import sys
         import libcuflynx.param_id.optimisers as o
         print('mpi4py.MPI' in sys.modules, type(o.MPI).__name__)
-        """, env={'PMI_RANK': '0', 'PMI_SIZE': '2'})
+        """, env={'PMI_RANK': '0', 'PMI_SIZE': '1'})
     assert out.split() == ['True', 'module']
 
 
@@ -418,3 +477,57 @@ def test_abort_does_not_return_and_exits_non_zero():
     with pytest.raises(SystemExit) as excinfo:
         comm.Abort(3)
     assert excinfo.value.code == 3
+
+
+# ---------------------------------------------------------------------------
+# A child process started from inside an MPI job (the suite runs under mpiexec) must not
+# inherit the job's launcher variables: it then tries to join the job as a second rank, its
+# MPI_Init fails, and the parent hangs in MPI_Finalize after its tests have finished (#772).
+# ---------------------------------------------------------------------------
+@pytest.mark.unit
+def test_launcher_environment_drops_every_variable_that_marks_a_launch():
+    env = {var: '1' for var in mpi_utils.LAUNCHER_ENV_VARS}
+    assert mpi_utils.launched_by_mpiexec(env)
+    assert not mpi_utils.launched_by_mpiexec(mpi_utils.launcher_environment(env))
+
+
+@pytest.mark.unit
+def test_no_test_hands_a_child_process_this_jobs_environment():
+    """A copy of ``os.environ`` for a subprocess (``dict``, ``.copy()`` or a comprehension) goes
+    through ``launcher_environment``, and a Python child (``sys.executable``) is always given one: inheriting the suite's environment, it
+    joins the suite's MPI job if it initialises MPI, fails in MPI_Init, and the suite then hangs
+    in MPI_Finalize.
+
+    ``tests/executable/`` is left out: its job runs a frozen CUFLynx without libcuflynx
+    installed, and not under mpiexec.
+    """
+    import ast
+    from pathlib import Path
+
+    tests_dir = Path(__file__).resolve().parent
+    found = []
+    for path in sorted(tests_dir.rglob('*.py')):
+        if path.parent.name == 'executable':
+            continue
+        for node in ast.walk(ast.parse(path.read_text(), str(path))):
+            # filtering os.environ by hand keeps the job's other variables (OMPI_*, PMIX_*)
+            if isinstance(node, ast.DictComp) and any(
+                    ast.unparse(g.iter) == 'os.environ.items()' for g in node.generators):
+                found.append(f'{path.relative_to(tests_dir)}:{node.lineno}')
+            if not isinstance(node, ast.Call):
+                continue
+            func, args = node.func, node.args
+            copies = (
+                (isinstance(func, ast.Name) and func.id == 'dict' and len(args) == 1
+                 and ast.unparse(args[0]) == 'os.environ')
+                or (isinstance(func, ast.Attribute) and func.attr == 'copy'
+                    and ast.unparse(func.value) == 'os.environ'))
+            inherits = (
+                isinstance(func, ast.Attribute) and ast.unparse(func.value) == 'subprocess'
+                and args and isinstance(args[0], ast.List) and args[0].elts
+                and ast.unparse(args[0].elts[0]) == 'sys.executable'
+                and not any(k.arg == 'env' for k in node.keywords))
+            if copies or inherits:
+                found.append(f'{path.relative_to(tests_dir)}:{node.lineno}')
+    assert not found, ('give a subprocess env=mpi_utils.launcher_environment(os.environ): '
+                       + ', '.join(found))

@@ -24,6 +24,18 @@ from typing import Any
 # distribution is a ``constant`` whose cost_type takes ``prob_dist_params``.
 VALID_DATA_TYPES = ("constant", "series", "frequency")
 
+# A constant drawn on a figure of its own, one point per subexperiment against the
+# subexperiment index, rather than over its operand's trace: for a feature whose units are
+# not the trace's (a period, a ratio).
+SEPARATE_VS_SUBEXP = "separate_vs_subexp"
+
+# The same figure against the value a params_to_change entry sets in each subexperiment
+# (``subexp_input``) instead of the subexperiment index.
+SEPARATE_VS_PARAMS_TO_CHANGE = "separate_vs_params_to_change"
+
+# The plot_types that draw a constant on a figure of its own.
+SEPARATE_PLOT_TYPES = (SEPARATE_VS_SUBEXP, SEPARATE_VS_PARAMS_TO_CHANGE)
+
 # Recognised ``plot_type`` values. ``None`` / ``""`` means "draw no marker".
 VALID_PLOT_TYPES = (
     "horizontal",
@@ -31,7 +43,43 @@ VALID_PLOT_TYPES = (
     "horizontal_from_min",
     "series",
     "frequency",
+    SEPARATE_VS_SUBEXP,
+    SEPARATE_VS_PARAMS_TO_CHANGE,
 )
+
+
+def subexp_input(params_to_change, exp_idx):
+    """The params_to_change entry a separate_vs_params_to_change constant of experiment
+    ``exp_idx`` is drawn against: ``(name, values)``, one number per subexperiment, for the
+    first entry that is a number in every subexperiment of that experiment and not the same
+    in all of them; None when no entry is (the figure is then against the subexperiment
+    index)."""
+    for name, rows in (params_to_change or {}).items():
+        row = rows[exp_idx] if isinstance(rows, (list, tuple)) and exp_idx < len(rows) else None
+        if not isinstance(row, (list, tuple)) or not row:
+            continue
+        if (all(isinstance(v, (int, float)) and not isinstance(v, bool) and np.isfinite(v)
+                for v in row) and len(set(row)) > 1):
+            return name, [float(v) for v in row]
+    return None
+
+
+def separate_feature_axis(plot_type, params_to_change, exp_idx, subexp_idxs):
+    """The x axis of a figure of constants of experiment ``exp_idx`` drawn on their own
+    (``SEPARATE_PLOT_TYPES``), measured on subexperiments ``subexp_idxs``: ``(xs, label,
+    step)``, the x of each, the axis label, and the spacing of the distinct xs. Against the
+    ``subexp_input`` value for separate_vs_params_to_change when there is one, else against
+    the subexperiment index."""
+    subs = [int(k) for k in subexp_idxs]
+    found = (subexp_input(params_to_change, exp_idx)
+             if plot_type == SEPARATE_VS_PARAMS_TO_CHANGE else None)
+    if found is None or max(subs, default=0) >= len(found[1]):
+        return [float(k) for k in subs], "subexperiment", 1.0
+    name, values = found
+    xs = [values[k] for k in subs]
+    distinct = np.unique(xs)
+    step = float(np.min(np.diff(distinct))) if len(distinct) > 1 else 1.0
+    return xs, name, step
 
 
 # The cost function a data_item gets when it does not name one. Single source of truth:
@@ -281,10 +329,13 @@ def get_valid_plot_types():
     return list(VALID_PLOT_TYPES)
 
 
-# The keys of an obs_data ``input_items`` entry: a number a parameter derivation reads
-# (libcuflynx.derivations), never scored. Required keys first; the rest default to None.
-INPUT_ITEM_REQUIRED_KEYS = ('data_item_name', 'value', 'unit')
+# The keys of an obs_data ``input_items`` entry: a number (or, data_type ``series``, a series)
+# a parameter derivation reads (libcuflynx.derivations), never scored. Required keys first; the
+# rest default to None, data_type to ``constant``. A constant also requires ``value``; a series
+# has ``value`` and ``obs_dt``, or ``t_path`` and ``value_path``.
+INPUT_ITEM_REQUIRED_KEYS = ('data_item_name', 'unit')
 INPUT_ITEM_KEYS = INPUT_ITEM_REQUIRED_KEYS + (
+    'value', 'data_type', 'obs_dt', 't_path', 'value_path',
     'std', 'prob_dist_params', 'data_reference', 'comment', 'species', 'location')
 
 
@@ -300,12 +351,15 @@ def parse_input_items(json_obj):
                              f"which an input item does not take: name where the number comes "
                              f"from in 'data_reference'.")
         missing = [k for k in INPUT_ITEM_REQUIRED_KEYS if raw.get(k) is None]
+        if raw.get('data_type', 'constant') == 'constant' and raw.get('value') is None:
+            missing.append('value')
         if missing:
             raise ValueError(f'input_items[{idx}] is missing {missing}.')
         name = str(raw['data_item_name'])
         if name in items:
             raise ValueError(f"input_items: data_item_name {name!r} is given twice.")
         items[name] = {key: raw.get(key) for key in INPUT_ITEM_KEYS}
+        items[name]['data_type'] = raw.get('data_type') or 'constant'
     return items
 
 
@@ -497,9 +551,10 @@ class ObsDataCreator:
         self.obs_data_dict['data_items'].append(entry)
 
     def add_input_item(self, entry):
-        """Add an input item: a number a parameter derivation reads, never scored.
+        """Add an input item: a number (or series) a parameter derivation reads, never scored.
 
-        entry: dict with ``data_item_name``, ``value`` and ``unit``, and optionally ``std``,
+        entry: dict with ``data_item_name``, ``value`` and ``unit`` (a series: ``data_type``
+        ``series`` with ``obs_dt``, or ``t_path`` and ``value_path``), and optionally ``std``,
         ``data_reference``, ``comment``, ``species``, ``location`` and
         ``prob_dist_params``.
         """
@@ -576,5 +631,9 @@ def fill_protocol_info(
         kept = existing.get(key)
         if isinstance(kept, list) and len(kept) == n:
             merged[key] = kept
+    kept = existing.get("subexperiment_labels")
+    if isinstance(kept, list) and [len(labels or []) for labels in kept] == [
+            len(times) for times in protocol_info.get("sim_times", [])]:
+        merged["subexperiment_labels"] = kept
     out["protocol_info"] = merged
     return out

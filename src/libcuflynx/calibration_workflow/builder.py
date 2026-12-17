@@ -60,9 +60,10 @@ import time
 import warnings
 from pathlib import Path
 
-from libcuflynx.calibration_workflow.spec import (ALLOWED_SETTINGS, PATH_SETTINGS,
-                                                  WORKFLOW_FILE_NAME, WorkflowError,
-                                                  parse_workflow)
+from libcuflynx.calibration_workflow.spec import (ALLOWED_SETTINGS, FIXED_FROM_ALL,
+                                                  PATH_SETTINGS, WORKFLOW_FILE_NAME,
+                                                  WorkflowError, parse_workflow)
+from libcuflynx.utilities.mpi_utils import launcher_environment
 from libcuflynx.utilities.user_funcs_file import (FUNCS_SETTINGS, HEADER_NAMES,
                                                   funcs_file_source, is_unedited,
                                                   read_funcs_file, unkept_statements)
@@ -92,18 +93,6 @@ _MARKS = {'operation': [('series_to_constant', 'series_to_constant'),
                    ('_circulatory_differentiable', 'differentiable')],
           'modifier': []}
 
-#: the environment variables an MPI launcher sets for one job (by prefix): run(ranks=N) leaves
-#: them out of the environment it gives its own mpiexec. A user's settings (OMPI_MCA_*,
-#: OMPI_ALLOW_*, PRTE_MCA_*, HYDRA_*, I_MPI_*) are not among them.
-_JOB_ENV_PREFIXES = (
-    'PMIX_', 'PMI_', 'HYDI_', 'OMPI_COMM_WORLD_', 'OMPI_APP_CTX_', 'OMPI_MCA_orte_',
-    'OMPI_MCA_ess', 'OMPI_MCA_pmix', 'OMPI_MCA_shmem_RUNTIME_QUERY_hint',
-    'OMPI_MCA_initial_wdir', 'OMPI_UNIVERSE_SIZE',
-    'OMPI_NUM_APP_CTX', 'OMPI_FIRST_RANKS', 'OMPI_ARGV', 'OMPI_COMMAND', 'OMPI_FILE_LOCATION',
-    'OPAL_OUTPUT_STDERR_FD', 'PRTE_LAUNCHED', 'MPI_LOCALNRANKS', 'MPI_LOCALRANKID')
-#: of those, what a user sets and a launcher only passes on
-_USER_ENV = ('OMPI_MCA_orte_tmpdir_base', 'OMPI_MCA_orte_default_hostfile',
-             'OMPI_MCA_orte_rsh_agent')
 #: the step ids a run's output directory uses for itself (runner.MODELS_DIR, TARGET_VIEW,
 #: TARGET_DIR, cuflynx_study.INPUTS_DIR); the schema refuses them too
 _RESERVED_IDS = frozenset({'models', 'target', '_target', 'inputs'})
@@ -192,19 +181,24 @@ def cellml_model(path, parameters=None):
     return model
 
 
-def selection(*instances):
+def selection(*instances, parameterisation=None):
     '''A step model that is a selection of the target's instances.
 
     Args:
         *instances: record names of the target's module array, or paths into a super
             instance such as ``heart/lv`` (or one list of them).
+        parameterisation: (one instance) a parameterisation of its module, which the step
+            starts from in place of the target's values for it (an experiment's conditions).
 
     Returns:
-        ``{'select': [...]}``, the schema's form.
+        ``{'select': [...]}`` (with ``parameterisation``), the schema's form.
     '''
     if len(instances) == 1 and isinstance(instances[0], (list, tuple)):
         instances = instances[0]
-    return {'select': list(instances)}
+    out = {'select': list(instances)}
+    if parameterisation is not None:
+        out['parameterisation'] = parameterisation
+    return out
 
 
 def prior(step, kind=None, inflate=None, parameters=None):
@@ -302,14 +296,6 @@ def set_theta(entry, theta, *, reason):
         the entry, ``{'entry', 'theta', 'reason'}``.
     '''
     return {'entry': entry, 'theta': theta, 'reason': reason}
-
-
-def launcher_environment(environ):
-    '''``environ`` without the variables an MPI launcher set for the job this process is in
-    (it may be under mpiexec, or have initialised MPI as a singleton), which a new mpiexec must
-    not inherit. The user's MPI settings stay.'''
-    return {k: v for k, v in environ.items()
-            if k in _USER_ENV or not k.startswith(_JOB_ENV_PREFIXES)}
 
 
 def jsonable(value):
@@ -602,7 +588,8 @@ class WorkflowBuilder:
                 :func:`library_module` or :func:`selection`. Default: the target.
             fixed_from: calibration or set step ids, or :func:`fixed` entries for only some
                 of a step's values (one, or a list), whose values are fixed in this step's
-                model; this step runs after them.
+                model; this step runs after them. ``'all'``: every calibration, set and combine
+                step added before this one whose values reach the target.
             priors_from: step ids or :func:`prior` entries whose stored distributions become
                 this step's priors (those steps set ``store_distribution``).
             store_distribution: after the fit, sample the posterior by MCMC (needs the
@@ -610,7 +597,9 @@ class WorkflowBuilder:
             start_from: a calibration or set step at whose values this step's own
                 parameters start.
             emulator_from: an emulation step (:meth:`add_emulation`) whose emulator this
-                step is evaluated on; give the same model, obs_data and params_for_id. With
+                step is evaluated on; give the same model and params_for_id. The obs_data
+                may differ in values and weights, not in operations or protocol (checked
+                when the step starts). With
                 ``params_for_id_from`` a reduction of that emulator's params_for_id, the step
                 calibrates the parameters the reduction kept and holds the emulator's others
                 at their values in the emulation step's model.
@@ -944,7 +933,7 @@ class WorkflowBuilder:
         if 'model' in step:
             step['model'] = self._abs_model(step['model'])
         for key in ('fixed_from', 'priors_from'):
-            if isinstance(step.get(key), (str, dict)):
+            if isinstance(step.get(key), (str, dict)) and step[key] != FIXED_FROM_ALL:
                 step[key] = [step[key]]
         if 'settings' in step and kind != 'reduction':
             step['settings'] = self._abs_settings(step['settings'])
@@ -1482,7 +1471,8 @@ class WorkflowBuilder:
             ``{'workflow_name', 'target', 'target_parameters', 'module_library_dirs',
             'steps'}``; ``steps`` is in run order, each ``{'id', 'kind', 'model', 'place',
             'depends_on', 'obs_data', 'params_for_id', 'calibrates' (each parameter and where
-            it lands in the target), 'fixed_from', 'priors_from', 'store_distribution',
+            it lands in the target), 'estimates' (a uq step's parameters, the same way),
+            'fixed_from', 'priors_from', 'store_distribution',
             'settings'}``.
         """
         from libcuflynx.calibration_workflow.runner import plan_workflow

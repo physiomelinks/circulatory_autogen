@@ -29,6 +29,7 @@ from libcuflynx.external_testing.workflow_library import (EMULATOR_SETTINGS, IA_
 from libcuflynx.param_id.operation_funcs import series_to_constant
 from libcuflynx.schemas import CALIBRATION_WORKFLOW_SCHEMA, load_schema
 from libcuflynx.utilities.user_funcs_file import HEADERS, read_funcs_file
+from libcuflynx.utilities.mpi_utils import launcher_environment
 
 LIBRARY_WORKFLOWS = ('twin_split', 'chain_rest', 'chain_analysed', 'chain_pipeline',
                      'chain_array')
@@ -435,7 +436,7 @@ def test_two_processes_writing_one_file_do_not_share_a_temporary_file(tmp_path, 
 def test_the_launched_mpiexec_keeps_the_users_mpi_settings():
     """B7: run(ranks=N) starts mpiexec from a process that may itself be under a launcher.
     The variables of that job are left out; what the user set is passed on."""
-    from libcuflynx.calibration_workflow.builder import launcher_environment
+    from libcuflynx.utilities.mpi_utils import launcher_environment
     users = {'OMPI_ALLOW_RUN_AS_ROOT': '1', 'OMPI_ALLOW_RUN_AS_ROOT_CONFIRM': '1',
              'OMPI_MCA_rmaps_base_oversubscribe': 'true', 'OMPI_MCA_btl': 'self,vader',
              'OMPI_MCA_orte_tmpdir_base': '/scratch',
@@ -1054,7 +1055,7 @@ def test_a_submodule_used_through_its_package_is_imported(tmp_path):
     done = subprocess.run(
         [sys.executable, '-c', 'import runpy, sys; import numpy as np; '
          'print(runpy.run_path(sys.argv[1])["through_its_package"](np.ones(3)))', path],
-        capture_output=True, text=True)
+        capture_output=True, text=True, env=launcher_environment(os.environ))
     assert done.returncode == 0, done.stderr
     assert done.stdout.strip() == '1.0'
 

@@ -9,7 +9,7 @@ without the module library.
 
 The supermodule model is the module library's 3compartment system model (its heart a
 supermodule instance), run against the library CI pins (``tests/MODULE_LIBRARY_REF``; skipped
-without it). The host-only model is ``resources/3compartment`` on the built-in modules.
+without it). The host-only model is ``tests/test_inputs/resources/3compartment`` on the built-in modules.
 """
 import json
 import os
@@ -31,7 +31,7 @@ from libcuflynx.scripts.script_generate_with_new_architecture import generate_wi
 from libcuflynx.utilities import parameters_file
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-RESOURCES_DIR = os.path.join(REPO_ROOT, 'resources')
+RESOURCES_DIR = os.path.join(REPO_ROOT, 'tests', 'test_inputs', 'resources')
 PREFIX = 'm'
 
 
@@ -53,7 +53,7 @@ def _generate(work_dir, module_array, parameters, library_dirs=None):
               'generated_models_dir': os.path.join(str(work_dir), 'generated_models'),
               'DEBUG': False}
     if library_dirs:
-        config.update(module_library_dirs=list(library_dirs), use_builtin_modules=False)
+        config.update(module_library_dirs=list(library_dirs))
     assert generate_with_new_architecture(False, config), 'generation failed'
     return os.path.join(str(work_dir), 'generated_models', PREFIX)
 
@@ -92,14 +92,14 @@ def _assert_every_value_generated_file(model_dir):
 @pytest.fixture(scope='module')
 def three_compartment():
     """The library's modules dir and its 3compartment system model's module array and
-    parameters file."""
+    default parameterisation."""
     modules = str(module_library.modules_dir_or_skip())
     model = os.path.join(os.path.dirname(modules), 'system_models', 'closed_loop_cvs',
                          '3compartment')
     if not os.path.isdir(model):
         pytest.skip(f'the module library at {modules} has no 3compartment system model')
     return modules, os.path.join(model, '3compartment_module_array.json'), \
-        os.path.join(model, '3compartment_parameters.json')
+        os.path.join(model, 'parameterisations', 'default', 'default_parameters.json')
 
 
 def _empty_heart(three_compartment):
@@ -132,11 +132,20 @@ def test_an_empty_supermodule_instance_generates_and_its_generated_parameters_fi
     e_a = doc['heart']['lv']['E_A']
     assert e_a['data_reference'].startswith('from chamber/')
     assert ' parameterisation lv: liang2009multi; ' in e_a['data_reference']
-    # no key but a parameter's own, and the host's own values name no source
+    # no key but a parameter's own; the values the host file sets name no source, and the
+    # others outside the heart come from their module version's parameterisation
     assert all(set(leaf) <= {'value', 'units', 'data_reference', 'origin', 'reason'}
                for _, leaf in parameters_file.leaves(doc))
-    assert not any(r['data_reference'].startswith('from ')
-                   for n, r in used.items() if n not in heart)
+    host = _empty_heart(three_compartment)
+    host_names = set(host['global']) | {f'{v}_{i}' for i, vs in host.items()
+                                        if i not in ('global', 'schema_version') for v in vs}
+    assert host_names & set(used)
+    for name, row in used.items():
+        if name in heart:
+            continue
+        sourced = row['data_reference'].startswith('from ')
+        assert sourced != (name in host_names), name
+        assert not sourced or ' parameterisation ' in row['data_reference'], name
 
 
 @pytest.mark.integration

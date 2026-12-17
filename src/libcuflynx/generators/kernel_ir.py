@@ -38,6 +38,11 @@ from dataclasses import dataclass, field
 import libcellml as lc
 
 T = lc.AnalyserEquationAst.Type
+
+# Why a code generator refuses an algebraic model, and what runs one instead.
+NO_VARIABLE_OF_INTEGRATION = (
+    'the model has no variable of integration (it is algebraic: no state has a derivative), so there '
+    'is nothing to integrate; simulate it with the CVODE_myokit solver, which evaluates its outputs')
 VT = lc.AnalyserVariable.Type
 ET = lc.AnalyserEquation.Type
 
@@ -642,6 +647,8 @@ def build_kernel_model(am):
         raise KernelIRError(f'the model is {lc.AnalyserModel.typeAsString(am.type())}: it has an algebraic loop '
                             '(non-linear algebraic equations), and kernels need every algebraic variable in '
                             'explicit form')
+    if am.type() == lc.AnalyserModel.Type.ALGEBRAIC:
+        raise KernelIRError(NO_VARIABLE_OF_INTEGRATION)
     if am.type() != lc.AnalyserModel.Type.ODE:
         raise KernelIRError(f'the analysed model is {lc.AnalyserModel.typeAsString(am.type())}, not an ODE model')
     variables = _Variables(am)

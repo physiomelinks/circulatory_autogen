@@ -12,6 +12,7 @@ import pytest
 
 from libcuflynx.parsers.OMEXParsers import OMEXArchiveParser
 from libcuflynx.scripts.generate_omex_analysis_script import generate_omex_analysis_script
+from libcuflynx.utilities.mpi_utils import launcher_environment
 
 
 def _venv_python(project_root):
@@ -19,13 +20,10 @@ def _venv_python(project_root):
 
 
 def _sanitized_venv_env():
-    env = os.environ.copy()
+    env = launcher_environment(os.environ)
     env.pop("PYTHONHOME", None)
     env.pop("PYTHONPATH", None)
     env.pop("__PYVENV_LAUNCHER__", None)
-    for key in list(env):
-        if key.startswith(("OMPI_", "PMI", "MPI", "PMIX_", "HYDRA_")):
-            env.pop(key, None)
     return env
 
 

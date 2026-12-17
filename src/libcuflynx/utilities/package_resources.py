@@ -1,7 +1,7 @@
 """Access to the data files shipped inside the ``libcuflynx`` package.
 
-The CellML module library (``libcuflynx/generators/resources``) and the other non-Python
-files that live inside the package are *package data*, not source, so they must be located
+The CellML skeleton and units the generator starts from (``libcuflynx/generators/resources``)
+and the other non-Python files that live inside the package are *package data*, not source, so they must be located
 through :mod:`importlib.resources` rather than by walking up from ``__file__``. The
 ``__file__`` spelling only works when the package happens to be a plain directory sitting
 next to the repo checkout; ``importlib.resources`` works for a normal wheel install, an
@@ -12,9 +12,8 @@ Two kinds of accessor are offered, because the consumers differ:
 * :func:`package_data_file` (and its wrappers) returns a ``Traversable`` and is the right
   thing when a single file is read (``.read_text()`` / ``.open()``).
 * :func:`package_data_dir` (and its wrappers) returns a **real filesystem directory path**.
-  Several consumers need one: they ``os.listdir`` the module library, mix its entries into
-  a single list with user-supplied directories, and hand the resulting strings to
-  ``open()``, to ``shutil.copy2`` and to libCellML. Those cannot take a ``Traversable``.
+  Several consumers need one: they mix its files into a single list with user-supplied
+  paths, and hand the resulting strings to ``open()``, to ``shutil.copy2`` and to libCellML. Those cannot take a ``Traversable``.
 
 :func:`package_data_dir` never stringifies a ``Traversable``: it goes through
 :func:`importlib.resources.as_file`, whose context manager is held open for the life of the
@@ -35,9 +34,9 @@ import tempfile
 # nothing declared as a dependency -- so on the interpreters it existed for, it raised.
 from importlib.resources import as_file, files
 
-# The package that owns the CellML module library, and the data directory inside it.
-BUILTIN_MODULES_ANCHOR = 'libcuflynx.generators'
-BUILTIN_MODULES_DIRNAME = 'resources'
+# The package that owns the generator's CellML resources, and the data directory inside it.
+GENERATOR_RESOURCES_ANCHOR = 'libcuflynx.generators'
+GENERATOR_RESOURCES_DIRNAME = 'resources'
 
 # Keeps whatever `as_file` handed us alive until interpreter shutdown. Entering the context
 # per call and leaving it immediately would delete an extracted directory while the caller
@@ -68,24 +67,17 @@ def package_data_dir(anchor, dirname):
     return _materialised_dirs[key]
 
 
-def builtin_modules_traversable():
-    """The shipped CellML module library as a ``Traversable``."""
-    return package_data_file(BUILTIN_MODULES_ANCHOR, BUILTIN_MODULES_DIRNAME)
+def generator_resource(filename):
+    """A file of ``libcuflynx/generators/resources`` (``base_script.cellml``, ``units.cellml``),
+    as a ``Traversable``."""
+    return package_data_file(GENERATOR_RESOURCES_ANCHOR, GENERATOR_RESOURCES_DIRNAME, filename)
 
 
-def builtin_module_file(filename):
-    """A single file of the shipped CellML module library, as a ``Traversable``."""
-    return package_data_file(BUILTIN_MODULES_ANCHOR, BUILTIN_MODULES_DIRNAME, filename)
-
-
-def builtin_modules_dir():
-    """Real filesystem path of the shipped CellML module library.
-
-    Prefer :func:`builtin_module_file` when a single file is being read. This exists for
-    the consumers that must list the directory, or pass a path to something that only takes
-    paths.
-    """
-    return package_data_dir(BUILTIN_MODULES_ANCHOR, BUILTIN_MODULES_DIRNAME)
+def generator_resource_path(filename):
+    """Real filesystem path of a file of ``libcuflynx/generators/resources``, for the consumers
+    that pass a path on; prefer :func:`generator_resource` to read one."""
+    return os.path.join(package_data_dir(GENERATOR_RESOURCES_ANCHOR, GENERATOR_RESOURCES_DIRNAME),
+                        filename)
 
 
 def generator_template(filename):

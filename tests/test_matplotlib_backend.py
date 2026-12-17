@@ -5,6 +5,8 @@ import sys
 
 import pytest
 
+from libcuflynx.utilities.mpi_utils import launcher_environment
+
 _MODULES = [
     'libcuflynx.param_id.paramID',
     'libcuflynx.sensitivity_analysis.sensitivityAnalysis',
@@ -14,7 +16,7 @@ _MODULES = [
 
 
 def _run(code, env_extra=None, drop=()):
-    env = {k: v for k, v in os.environ.items() if k not in drop}
+    env = {k: v for k, v in launcher_environment(os.environ).items() if k not in drop}
     env.update(env_extra or {})
     return subprocess.run([sys.executable, '-c', code], env=env, capture_output=True, text=True, timeout=300)
 

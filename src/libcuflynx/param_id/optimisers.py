@@ -163,6 +163,16 @@ class Optimiser(ABC):
         #: does not track one; see _save_best_params.
         self.num_cost_evals = None
 
+    def _batches_costs(self):
+        """Whether a whole population is evaluated in one call to the cost object.
+
+        True when the cost object predicts with an emulator (``can_batch_costs``): one
+        prediction of the whole population costs about what one point does, and less than
+        spreading the population over the ranks, so rank 0 evaluates it all.
+        """
+        can_batch = getattr(self.param_id_obj, 'can_batch_costs', None)
+        return bool(can_batch and can_batch())
+
     def _seed_rng(self):
         """Seed numpy's global RNG when the run asked for a seed, and say so.
 
@@ -172,9 +182,9 @@ class Optimiser(ABC):
         What this does and does not buy, measured rather than assumed (#344). It makes two runs
         of the same configuration *at the same rank count* draw the same candidates, so a
         comparison is repeatable at all. It does **not** make a run rank-independent: CMA-ES asks
-        a whole generation per loop, but nevergrad sizes that population from ``num_workers``
-        too (at least ranks + 1), so once the rank count reaches the population size the
-        trajectory and the number of evaluations before the run stops change with it. Making a
+        a whole generation per loop, and that population is a multiple of the rank count
+        (``cma_for_ranks``), so the trajectory and the number of evaluations before the run
+        stops change with the rank count once it reaches the population size. Making a
         scaling sweep equal-work needs the population decoupled from the rank count, which is
         why the run records what it actually did rather than claiming the counts must match.
         """
@@ -261,6 +271,30 @@ class GeneticAlgorithmOptimiser(Optimiser):
         if self.objective_function == 'likelihood':
             return -self.param_id_obj.get_lnlikelihood_lnprior_from_params(param_vals)
         return self.param_id_obj.get_cost_from_params(param_vals)
+
+    def _objective_batch(self, thetas):
+        """:meth:`_objective` for each row of ``thetas``, predicted in one emulator call."""
+        if self.objective_function == 'likelihood':
+            return -self.param_id_obj.get_lnlikelihood_lnprior_from_ensemble(thetas)
+        return self.param_id_obj.get_costs_from_ensemble(thetas)
+
+    def _evaluate_batch(self, param_vals, cost, evaluated):
+        """Cost the columns of ``param_vals`` not yet ``evaluated``, in one batch.
+
+        As in the one-at-a-time loop, a column costing inf is replaced by a random point,
+        which keeps cost inf and is evaluated in the next generation.
+        """
+        todo = np.flatnonzero(~evaluated)
+        if todo.size == 0:
+            return
+        cost[todo] = self._objective_batch(param_vals[:, todo].T)
+        for II in todo:
+            if cost[II] == np.inf:
+                print('... choosing a new random point')
+                param_vals[:, II:II + 1] = self.param_norm_obj.unnormalise(
+                    np.random.rand(self.num_params, 1))
+            else:
+                evaluated[II] = True
 
     def _loss_has_stalled(self, cost, last_loss):
         """Whether this generation counts towards ``max_patience``.
@@ -395,9 +429,12 @@ class GeneticAlgorithmOptimiser(Optimiser):
         
         self.max_generations = math.floor(self.optimiser_options['num_calls_to_function']/num_pop)
         
+        batch = self._batches_costs()
         if rank == 0:
             print(f'Running genetic algorithm with a population size of {num_pop},\n'
                   f'and a maximum number of generations of {self.max_generations}')
+            if batch:
+                print('Each generation is evaluated in one emulator call on rank 0')
         
         simulated_bools = [False]*num_pop
         gen_count = 0
@@ -434,13 +471,16 @@ class GeneticAlgorithmOptimiser(Optimiser):
                 send_buf_cost = cost
                 send_buf_bools = np.array(simulated_bools)
                 
-                ave, res = divmod(param_vals.shape[1], num_procs)
                 pop_per_proc = np.zeros(num_procs, dtype=int)
-                for II in range(num_procs):
-                    if II < res:
-                        pop_per_proc[II] = ave + 1
-                    else:
-                        pop_per_proc[II] = ave
+                if batch:
+                    pop_per_proc[0] = num_pop
+                else:
+                    ave, res = divmod(param_vals.shape[1], num_procs)
+                    for II in range(num_procs):
+                        if II < res:
+                            pop_per_proc[II] = ave + 1
+                        else:
+                            pop_per_proc[II] = ave
             else:
                 pop_per_proc = np.empty(num_procs, dtype=int)
                 send_buf = None
@@ -466,8 +506,10 @@ class GeneticAlgorithmOptimiser(Optimiser):
                 print('population per processor is')
                 print(pop_per_proc)
             
+            if batch:
+                self._evaluate_batch(param_vals_proc, cost_proc, bools_proc)
             # Each processor runs until all param_val_proc sets have been simulated successfully
-            for II in range(pop_per_proc[rank]):
+            for II in range(0 if batch else pop_per_proc[rank]):
                 success = False
                 while not success:
                     if bools_proc[II]:
@@ -748,6 +790,28 @@ class BayesianOptimiser(Optimiser):
         self._save_best_params()
 
 
+def cma_for_ranks(parametrization, budget, num_workers):
+    """nevergrad's ``CMA`` for this problem, with a population that fills every rank.
+
+    Returns the optimiser and its population (candidates per generation). nevergrad picks the
+    CMA variant from the problem; for a bounded ``Array`` that is an elitist CMA, whose
+    population nevergrad sets to at least ``num_workers + 1``: each generation would be a full
+    round of evaluations and then a round of one. The variant is kept and its population
+    rounded up to a multiple of ``num_workers``. A variant without a population (the (1+1)-ES nevergrad picks
+    for one parameter) is returned as it is, with one candidate per rank.
+    """
+    optimizer = ng.optimizers.CMA(parametrization=parametrization, budget=budget,
+                                  num_workers=num_workers)
+    popsize = getattr(optimizer.optim, '_popsize', None)
+    if popsize is None:
+        return optimizer, num_workers
+    popsize = -(-popsize // num_workers) * num_workers
+    config = dict(optimizer.optim._config._config, popsize=popsize)
+    optimizer = ng.optimizers.ParametrizedCMA(**config)(
+        parametrization=parametrization, budget=budget, num_workers=num_workers)
+    return optimizer, popsize
+
+
 class CMAESOptimiser(Optimiser):
     """
     CMA-ES optimiser for parameter identification using Nevergrad.
@@ -888,23 +952,20 @@ class CMAESOptimiser(Optimiser):
         
         # Create CMA-ES optimizer
         if rank == 0:
-            optimizer = ng.optimizers.CMA(
-                parametrization=parametrization,
-                budget=self.budget,
-                num_workers=num_workers
-            )
+            optimizer, popsize = cma_for_ranks(parametrization, self.budget, num_workers)
             # nevergrad draws from the parametrization's own RandomState, not numpy's global
             # one, so seeding numpy above is not enough to make the candidates reproducible.
             seed = self.optimiser_options.get('seed')
             if seed is not None:
                 optimizer.parametrization.random_state = np.random.RandomState(int(seed))
-            # Candidates per CMA-ES generation, asked and told together each loop and spread
-            # over the ranks, so that nevergrad never asks pycma for the next generation before
-            # the last one is told. nevergrad picks its CMA variant from the problem; a
-            # 1-parameter problem gets a (1+1)-ES with no population, and then one candidate
-            # per rank is asked.
-            popsize = getattr(getattr(optimizer, 'optim', None), '_popsize', None) or num_workers
+            # The popsize candidates of a generation are asked and told together each loop and
+            # spread over the ranks, so that nevergrad never asks pycma for the next generation
+            # before the last one is told.
             print(f'  Population size: {popsize} candidates per generation')
+
+        batch = self._batches_costs()
+        if rank == 0 and batch:
+            print('  Each generation is evaluated in one emulator call on rank 0')
 
         # Track best results. `iteration` counts cost evaluations; max_patience counts
         # generations, i.e. max_patience * popsize evaluations without an improvement.
@@ -972,14 +1033,18 @@ class CMAESOptimiser(Optimiser):
             # Evaluate candidates in parallel
             # Each processor evaluates its assigned candidates
             costs_local = np.full(num_candidates, np.inf)  # Initialize with inf
-            local_eval_count = len([i for i in range(num_candidates) if i % num_procs == rank])
-            eval_counts = comm.gather(local_eval_count, root=0)
-            if rank == 0:
-                print(f'[CMA-ES] Evaluating {num_candidates} candidates across {num_procs} rank(s); per-rank load={eval_counts}')
-            for i in range(num_candidates):
-                if i % num_procs == rank:
-                    cost = self.param_id_obj.get_cost_from_params(candidate_array[i, :])
-                    costs_local[i] = cost
+            if batch:
+                if rank == 0:
+                    costs_local[:] = self.param_id_obj.get_costs_from_ensemble(candidate_array)
+            else:
+                local_eval_count = len([i for i in range(num_candidates) if i % num_procs == rank])
+                eval_counts = comm.gather(local_eval_count, root=0)
+                if rank == 0:
+                    print(f'[CMA-ES] Evaluating {num_candidates} candidates across {num_procs} rank(s); per-rank load={eval_counts}')
+                for i in range(num_candidates):
+                    if i % num_procs == rank:
+                        cost = self.param_id_obj.get_cost_from_params(candidate_array[i, :])
+                        costs_local[i] = cost
             
             # Gather all costs using Allreduce with MIN to combine results
             # (since unassigned candidates will have inf)

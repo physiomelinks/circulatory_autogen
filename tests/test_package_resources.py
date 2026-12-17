@@ -1,10 +1,11 @@
-"""The CellML module library must be reachable as *package data*, not as a repo path.
+"""The generator's CellML resources must be reachable as *package data*, not as a repo path.
 
 A wheel that carries only ``.py`` files imports fine and then fails at the first
-``generate_with_new_architecture()`` call, because the generator has no modules to read
-(issue #432). Locating the library through ``importlib.resources`` is what makes it resolve
-identically from a checkout, an editable install and an installed (or zipped) wheel -- so
-these tests go through the same accessors the generator does, and read the bytes.
+``generate_with_new_architecture()`` call, because the generator has no skeleton to start from
+(issue #432). Locating it through ``importlib.resources`` is what makes it resolve identically
+from a checkout, an editable install and an installed (or zipped) wheel -- so these tests go
+through the same accessors the generator does, and read the bytes. libcuflynx ships no modules:
+they come from the pinned physiome-modules release.
 """
 import json
 import os
@@ -16,72 +17,54 @@ import zipfile
 
 import pytest
 
+from libcuflynx.utilities.mpi_utils import launcher_environment
 from libcuflynx.utilities.package_resources import (
-    builtin_module_file,
-    builtin_modules_dir,
-    builtin_modules_traversable,
+    generator_resource,
+    generator_resource_path,
     generator_template,
-    package_data_dir,
     package_data_file,
 )
 
-# Present since the module library existed; the generator reads all three on every run.
-_ALWAYS_SHIPPED = ('base_script.cellml', 'units.cellml', 'BG_modules.cellml')
+# All that generators/resources holds: the skeleton of every generated model, and its units.
+_SHIPPED = ('base_script.cellml', 'units.cellml')
 
 _REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize('filename', _ALWAYS_SHIPPED)
-def test_builtin_module_file_is_readable(filename):
-    """Resolve a built-in module file through importlib.resources and read it."""
-    resource = builtin_module_file(filename)
-    assert resource.is_file(), f'{filename} is missing from the shipped module library'
-    text = resource.read_text(encoding='utf-8')
-    assert '<model' in text, f'{filename} does not look like CellML'
+@pytest.mark.parametrize('filename', _SHIPPED)
+def test_generator_resource_is_readable(filename):
+    """Resolve a generator resource through importlib.resources and read it."""
+    resource = generator_resource(filename)
+    assert resource.is_file(), f'{filename} is missing from the package'
+    assert '<model' in resource.read_text(encoding='utf-8'), f'{filename} does not look like CellML'
 
 
 @pytest.mark.unit
-def test_builtin_module_config_parses():
-    """The built-in module *config* ships too -- the vessel/BC lookup is built from it."""
-    entries = json.loads(builtin_module_file('BG_modules_config.json').read_text(encoding='utf-8'))
-    assert entries, 'BG_modules_config.json is empty'
-    assert {'module_type', 'module_subtype'} <= set(entries[0])
+def test_generators_resources_hold_no_modules():
+    """The module library is physiome-modules, not package data."""
+    names = {entry.name for entry in generator_resource('.').iterdir()
+             if not entry.name.startswith(('.', '__'))}
+    assert names == set(_SHIPPED)
 
 
 @pytest.mark.unit
-def test_module_library_holds_both_halves():
-    """Every ``*_modules.cellml`` the generator globs, and the configs beside them."""
-    names = {entry.name for entry in builtin_modules_traversable().iterdir()}
-    cellml = {n for n in names if n.endswith('modules.cellml')}
-    configs = {n for n in names if n.endswith('config.json')}
-    assert len(cellml) >= 15, sorted(cellml)
-    assert len(configs) >= 15, sorted(configs)
-
-
-@pytest.mark.unit
-def test_builtin_modules_dir_is_a_real_directory():
-    """The consumers that ``os.listdir`` the library need a real path, not a Traversable."""
-    directory = builtin_modules_dir()
-    assert os.path.isdir(directory), directory
-    for filename in _ALWAYS_SHIPPED:
-        path = os.path.join(directory, filename)
+def test_generator_resource_path_is_a_real_file():
+    """The consumers that pass a path on need a real file, not a Traversable."""
+    for filename in _SHIPPED:
+        path = generator_resource_path(filename)
         assert os.path.isfile(path), path
         with open(path) as rf:
             assert rf.read(1)
-    # Cached: repeated calls must not re-extract, or callers would hold stale paths.
-    assert builtin_modules_dir() is directory
 
 
 @pytest.mark.unit
-def test_generator_uses_the_packaged_library():
+def test_generator_uses_the_packaged_base_script():
     """The generator's own lookup must land in the package, not in a sibling checkout."""
     from libcuflynx.utilities.module_library import ModuleSources
 
     sources = ModuleSources({})
-    assert os.path.isfile(sources.base_script)
-    assert os.path.isfile(sources.units_files[0])
-    assert os.path.samefile(os.path.dirname(sources.units_files[0]), builtin_modules_dir())
+    assert os.path.samefile(sources.base_script, generator_resource_path('base_script.cellml'))
 
 
 @pytest.mark.unit
@@ -123,7 +106,7 @@ def _hook(destination, hook, cwd):
     result = subprocess.run(
         [sys.executable, "-c", program, hook, str(destination)],
         cwd=str(cwd), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        universal_newlines=True, timeout=900,
+        universal_newlines=True, timeout=900, env=launcher_environment(os.environ),
     )
     assert result.returncode == 0, f'{hook} failed:\n{result.stderr}'
     artefact = pathlib.Path(destination) / result.stdout.strip().splitlines()[-1]
@@ -156,10 +139,10 @@ def test_the_built_wheel_carries_the_data_files_and_not_the_dead_code(tmp_path):
     with zipfile.ZipFile(_build_wheel(tmp_path)) as archive:
         names = set(archive.namelist())
 
-    # The CellML module library: without it the generator has nothing to assemble from.
-    assert 'libcuflynx/generators/resources/units.cellml' in names
-    assert 'libcuflynx/generators/resources/BG_modules.cellml' in names
-    assert 'libcuflynx/generators/resources/BG_modules_config.json' in names
+    # The skeleton and units the generator starts from, and no modules (physiome-modules has them).
+    assert sorted(n for n in names if n.startswith('libcuflynx/generators/resources/')) == [
+        'libcuflynx/generators/resources/base_script.cellml',
+        'libcuflynx/generators/resources/units.cellml']
     # The C++ templates the generator renders for model_type: cpp.
     assert 'libcuflynx/generators/cpp/templates/model0d.cpp.j2' in names
     assert 'libcuflynx/generators/cpp/templates/main0d.cpp.j2' in names

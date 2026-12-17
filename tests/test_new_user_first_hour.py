@@ -31,12 +31,12 @@ def _study(tmp_path, *suffixes):
     resources = tmp_path / 'resources'
     resources.mkdir(exist_ok=True)
     for suffix in suffixes or ('_module_array.csv', '_parameters.json'):
-        shutil.copy(os.path.join(REPO, 'resources', '3compartment' + suffix), resources)
+        shutil.copy(os.path.join(REPO, 'tests', 'test_inputs', 'resources', '3compartment' + suffix), resources)
     return {'file_prefix': '3compartment', 'input_param_file': '3compartment_parameters.json',
             'model_type': 'cellml', 'resources_dir': str(resources),
             'generated_models_dir': str(tmp_path / 'generated'),
             'param_id_output_dir': str(tmp_path / 'param_id_output'),
-            'dt': 0.01, 'pre_time': 0.0, 'sim_time': 1.0}
+            'dt': 0.01}
 
 
 # ---- a missing user_inputs.yaml ----------------------------------------------------------
@@ -81,7 +81,8 @@ def test_the_shipped_user_inputs_yaml_names_no_path_of_one_machine():
     assert '/home/' not in text and '/hpc/' not in text
     config = yaml.safe_load(text)
     assert not os.path.isabs(config['param_id_obs_path'])
-    assert os.path.isfile(os.path.join(REPO, config['param_id_obs_path']))
+    # the file `cuflynx-modules system-model 3compartment` writes
+    assert config['param_id_obs_path'] == f"resources/{config['file_prefix']}_obs_data.json"
     for key in ('cpp_generated_models_dir', 'cpp_1d_model_config_path'):
         assert key not in config
 
@@ -145,8 +146,8 @@ def test_a_relative_obs_path_not_beside_the_override_is_found_in_the_user_direct
 @pytest.mark.unit
 def test_an_unknown_user_inputs_key_is_named_with_the_closest_key():
     unknown = unknown_user_inputs_keys({'file_prefix': 'x', 'param_id_methd': 'CMA-ES',
-                                        'sim_tme': 2, 'zzz_nothing_like_it': 1})
-    assert unknown == {'param_id_methd': 'param_id_method', 'sim_tme': 'sim_time',
+                                        'solvr': 'CVODE_myokit', 'zzz_nothing_like_it': 1})
+    assert unknown == {'param_id_methd': 'param_id_method', 'solvr': 'solver',
                        'zzz_nothing_like_it': None}
 
 
@@ -163,6 +164,12 @@ def test_a_key_the_parser_derives_is_not_refused():
 
 
 @pytest.mark.unit
+def test_a_mistyped_time_is_not_pointed_to_a_time_key():
+    """user_inputs holds no times (#597): they come from the obs_data's protocol_info."""
+    assert unknown_user_inputs_keys({'sim_tme': 2})['sim_tme'] not in ('sim_time', 'pre_time')
+
+
+@pytest.mark.unit
 @pytest.mark.parametrize('key', ['num_calls_to_function', 'cost_convergence', 'num_elite',
                                  'max_patience', 'num_starts'])
 def test_an_optimiser_option_at_the_top_level_is_pointed_to_optimiser_options(key):
@@ -175,22 +182,22 @@ def test_an_optimiser_option_at_the_top_level_is_pointed_to_optimiser_options(ke
 @pytest.mark.unit
 def test_a_user_inputs_file_with_a_mistyped_key_is_refused(tmp_path):
     path = tmp_path / 'user_inputs.yaml'
-    path.write_text('file_prefix: 3compartment\nparam_id_methd: CMA-ES\nsim_tme: 2\n')
+    path.write_text('file_prefix: 3compartment\nparam_id_methd: CMA-ES\nsolvr: CVODE_myokit\n')
     with pytest.raises(UserInputsError) as exc:
         _cli.load_user_inputs(argparse.Namespace(user_inputs=str(path)))
     message = str(exc.value)
     assert str(path) in message
     assert "'param_id_methd'" in message and "Did you mean 'param_id_method'" in message
-    assert "'sim_tme'" in message and "Did you mean 'sim_time'" in message
+    assert "'solvr'" in message and "Did you mean 'solver'" in message
 
 
 @pytest.mark.unit
 def test_the_default_user_inputs_file_with_a_mistyped_key_is_refused(tmp_path, monkeypatch):
     config = _study(tmp_path)
-    config['sim_tme'] = config.pop('sim_time')
+    config['solvr'] = 'CVODE_myokit'
     (tmp_path / 'user_inputs.yaml').write_text(yaml.safe_dump(config))
     monkeypatch.setattr(PrimitiveParsers, 'user_inputs_dir', str(tmp_path))
-    with pytest.raises(UserInputsError, match="'sim_tme'.*Did you mean 'sim_time'"):
+    with pytest.raises(UserInputsError, match="'solvr'.*Did you mean 'solver'"):
         YamlFileParser().parse_user_inputs_file(None)
 
 
@@ -286,7 +293,8 @@ def test_parameters_path_sets_input_param_file(tmp_path, monkeypatch):
     del config['input_param_file']
     elsewhere = tmp_path / 'params'
     elsewhere.mkdir()
-    shutil.copy(os.path.join(REPO, 'resources', '3compartment_parameters.json'), elsewhere)
+    shutil.copy(os.path.join(REPO, 'tests', 'test_inputs', 'resources', '3compartment_parameters.json'),
+                elsewhere)
     config['parameters_path'] = os.path.join('params', '3compartment_parameters.json')
     monkeypatch.chdir(tmp_path)
     parsed = YamlFileParser().parse_user_inputs_file(config)
@@ -410,8 +418,8 @@ def test_cuflynx_generate_with_a_missing_override_exits_1(tmp_path):
         yaml.safe_dump({'user_inputs_path_override': missing}))
     # Under run_pytest.sh's mpiexec the child would inherit the launcher's variables and
     # initialise MPI outside any job; and it must import this checkout, not an installed copy.
-    from libcuflynx.utilities.mpi_utils import LAUNCHER_ENV_VARS
-    env = {key: value for key, value in os.environ.items() if key not in LAUNCHER_ENV_VARS}
+    from libcuflynx.utilities.mpi_utils import launcher_environment
+    env = launcher_environment(os.environ)
     env[paths.CUFLYNX_USER_DIR_ENV_VAR] = str(tmp_path)
     env['PYTHONPATH'] = os.path.dirname(SRC) + (os.pathsep + env['PYTHONPATH']
                                                 if env.get('PYTHONPATH') else '')

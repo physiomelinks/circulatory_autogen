@@ -1,0 +1,122 @@
+{
+ "version": 1,
+ "params": [
+  {
+   "targets": [
+    "heart/lv/q_init"
+   ],
+   "min": 0.0005,
+   "max": 0.0028,
+   "name_for_plotting": "q_{sbv}",
+   "prior": "uniform"
+  },
+  {
+   "targets": [
+    "heart/lv/E_A"
+   ],
+   "min": 100000000.0,
+   "max": 500000000.0,
+   "name_for_plotting": "E_{lvA}",
+   "prior": "uniform"
+  },
+  {
+   "targets": [
+    "heart/rv/E_A"
+   ],
+   "min": 20000000.0,
+   "max": 150000000.0,
+   "name_for_plotting": "E_{rvA}",
+   "prior": "uniform"
+  },
+  {
+   "targets": [
+    "par/R"
+   ],
+   "min": 100000.0,
+   "max": 12000000.0,
+   "name_for_plotting": "R_{par}",
+   "prior": "uniform"
+  },
+  {
+   "targets": [
+    "leg_L_T/R_T",
+    "leg_R_T/R_T"
+   ],
+   "min": 400000000.0,
+   "max": 4000000000.0,
+   "name_for_plotting": "R_{LE_T}",
+   "prior": "uniform"
+  },
+  {
+   "targets": [
+    "arm_L_T/R_T",
+    "arm_R_T/R_T"
+   ],
+   "min": 600000000.0,
+   "max": 10000000000.0,
+   "name_for_plotting": "R_{BR_T}",
+   "prior": "uniform"
+  },
+  {
+   "targets": [
+    "anterior_cerebral_L_T/R_T",
+    "anterior_cerebral_R_T/R_T"
+   ],
+   "min": 600000000.0,
+   "max": 10000000000.0,
+   "name_for_plotting": "R_{AC_T}",
+   "prior": "uniform"
+  },
+  {
+   "targets": [
+    "external_carotid_L_T/R_T",
+    "external_carotid_R_T/R_T"
+   ],
+   "min": 600000000.0,
+   "max": 10000000000.0,
+   "name_for_plotting": "R_{EC_T}",
+   "prior": "uniform"
+  },
+  {
+   "targets": [
+    "middle_cerebral_L_T/R_T",
+    "middle_cerebral_R_T/R_T"
+   ],
+   "min": 600000000.0,
+   "max": 10000000000.0,
+   "name_for_plotting": "R_{MC_T}",
+   "prior": "uniform"
+  },
+  {
+   "targets": [
+    "posterior_cerebral_L_T/R_T",
+    "posterior_cerebral_R_T/R_T"
+   ],
+   "min": 1000000000.0,
+   "max": 50000000000.0,
+   "name_for_plotting": "R_{PC_T}",
+   "prior": "uniform"
+  },
+  {
+   "targets": [
+    "trunk_C_T/R_T"
+   ],
+   "min": 50000000.0,
+   "max": 2000000000.0,
+   "name_for_plotting": "R_{TR_T}",
+   "prior": "uniform"
+  },
+  {
+   "targets": [
+    "venous_lb/C",
+    "venous_ub/C",
+    "venous_ivc/C",
+    "venous_svc/C"
+   ],
+   "min": 4e-08,
+   "max": 4e-06,
+   "name_for_plotting": "C_{VE}",
+   "prior": "uniform"
+  }
+ ]
+}

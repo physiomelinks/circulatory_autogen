@@ -5,9 +5,10 @@ gas_flux_port. A venous_gas_mixing module sums them over its multi_port "sum" en
 and gives ``C_mix = sum(j_i) / sum(v_i)`` to the venous gas_transport_simple. The regions below
 are listed in different orders for the terminals and the gas-exchange modules, so a mix that
 paired contents and flows by position would weight a content by another region's flow.
+The modules are the pinned physiome-modules release's.
 """
-import json
 import os
+import pathlib
 import re
 
 import numpy as np
@@ -22,21 +23,24 @@ REGIONS = {'a': (400.0, -1.8e-7, 1.44e-7),
            'c': (800.0, -3.0e-7, 2.4e-7)}
 TERMINAL_ORDER = ['a', 'b', 'c']
 GE_ORDER = ['c', 'a', 'b']
+# tissue_GE_simple with a gas_flux_port, and (v01) without one
+GE_WITH_FLUX, GE_NO_FLUX = 'Ursino2001_v02', 'Ursino2001_v01'
+MIXER = 'venous_gas_mixing_ArgusUNPUBLISHED_v01'
 
 
 def _rows(mixing, ge_subtypes=None):
     """Module array rows: three regions mixed by ``mix`` into the venous gas transport ``vgt``,
     or with ``mixing`` False the gas-exchange modules connected straight to ``vgt``.
-    ``ge_subtypes`` gives a region's tissue_GE_simple subtype (default nn)."""
+    ``ge_subtypes`` gives a region's tissue_GE_simple subtype (default GE_WITH_FLUX)."""
     ge_subtypes = ge_subtypes or {}
     venous_inputs = ['mix'] if mixing else [f'g{r}' for r in GE_ORDER]
     rows = [(f't{r}', 'pp_I', 'terminal', [], [f'g{r}']) for r in TERMINAL_ORDER]
-    rows += [(f'g{r}', ge_subtypes.get(r, 'nn'), 'tissue_GE_simple', [f't{r}'],
+    rows += [(f'g{r}', ge_subtypes.get(r, GE_WITH_FLUX), 'tissue_GE_simple', [f't{r}'],
               ['mix' if mixing else 'vgt'])
              for r in GE_ORDER]
     if mixing:
-        rows.append(('mix', 'nn', 'venous_gas_mixing', [f'g{r}' for r in GE_ORDER], ['vgt']))
-    rows.append(('vgt', 'nn', 'gas_transport_simple', venous_inputs, []))
+        rows.append(('mix', 'ArgusUNPUBLISHED_v01', 'venous_gas_mixing', [f'g{r}' for r in GE_ORDER], ['vgt']))
+    rows.append(('vgt', 'Albanese2016_v01', 'gas_transport_simple', venous_inputs, []))
     return rows
 
 
@@ -67,7 +71,7 @@ def _params():
     return params
 
 
-def _generate(tmp_path, prefix, mixing, ge_subtypes=None, extra_params=(), external_modules_dir=None):
+def _generate(tmp_path, prefix, mixing, ge_subtypes=None, extra_params=()):
     resources_dir = tmp_path / 'resources'
     resources_dir.mkdir(parents=True, exist_ok=True)
     lines = ['name,module_subtype,module_type,inp_instances,out_instances']
@@ -88,8 +92,6 @@ def _generate(tmp_path, prefix, mixing, ge_subtypes=None, extra_params=(), exter
               'resources_dir': str(resources_dir),
               'generated_models_dir': str(generated_dir),
               'DEBUG': False}
-    if external_modules_dir:
-        config['external_modules_dir'] = external_modules_dir
     assert generate_with_new_architecture(False, config), f'generation of {prefix} failed'
     return os.path.join(str(generated_dir), prefix, f'{prefix}.cellml')
 
@@ -154,31 +156,6 @@ def test_gas_exchange_straight_into_gas_transport_is_refused(tmp_path):
         _generate(tmp_path, 'venous_unmixed', mixing=False)
 
 
-def _no_flux_port_ge_modules(tmp_path):
-    """An external modules dir with tissue_GE_simple subtype ``no_flux``: the built-in nn
-    without its gas_flux_port, as tissue_GE_simple/Ursino2001_v01 in the module library."""
-    from libcuflynx.utilities.package_resources import builtin_modules_dir
-    builtin = builtin_modules_dir()
-    with open(os.path.join(builtin, 'gas_exchange_modules_config.json')) as f:
-        entry = next(e for e in json.load(f) if e['module_type'] == 'tissue_GE_simple')
-    with open(os.path.join(builtin, 'gas_exchange_modules.cellml')) as f:
-        text = f.read()
-    start = text.index('<component name="tissue_GE_simple_type">')
-    component = text[start:text.index('</component>', start) + len('</component>')]
-    component = component.replace('tissue_GE_simple_type', 'tissue_GE_simple_no_flux_type')
-    entry = dict(entry, module_subtype='no_flux', component_file='no_flux_modules.cellml',
-                 component_type='tissue_GE_simple_no_flux_type',
-                 exit_ports=[p for p in entry['exit_ports'] if p['port_type'] != 'gas_flux_port'])
-    modules_dir = tmp_path / 'external_modules'
-    modules_dir.mkdir()
-    (modules_dir / 'no_flux_modules.cellml').write_text(
-        "<?xml version='1.0' encoding='UTF-8'?>\n"
-        '<model name="no_flux" xmlns="http://www.cellml.org/cellml/1.1#" '
-        'xmlns:cellml="http://www.cellml.org/cellml/1.1#">\n' + component + '\n</model>\n')
-    (modules_dir / 'no_flux_modules_config.json').write_text(json.dumps([entry], indent=2))
-    return str(modules_dir)
-
-
 # values a module library's mixer parameterisation may give its sums when nothing is connected
 MIXER_SUM_DEFAULTS = [('mix/v', 'm3_per_s', 1.0e-4), ('mix/J_O2', 'm3_per_s', 1.5e-5),
                       ('mix/J_CO2', 'm3_per_s', 5.2e-5)]
@@ -193,21 +170,22 @@ def test_a_gas_exchange_module_without_a_flux_port_is_refused(tmp_path, no_flux_
     named = '"gb"' if no_flux_regions == ['b'] else '"g[abc]"'
     with pytest.raises(ValueError, match=named + '.*"mix"'):
         _generate(tmp_path, 'venous_no_flux', mixing=True,
-                  ge_subtypes={r: 'no_flux' for r in no_flux_regions},
-                  extra_params=MIXER_SUM_DEFAULTS,
-                  external_modules_dir=_no_flux_port_ge_modules(tmp_path))
+                  ge_subtypes={r: GE_NO_FLUX for r in no_flux_regions},
+                  extra_params=MIXER_SUM_DEFAULTS)
 
 
 def _mixing_component_model(tmp_path):
-    """The built-in venous_gas_mixing component on its own, as a Myokit model whose inputs
-    (total flow v and the gas sums J_O2, J_CO2) are set by the caller."""
+    """The pinned library's venous_gas_mixing component on its own, as a Myokit model (its
+    component named venous_gas_mixing) whose inputs (total flow v and the gas sums J_O2, J_CO2)
+    are set by the caller."""
     import myokit
     import myokit.formats.cellml
-    from libcuflynx.utilities.package_resources import builtin_modules_dir
-    with open(os.path.join(builtin_modules_dir(), 'gas_exchange_modules.cellml')) as f:
-        text = f.read()
-    start = text.index('<component name="venous_gas_mixing">')
+    from libcuflynx.utilities.library_download import pinned_library_dir
+    [path] = pathlib.Path(pinned_library_dir()).rglob(f'{MIXER}_modules.cellml')
+    text = path.read_text()
+    start = text.index(f'<component name="{MIXER}">')
     component = text[start:text.index('</component>', start) + len('</component>')]
+    component = component.replace(f'"{MIXER}"', '"venous_gas_mixing"')
     component = re.sub(r'<variable name="(\w+)" public_interface="in" units="(\w+)"/>',
                        r'<variable name="\1" units="\2" initial_value="0"/>', component)
     component = component.replace(' public_interface="out"', '')

@@ -24,7 +24,7 @@ from libcuflynx.utilities.parameter_names import (host_model_names, model_name, 
 from _parameters import MODEL, MODULE, read_parameters, write_parameters
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-RESOURCES_DIR = os.path.join(REPO_ROOT, 'resources')
+RESOURCES_DIR = os.path.join(REPO_ROOT, 'tests', 'test_inputs', 'resources')
 
 # --------------------------------------------------------------------------------------------
 # the names
@@ -238,9 +238,7 @@ SOMA = ('soma', 'sympathetic')
 @pytest.fixture(scope='module')
 def library_files():
     modules = str(module_library.modules_dir_or_skip())
-    from libcuflynx.utilities.module_library import ModuleSources
-    files = ModuleSources({'module_library_dirs': [modules],
-                           'use_builtin_modules': False}).config_files
+    files = module_library.module_sources(module_library_dirs=[modules]).config_files
     return modules, files
 
 
@@ -287,7 +285,7 @@ def test_a_supermodule_parameterisation_in_the_older_form_is_refused_and_convert
     with pytest.raises(ValueError, match='cuflynx-upgrade parameter-names --supermodule-config'):
         _soma_rows(tmp_path / 'old', files_with_copy)
     assert upgrade(['parameter-names', '--supermodule-config', config, '--module-library-dir',
-                    modules, '--no-builtin-modules']) == 0
+                    modules]) == 0
     assert sorted(_read(parameterisation, MODULE), key=lambda r: r['variable_name']) == \
         sorted(current, key=lambda r: r['variable_name'])
     os.makedirs(tmp_path / 'after')
@@ -306,3 +304,19 @@ def test_a_parameterisation_names_its_variables_without_a_vessel(tmp_path):
     record = {'name': 's1', 'module_type': 'pulse_src', 'module_subtype': 'v1', 'parameterisation': 'x'}
     with pytest.raises(ValueError, match="the module's own variables, at the top of its file"):
         component_parameterisation_rows([record], {('pulse_src', 'v1'): entry})
+
+
+def test_every_external_modules_dir_is_a_source(tmp_path):
+    """--external-modules-dir is repeatable, and each directory given is read."""
+    from libcuflynx.scripts.migrate_parameter_names import _sources, build_parser
+    dirs = []
+    for name in ('first', 'second'):
+        directory = tmp_path / name
+        directory.mkdir()
+        (directory / f'{name}_modules_config.json').write_text('[]')
+        dirs.append(str(directory))
+    args = build_parser().parse_args(['--module-array', 'a.json',
+                                      '--external-modules-dir', dirs[0],
+                                      '--external-modules-dir', dirs[1]])
+    read = {os.path.dirname(path) for path in _sources(args).config_files}
+    assert set(dirs) <= read

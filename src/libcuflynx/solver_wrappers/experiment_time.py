@@ -37,6 +37,23 @@ class ExperimentTimeMixin:
         self.default_state_inits = list(saved)
         self.reset_states()
 
+    def _reset_keeping_offline_warm_state(self):
+        """``_init_state()`` for reset_and_clear, keeping an offline warm-up's end state as the
+        state reset_states() returns to.
+
+        _init_state() rebuilds ``default_state_inits`` from the model's initial values, so
+        calling it bare dropped the warm-up after the first evaluation: ProtocolExecutor calls
+        reset_and_clear after every experiment, and every later evaluation then started cold
+        (Lotka-Volterra, offline_pre_time 1.3 s: cost 18.8973 on the first evaluation, the cold
+        18.8920 on every later one). Myokit's helper re-applies the warm state in reset_states;
+        this is the same for the helpers that keep it in ``default_state_inits``.
+        """
+        warm = None if self._pre_offline_state_inits is None else list(self.default_state_inits)
+        self._init_state()
+        if warm is not None:
+            self.default_state_inits = list(warm)
+            self.states = list(warm)
+
     def _start_offline_warm_up(self):
         """Call first in run_offline_pre_and_set_default_state: the warm-up starts from the
         model's initial values, not from an earlier warm-up's end state."""

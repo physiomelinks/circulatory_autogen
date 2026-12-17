@@ -11,15 +11,389 @@ next release; add to that section as you land a change.
   `{"name": "aorta", "port_types": ["vessel_port"]}` in `inp_instances`/`out_instances`
   (physiome_schemas module_array). Without them a connection couples every shared port type, as
   before. The two sides must agree, and each type must be on both modules' facing ports.
+- `optimiser_options` `save_all_outputs` (default true) turns off the best fit's
+  `all_outputs_with_best_param_vals_exp_<e>.npz` (and its `_plot` copy), and
+  `all_outputs_variables` keeps only the variables it names besides time and the obs_data
+  operands. Every `param_id_method` reads both, and `PARAM_ID_METHODS` lists them. A `best_fit`
+  workflow figure of a step that saved no npz says why (#858).
+
+- A calibration workflow run ends by drawing the trace plots of every calibration step it ran
+  into the step's `plots_param_id/` (png and pdf), with no figure step; a plot that cannot be
+  drawn is a warning. Each is the model's trace over the whole experiment with the inputs that
+  change in it on strips above, its subexperiments as labelled phases, each target's ±1 std
+  band, a legend naming each target's source and whether it is fitted (weight 0 or a std of
+  1e10 or more is not), and a title naming the data: the rules CUFLynx's trace view uses
+  (`libcuflynx.param_id.trace_plot_rules`). `figures.write_trace_plots(run_dir, step_id)`
+  redraws a finished run's; the `best_fit` standard figure draws the same pictures. obs_data
+  `protocol_info.subexperiment_labels` names the phases (T-1070).
+
+- A calibration workflow's selection step of one instance may name a `parameterisation` of the
+  instance's module (`{"select": ["Kir"], "parameterisation": "hansen2002"}`; the builder's
+  `selection(..., parameterisation=)`), found where that module keeps its parameterisations.
+  The step starts from its values in place of the target's for that instance, for that step
+  only; its calibrated values reach the target as a selection's do (#848).
+- A calibration workflow step may write `"fixed_from": "all"`: every calibration, set and
+  combine step listed before it whose values reach the target, in workflow order (not a point
+  step, nor the inputs of an earlier combine step). A whole-model calibration after per-module
+  ones then needs no new `fixed_from` entry for each new module step. The plan, the workflow
+  view and the methods report list the steps it names (#849).
+- A module array naming a module version that a module library's `version_renames.json`
+  renamed raises `CAInputError` naming the type and version it is now (following renames of
+  renames) and the reasons given, instead of saying only that the combination doesn't exist.
+  The file is read from each `module_library_dirs` entry (or its `modules/` folder), each
+  `external_modules_dir` and the pinned physiome-modules release (#832).
+- A calibration workflow's plan lists a value the target takes from its module library only
+  if some model of the workflow uses it: the target's or a step's, as generated. A port
+  default that a connection replaces in every model is left out; one a step uses (running a
+  module with the port unconnected) stays. A uq step's entry gives its parameters as
+  `estimates`, and each `target_values` row lists the uq steps that estimate it as
+  `estimated_by`, beside `calibrated_by`.
+- Each `target_values` row of a calibration workflow's plan says where the value is used and
+  what replaces it: `used_by`, the steps whose model uses it, in the run's order; `in_target`,
+  whether the target's model keeps it (False for a value only a step's model uses, as a port
+  default a connection replaces in the target); `set_by`, the set steps that give it a value by
+  hand, beside `calibrated_by` and `estimated_by`. A set step's entry gives its parameters as
+  `sets`. A target whose derivation reads an obs_data input is generated with a step's obs_data
+  to find the names it keeps.
+- `cuflynx-upgrade obs-data` renames an obs_data item's older keys: `variable` to
+  `data_item_name` (a name shared by several items gets the item's ` sub<k>`, then
+  ` exp<e> sub<k>`, so that names are unique; a prediction item's `variable` is also its
+  `operands`), `name_for_plotting` to `trace_name_for_plotting` and `dt` to `obs_dt`. The reader
+  refuses an item with `variable` or `name_for_plotting` naming the command. `--user-inputs` is
+  needed only for a file without `protocol_info`.
+- A generated model's `python` derivations run at run time: the simulation helper calls each
+  at the start and whenever a parameter it reads is set, and sets its outputs, so a calibration
+  may vary their inputs (`derivations.runtime`). Their obs_data inputs and fixed constants are
+  parameters `derivation_<name>/<symbol>`, as an embedded derivation's are, listed in a workflow
+  plan's `target_values` with `constant_of`. A python derivation's `fixed_constants` give a
+  `value` and `units`. Generation writes `<prefix>_python_derivations.json` beside the model.
+  The gradient for a calibrated parameter a python derivation reads is taken by central finite
+  differences on the cost.
+- An obs_data item that reads one model variable directly (no `operation`) may be in any unit
+  of the variable's dimension (#243). Its value and std are converted to the variable's units
+  for the cost (from the model's CellML units, else pint); calibration plots and the posterior
+  predictive draw it in its own unit, and validation of a prediction item compares in its
+  unit. A unit of another dimension, or a distribution item in other units, raises
+  `CAInputError`. Items with an operation, and external_python models, are not converted.
+- A calibration workflow plan's `target_values` lists every embedded derivation's own
+  parameters (`derivation_<name>/<symbol>`, an obs_data input or a fixed constant), with
+  `constant_of` naming the derivation (None for every other row), so a front-end can offer them
+  to calibrate or set by hand. One the parameters file does not hold has its derivation
+  model's value, or None when it is read from obs_data.
+- Each of a calibration workflow plan's `target_values` names the derivation whose output it is
+  in the generated model, `derivation` (the target's own derivation, or a library one as its
+  instance's, `heart/la_E_A`), None where no derivation sets it or its value is calibrated or
+  set by hand (`derivations.embed.derived_outputs`).
+- `cuflynx-upgrade heart` gives a flat heart the parameterisation its `renames.json`
+  `heart_versions` entry names (`"parameterisation": "LVprop"` for `vp_LVprop`, once the module
+  library says so). The heart then starts from that parameterisation's values, and its
+  derivations set the parameters the flat version computed (`la`, `ra`, `rv` elastances from
+  `lv`'s) in the model, so a calibration of `E_lv_A` becomes one of `heart/lv/E_A` instead of
+  being refused.
+- A calibration workflow's plan says where a value is replaced or used differently along one
+  serial path: each step's `overwritten_by` (the parameters it gives that a later step gives
+  again) and the plan's `value_differences` (a parameter two steps on one path run with
+  different values of), with a warning (`calibration_workflow.overwrites`).
+- Generation embeds a model's CellML derivations (`<prefix>_derivations.json` beside its
+  parameters file): each is a component `derivation_<name>` of the generated model, the
+  parameters it sets are connected from it and leave the parameters file (one calibrated or
+  set by hand stays), and its obs_data inputs and fixed constants become parameters
+  `derivation_<name>/<symbol>` that can be edited and calibrated. Python derivations are
+  unchanged.
+- A module library's parameterisation may have derivations (`<name>_derivations.json` beside
+  its parameters file, naming parameters as the parameterisation does). Each instance that uses
+  it gets its own copy, the component `<instance>__derivation_<name>`, with its own parameters
+  `<instance>/derivation_<name>/<symbol>` (default: the parameterisation's
+  `derivation_<name>/<symbol>`). An output the model file gives a `calibrated` or `set_by_hand`
+  value stays a parameter.
+- `plot_type: separate_vs_subexp` for a constant data_item whose units are not its trace's
+  (a period, a ratio): it is drawn on a figure of its own, the data (+-1 std) and the best fit
+  at each subexperiment index (`subexp_features_<prefix>_<obs>_<n>`, and the workflow's
+  `best_fit` standard figure), and no longer on its trace's page.
+- `plot_type: separate_vs_params_to_change`: the same figure, against the value a
+  `params_to_change` entry sets in each subexperiment (the first that is a number in every
+  subexperiment of the experiment and not the same in all; `subexp_input`), labelled by its
+  name. With no such entry it is drawn against the subexperiment index.
+- Module libraries as downloaded releases: a `module_library_dirs` entry can be
+  `{url, sha256}`, a library archive downloaded on first use, sha256-checked and kept in the
+  user cache (`$CUFLYNX_CACHE_DIR`, else the platform's). libcuflynx pins one physiome-modules
+  release (`module_library_pin.json`), and an unset `use_builtin_modules` means that release in
+  place of the built-in modules once the pin names one. `cuflynx-modules fetch|status` downloads
+  them ahead of time for offline machines.
+- A CellML model with no variable of integration (algebraic: no `<diff/>`, no `time`) runs under
+  `CVODE_myokit`: the solver's copy gets an `environment.time`, the file is unchanged, and each
+  output is its value at the current parameters, at every output time. The python, casadi and
+  `BE_batched_c` generators refuse one, naming `CVODE_myokit`.
+
+- `cuflynx-upgrade module-names <module_array> --module-library-dir <library>/modules` retypes a
+  model's modules whose version the module library renamed (`BVC_GI nn` to
+  `BVC_GI ArgusUNPUBLISHED_v01`), from the plain renames of the library's `renames.json`, and
+  lists the instances `cuflynx-upgrade junctions` converts. Generation's "combination ... doesn't
+  exist" error names the command.
+- `cuflynx-upgrade heart <module_array> --module-library-dir <library>/modules` moves a model's
+  flat heart (`heart vp`, `vp_LVprop`, `vp_wCont`, `vp_wCont_ASD`, `vp_wCont_nonstiff`, or their
+  older types) onto the module library's heart supermodule, as the library's `renames.json`
+  `heart_parameters` says: the module array (neighbours per submodule, the ASD shunt as an
+  instance; a neighbour under an older name whose ports the submodules do not take, such as
+  an `nn_lv` elastance effector, takes the library's name; a CSV becomes JSON), the parameters
+  file, and the names in obs_data and
+  params_for_id (a `scale` modifier entry takes each new parameter, at whatever factor; a
+  `targets` entry whose new parameters take different factors is refused, naming that
+  entry form). The converted models give the same pressures, volumes and flows. See
+  "Models made with the flat heart" in the design-model docs.
 
 ### Changed
 
+- **Breaking:** `user_inputs.yaml` no longer holds `pre_time` or `sim_time`. Every run, a plain
+  simulation too, takes its times from the `protocol_info` of the obs_data that
+  `param_id_obs_path` names (a plain simulation runs experiment 0's first sub-experiment; its
+  obs_data may have no data items). A user_inputs file that sets them is refused;
+  `cuflynx-upgrade user-inputs <user_inputs.yaml>` moves them into that obs_data's
+  `protocol_info` when it has none, warns when it has different times, and removes them from
+  the file. A configuration dict built in code may still set them. (#597)
+- A calibration workflow's calibration step saves no reconstruction or error-bar figure: each page
+  was three files (eps, pdf and png) per observable and experiment, which filled a study of many
+  runs with thousands of files. The step keeps its data and error vectors, and the run still draws its
+  trace plots; `WorkflowBuilder.plot_step(id)` draws the other figures of a finished step.
+  `cuflynx-calibration-workflow --no-trace-plots` (`run_calibration_workflow(...,
+  trace_plots=False)`) leaves out the trace plots too, for an app that draws its own. The
+  `all_outputs_with_best_param_vals_exp_<e>_plot.npz` copies are no longer written in a step. A
+  step's result names its error vectors also when an item's label could not be drawn.
+- `ModuleShadowWarning` is one line: how many module types more than one source defines
+  differently, and how many are taken from each source (the types named when five or fewer).
+  It was one line per type with both config paths, about 490 KB for a physiome-modules
+  checkout listed in `module_library_dirs`. The debug log (`libcuflynx.utilities.module_library`)
+  lists every copy, and the warning's `shadowed` maps each type it counts to its copies. A copy
+  whose config entry and CellML file match the one it shadows gives no warning.
+- The 3compartment starter model comes from the module library: `cuflynx-init` copies the
+  pinned release's `3compartment` system model (module array JSON, parameters, obs_data,
+  params_for_id) into `resources/`, and `cuflynx-modules system-model NAME [--into DIR]
+  [--library-dir DIR] [--force]` copies any system model of a library
+  (`utilities.system_models.copy_system_model`). The repository's `resources/3compartment_*`
+  files are removed; the tests keep theirs in `tests/test_inputs/resources/`. The
+  `workflow_quickstart` notebook copies the model the same way and names the library to its
+  `WorkflowBuilder`.
+- A derivation leaves a parameter set by hand as it is, as it does a calibrated one: the
+  host's derivations too, not only a library's (`cuflynx-derive` neither checks nor writes it,
+  and generation keeps it a parameter). `derivations.is_calibrated` and `calibrated_outputs`
+  are now `is_kept` and `kept_outputs`, with the origins in `KEPT_ORIGINS`.
+- libcuflynx pins physiome-modules v2026.12.2, so a model whose user inputs leave
+  `use_builtin_modules` unset generates from that release; `use_builtin_modules: true` still
+  gives the built-in modules. Every model shipped with libcuflynx (`resources/`, the test
+  models, the `cuflynx-init` starter, the tutorial and the benchmarks) is converted to the
+  library's module names with `cuflynx-upgrade module-names`, `junctions` and `heart`; the flat
+  hearts move onto the library's heart supermodule, except `vp_Ca` and `vp_wCont_mitral`, which
+  the library keeps as versions. The test-only module types move from the built-ins to
+  `tests/test_inputs/test_modules`.
+- `module_config_user` no longer defines the module types the module library has with the same
+  equations: the `artery`, `arteriole`, `capillary`, `venule` and `vein` `pp/pv/vp/vv_micro` types
+  and `simple pp/pv/vp/vv_noI`, so a run no longer warns that the library shadows them. The
+  library's `arteriole`, `venule`, `vein` and `capillary pv/vv_micro` are in uL rather than m3.
+  `artery vv_micro` stays until its `u = u_0 + u_C + u_ext + 2` (the library's has no `+ 2`) is
+  settled.
+- On an emulator (`use_emulator: true`), the genetic algorithm and CMA-ES predict each
+  generation in one emulator call on rank 0 (`ParamID.get_costs_from_ensemble`), as the MCMC
+  ensemble does since #490, instead of one call per candidate spread over the ranks. Same
+  candidates, same result; solver-backed runs are unchanged (#493).
+- `resources/` holds only the 3compartment example that the tutorial, `user_inputs.yaml` and
+  `cuflynx-init` use. The test models moved to `tests/test_inputs/resources/` (the tests'
+  `resources_dir`; the benchmarks and the `generation_and_calibration` notebook read them there).
+  Models that physiome-modules already holds, backup copies and one-off scripts were removed,
+  with `libcuflynx/utilities/elic_run.py`. The few study files physiome-modules lacks
+  (`aortic_bif_hybrid_V2`, the ADAN arm's extra parameters, the pulmonary lobe obs data) stay in
+  `resources/` until physiome-modules takes them.
+- The `cuflynx-upgrade` conversions (`libcuflynx.upgrade`, `heart_upgrade`, `junction_upgrade`)
+  raise `CAInputError` on bad input when called from Python; the command still exits with the
+  message.
+- The `*_in_range` operations, and the windowed spike, AP-threshold and `steady_state_min`/`avg`
+  operations, include their window's end sample: `[start_frac, end_frac]` covers samples
+  `int(start_frac*(n-1))` to `int(end_frac*(n-1))`, both included. A feature can move by one
+  sample; `steady_state_min`/`avg` are `min_in_range`/`mean_in_range` over `[0.5, 1]`. The
+  `*_in_range` operations now also run on `casadi_python` models.
+- `CVODE_myokit` returns a constant output (one Myokit cannot log) at every output time, not as
+  a single value, so it lines up with the time series.
 - The module config, module array and parameters schemas are now
   [physiome_schemas](https://github.com/physiomelinks/physiome_schemas) v0.1.0, shared with
   PhLynx, CUFLynx and physiome-modules. Their rules are unchanged; their `$id` names
   physiome_schemas. They ship in `libcuflynx/schemas/physiome_schemas/`, and
   `libcuflynx.schemas.PHYSIOME_SCHEMAS` gives the pinned tag and commit. Format changes to these
   files are physiome_schemas PRs; `python -m libcuflynx.schemas.pin_physiome_schemas` re-pins.
+- The module library is now [physiome-modules](https://github.com/physiomelinks/physiome-modules)
+  (renamed from circulatory-autogen-modules; its reports are at
+  https://physiomelinks.github.io/physiome-modules/). The docs and CI use the new name; the tests
+  find a `physiome-modules` checkout beside this repository, or one still in a
+  `circulatory-autogen-modules` folder.
+
+### Removed
+
+- The generator's generic junction walk (the `generic_junction_connection` component and the
+  special mapping of modules whose type starts with `Min_`, `Nout_` or `MinNout_`) is gone; no
+  module the pinned physiome-modules release defines has those types. A model that still uses one
+  raises `CAInputError` naming its junction modules and `cuflynx-upgrade junctions`, which replaces
+  them with vessels whose end sums the flows at the node (#829).
+- libcuflynx ships no modules of its own: `generators/resources` keeps only
+  `base_script.cellml` and `units.cellml`, and the checkout's `module_config_user/` modules
+  are gone. Every model is generated from the physiome-modules release libcuflynx pins, plus any
+  `module_library_dirs`, `external_modules_dir` and the user directory's `module_config_user/`
+  (read whenever it exists). A user_inputs file, workflow or `ModuleSources` given
+  `use_builtin_modules` (either value) raises `CAInputError` saying the flag is no longer needed
+  and to delete the line: the pinned release is always read, so it has nothing to switch.
+  With no pinned release, generation needs `module_library_dirs` or `external_modules_dir`. A study manifest's
+  older `use_builtin_modules` is dropped when it is read. `cuflynx-upgrade module-config` /
+  `supermodule-instances` and `cuflynx-upgrade parameter-names` lose `--no-builtin-modules`;
+  `package_resources.builtin_module*` become `generator_resource` / `generator_resource_path`.
+  `cuflynx-upgrade parameter-names` reads its registries through `ModuleSources`, so a
+  library that redefines a pinned-release module shadows it instead of failing as defined twice.
+
+### Fixed
+
+- A trace plot's phase label no longer runs through a trace that is high under it: the y-axis
+  is raised until every label sits above the data under it (T-1087).
+- A trace plot no longer lists an empty "(not fitted)" legend entry for a helper item (a std
+  of 1e10 or more, read by a later item's `operation_kwargs`): it draws the calibrated model's
+  value over the item's window, solid, labelled with the items it feeds
+  (`u_e_with_sugar (model, feeds u_e_depolarisation)`). A legend key says the solid lines
+  are the calibrated model's values; they are drawn above the model's trace (T-1108).
+- A trace plot draws each target's data dashed with its 80% likelihood interval shaded, in
+  place of a ±1 std band, so a target scored by any likelihood gets the right interval:
+  `trace_plot_rules.likelihood_interval` gives value ± 1.28 std for `gaussian_MLE` and `MSE`,
+  ± ln 5 std for `AE`, and for any other `@is_MLE` cost the 10th and 90th percentiles of its
+  likelihood on a grid. A cost that is not a likelihood says `no interval`; an item with
+  weight 0 says `weight=0` in the legend (T-1108).
+
+- AADC's `semi_implicit_signed` tape strategy computes the rates at each sub-step's time, as
+  the forward run does. It computed them at t = 0, so for a model whose rates depend on the
+  time its cost and gradient were those of another model. `bdf_newton` and
+  `gradient_strategy: kernel`, which record the rates once with no time input, raise
+  `NotImplementedError` for such a model. Generated models drive time through a clock state and
+  are unaffected (#359).
+- `all_outputs_with_best_param_vals_exp_<e>.npz` (and its `_plot` copy) holds the whole
+  experiment: every sub-experiment's outputs joined, with `environment.time` the experiment's
+  time after its warm-up. It held only the last sub-experiment, so the trace plots stretched
+  that over the whole experiment (`ProtocolExecutor.run_experiment_all_outputs`).
+- AADC's `implicit_euler_ift` raises, naming the state, when the solve of a step stops before
+  the step is solved; each state's residual is checked against its own scale. On a stiff model
+  the solve stopped with the small states unsolved and the run returned a smooth, wrong trace
+  (3compartment: `u_lv` 42 % off on average), which a calibration would fit (#348).
+- The python, casadi_python and aadc_python helpers keep an offline warm-up
+  (`offline_pre_time`) on every evaluation; after the first one the cost started from the
+  model's cold initial values. The AADC gradient starts from the state the forward cost starts
+  from (the warm state, a state override, a calibrated `<state>_init`), with the first
+  sub-experiment's horizon and `params_to_change`. Its tape ignored a calibrated
+  `<state>_init` and gave it a gradient of 0 (#267).
+- An AADC tape or kernel is recorded again when a value it holds as a constant changes (a
+  parameter that is not calibrated, the times, the method, the observed variables). Each was
+  recorded once and then replayed those first values: `bdf_newton`'s forward run simulated its
+  first parameter set on every later run, and its gradient failed with an `IndexError` after a
+  forward run (#265).
+- A test that runs Myokit's CVODE (`CVODE_myokit`) skips where Myokit finds no SUNDIALS, with a
+  reason that names SUNDIALS, instead of failing on the compiler not finding its headers. A job
+  with `sundials` in `CUFLYNX_REQUIRED_BACKENDS` fails it as before (`tests/_myokit_sundials.py`).
+- The AADC gradient (`model_type: aadc_python` with `do_ad`) refuses a protocol with several
+  sub-experiments or cost experiments on every method, not only on the standard tape:
+  `bdf_newton` and both `semi_implicit_signed` strategies (`tape`, `kernel`) returned the cost
+  and gradient of the first segment alone, without an error (#258).
+- A run whose launcher started several ranks but whose processes each see an MPI.COMM_WORLD of
+  one (an mpiexec from another MPI implementation than mpi4py's, such as MPICH's Hydra with an
+  Open MPI mpi4py) raises naming the mismatch before it writes anything. Each process used to
+  run the whole job as rank 0, all of them in the same output directories.
+- A CellML derivation's fixed constant takes the parameters file's
+  `derivation_<name>/<constant>` when it has one, as the generated model does, in
+  `evaluate_derivations`, `check_derivations` and `cuflynx-derive`. They took the CellML file's
+  initial value, so `cuflynx-derive` reported a correct cached value as stale and `--write`
+  would have overwritten it. `cuflynx-derive` says where each fixed constant's value comes from.
+- CMA-ES fills every rank in each generation: its population is rounded up to a multiple of
+  the rank count. nevergrad's CMA for a bounded box asked ranks + 1 candidates, so every
+  generation was a full round of evaluations and then one evaluation while the other ranks
+  waited (16 ranks: population 17, now 32) (#837).
+- `workflow_model(..., "target")` lists in `waiting_for` only the steps not yet run that give the
+  target values (calibration, set and combine steps that are not point steps). A sweep, simulate,
+  figure, analysis or point step that had not run was listed too, so CUFLynx's Target box said
+  "Not yet calibrated: <sweep>".
+- A unit defined in two module libraries is compared by value: an exponent of `-1` is `-1.0`,
+  an exponent or multiplier of 1 is the same written or left out, and `meter`/`liter` are
+  `metre`/`litre`. Such units are written once, not refused as defined differently.
+- A calibration of a parameter a python derivation sets starts from the derivation's value
+  (clipped to the entry's bounds), not the model file's, as the simulation helper does. The
+  step's calibrated model holds what its python derivations give at the best fit, and those
+  values go to `merged_parameters` (origin `derived`) under every value a step calibrated or
+  set, so the end-of-run target, generated without obs_data, is the fitted model; a calibrated
+  parameters file keeps their `derivation`.
+- A calibration workflow step whose model is a module array generates it with the array's
+  `<prefix>_derivations.json` (and the files it names), and with the step's obs_data, so its
+  derivations' obs_data inputs and series reach the step's model. Before, a step ignored them.
+  The target model generated at the end of a run, which has no obs_data, still keeps its
+  parameters file's values for what they derive.
+- `cuflynx-upgrade module-config` and `parameters` convert a module config whatever its file is
+  called (a JSON list such as `heart_wCont_2port.json`, as an external modules directory may
+  hold). Before, `module-config` renamed its keys and then stopped with an AttributeError.
+- `--external-modules-dir` of `cuflynx-upgrade parameter-names`, `junctions`, `heart` and
+  `supermodule-instances` is repeatable, as `external_modules_dir` may list several directories.
+  Before, only the last one given was read, and the parameters of modules in the others kept
+  their older names without a message.
+- `prediction_plots` draw a data_item that reads a model variable directly in its own unit
+  (#243), as the calibration plots do: a time course's model output is converted to the unit
+  of the output's series data_item and the axis names it, and a feature point's model value
+  and data are both in the item's unit. Before, `cuflynx-run-predictions` and the workflow's
+  `prediction_plots` figure drew the data in its unit beside the model output in the model's,
+  and a calibration drew both in the model's under the item's unit. A nested vessel's variable
+  (`SN/soma/membrane/V`) now has its units found, so its items are converted too.
+- A console command whose MCMC ran emcee or zeus on several ranks (`cuflynx-param-id`,
+  `cuflynx-calibration-workflow`) exited 1 after writing every result: the sampler's worker pool
+  sent its stop message again at exit, after `MPI.Finalize`, and Open MPI aborted the job. It now
+  exits 0.
+- `CVODE_myokit`: setting a constant moves a state whose initial value depends on it through
+  computed variables (`x(0) = x_init`, `x_init = a * b`), not only one whose initial value
+  names it. Before, such a state kept its old initial value, so calibrating the constant
+  changed nothing. With FSA on and every parameter left to finite differences, a run no longer
+  fails.
+- `substitute_parameter_values` (the calibrated-model writer) finds PhLynx's
+  `instance_parameters` and `global_parameters` by their component ids. In a model where a
+  modeller's own component has the name, PhLynx calls its own `instance_parameters_1`; the
+  value went into the modeller's component, or was left unresolved (CUFLynx #307).
+- A model coupled to 1D (`couple_to_1d`) with a supermodule, such as a heart supermodule, now
+  generates: the 0D part of the 1D split no longer stops on its expanded names (`heart__lv`).
+- A parameterisation value of `TODO` (the module library's placeholder for a value the model
+  must supply, such as a boundary condition's input) is left out, so the parameter is reported
+  missing. It had been written into the model's CellML as the value `TODO`.
+- A model's modules file writes each component only from the CellML file of the module config
+  entry the model uses. Two sources defining a component of one name for different modules
+  (`module_config_user`'s `material_prop_visco_const` and the library's `Olufsen2000_v01` both
+  define `material_prop_visco_const_type`) had both been written, and the first one read won.
+
+- The AADC gradient (`model_type: aadc_python` with `do_ad`) refuses a params_for_id grouped row
+  or modifier entry, naming the backends that support them. It had returned the gradient for the
+  entry's first member only, and set a modifier's members to theta itself (#391).
+- UQ with `library: pymc` and `pymc_method: smc` runs. `pm.sample_smc` pickles the model for its
+  worker process, even with `cores=1`, and the log posterior's pytensor Op could not be pickled,
+  so every SMC run aborted with `Can't pickle as_op()` (CUFLynx#360).
+- An MCMC started from a calibration whose best fit sits on a bound of a parameter's range no
+  longer fails, now and then, with emcee's `ValueError: Initial state has a large condition
+  number`. The walkers the starting ball puts past the bound are reflected back inside, rather
+  than clipped to one shared value.
+- A calibration workflow's `run(ranks=N)` also leaves MPICH's `HYDRA_CONTROL_FD` out of the
+  environment of the `mpiexec` it starts. `launcher_environment` (the environment of a child
+  process started from inside an MPI job) moves to `libcuflynx.utilities.mpi_utils`.
+- Tests that start a child process now give it the environment without the suite's MPI job.
+  Under `mpiexec` the child had tried to join the job, failed in `MPI_Init`, and left the run
+  hanging in `MPI_Finalize` after its tests had finished (#772).
+
+### Fixed
+
+- After a `CVODE_myokit` model compiled, every warning sent through Python's logging (such as
+  matplotlib's PostScript one when `plot_outputs` saves `.eps` figures) printed
+  `--- Logging error --- ValueError: I/O operation on closed file` instead of the warning.
+  setuptools set up the root logger during Myokit's compile, while Myokit had pointed stdout
+  and stderr at temporary files it then closed. Those handlers are now removed after each
+  compile; logging the user configured is left alone.
+- A module whose CellML gives its elements ids (`id`, or the CellML 1.1 `cmeta:id` that PhLynx
+  annotations name variables by) generates. The ids were copied into the generated modules file,
+  so two instances of the module repeated them in the flattened model, which libCellML and Myokit
+  refuse, and a `cmeta:id` made the file invalid XML. The generated model leaves them out.
+- `CVS0DParamID.plot_outputs()` under MPI plots on rank 0 and returns on the other ranks. Every
+  other rank stopped with `AttributeError: ... no attribute 'plot_dir'`, as only rank 0 has the
+  output directories, so a calibration script calling it on every rank (as
+  `cuflynx-generate-pipeline`'s `run_pipeline.py` and `run_multiple_param_id` do) failed.
 
 ## 0.8.1 — 2026-12-04
 

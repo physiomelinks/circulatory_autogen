@@ -1,0 +1,26 @@
+{
+ "protocol_info": {
+  "pre_times": [
+   4.0
+  ],
+  "sim_times": [
+   [
+    1.0
+   ]
+  ],
+  "params_to_change": {}
+ },
+ "data_items": [
+  {
+   "data_item_name": "stroke volume",
+   "data_type": "constant",
+   "operation": "max_minus_min",
+   "operands": [
+    "heart/q_lv"
+   ],
+   "unit": "m3",
+   "value": 7e-05,
+   "std": 7e-06
+  }
+ ]
+}

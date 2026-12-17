@@ -1,7 +1,6 @@
 {
  "schema_version": 1,
  "global": {
-  "P_L2_E0_PI": {"value": 6666.12, "units": "J_per_m3", "data_reference": "TO_DO"},
   "beta_g": {"value": 0.0, "units": "dimensionless", "data_reference": "user_defined"},
   "rho": {"value": 1040.0, "units": "Js2_per_m5", "data_reference": "known"},
   "mu": {"value": 0.004, "units": "Js_per_m3", "data_reference": "known"},
@@ -12,6 +11,7 @@
   "d_vessel": {"value": -11.14, "units": "per_m", "data_reference": "Avolio_1980"}
  },
  "L2_E0": {
+  "u_in": {"value": 6666.12, "units": "J_per_m3", "data_reference": "TO_DO"},
   "E": {"value": 179868.5661204493, "units": "J_per_m3", "data_reference": "TO_DO"},
   "l": {"value": 2.3237999999999997e-06, "units": "metre", "data_reference": "TO_DO"},
   "r_0": {"value": 2.8639999999999996e-06, "units": "metre", "data_reference": "TO_DO"},
@@ -140,6 +140,7 @@
   "u_ext": {"value": 0.0, "units": "J_per_m3", "data_reference": "TO_DO"}
  },
  "L2_E16": {
+  "u_out": {"value": 666.612, "units": "J_per_m3", "data_reference": "TO_DO"},
   "E": {"value": 119486.75518662305, "units": "J_per_m3", "data_reference": "TO_DO"},
   "l": {"value": 8.925999999999999e-07, "units": "metre", "data_reference": "TO_DO"},
   "r_0": {"value": 5.591599999999999e-06, "units": "metre", "data_reference": "TO_DO"},
@@ -186,8 +187,5 @@
   "u_0": {"value": 0.0, "units": "J_per_m3", "data_reference": "TO_DO"},
   "u_ext": {"value": 0.0, "units": "J_per_m3", "data_reference": "TO_DO"},
   "theta": {"value": 0.0, "units": "dimensionless", "data_reference": "TO_DO"}
- },
- "L2_E16_PO": {
-  "P": {"value": 666.612, "units": "J_per_m3", "data_reference": "TO_DO"}
  }
 }

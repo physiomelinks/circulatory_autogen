@@ -153,6 +153,15 @@ def test_algebraic_loop_is_refused(tmp_path):
 
 
 @pytest.mark.unit
+def test_model_with_no_variable_of_integration_is_refused_naming_cvode_myokit():
+    path = os.path.join(os.path.dirname(__file__), 'test_inputs', 'derivations', 'derivations',
+                        'systemic_resistance.cellml')
+    _, am = kernel_ir.analyse_cellml(path)
+    with pytest.raises(kernel_ir.KernelIRError, match='no variable of integration.*CVODE_myokit'):
+        kernel_ir.build_kernel_model(am)
+
+
+@pytest.mark.unit
 def test_derivative_rules_of_the_intermediate_form():
     tangent = lambda name, j: None                                # noqa: E731
     x = ('y', 0)

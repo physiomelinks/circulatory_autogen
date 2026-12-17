@@ -361,3 +361,26 @@ def test_validate_params_to_change_rejects_mismatched_lengths():
     }
     with pytest.raises(ValueError, match='params_to_change shape mismatch'):
         validate_params_to_change(protocol_info)
+
+
+def test_run_experiment_all_outputs_joins_subexperiments():
+    """
+    run_experiment_all_outputs gives every variable over the whole two-subexperiment
+    experiment: each sub-experiment's series joined (the shared boundary point once) on the
+    experiment's time after the warm-up.
+    """
+    protocol_info = _load_protocol_info()
+    executor = ProtocolExecutor(_make_myokit_helper(sim_time=0.35, pre_time=0.1))
+
+    ok, by_sub, _, t_by_exp = executor.run_protocol(
+        protocol_info, all_results_as_dict=True)
+    assert ok
+    merged = executor.run_experiment_all_outputs(protocol_info, 0)
+
+    t = merged['environment.time']
+    np.testing.assert_allclose(t, t_by_exp[0])
+    np.testing.assert_allclose([t[0], t[-1]], [0.0, 0.35 + 0.85], atol=1e-9)
+    name = 'soma_SN.v' if 'soma_SN.v' in merged else next(
+        k for k in merged if k != 'environment.time' and np.size(merged[k]) == t.size)
+    joined = np.concatenate([by_sub[(0, 0)][name], by_sub[(0, 1)][name][1:]])
+    np.testing.assert_allclose(merged[name], joined)

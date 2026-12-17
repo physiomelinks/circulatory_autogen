@@ -294,24 +294,31 @@ def test_tightening_rtol_past_the_floor(tmp_path):
     import warnings as _warnings
     from libcuflynx.solver_wrappers.myokit_helper import MYOKIT_ERROR_CONTROLS_SENSITIVITIES
 
-    tight = {'solver': 'CVODE_myokit', 'rtol': 1e-12, 'atol': 1e-12}
-    engine = _engine(tmp_path, 'native', _NATIVE_PARAMS, solver_info=tight)
-    # The warning belongs to enabling FSA, which happens on the first gradient call (the
-    # simulation is rebuilt with sensitivities then), not to constructing the helper.
-    with _warnings.catch_warnings(record=True) as caught:
-        _warnings.simplefilter('always')
-        _, grad = engine.get_cost_and_jac_fsa(np.array([1.0]))
-    warned = any('less* accurate as rtol' in str(w.message) for w in caught)
-    rel_err = abs(float(grad[0]) - _cost_gradient_closed_form(1.0)) / abs(
-        _cost_gradient_closed_form(1.0))
+    def rel_err(rtol, where):
+        engine = _engine(where, 'native', _NATIVE_PARAMS,
+                         solver_info={'solver': 'CVODE_myokit', 'rtol': rtol, 'atol': 1e-12})
+        # The warning belongs to enabling FSA, which happens on the first gradient call (the
+        # simulation is rebuilt with sensitivities then), not to constructing the helper.
+        with _warnings.catch_warnings(record=True) as caught:
+            _warnings.simplefilter('always')
+            _, grad = engine.get_cost_and_jac_fsa(np.array([1.0]))
+        warned = any('less* accurate as rtol' in str(w.message) for w in caught)
+        exact = _cost_gradient_closed_form(1.0)
+        return abs(float(grad[0]) - exact) / abs(exact), warned
+
+    tight_err, warned = rel_err(1e-12, tmp_path / 'tight')
     if MYOKIT_ERROR_CONTROLS_SENSITIVITIES:
         assert not warned
-        assert rel_err < 1e-5, f'rtol=1e-12 FSA gradient rel err {rel_err:.2e}'
+        assert tight_err < 1e-5, f'rtol=1e-12 FSA gradient rel err {tight_err:.2e}'
     else:
         assert warned
-        assert rel_err > 1e-4, (
+        # How much worse depends on the SUNDIALS build (2.9e-5 on one, 3e-3 on another), so
+        # the gradient is compared with the same model's at rtol=1e-8, not with a fixed size.
+        loose_err, _ = rel_err(1e-8, tmp_path / 'loose')
+        assert tight_err > loose_err, (
             f'rtol=1e-12 no longer degrades the FSA gradient on this Myokit (rel err '
-            f'{rel_err:.2e}); MYOKIT_ERROR_CONTROLS_SENSITIVITIES has the wrong version bound')
+            f'{tight_err:.2e}, {loose_err:.2e} at rtol=1e-8); '
+            f'MYOKIT_ERROR_CONTROLS_SENSITIVITIES has the wrong version bound')
 
 
 @pytest.mark.integration

@@ -38,11 +38,11 @@ import traceback
 import numpy as np
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-RESOURCES = os.path.join(REPO, 'resources')
+RESOURCES = os.path.join(REPO, 'tests', 'test_inputs', 'resources')
 
 
 def resource_models():
-    """Model names in resources/: module arrays with parameters, and standalone CellML files."""
+    """Model names in tests/test_inputs/resources/: module arrays with parameters, and standalone CellML files."""
     names = []
     for f in sorted(os.listdir(RESOURCES)):
         if f.endswith('_module_array.csv'):

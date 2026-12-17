@@ -14,6 +14,7 @@ import pytest
 import yaml
 
 from libcuflynx.scripts import generate_pipeline_script as gps
+from libcuflynx.utilities.mpi_utils import launcher_environment
 
 
 @pytest.fixture
@@ -240,7 +241,7 @@ def test_bundle_is_runnable_end_to_end_with_every_stage_off(study, tmp_path):
     out = tmp_path / "bundle"
     gps.write_pipeline_bundle(study, str(out))
 
-    env = dict(os.environ)
+    env = launcher_environment(os.environ)
     src_dir = os.path.join(
         os.path.dirname(os.path.dirname(os.path.abspath(gps.__file__))), "..")
     env["PYTHONPATH"] = os.path.abspath(src_dir) + os.pathsep + env.get("PYTHONPATH", "")

@@ -701,7 +701,15 @@ def module_array_csv_to_records(path):
     '''
     df = pd.read_csv(path, dtype=str, na_filter=False)
     df = df.rename(columns=lambda c: str(c).strip())
-    df = normalise_module_array_columns(df, source=str(path))
+    return string_frame_records(normalise_module_array_columns(df, source=str(path)))
+
+
+def string_frame_records(df):
+    '''
+    The rows of a string module-array frame (current column names; the form
+    ``vessel_records_to_string_frame`` writes) as raw records, as ``module_array_csv_to_records``
+    reads a CSV's.
+    '''
     records = []
     for row in df.itertuples(index=False, name=None):
         record = {}

@@ -76,13 +76,10 @@ _CHILD = textwrap.dedent(
 
 def _import_concurrently(mode, home, n_procs=N_PROCS):
     """Import Myokit in ``n_procs`` processes at once, into ``home``. Returns their errors."""
-    env = dict(os.environ, HOME=home, PYTHONPATH=SRC_DIR)
-    # The suite itself runs under mpiexec, and a process started inside that job inherits the
-    # launcher's variables and tries to join it -- which fails, because it was never launched.
-    # These children are deliberately plain processes, so drop the job's fingerprints.
-    for key in list(env):
-        if key.startswith(('OMPI_', 'PMIX_', 'PMI_', 'ORTE_', 'OPAL_')):
-            del env[key]
+    from libcuflynx.utilities.mpi_utils import launcher_environment
+
+    # These children are deliberately plain processes, outside the suite's mpiexec job.
+    env = dict(launcher_environment(os.environ), HOME=home, PYTHONPATH=SRC_DIR)
     # Keep the user site dir reachable: HOME is being redirected, and on some installs that is
     # where Myokit lives.
     env.setdefault('PYTHONUSERBASE', os.path.join(os.path.expanduser('~'), '.local'))

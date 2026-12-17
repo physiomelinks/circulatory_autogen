@@ -19,6 +19,7 @@ from libcuflynx.sensitivity_analysis.parameter_reduction import (
     SensitivityFilesError,
     run_param_reduction, sobol_run_files)
 from libcuflynx.sensitivity_analysis.sobolSA import jacobian_options
+from libcuflynx.utilities.mpi_utils import launcher_environment
 from libcuflynx.utilities.params_for_id_file import write_params_for_id
 
 PARAMS = ['m/A', 'm/B', 'm/C', 'm/D']
@@ -104,6 +105,23 @@ def test_pca_keeps_one_of_two_parameters_that_move_the_data_together(tmp_path):
     simple = [row['parameter'] for row in SobolReduction(n_params=2).reduce(
         run, source, str(tmp_path / 'simple' / 'kept.json'))]
     assert set(simple) == {'m/C', 'm/D'}
+
+
+@pytest.mark.unit
+def test_a_reduction_names_a_nested_vessels_parameters_by_their_path(tmp_path):
+    """Sobol names a nested vessel's parameter by its model name (h__lv/C); the reduction
+    reports it as the params_for_id writes it (h/lv/C), which add_reduction takes back."""
+    model_names = ['m/A', 'm/B', 'h__lv/C', 'h__lv/D']
+    run = _write_sobol_run(str(tmp_path / 'sa'), params=model_names)
+    source = _params_for_id(str(tmp_path / 'params_for_id.json'),
+                            ['m/A', 'm/B', 'h/lv/C', 'h/lv/D'])
+    kept = SobolReduction(n_params=2).reduce(run, source, str(tmp_path / 'out' / 'kept.json'))
+    assert {row['parameter'] for row in kept} == {'h/lv/C', 'h/lv/D'}
+    report = json.loads((tmp_path / 'out' / 'param_reduction.json').read_text())
+    assert {row['parameter'] for row in report['selected']} == {'h/lv/C', 'h/lv/D'}
+    for names in (['h/lv/C', 'm/A'], ['h__lv/C', 'm/A']):
+        out = str(tmp_path / 'by_hand' / 'kept.json')
+        assert ParamReduction.write_params_for_id(source, out, names) == 2
 
 
 @pytest.mark.unit
@@ -219,7 +237,7 @@ def test_a_failing_reduction_raises_on_every_rank_instead_of_hanging_them(tmp_pa
     import sys
     script = tmp_path / 'run.py'
     script.write_text(_RAISING_REDUCTION_SCRIPT)
-    env = dict(os.environ, OMP_NUM_THREADS='1')
+    env = dict(launcher_environment(os.environ), OMP_NUM_THREADS='1')
     try:
         proc = subprocess.run(['mpiexec', '-n', '2', sys.executable, str(script)], env=env,
                               capture_output=True, text=True, timeout=60)

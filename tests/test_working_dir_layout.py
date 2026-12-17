@@ -25,6 +25,7 @@ from libcuflynx.param_id.calibrated_model import (calibrated_model_name,
 from libcuflynx.param_id.paramID import UQ_CASE_METHOD, case_dir_name
 from libcuflynx.scripts import generate_pipeline_script as gps
 from libcuflynx.utilities import cuflynx_study
+from libcuflynx.utilities.mpi_utils import launcher_environment
 
 TEST_INPUTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "test_inputs")
 PREFIX = "Lotka_Volterra_forced"
@@ -74,7 +75,12 @@ def _bundle_yaml(out_dir):
 
 
 def _run_bundle(out_dir, timeout):
-    env = dict(os.environ)
+    """Run the bundle's run_pipeline.py as a fresh process, outside this suite's MPI job.
+
+    Under ``mpiexec`` the child would inherit the job's launcher variables and start MPI as
+    a second rank 0 of it: its MPI_Init fails, and this process then hangs in MPI_Finalize.
+    """
+    env = launcher_environment(os.environ)
     src_dir = os.path.abspath(os.path.join(os.path.dirname(gps.__file__), "..", ".."))
     env["PYTHONPATH"] = src_dir + os.pathsep + env.get("PYTHONPATH", "")
     env.pop("CIRCULATORY_AUTOGEN_SRC", None)

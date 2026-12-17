@@ -65,6 +65,9 @@ def build_parser():
                              'file, as <name>_calibrated_parameters.json, and for a CellML '
                              'target the CellML with those values beside the source, as '
                              '<model>_calibrated.cellml')
+    parser.add_argument('--no-trace-plots', dest='trace_plots', action='store_false',
+                        help='do not draw the trace plots of the calibration steps at the end '
+                             'of the run')
     parser.add_argument('--pack', default=None, metavar='DIR',
                         help='copy every file the workflow needs to run (its inputs, module '
                              'versions and settings files, none of its results) into the new '
@@ -140,7 +143,8 @@ def run(args):
         args.workflow, output_dir=args.output_dir, module_library_dirs=args.module_library_dirs,
         from_step=args.from_step, only=args.only, stale_only=args.stale_only,
         dry_run=args.dry_run,
-        write_calibrated=args.write_calibrated, progress=_print_progress)
+        write_calibrated=args.write_calibrated, trace_plots=args.trace_plots,
+        progress=_print_progress)
     if MPI.COMM_WORLD.Get_rank() != 0:
         return result
     if args.dry_run:

@@ -5,7 +5,10 @@ DEBUG: false # TODO change back
 # commented out unless you are pointing at your own config; a committed value here would send
 # every fresh clone to a file that only exists on one machine. Example:
 # user_inputs_path_override: /abs/path/to/my_study/user_inputs.yaml
-file_prefix: 3compartment 
+# file_prefix names the model: resources/<file_prefix>_module_array.json and its parameters. The
+# 3compartment model comes from the module library; copy it into resources/ with
+#   cuflynx-modules system-model 3compartment
+file_prefix: 3compartment
 # input_param_file (nested JSON, in resources) holds the model's parameter values. When values are
 # missing, generation writes <file_prefix>_parameters_unfinished.json in resources with
 # EMPTY_MUST_BE_FILLED where a value is needed. A parameters CSV is refused; convert it with
@@ -39,24 +42,17 @@ param_id_method: CMA-ES
 #_______ Automatic Differentiation __________
 do_ad: false
 
-# pre_time is the amount of time simulated to get to steady state
-# TODO this is not important if it is specified in the obs_data.json file
-# TODO I should remove it here and only specify in the obs_data.json file?
-pre_time: 20
-# sim_time is the amount of simulation time where the outputs are compared to ground truth
-# NOTE: If doing freq domain fitting make sure the simulation is periodic and the sim time is the period.
-sim_time: 2
-
-# specifying number of heart periods has been made obsolete. If you want to do this, do it when preprocessing
-# and set the pre_time and sim_time accordingly.
+# The simulation times come from the obs_data's protocol_info (param_id_obs_path, below): its
+# pre_times are simulated to reach a steady state and not logged, its sim_times are logged and
+# compared to the data. For frequency-domain fitting, make the simulation periodic and the sim
+# time its period.
 
 # it is recommended that users create their own CA_user directory to store input resources and output generated model files. e.g.
 # resources_dir: /path/to/my_study/resources
 # generated_models_dir: /path/to/my_study/generated_models
 # param_id_output_dir: /path/to/my_study/param_id_output
 # external_modules_dir: /path/to/my_study/module_config
-# module_library_dirs: [/path/to/circulatory-autogen-modules/modules]  # searched recursively
-# use_builtin_modules: false  # only use external modules / module libraries
+# module_library_dirs: [/path/to/physiome-modules/modules]  # searched recursively
 
 # Every calibration, UQ, sensitivity analysis and emulator run from this config records itself in
 # <param_id_output_dir>/<study_name>_cuflynx_study.json: the model, obs_data, params_for_id, your
@@ -87,7 +83,7 @@ couple_to_1d: false
 # Output time step (sampling) 
 dt: 0.01 # This should be smaller than all of the dt in your obs_data.json file.
 
-# solver options are: CVODE_myokit (uses Myokit, default), CVODE_libopencor (uses libOpenCOR, needs the libopencor extra), RK4_cpp (RK4 in cpp), for Python models: solve_ivp, for CasADi Python models: casadi_integrator, or for external_python models: external
+# solver options are: CVODE_myokit (uses Myokit, default), CVODE_libopencor (uses libOpenCOR, needs the libopencor extra), for cpp models: RK4, CVODE, explEul, Heun or midpoint, for Python models: solve_ivp, for CasADi Python models: casadi_integrator, or for external_python models: external
 solver: CVODE_myokit
 # These are inputs to solver_properties of the solver
 solver_info:
@@ -101,7 +97,6 @@ solver_info:
 # by user_inputs_path_override). A relative path that is not there is then taken from the user
 # directory ($CUFLYNX_USER_DIR, else this checkout, else the current directory).
 param_id_obs_path: resources/3compartment_obs_data.json
-# param_id_obs_path: resources/SN_simple_obs_data.json
 
 #_______ sensitivity analysis inputs __________
 do_sensitivity: false

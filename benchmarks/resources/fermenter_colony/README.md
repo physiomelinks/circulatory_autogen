@@ -10,7 +10,7 @@ solvers on them.
 ## Where it comes from
 
 - **Source module:** `modules/cell/generic_adaptive_cell/versions/fermenter` in
-  [circulatory-autogen-modules](https://github.com/physiomelinks/circulatory-autogen-modules) (branch
+  [physiome-modules](https://github.com/physiomelinks/physiome-modules) (branch
   `homogenisation-checks`, not yet merged), a supermodule of the library's membrane, metabolism and protein
   modules.
 - **Assembly:** AdaptOrDeity's (github.com/FinbarArgus/AdaptOrDeity) `aod-kernelgen-flatten` (its ADR 0007) takes
@@ -18,7 +18,7 @@ solvers on them.
   `content/assembled/generic_adaptive_cell/versions/fermenter` at commit `66a6024` (2026-10-11), with the
   `default` parameterisation only.
 - **Licence:** CC0-1.0, as its modules config records (`licence`, `assembled_from`). Authors: the
-  circulatory-autogen-modules contributors.
+  physiome-modules contributors.
 
 ## Regenerating
 
@@ -26,7 +26,7 @@ In AdaptOrDeity, with the libcuflynx venv:
 
 ```bash
 tools/kernelgen/.venv/bin/aod-kernelgen-flatten <flat.cellml> content/assembled generic_adaptive_cell fermenter \
-    --modules-root <circulatory-autogen-modules>/modules --supermodule-config <config.json>
+    --modules-root <physiome-modules>/modules --supermodule-config <config.json>
 ```
 
 then copy `content/assembled/generic_adaptive_cell/versions/fermenter` here (the two `.cellml` files, the

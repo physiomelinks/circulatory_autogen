@@ -306,7 +306,7 @@ noise and counts correlated outputs separately.
 **`method: manual`** keeps the parameters named in `parameters`, a choice made by hand for
 the `reason` given (both required). It reads nothing of the Sobol run; it records the choice
 where the other methods record theirs. A parameter is named as its params_for_id entry is
-labelled (`heart/E_lv_A`; a grouped entry's names joined by `+`; a modifier's name).
+labelled (`heart/lv/E_A`; a grouped entry's names joined by `+`; a modifier's name).
 
 Each writes `param_reduction.json`: the options and the kept parameters with their scores. For
 `pca` each kept parameter also has its mode, and the report lists every mode's std and variance

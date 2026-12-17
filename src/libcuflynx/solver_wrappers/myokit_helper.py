@@ -59,6 +59,25 @@ import re
 import os
 
 
+def compile_simulation(*args, **kwargs):
+    """``myokit.Simulation(*args, **kwargs)``, leaving the root logger as it found it.
+
+    Myokit compiles inside its output capture, which points ``sys.stdout`` and ``sys.stderr``
+    at temporary files and closes them afterwards. setuptools' build configures logging on
+    the root logger the first time it runs, so its handlers write to those closed files, and
+    every later warning that reaches the root logger fails with "--- Logging error ---".
+    Root handlers the compile added whose stream is then closed are removed.
+    """
+    root = logging.getLogger()
+    before = set(root.handlers)
+    try:
+        return myokit.Simulation(*args, **kwargs)
+    finally:
+        for handler in [h for h in root.handlers if h not in before]:
+            if getattr(getattr(handler, 'stream', None), 'closed', False):
+                root.removeHandler(handler)
+
+
 # Where flattened CellML goes. A flattened model is a pure function of its input file, so
 # it is written under one stable name per input and overwritten on each run. Every model
 # path adds a file (~100 kB), so after each write only the newest
@@ -154,6 +173,23 @@ def prune_flattened_cellml_cache(cache_dir, max_files=None, keep=None):
 _MATHML_NS = '{http://www.w3.org/1998/Math/MathML}'
 
 
+def initial_value_dependencies(state):
+    """The qnames of every variable a Myokit state's initial value depends on: those its
+    expression references and, through each referenced variable that is not a state but has an
+    equation, the ones that equation references in turn. Empty for a literal initial value."""
+    initial = state.initial_value()
+    pending = list(initial.references()) if initial is not None else []
+    found = set()
+    while pending:
+        var = pending.pop().var()
+        if var.qname() in found:
+            continue
+        found.add(var.qname())
+        if not var.is_state() and var.rhs() is not None:
+            pending.extend(var.rhs().references())
+    return found
+
+
 def _all_components(parent):
     for i in range(parent.componentCount()):
         component = parent.component(i)
@@ -216,6 +252,28 @@ def scale_derivatives_to_free_time(model, flat_model):
 # used to fill in the partner when only one is set (set_tolerance takes both).
 CA_DEFAULT_ABS_TOL = 1e-8
 CA_DEFAULT_REL_TOL = 1e-6
+
+
+def add_time_if_missing(model):
+    """Give a model with no variable of integration a ``time`` to run against.
+
+    Myokit binds ``time`` only to the CellML variable of integration, so a purely algebraic
+    model (no ``<diff/>``) imports without one and ``myokit.Simulation`` refuses it. The
+    added ``environment.time`` (``environment_<n>.time`` if that name is taken) exists only
+    in the solver's copy; the CellML file is untouched. Every output of such a model is a
+    constant, which ``_extract`` evaluates at the current parameter values.
+    """
+    if model.time() is not None:
+        return None
+    name, n = "environment", 1
+    while model.has_component(name):
+        n += 1
+        name = f"environment_{n}"
+    time = model.add_component(name).add_variable("time")
+    time.set_rhs(0)
+    time.set_binding("time")
+    time.set_unit(myokit.units.s)
+    return time
 
 
 def apply_cvodes_tolerances(simulation, solver_info, fsa_enabled):
@@ -440,6 +498,7 @@ class SimulationHelper(ExperimentTimeMixin):
             raise e
         scale_derivatives_to_free_time(model, self._last_flat_model)
         del self._last_flat_model
+        add_time_if_missing(model)
         # Don't remove temp file for debugging
         try:
             self._apply_post_import_initial_expressions(model, prepared_path)
@@ -596,12 +655,12 @@ class SimulationHelper(ExperimentTimeMixin):
             # d(dependent)/d(independent). Only FSA-eligible params are independents; params
             # that appear in a state's initial-value expression raise NotImplementedError in
             # Myokit and are handled by finite differences instead (see enable_fsa).
-            self.simulation = myokit.Simulation(
+            self.simulation = compile_simulation(
                 self.model, protocols,
                 sensitivities=(self._fsa_dependent_specs, self._fsa_independent_specs),
             )
         else:
-            self.simulation = myokit.Simulation(self.model, protocols)
+            self.simulation = compile_simulation(self.model, protocols)
         # Store baseline initial state used before any pre-simulation.
         self.original_state = self._get_simulation_model().initial_values(as_floats=True)
 
@@ -848,8 +907,15 @@ class SimulationHelper(ExperimentTimeMixin):
                 log_times=log_times,
             )
             if self._fsa_enabled:
-                # With sensitivities enabled, run() returns (log, sensitivities).
-                self.last_log, self._last_sensitivities = run_out
+                if self._fsa_independent_specs:
+                    # With sensitivities enabled, run() returns (log, sensitivities).
+                    self.last_log, self._last_sensitivities = run_out
+                else:
+                    # No parameter is a CVODES independent (all go to finite differences), so
+                    # Myokit ran without sensitivities: an empty [time][dep][indep] array.
+                    self.last_log = run_out
+                    self._last_sensitivities = np.zeros(
+                        (len(log_times), len(self._fsa_dependent_qnames), 0))
                 # Retain this sub-experiment's sensitivities; reset_states() (experiment start)
                 # clears the list, so it holds exactly the current experiment's per-sub dy/dp in
                 # sub order for get_jac_cost_fsa.
@@ -1121,26 +1187,17 @@ class SimulationHelper(ExperimentTimeMixin):
         self.default_states = state
 
     def _states_initialised_by(self, changed_qnames):
-        """States whose CellML initial value references any of ``changed_qnames``.
+        """States whose CellML initial value depends on any of ``changed_qnames``, directly or
+        through computed variables (``x(0) = x_init``, ``x_init = a * b``).
 
         Only these can be affected by the constants just written, so only these are refreshed --
         re-deriving *every* state would reset the whole vector and destroy the state a running
         multi-sub-experiment protocol has evolved into.
         """
-        affected = []
         if not changed_qnames:
-            return affected
-        for s in self._get_simulation_model().states():
-            initial = s.initial_value()
-            if initial is None:
-                continue
-            try:
-                refs = {n.var().qname() for n in initial.references()}
-            except Exception:
-                continue  # a literal initial value has nothing to depend on
-            if refs & changed_qnames:
-                affected.append(s)
-        return affected
+            return []
+        return [s for s in self._get_simulation_model().states()
+                if initial_value_dependencies(s) & changed_qnames]
 
     def _refresh_initial_states_for(self, changed_qnames):
         """Re-evaluate and apply the initial values driven by ``changed_qnames``.
@@ -1453,16 +1510,16 @@ class SimulationHelper(ExperimentTimeMixin):
             return data
         if kind == "state":
             return np.asarray([self.simulation.state()[self.state_index[qname]]])
-        if kind == "var":
-            # if qname in self.default_values:
-            #     return np.asarray([self.default_values[qname]])
-            # Evaluate algebraic variable from current model state  
-            if qname in self.qname_to_var:  
-                try:  
-                    current_value = self.qname_to_var[qname].eval()  
-                    return np.asarray([current_value])  
-                except Exception:  
-                    pass  
+        if kind == "var" and qname in self.qname_to_var:
+            # A constant (never logged) is evaluated at the current parameter values and
+            # returned at every logged time, so it lines up with the logged series.
+            try:
+                current_value = self.qname_to_var[qname].eval()
+            except Exception:
+                current_value = None
+            if current_value is not None:
+                n = len(self._get_log_time_series()) if self.last_log else 1
+                return np.full(max(n, 1), float(current_value))
         raise ValueError(self._not_found('variable', name))
 
     def _not_found(self, what, name):
@@ -1607,7 +1664,7 @@ class SimulationHelper(ExperimentTimeMixin):
         if not cand_specs:
             return [], [], []
         try:
-            myokit.Simulation(self.model, sensitivities=(dep_specs, list(cand_specs)))
+            compile_simulation(self.model, sensitivities=(dep_specs, list(cand_specs)))
             return list(cand_specs), list(cand_names), []
         except Exception:
             pass
@@ -1616,7 +1673,7 @@ class SimulationHelper(ExperimentTimeMixin):
         eligible_specs, eligible_names, ineligible_names = [], [], []
         for spec, name in zip(cand_specs, cand_names):
             try:
-                myokit.Simulation(self.model, sensitivities=(probe_dep, [spec]))
+                compile_simulation(self.model, sensitivities=(probe_dep, [spec]))
                 eligible_specs.append(spec)
                 eligible_names.append(name)
             except Exception:

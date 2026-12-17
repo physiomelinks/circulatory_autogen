@@ -10,6 +10,8 @@ import time
 
 import pytest
 
+from libcuflynx.utilities.mpi_utils import launcher_environment
+
 STUDY = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                      'benchmarks', 'param_reduction_3compartment')
 
@@ -22,6 +24,7 @@ def _run(deadline, script, *args):
     """Run ``script``; it gets what is left of the shared ``deadline`` (time.monotonic)."""
     proc = subprocess.run([sys.executable, os.path.join(STUDY, script), *map(str, args)],
                           cwd=STUDY, capture_output=True, text=True,
+                          env=launcher_environment(os.environ),
                           timeout=max(1.0, deadline - time.monotonic()))
     assert proc.returncode == 0, f'{script} failed:\n{proc.stdout[-2000:]}\n{proc.stderr[-2000:]}'
     return proc.stdout

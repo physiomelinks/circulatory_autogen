@@ -37,7 +37,8 @@ class ProtocolExecutor:
                      extra_result_variables=None,
                      exp_indices=None,
                      continue_on_failure=False,
-                     reset_after_experiment=True):
+                     reset_after_experiment=True,
+                     all_results_as_dict=False):
         """
         Run the multi-experiment / multi-subexperiment protocol loop.
 
@@ -58,7 +59,8 @@ class ProtocolExecutor:
             Values matching id_param_names.
         result_variables : list, optional
             Variables to retrieve per sub-experiment via get_results().
-            ``None`` → collect all variables via get_all_results(flatten=True).
+            ``None`` → collect all variables via get_all_results(flatten=True), or
+            get_all_results_dict() when ``all_results_as_dict`` is True.
         extra_result_variables : list, optional
             A second variable set collected in the same pass (e.g. pred_names).
         exp_indices : iterable, optional
@@ -74,6 +76,9 @@ class ProtocolExecutor:
             final sub-experiment of each experiment.  Pass False for AD
             (automatic differentiation) mode where the solver state must be
             preserved across experiments.
+        all_results_as_dict : bool, default False
+            With ``result_variables=None``, store each sub-experiment's
+            get_all_results_dict() (every variable by name) instead of a flat list.
 
         Returns
         -------
@@ -155,7 +160,11 @@ class ProtocolExecutor:
                 if success:
                     current_time += sim_time
 
-                    if result_variables is None:
+                    if result_variables is None and all_results_as_dict:
+                        results_by_sub[(exp_idx, sub_idx)] = (
+                            self.sim_helper.get_all_results_dict()
+                        )
+                    elif result_variables is None:
                         results_by_sub[(exp_idx, sub_idx)] = (
                             self.sim_helper.get_all_results(flatten=True)
                         )
@@ -194,3 +203,39 @@ class ProtocolExecutor:
                 t_by_exp[exp_idx] = t_vec - pre_times[exp_idx]
 
         return True, results_by_sub, extra_by_sub, t_by_exp
+
+    def run_experiment_all_outputs(self, protocol_info, exp_idx,
+                                   id_param_names=None, id_param_vals=None):
+        """Every variable of one experiment over all its sub-experiments, by name.
+
+        Each sub-experiment's series are joined in order, the point a sub-experiment shares
+        with the previous one's end kept once (as ``t_by_exp`` does). A value that is not a
+        series of that sub-experiment's length (a constant) is the first sub-experiment's.
+        ``environment.time`` is the experiment's time after its warm-up (``t_by_exp``).
+
+        Returns:
+            dict of name -> np.ndarray, or None if a simulation failed.
+        """
+        ok, by_sub, _, t_by_exp = self.run_protocol(
+            protocol_info, id_param_names=id_param_names, id_param_vals=id_param_vals,
+            exp_indices=[exp_idx], all_results_as_dict=True)
+        if not ok:
+            return None
+        num_sub = protocol_info.get('num_sub_per_exp',
+                                    [len(s) for s in protocol_info['sim_times']])[exp_idx]
+        merged = {}
+        seg_len = {}
+        for sub_idx in range(num_sub):
+            seg = by_sub[(exp_idx, sub_idx)]
+            # the segment's length: the one most of its series share
+            lengths = [np.size(v) for v in seg.values() if np.ndim(v) == 1]
+            n = max(set(lengths), key=lengths.count) if lengths else 0
+            for name, val in seg.items():
+                val = np.asarray(val)
+                if name not in merged:
+                    merged[name] = val
+                    seg_len[name] = val.ndim == 1 and val.size == n
+                elif seg_len[name] and val.ndim == 1 and val.size == n:
+                    merged[name] = np.concatenate([merged[name], val[1:]])
+        merged['environment.time'] = np.asarray(t_by_exp[exp_idx])
+        return merged

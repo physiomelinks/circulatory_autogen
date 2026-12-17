@@ -496,7 +496,7 @@ def test_myokit_multi_trace_protocol():
 
     tests_dir = os.path.dirname(__file__)
     cellml_path = os.path.join(tests_dir, "test_inputs", "Lotka_Volterra_forced.cellml")
-    obs_data_path = os.path.join(_TEST_ROOT, "resources", "Lotka_Volterra_forced_multi_trace_obs_data.json")
+    obs_data_path = os.path.join(_TEST_ROOT, "tests", "test_inputs", "resources", "Lotka_Volterra_forced_multi_trace_obs_data.json")
 
     assert os.path.exists(cellml_path), f"CellML model not found: {cellml_path}"
     assert os.path.exists(obs_data_path), f"obs_data not found: {obs_data_path}"
@@ -2291,8 +2291,50 @@ def test_myokit_reads_a_constant_that_was_never_logged():
     values = sim.get_results([qname], flatten=True)[0]
 
     expected = sim.qname_to_var[qname].eval()
-    assert np.asarray(values).size >= 1
-    assert float(np.asarray(values).ravel()[0]) == pytest.approx(expected)
+    assert np.asarray(values).shape == np.asarray(sim.get_time()).shape
+    assert np.asarray(values) == pytest.approx(expected)
+
+
+@pytest.mark.solver
+def test_myokit_runs_a_model_with_no_variable_of_integration():
+    """A purely algebraic CellML model (no ``<diff/>``, no ``time``) runs under CVODE_myokit.
+
+    Myokit binds ``time`` only to the variable of integration, so without one the helper
+    could not build a Simulation (MissingTimeVariableError). Its outputs are constants,
+    returned at every logged time and evaluated at the parameter values last set.
+    """
+    tests_dir = os.path.dirname(__file__)
+    cellml_path = os.path.join(tests_dir, "test_inputs", "derivations", "derivations",
+                               "systemic_resistance.cellml")
+    sim = get_simulation_helper(
+        model_path=cellml_path, model_type="cellml", solver="CVODE_myokit",
+        dt=0.1, sim_time=1.0)
+    sim.set_param_vals(["derivation/MAP", "derivation/CVP", "derivation/Q"], [12000.0, 600.0, 1e-4])
+    assert sim.run(), "the model did not run"
+
+    time = np.asarray(sim.get_time())
+    resistance = np.asarray(sim.get_results(["derivation/R"], flatten=True)[0])
+    assert time.size > 1
+    assert resistance.shape == time.shape
+    assert resistance == pytest.approx((12000.0 - 600.0) / 1e-4)
+
+    sim.set_param_vals(["derivation/Q"], [2e-4])
+    assert sim.run()
+    assert np.asarray(sim.get_results(["derivation/R"], flatten=True)[0]) == pytest.approx(
+        (12000.0 - 600.0) / 2e-4)
+    with open(cellml_path) as f:
+        assert "environment" not in f.read(), "the model file must not be changed"
+
+
+def test_python_generator_names_the_missing_variable_of_integration(tmp_path):
+    """The Python/CasADi generators cannot integrate an algebraic model: they say so and name
+    the solver that runs one, rather than a generic "not a valid ODE model"."""
+    tests_dir = os.path.dirname(__file__)
+    cellml_path = os.path.join(tests_dir, "test_inputs", "derivations", "derivations",
+                               "systemic_resistance.cellml")
+    with pytest.raises(ValueError, match="no variable of integration.*CVODE_myokit"):
+        PythonGenerator(cellml_path, output_dir=str(tmp_path),
+                        module_name="systemic_resistance").generate()
 
 
 @pytest.mark.integration

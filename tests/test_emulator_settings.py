@@ -12,22 +12,14 @@ import os
 import numpy as np
 import pytest
 
+from _emulator_stub import LinearStub
+
 from libcuflynx.emulators.emulator_bundle import (EmulatorBoundsError, EmulatorBundle,
                                        EmulatorQualityError, USE_TIME_SETTINGS, fingerprint)
 from libcuflynx.param_id.paramID import ParamID
 from libcuflynx.parsers.PrimitiveParsers import ANALYSIS_OPTIONS, YamlFileParser, gradient_sources
 
 pytestmark = pytest.mark.unit
-
-
-class LinearStub:
-    """A trivial emulator: y = x @ w. Enough to exercise every path except the fit."""
-
-    def __init__(self, weights):
-        self.weights = np.asarray(weights, dtype=float)
-
-    def predict(self, x):
-        return np.asarray(x, dtype=float) @ self.weights
 
 
 def make_bundle(tmp_path=None, feature_r2=(0.99, 0.98), mins=(0.0, 0.0), maxs=(1.0, 1.0),
@@ -166,6 +158,11 @@ def test_fingerprint_changes_with_bounds_observables_and_protocol():
     assert fingerprint(param_id_info, obs_info, relengthened) != base
     # ... and is stable for an unchanged setup, or every run would look stale
     assert fingerprint(param_id_info, obs_info, protocol_info) == base
+    # another subject's values and weights on the same features use the same emulator
+    # (a workflow step on "emulator_from" with its own obs_data)
+    other_subject = dict(obs_info, ground_truth_const=[7.0], std_const_vec=[0.5],
+                         weight_const_vec=[0.0])
+    assert fingerprint(param_id_info, other_subject, protocol_info) == base
 
 
 _FINGERPRINT_INPUTS = (
@@ -259,6 +256,21 @@ def test_error_stats_report_a_missing_statistic_as_none(tmp_path):
     rows = bundle.error_stats()
     assert rows[0]['r2'] == pytest.approx(0.99)
     assert rows[0]['bias'] is None
+
+
+def test_a_statistic_that_could_not_be_computed_is_saved_as_null(tmp_path):
+    """A feature with no spread has nrmse nan; the metadata file is strict JSON, so it holds
+    null, which error_stats reads as None (issue #774)."""
+    bundle = make_bundle()
+    bundle.meta['feature_nrmse'] = [float('nan'), 0.1]
+    bundle.meta['feature_r2'] = [np.float64('nan'), 0.99]
+    bundle.save(str(tmp_path))
+    text = (tmp_path / 'emulator_metadata.json').read_text()
+    assert 'NaN' not in text
+    json.loads(text, parse_constant=lambda name: pytest.fail(f'{name} in the metadata'))
+    rows = EmulatorBundle.load(str(tmp_path)).error_stats()
+    assert rows[0]['nrmse'] is None and rows[0]['r2'] is None
+    assert rows[1]['nrmse'] == pytest.approx(0.1)
 
 
 def test_held_out_points_round_trip_and_carry_a_signed_residual(tmp_path):

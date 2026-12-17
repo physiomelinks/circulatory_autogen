@@ -39,8 +39,8 @@ from libcuflynx.param_id.modifier_funcs import (BUILTIN_MODIFIER_FUNCS, get_modi
 # and that finalise aborts on macOS when a NIC goes away (#396). mpi_utils
 # answers without opening MPI when nothing launched this process.
 from libcuflynx.utilities import mpi_utils as _mpi_utils
-from libcuflynx.utilities.module_library import as_dir_list
-from libcuflynx.utilities.parameter_names import hoisted_names, output_model_name
+from libcuflynx.utilities.module_library import as_dir_list, renamed_version_error
+from libcuflynx.utilities.parameter_names import hoisted_names, output_model_name, path_name
 from libcuflynx.utilities.config_schemas import (load_module_config, load_module_array,
                                                  module_array_path)
 from libcuflynx.utilities.paths import (default_generated_models_dir, default_funcs_user_dir,
@@ -242,9 +242,17 @@ SOLVER_SCHEMA['fsa_suitable_methods'] = {
 #   adaptive_rk45        no return; killed at 180 s for a 0.01 s horizon
 #   semi_implicit        OK, +6.7%
 #   implicit_newton      OK, -1.9%
-#   implicit_euler_ift   OK but -84%  <- the dangerous one: it completes and looks plausible
+#   implicit_euler_ift   OK but -84%  <- the dangerous one: it completed and looked plausible
 #   bdf_newton           fails on floor() over an active idouble
 #   semi_implicit_signed OK, +2%  (at its defaults: max_step 0.001, jac_lag 10)
+#
+# Re-measured for #348 at dt 1e-3 against Radau (rtol 1e-9), same setup, u_lv mean / max:
+#   semi_implicit +0.6% / +0.7%, implicit_newton -0.2% / -0.2%, semi_implicit_signed +0.5% /
+#   +0.6%, bdf_newton -0.0% / +0.0% (max error 9.3e-6 of the peak; the floor() failure is gone,
+#   but it is slow: 3.4 s for these 0.2 s, 46 s for 2 s -- #788), and implicit_euler_ift -42% /
+#   -57%. implicit_euler_ift now raises instead: its Levenberg-Marquardt solve stops on xtol,
+#   which the largest state dominates, with the valve states unsolved (see
+#   aadc_python_solver_helper._check_implicit_euler_step).
 #
 # semi_implicit_signed was previously withheld from this list after measuring ~4.4x high while
 # its forward integrator was being written. That measurement was taken from the model's own cold
@@ -255,10 +263,9 @@ SOLVER_SCHEMA['fsa_suitable_methods'] = {
 # clamp) land it within 2% of CVODE_myokit, which is better than semi_implicit's +16% at dt=0.01.
 # Its stability depends on max_step and jac_lag together, so both are documented above.
 #
-# implicit_euler_ift is deliberately excluded despite completing. It is still in
-# ad_suitable_methods, so a gradient-based calibration will use it without complaint -- being
-# wrong by a factor of six while returning a smooth trace is worse than raising. Why it is wrong
-# is not yet established (issue #346).
+# implicit_euler_ift is deliberately excluded. It is still in ad_suitable_methods (on a non-stiff
+# model it converges and its IFT gradient is exact); on a stiff one its step solve stops short,
+# and it now raises rather than returning a smooth, wrong trace (#348).
 #
 # The others follow from the integrators themselves: CVODE is BDF-based; solve_ivp's stiff
 # solvers are Radau/BDF/LSODA; CasADi's implicit methods (cvodes/idas/bdf/semi_implicit_euler)
@@ -489,14 +496,60 @@ SOLVER_INFO_FIELDS = {
                         "within 15 steps, while the same lag at max_step=0.001 (10 sub-steps) "
                         "stays within 2% of CVODE_myokit. Set to 1 to recompute every sub-step."},
         {'name': 'gradient_strategy', 'type': 'enum', 'default': 'tape', 'required': False,
-         'choices': ['tape', 'kernel'],
+         'choices': ['tape', 'kernel', 'vbdf'],
          'description': "How method 'semi_implicit_signed' evaluates its gradient: 'tape' "
                         "records the whole integration on one AADC tape and replays it; "
                         "'kernel' replays compute_rates recorded once as an aadc-ode kernel "
                         "(faster; needs the [aadc] extra, and falls back to 'tape' with a "
-                        "warning when aadc-ode is not installed). Same integration "
-                        "either way -- this chooses where the loop runs, not what it solves. "
-                        "Ignored by every other method."},
+                        "warning when aadc-ode is not installed); 'vbdf' drives the "
+                        "integration with aadc-ode's adaptive variable-order BDF "
+                        "(VbdfIntegrator) -- the cost converges with vbdf_rtol instead of "
+                        "sitting at a fixed-step offset, and the gradient is the discrete "
+                        "adjoint of the computed solution (on a switching model it omits the "
+                        "switch-time term; aadc-ode warns, see docs/aadc-ode-0.15-vbdf-driver.md). "
+                        "'vbdf' needs aadc-ode >= 0.15; on an older aadc-ode it warns and falls "
+                        "back to 'kernel'. Same integration either "
+                        "way -- this chooses how the loop runs, not what it solves. Ignored by "
+                        "every other method."},
+        # The vbdf_* fields below are read only when gradient_strategy=='vbdf'
+        # (aadc_backend._cost_and_grad_vbdf / _resolve_vbdf_controller). Registered here per the
+        # repo rule that every user-configurable solver_info setting is discoverable, so CUFLynx
+        # can expose vbdf and its knobs (review finding I2).
+        {'name': 'vbdf_controller', 'type': 'enum', 'default': 'cvode', 'required': False,
+         'choices': ['cvode', 'auto', 'classic'],
+         'description': "vbdf step/order controller. 'cvode' (default): the CVODES-style "
+                        "controller with a Newton convergence test, for every model. 'auto': "
+                        "'cvode' for a switching rhs (valves, a heart clock -- at least one "
+                        "branch in the recorded Jacobian), 'classic' for a smooth one. "
+                        "'classic' was no faster on a smooth model and much slower on the "
+                        "switching ones. Only read when gradient_strategy=='vbdf'."},
+        {'name': 'vbdf_switch_stops', 'type': 'enum', 'default': 'off', 'required': False,
+         'choices': ['auto', 'off'],
+         'description': "Whether the vbdf solve steps through switch crossings ('off', the "
+                        "default) or lands its steps on located crossings ('auto'). With "
+                        "'auto' the located times are frozen in the adjoint, which then omits "
+                        "the switch-time (saltation) term (aadc-ode warns); measured on the "
+                        "circulation models that costs gradient accuracy and gains no speed. "
+                        "Only read when gradient_strategy=='vbdf'."},
+        {'name': 'vbdf_scale_floor', 'type': 'float', 'default': 1e-9, 'required': False,
+         'description': "Floor of the vbdf per-state error scale, relative to the largest state "
+                        "magnitude (aadc-ode vbdf.nominal_scale floor_rel). Too small (aadc-ode's "
+                        "own 1e-12) holds tiny states to an absolute tolerance below the Newton "
+                        "round-off and the step collapses (control_parasymp: ~100x slower); too "
+                        "large loosens them. Only read when gradient_strategy=='vbdf'."},
+        {'name': 'vbdf_rtol', 'type': 'float', 'default': 1e-8, 'required': False,
+         'description': "Error-control tolerance for the vbdf adaptive step/order. Tightening it "
+                        "converges cost and gradient toward a converged reference: at the "
+                        "default 1e-8 every gradient component of the four benchmark models is "
+                        "within 1e-4 of converged CVODES (1e-6 is ~1.5x faster on 3compartment "
+                        "but up to 3e-3 off). Only read when gradient_strategy=='vbdf'."},
+        {'name': 'vbdf_gradient', 'type': 'enum', 'default': 'adjoint', 'required': False,
+         'choices': ['adjoint', 'tangent'],
+         'description': "How the vbdf driver differentiates the computed solution: 'adjoint' "
+                        "(one reverse pass; its cost does not grow with the number of "
+                        "calibrated parameters) or 'tangent' (forward sensitivities, one "
+                        "direction per calibrated parameter). Both give the same gradient to "
+                        "round-off. Only read when gradient_strategy=='vbdf'."},
         # No 'gradient_method' here: nothing reads it. AD vs FD is chosen by the `do_ad` flag
         # (see SciPyMinimizeOptimiser.run, which falls back to finite differences when it is off),
         # and which AD backend runs follows from model_type/solver in
@@ -679,6 +732,11 @@ PARAM_MODIFIERS = {
     },
 }
 DEFAULT_PARAM_MODIFIER = 'scale'
+
+
+def _is_missing_plot_type(plot_type):
+    """An absent plot_type: None or NaN (pandas fills a row that lacks the key)."""
+    return plot_type is None or (isinstance(plot_type, float) and np.isnan(plot_type))
 
 
 def _empty_prediction_info():
@@ -1163,6 +1221,15 @@ def param_entry_labels(param_id_info):
         return list(labels)
     return ['+'.join(n) if isinstance(n, (list, tuple)) else str(n)
             for n in param_id_info["param_names"]]
+
+
+def written_entry_labels(param_id_info):
+    """``{label: label as written}`` for each ``param_entry_labels`` label, in order: a nested
+    vessel by its path as the params_for_id writes it (``heart/lv/E`` for the model's
+    ``heart__lv/E``); a modifier's label unchanged."""
+    modifiers = {m["index"] for m in param_id_info.get("modifiers") or []}
+    return {label: label if II in modifiers else '+'.join(path_name(n) for n in label.split('+'))
+            for II, label in enumerate(param_entry_labels(param_id_info))}
 
 
 def apply_modifier_identity_nominals(param_id_info, nominal_vals):
@@ -1672,6 +1739,24 @@ PARAM_ID_METHODS = {
         ],
     },
 }
+
+#: What a calibration saves of its best fit, read by every method: the best fit's every model
+#: variable per experiment it fits (all_outputs_with_best_param_vals_exp_<e>.npz), which a long
+#: protocol makes hundreds of MB (#858).
+OUTPUT_OPTIONS = [
+    {'name': 'save_all_outputs', 'type': 'bool', 'default': True, 'required': False,
+     'description': ('Save the best fit\'s model variables per experiment '
+                     '(all_outputs_with_best_param_vals_exp_<e>.npz, and its _plot copy when '
+                     'the results are plotted). false saves neither; the calibration\'s plots '
+                     'do not need them, but a workflow figure of the best fit does.')},
+    {'name': 'all_outputs_variables', 'type': 'list', 'default': None, 'required': False,
+     'description': ('The model variables that file keeps ("<vessel>/<variable>" or '
+                     '"<component>/<variable>"), besides time and the obs_data operands, which '
+                     'it always keeps so the best-fit figures can be drawn. Omitted, it keeps '
+                     'every variable.')},
+]
+for _meta in PARAM_ID_METHODS.values():
+    _meta['options'] = _meta['options'] + OUTPUT_OPTIONS
 
 
 def valid_param_id_methods():
@@ -2439,7 +2524,7 @@ KNOWN_USER_INPUTS_KEYS = frozenset({
     'params_for_id_path',
     'plot_predictions', 'pre_time', 'resources_dir', 'sa_options', 'sample_type', 'sim_time',
     'solver', 'solver_1d_type', 'solver_info', 'study_name', 'uncalibrated_model_path',
-    'use_builtin_modules', 'use_emulator', 'user_inputs_path', 'user_inputs_path_override',
+    'use_emulator', 'user_inputs_path', 'user_inputs_path_override',
     'validate_generated_model',
     'vessels_0d_csv_abs_path', 'vessels_1d_csv_abs_path', 'vessels_csv_abs_path',
     'write_cuflynx_study',
@@ -2465,7 +2550,8 @@ def unknown_user_inputs_keys(inp_data_dict):
     """``{key: closest key a user sets, or None}`` for the top-level keys libcuflynx does not
     read. An optimiser option at the top level maps to ``'optimiser_options'``."""
     import difflib
-    candidates = sorted(KNOWN_USER_INPUTS_KEYS - DERIVED_USER_INPUTS_KEYS)
+    candidates = sorted(KNOWN_USER_INPUTS_KEYS - DERIVED_USER_INPUTS_KEYS
+                        - set(PROTOCOL_TIME_KEYS))
     unknown = {}
     for key in inp_data_dict:
         if key in KNOWN_USER_INPUTS_KEYS or key in REMOVED_USER_INPUTS_KEYS:
@@ -2478,11 +2564,55 @@ def unknown_user_inputs_keys(inp_data_dict):
     return unknown
 
 
+# Times a run takes from its obs_data's protocol_info. A user_inputs file may not set them; a
+# dict built in code may, and then they win over the protocol (protocol_times).
+PROTOCOL_TIME_KEYS = ('pre_time', 'sim_time')
+
+
+def refuse_protocol_time_keys(inp_data_dict, source):
+    """Raise UserInputsError when a user_inputs file sets pre_time or sim_time."""
+    found = [key for key in PROTOCOL_TIME_KEYS if key in inp_data_dict]
+    if found:
+        raise UserInputsError(
+            f'{source} sets {" and ".join(found)}, which user_inputs no longer holds: a run '
+            f'takes its times from the pre_times and sim_times of its obs_data\'s protocol_info '
+            f'(param_id_obs_path). Run `cuflynx-upgrade user-inputs {source}` to move them '
+            f'there.')
+
+
+def protocol_times(inp_data_dict):
+    """``(pre_time, sim_time)`` for a run: the dict's own values where it sets them, else the
+    first sub-experiment of experiment 0 of its obs_data's protocol_info (``obs_data_dict``,
+    or the file at ``param_id_obs_path``). ``(0.0, None)`` with no obs_data."""
+    pre, sim = inp_data_dict.get('pre_time'), inp_data_dict.get('sim_time')
+    if pre is not None and sim is not None:
+        return pre, sim
+    obs = inp_data_dict.get('obs_data_dict')
+    path = inp_data_dict.get('param_id_obs_path')
+    if obs is None and path and os.path.isfile(path):
+        # An unreadable file leaves the times unset: the obs_data reader names what is wrong.
+        try:
+            with open(path, encoding='utf-8-sig') as handle:
+                obs = json.load(handle)
+        except (OSError, ValueError):
+            obs = None
+    protocol = obs.get('protocol_info') if isinstance(obs, dict) else None
+    if protocol:
+        if pre is None:
+            pre = (protocol.get('pre_times') or [None])[0]
+        if sim is None:
+            sim = ((protocol.get('sim_times') or [[None]])[0] or [None])[0]
+    return (0.0 if pre is None else pre), sim
+
+
 def refuse_unknown_user_inputs_keys(inp_data_dict, source):
     """Raise UserInputsError naming each key of a user_inputs file that libcuflynx does not
     read, with the closest key it does read, so a mistyped key cannot silently leave its
     default in place. For a file a user wrote: a dict built in code may carry keys of its own.
     Every MPI rank raises, as every rank reads the same file."""
+    refuse_protocol_time_keys(inp_data_dict, source)
+    from libcuflynx.utilities.module_library import refuse_use_builtin_modules
+    refuse_use_builtin_modules(inp_data_dict, where=source)
     lines = []
     for key, close in unknown_user_inputs_keys(inp_data_dict).items():
         if key in OPTIMISER_OPTION_KEYS:
@@ -2601,8 +2731,9 @@ def solver_alias_note(inp_data_dict):
 
 def user_inputs_as_written(inp_data_dict):
     """A copy of ``inp_data_dict`` with the solver the user wrote in place of the one a shorthand
-    was read as (resolve_solver_alias), for writing user_inputs back."""
-    out = dict(inp_data_dict)
+    was read as (resolve_solver_alias), for writing user_inputs back. It leaves out pre_time and
+    sim_time, which come from the obs_data."""
+    out = {key: value for key, value in inp_data_dict.items() if key not in PROTOCOL_TIME_KEYS}
     written = out.pop(SOLVER_AS_WRITTEN_KEY, None)
     if written:
         if 'solver' in out:
@@ -2916,16 +3047,7 @@ class YamlFileParser(object):
                 raise UserInputsError(f'dt must be a float (e.g. 0.01 or 1.0), but is '
                                       f'{inp_data_dict["dt"]!r} ({type(inp_data_dict["dt"]).__name__}).')
             
-        if 'pre_time' in inp_data_dict.keys():
-            inp_data_dict['pre_time'] = inp_data_dict['pre_time']
-        else:
-            inp_data_dict['pre_time'] = 0.0
-
-        if 'sim_time' in inp_data_dict.keys():
-            inp_data_dict['sim_time'] = inp_data_dict['sim_time']
-        else:
-            print(f'sim_time not found in inp_data_dict, setting to None so it can be set in protocol_info')
-            inp_data_dict['sim_time'] = None
+        inp_data_dict['pre_time'], inp_data_dict['sim_time'] = protocol_times(inp_data_dict)
 
         # Parse and validate the solver parameter
         # Supported solvers: SOLVER_SCHEMA['solvers_by_model_type']
@@ -3035,9 +3157,8 @@ class YamlFileParser(object):
             solver_method = inp_data_dict['solver_info']['method']
         else:
             if inp_data_dict.get('model_type') == 'cpp':
-                # each cpp solver is its own one method; a prefix (RK4_cpp) names it too
-                solver_method = next(
-                    (s for s in valid_cpp_solvers if solver_name.startswith(s)), None)
+                # each cpp solver is its own one method
+                solver_method = solver_name if solver_name in valid_cpp_solvers else None
                 if solver_method is not None:
                     inp_data_dict['solver_info']['method'] = solver_method
                 else:
@@ -3168,19 +3289,20 @@ class YamlFileParser(object):
             else:
                 inp_data_dict['external_modules_dir'] = resolved[0]
 
-        # module_library_dirs: one path or a list, each searched recursively for modules;
-        # relative paths are relative to the user_inputs.yaml directory, like external_modules_dir.
+        # module_library_dirs: one entry or a list, each searched recursively for modules. An
+        # entry is a path, relative to the user_inputs.yaml directory like external_modules_dir,
+        # or a release {"url", "sha256"}, downloaded into the user cache on first use.
+        from libcuflynx.utilities.library_download import resolve_library_entry
         module_library_dirs = []
-        for library_dir in as_dir_list(inp_data_dict.get('module_library_dirs')):
-            if not os.path.isabs(library_dir):
-                library_dir = os.path.join(user_files_dir, library_dir)
+        library_entries = inp_data_dict.get('module_library_dirs')
+        if isinstance(library_entries, dict):
+            library_entries = [library_entries]
+        for entry in as_dir_list(library_entries):
+            library_dir = resolve_library_entry(entry, user_files_dir)
             if not os.path.isdir(library_dir):
                 raise FileNotFoundError(f'module_library_dirs entry {library_dir} does not exist.')
             module_library_dirs.append(library_dir)
         inp_data_dict['module_library_dirs'] = module_library_dirs or None
-
-        if inp_data_dict.get('use_builtin_modules') is None:
-            inp_data_dict['use_builtin_modules'] = True
 
         # for sensitivity analysis and parameter identification
         if not 'sa_options' in inp_data_dict.keys():
@@ -3717,6 +3839,10 @@ class JSONFileParser(object):
         for entry in entries:
             if isinstance(entry, dict) and isinstance(entry.get('api'), dict):
                 entry['api'].setdefault('_config_dir', config_dir)
+            # the CellML file this definition's component is written from: another source may
+            # define a component of the same name for a different module
+            entry['component_path'] = (os.path.realpath(os.path.join(config_dir, entry['component_file']))
+                                       if entry.get('component_file') else None)
         return pd.DataFrame(entries)
 
     def json_files_to_dataframe(self, json_files, exclude=()):
@@ -3727,37 +3853,10 @@ class JSONFileParser(object):
         dfs = [self.module_config_to_dataframe(path, exclude) for path in json_files]
         dfs = [df for df in dfs if not df.empty]
         if not dfs:
-            raise ValueError('No module config JSON files were found: check use_builtin_modules, '
+            raise ValueError('No module config JSON files were found: check '
                              'external_modules_dir and module_library_dirs')
         return pd.concat(dfs, ignore_index=True)
 
-    def json_to_dataframe_with_user_dir(self, json_dir, json_user_dir, external_modules_dir):
-        dfs = [self.module_config_to_dataframe(os.path.join(json_dir, file)) \
-                for file in os.listdir(json_dir) if self._is_json_module_file(file)]
-        # module_config_user/ is a checkout directory, absent in a pip install (#431/#432),
-        # so a missing one is "no user modules", not an error.
-        user_module_dfs = [self.module_config_to_dataframe(os.path.join(json_user_dir, file)) \
-                for file in (os.listdir(json_user_dir) if json_user_dir and os.path.isdir(json_user_dir) else []) \
-                if self._is_json_module_file(file)]
-        external_module_dfs = [self.module_config_to_dataframe(os.path.join(ext_dir, file))
-                               for ext_dir in as_dir_list(external_modules_dir)
-                               for file in sorted(os.listdir(ext_dir)) if self._is_json_module_file(file)]
-            
-        df = None
-        for json_df in dfs:
-            if df is None:
-                df = json_df
-            else:
-                # concatenate dataframes, ignore index to reset the index
-                # so that it is not duplicated
-                df = pd.concat([df, json_df], ignore_index=True)
-
-        for user_module_df in user_module_dfs:
-            df = pd.concat([df, user_module_df], ignore_index=True)
-        for external_module_df in external_module_dfs:
-            df = pd.concat([df, external_module_df], ignore_index=True)
-        return df
-    
     def get_data_as_dataframe_multistrings(self, filename, has_header=True):
         '''
         Returns the data in the CSV file as a Pandas dataframe where entries in the data array that have two
@@ -3769,8 +3868,10 @@ class JSONFileParser(object):
         df = pd.DataFrame(json_obj)
         return df
 
-    def append_module_config_info_to_vessel_df(self, vessel_df, module_df):
-        # add columns to vessel_df
+    def append_module_config_info_to_vessel_df(self, vessel_df, module_df, version_renames=None):
+        """Add each module's config columns to ``vessel_df``. A module the configs lack, but
+        ``version_renames`` (``ModuleSources.version_renames``) says was renamed, raises
+        CAInputError naming its new type and version."""
 
         add_on_lists = {column:[] for column in module_df.columns[2:]}
         for vessel_tup in vessel_df.itertuples():
@@ -3781,9 +3882,15 @@ class JSONFileParser(object):
             this_vessel_module_df = module_df.loc[((module_df["module_type"] == module_type)
                                                    & (module_df["module_subtype"] == module_subtype))].squeeze()
             if this_vessel_module_df.empty:
+                renamed = renamed_version_error(version_renames or {}, module_type, module_subtype)
+                if renamed:
+                    raise renamed
                 raise CAInputError(f'combination of module_type = {module_type} and module_subtype = '
                                    f'{module_subtype} doesn\'t exist, check module_config.json for '
-                                   f'this combination')
+                                   f'this combination. If the module library renamed this '
+                                   f'version, convert the module array with: cuflynx-upgrade '
+                                   f'module-names <module array> --module-library-dir '
+                                   f'<library>/modules')
             for column in add_on_lists:
                 # deepcopy to make sure that the lists for different vessel same module are not linked
                 val = this_vessel_module_df[column]
@@ -3932,7 +4039,8 @@ class ObsAndParamDataParser(object):
         Loads the ground truth observation data from the JSON file and returns
         the core data structures: gt_df, protocol_info, and prediction_info.
         An obs_data written without a protocol_info (a bare list of data items, timed by
-        user_inputs.yaml) is refused, naming ``cuflynx-upgrade obs-data``.
+        user_inputs.yaml), or with items' older keys (``variable``, ``name_for_plotting``), is
+        refused, naming ``cuflynx-upgrade obs-data``.
         """
         
         if param_id_obs_path is not None:
@@ -3944,13 +4052,15 @@ class ObsAndParamDataParser(object):
             print("No obs data path or obs data dict provided, exiting")
             return None
 
-        if not isinstance(json_obj, dict) or 'protocol_info' not in json_obj:
-            from libcuflynx.upgrade import hint
+        from libcuflynx.upgrade import hint, older_obs_data
+        older = older_obs_data(json_obj)
+        if older:
             where = param_id_obs_path or 'obs_data'
+            timed = isinstance(json_obj, dict) and 'protocol_info' in json_obj
             raise ValueError(
-                f'{where} has no protocol_info ({"a bare list of data items" if isinstance(json_obj, list) else "it times its experiment from user_inputs.yaml"}), '
-                f'which libcuflynx no longer reads. '
-                + hint('obs-data', where, ' --user-inputs <the user_inputs.yaml it ran with>'))
+                f'{where} has {older}, which libcuflynx no longer reads. '
+                + hint('obs-data', where,
+                       '' if timed else ' --user-inputs <the user_inputs.yaml it ran with>'))
 
         # The schema owns the file's structure (keys, types, enums); what follows reads it,
         # fills defaults, and checks what needs the protocol.
@@ -4111,12 +4221,18 @@ class ObsAndParamDataParser(object):
 
         if 'data_items' in json_obj:
             data_items = _hydrate_series_data_items(json_obj['data_items'])
+            # An explicit null plot_type draws no marker; an absent one takes the default
+            # below. Both are missing to the defaults fill, so null is spelled out first.
+            for item in data_items:
+                if 'plot_type' in item and item['plot_type'] is None:
+                    item['plot_type'] = 'None'
             gt_df = pd.DataFrame(data_items)
 
         protocol_info = copy.deepcopy(json_obj['protocol_info'])
         protocol_defaults = {
             "params_to_change": {},
             "offline_pre_time": None,
+            "subexperiment_labels": None,
             "experiment_labels": None,
             "experiment_ids": None,
             "experiment_colors": None,
@@ -4291,6 +4407,7 @@ class ObsAndParamDataParser(object):
                 "std": np.nan,
                 "experiment_idx": 0,
                 "subexperiment_idx": 0,
+                # Missing: the default is set from data_type in process_obs_info.
                 "plot_type": None,
                 "plot_color": None,
                 "comment": None,
@@ -4432,6 +4549,9 @@ class ObsAndParamDataParser(object):
         obs_info["data_item_names"] = gt_df["data_item_name"].tolist()
         obs_info["data_types"] = gt_df["data_type"].tolist()
         obs_info["units"] = gt_df["unit"].tolist()
+        # value in the model's units = factor * value in the item's unit (utilities.obs_units)
+        from libcuflynx.utilities.obs_units import unit_factors
+        obs_info["unit_factors"] = unit_factors(gt_df)
         obs_info["experiment_idxs"] = [gt_df.iloc[II].get("experiment_idx", 0) for II in range(N)]
         obs_info["subexperiment_idxs"] = [gt_df.iloc[II].get("subexperiment_idx", 0) for II in range(N)]
 
@@ -4440,29 +4560,14 @@ class ObsAndParamDataParser(object):
         obs_info["plot_colors"] = [gt_df.iloc[II].get("plot_color", possible_colors[II % len(possible_colors)]) 
                                         for II in range(N)]
         
-        # --- Plotting Type Defaults (Logic preserved) ---
-        obs_info["plot_type"] = []
-        warning_printed = False
-        for II in range(N):
-            if "plot_type" not in gt_df.iloc[II].keys():
-                if gt_df.iloc[II]["data_type"] == "constant":
-                    if not warning_printed:
-                        print('constant data types plot type defaults to horizontal lines',
-                            'change "plot_type" in obs_data.json to change this')
-                        warning_printed = True
-                    obs_info["plot_type"].append("horizontal")
-                elif gt_df.iloc[II]["data_type"] == "series":
-                    obs_info["plot_type"].append("series")
-                elif gt_df.iloc[II]["data_type"] == "frequency":
-                    obs_info["plot_type"].append("frequency")
-                elif gt_df.iloc[II]["data_type"] == "plot_dist":
-                    obs_info["plot_type"].append("horizontal")
-                else:
-                    print(f'data type {gt_df.iloc[II]["data_type"]} not recognised')
-            else:
-                obs_info["plot_type"].append(gt_df.iloc[II]["plot_type"])
-                if obs_info["plot_type"][II] in ["None", "null", "Null", "none", "NONE"]:
-                    obs_info["plot_type"][II] = None
+        # --- Plot types: a missing one is the schema's default, horizontal for a constant
+        # and the data_type otherwise; "None" (an explicit null on read) draws no marker ---
+        plot_types = gt_df["plot_type"] if "plot_type" in gt_df.columns else [None] * N
+        obs_info["plot_type"] = [
+            ("horizontal" if data_type == "constant" else data_type)
+            if _is_missing_plot_type(plot_type)
+            else None if plot_type in ["None", "null", "Null", "none", "NONE"] else plot_type
+            for plot_type, data_type in zip(plot_types, gt_df["data_type"])]
 
         # --- Operations ---
         obs_info["operations"] = []
@@ -4712,6 +4817,16 @@ class ObsAndParamDataParser(object):
             protocol["experiment_labels"] = [None] * N_exp
         elif len(protocol["experiment_labels"]) != N_exp:
             raise CAInputError('experiment_labels length does not match num_experiments')
+
+        sub_labels = protocol.get("subexperiment_labels")
+        if sub_labels is not None and (
+                len(sub_labels) != N_exp
+                or any(labels is not None and len(labels) != len(protocol["sim_times"][e])
+                       for e, labels in enumerate(sub_labels))):
+            raise CAInputError(
+                f'protocol_info subexperiment_labels needs one list per experiment ({N_exp}) of '
+                f'one label per sub-experiment (as many as its sim_times: '
+                f'{protocol["num_sub_per_exp"]}), not {sub_labels}')
         
         if "experiment_ids" not in protocol or protocol["experiment_ids"] is None:
             protocol["experiment_ids"] = [None] * N_exp

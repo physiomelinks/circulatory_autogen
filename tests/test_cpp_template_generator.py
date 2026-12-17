@@ -19,7 +19,8 @@ import pytest
 import yaml
 
 from libcuflynx.generators.cpp.api import APIConfigError, resolve_process_apis, validate_api_block, unit_factor
-from libcuflynx.utilities.package_resources import builtin_modules_dir
+
+import _module_library as module_library
 
 
 # ---------------------------------------------------------------------------------------------
@@ -27,10 +28,9 @@ from libcuflynx.utilities.package_resources import builtin_modules_dir
 # ---------------------------------------------------------------------------------------------
 
 def _coupling_entries(resolved=True):
-    """The built-in coupling module configs; with resolved=True each consumer that names a
-    process carries that process's channels, as after the configs load."""
-    with open(os.path.join(builtin_modules_dir(), 'coupling_modules_config.json')) as f:
-        entries = json.load(f)
+    """The module library's coupling module configs; with resolved=True each consumer that names
+    a process carries that process's channels, as after the configs load."""
+    entries = module_library.library_config_entries('coupling')
     if resolved:
         resolve_process_apis([((e['module_type'], e['module_subtype']), e['api']) for e in entries if 'api' in e])
     return entries
@@ -136,9 +136,8 @@ def _load_output(path):
 # ---------------------------------------------------------------------------------------------
 
 @pytest.mark.unit
-def test_builtin_fv1d_api_blocks_are_valid():
-    with open(os.path.join(builtin_modules_dir(), 'coupling_modules_config.json')) as f:
-        entries = json.load(f)
+def test_library_fv1d_api_blocks_are_valid():
+    entries = module_library.library_config_entries('coupling')
     apis = [e for e in entries if 'api' in e]
     assert {(e['module_type'], e['module_subtype']) for e in apis} >= {('FV1D_vessel', 'vp'), ('FV1D_volume_sum', 'nn'),
                                                                 ('FV1D_solver', 'nn')}
@@ -384,7 +383,7 @@ def test_coupled_fv1d_model_with_a_volume_sum_generates(user_inputs_dir, resourc
         if fields[2] == 'FV1D_vessel':
             fields[4] = (fields[4].strip() + ' volume_sum').strip()
         rows.append(','.join(fields))
-    rows.append('volume_sum,nn,volume_sum,parent daughter_1 daughter_2,')
+    rows.append('volume_sum,ArgusUNPUBLISHED_v01,volume_sum,parent daughter_1 daughter_2,')
     array.write_text('\n'.join(rows) + '\n')
     assert 'q_sum' not in (tmp_path / 'resources' / 'aortic_bif_hybrid_V1_parameters.json').read_text()
 
@@ -401,6 +400,21 @@ def test_coupled_fv1d_model_with_a_volume_sum_generates(user_inputs_dir, resourc
     source = (cpp_dir / 'model0d.cpp').read_text()
     assert 'parent_to_zero_vol' in source
     assert 'setExternal(V_parameters_q_sum_volume_sum_1d, msg[0]);' in source
+
+
+@pytest.mark.integration
+def test_a_coupled_model_with_a_supermodule_generates(user_inputs_dir, resources_dir, tmp_path):
+    """cvs_model_with_arm_hybrid's heart is a supermodule: the 1D split's 0D part holds its
+    expanded submodules (heart__lv), which the generator takes as they are."""
+    from libcuflynx.scripts.script_generate_with_new_architecture import generate_with_new_architecture
+    cpp_dir = tmp_path / 'gen' / 'cpp'
+    inp = _generation_inputs(user_inputs_dir, resources_dir, tmp_path, 'cvs_model_with_arm_hybrid', 'CVODE',
+                             couple_to_1d=True, create_main_0d=True, generate_1d=True, solver_1d_type='py',
+                             cpp_generated_models_dir=str(cpp_dir),
+                             cpp_1d_model_config_path=str(tmp_path / '1d' / 'run000' / 'input.ini'),
+                             pre_time=0.0, sim_time=1.0, coupler_pipe_dir=str(tmp_path / 'pipes'))
+    assert generate_with_new_architecture(False, inp)
+    assert 'heart__lv' in (cpp_dir / 'model0d_core.c').read_text()
 
 
 @pytest.mark.integration
