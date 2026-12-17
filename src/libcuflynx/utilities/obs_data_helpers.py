@@ -39,6 +39,7 @@ POOLED_PLOT_TYPES = (POOLED, POOLED_VS_EXP_NAME)
 VALID_PLOT_TYPES = (
     "horizontal",
     "vertical",
+    "vertical_from_subexp_start",
     "horizontal_from_min",
     "series",
     "frequency",
@@ -46,6 +47,9 @@ VALID_PLOT_TYPES = (
     POOLED_VS_EXP_NAME,
 )
 
+
+# Older names of ``pooled``, refused when an obs_data is read (``check_older_plot_types``).
+OLDER_PLOT_TYPES = ("separate_vs_subexp", "separate_vs_params_to_change")
 
 # A plot_type that draws no marker.
 NO_MARKER_PLOT_TYPES = ("None", "none", "NONE", "null", "Null", "NULL", "nan", "")
@@ -120,8 +124,9 @@ def resolved_plot_types(data_items, protocol_info=None):
     shares its label (``item_plot_label``) when another constant has it; its unit is its
     trace's when it equals the unit of a series item on the same operand, or, with none, when
     its operation keeps its operand's units (``SAME_SCALE_OPERATIONS``) or it has none.
-    Raises ``CAInputError`` for a plot_vs that names no params_to_change entry, or two items
-    of one pooled label that name different ones."""
+    Raises ``CAInputError`` for a plot_type that is not a known one, a plot_vs that names no
+    params_to_change entry, or two items of one pooled label that name different ones."""
+    check_plot_types(data_items)
     check_plot_vs(data_items, (protocol_info or {}).get("params_to_change"))
 
     def operand(item):
@@ -149,6 +154,29 @@ def resolved_plot_types(data_items, protocol_info=None):
             item.get("data_type", "constant"), label_counts.get(item_plot_label(item), 0) > 1,
             same_unit))
     return resolved
+
+
+def check_older_plot_types(data_items, where):
+    """Raise ``CAInputError`` when a data_item's plot_type holds one of OLDER_PLOT_TYPES, naming
+    the file (``where``) and the type to write instead."""
+    from libcuflynx.errors import CAInputError
+    old = sorted({t for item in data_items for t in plot_type_list(item.get("plot_type"))
+                  if t in OLDER_PLOT_TYPES})
+    if old:
+        raise CAInputError(f'{where} has items with the older plot_type {", ".join(old)}, which '
+                           f'libcuflynx no longer reads. Change to the new name "{POOLED}".')
+
+
+def check_plot_types(data_items):
+    """Raise ``CAInputError`` when a data_item's plot_type holds one not in VALID_PLOT_TYPES."""
+    from libcuflynx.errors import CAInputError
+    for item in data_items:
+        unknown = [t for t in plot_type_list(item.get("plot_type")) if t not in VALID_PLOT_TYPES]
+        if unknown:
+            raise CAInputError(
+                f"data_item '{item.get('data_item_name')}' has plot_type "
+                f"{', '.join(map(repr, unknown))}, which is not one of "
+                f"{', '.join(VALID_PLOT_TYPES)}.")
 
 
 def check_plot_vs(data_items, params_to_change):
