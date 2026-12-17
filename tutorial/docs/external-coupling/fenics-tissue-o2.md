@@ -105,7 +105,6 @@ file_prefix: microvasc_O2_FEniCS
 input_param_file: microvasc_O2_FEniCS_parameters.json
 resources_dir: physiome-modules/system_models/coupled/microvasc_O2_FEniCS
 module_library_dirs: [physiome-modules/modules]
-use_builtin_modules: false
 model_type: cpp
 pre_time: 0.0
 sim_time: 10.0

@@ -142,14 +142,13 @@ where = ["src"]
 # separately built 1D-0D coupler executable -- nothing in the Python reads them, and
 # building in place would mean writing into site-packages).
 [tool.setuptools.package-data]
-# The CellML module library and the built-in module configs (~3 MB, ~0.5 MB compressed).
-"libcuflynx.generators" = ["resources/*.cellml", "resources/*.json"]
+# The skeleton every generated model starts from (base_script.cellml) and units.cellml.
+"libcuflynx.generators" = ["resources/*.cellml"]
 # The Jinja2 templates the C++ generator (model_type: cpp) renders.
 "libcuflynx.generators.cpp" = ["templates/*.j2"]
 # Example input for example_format_obs_data_json_file(), which is itself shipped, and the
-# starter study cuflynx-init writes.
-"libcuflynx.scripts" = ["example_data/*.csv", "starter/*.yaml", "starter/*.csv",
-                       "starter/*.json"]
+# starter user inputs cuflynx-init writes (its model comes from the module library).
+"libcuflynx.scripts" = ["example_data/*.csv", "starter/*.yaml"]
 # JSON Schemas of the input files: every reader validates its file against its schema.
 # physiome_schemas/ holds the pinned physiome_schemas version's schemas and its pin.json.
 # The physiome-modules release libcuflynx downloads its modules from.
@@ -227,7 +226,9 @@ cpp = []
 # aadc-ode the kernel strategy warns and falls back to the tape strategy.
 aadc = [
     "aadc>=2.12,<3",
-    "aadc-ode>=0.6.5",
+    # >= 0.16.1: the first public (PyPI) release with the `vbdf` driver behind
+    # `gradient_strategy: vbdf`; with an older aadc-ode that choice warns and falls back.
+    "aadc-ode>=0.16.1",
 ]
 dev = [
     "pytest>=7.0.0",

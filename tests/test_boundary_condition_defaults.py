@@ -38,7 +38,7 @@ def _generate(tmp_path, records, parameters=None, default_x=None):
     config = {'file_prefix': PREFIX, 'input_param_file': f'{PREFIX}_parameters.json',
               'model_type': 'cellml', 'solver': 'CVODE_myokit', 'resources_dir': str(resources),
               'generated_models_dir': str(tmp_path / 'generated'), 'DEBUG': False,
-              'module_library_dirs': [modules], 'use_builtin_modules': False}
+              'module_library_dirs': [modules]}
     return (generate_with_new_architecture(False, config), resources,
             tmp_path / 'generated' / PREFIX)
 

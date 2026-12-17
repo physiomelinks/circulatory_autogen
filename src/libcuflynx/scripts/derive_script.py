@@ -42,6 +42,7 @@ def run(args):
     from libcuflynx.derivations import (CACHE_RTOL, check_derivations, evaluate_derivations,
                                         kept_outputs, load_derivations, parameters_file_for,
                                         read_parameters, write_derived_values)
+    from libcuflynx.derivations.core import own_fixed_value
     from libcuflynx.utilities import parameters_file as pf
     parameters = args.parameters or parameters_file_for(args.derivations)
     doc = read_parameters(parameters)
@@ -50,8 +51,12 @@ def run(args):
     for result in results:
         print(f'{result.derivation.name} ({result.derivation.method})')
         for name, fixed in result.fixed_constants.items():
+            given = own_fixed_value(result.derivation, doc, name) is not None
+            source = ('the parameters file' if given
+                      else 'the CellML file' if result.derivation.method == 'cellml'
+                      else 'the derivations file')
             print(f"  fixed constant {name} = {fixed['value']!r} {fixed['units']}".rstrip()
-                  + ' (from the CellML file)')
+                  + f' (from {source})')
         for symbol, out in result.outputs.items():
             held = pf.get_leaf(doc, list(out['path']))['origin'] if id(out) in kept else 'cached'
             note = f' ({held}: neither checked nor written)' if id(out) in kept else ''

@@ -16,7 +16,7 @@ ignores it.
      "model": ..., "base_model": ..., "obs_data": ..., "params_for_id": ...,
      "user_funcs": {"operation": ..., "cost": ..., "modifier": ...},
      "system": {"module_array": ..., "parameters": ..., "module_library_dirs": [...],
-                "external_modules_dir": ..., "use_builtin_modules": ...},
+                "external_modules_dir": ...},
      "solver_info": {..., "solver": ..., "dt": ...}, "pre_time": ..., "sim_time": ...,
      "runs": [{"dir": ..., "method": ..., "analyses": [...], "status": ..., "obs_data": ...,
                "updated": ...}],
@@ -77,8 +77,10 @@ version that yaml's run used (``yaml_inputs`` in the manifest), and the manifest
 A generated model's ``system`` holds what generating it again needs: the module array and
 parameters file side by side (generation reads both from one ``resources_dir``), each module
 library version the array uses (``calibration_workflow.pack.module_version_files``, as a packed
-workflow holds them) and the ``external_modules_dir``. Built-in modules are not copied: they
-come with libcuflynx, so ``use_builtin_modules`` and ``libcuflynx_version`` record them.
+workflow holds them) and the ``external_modules_dir``. The pinned physiome-modules release a
+model used is recorded among its ``module_library_dirs``. An older manifest's
+``use_builtin_modules`` is dropped when it is read: it is no longer needed, since models always
+come from the pinned physiome-modules release plus the user's own module sources.
 :func:`generation_inputs` gives the generation keys from a :func:`read_study` result.
 
 A study archive CUFLynx sends to PhLynx (an OMEX, its manifest beside the files) uses ``system``
@@ -168,7 +170,7 @@ PATH_KEYS = tuple(PATH_KINDS)
 SYSTEM_KEYS = {'module_array': 'vessels_csv_abs_path', 'parameters': 'parameters_csv_abs_path'}
 
 #: The inp keys that say where a generated model's modules come from, recorded in ``system``.
-MODULE_SOURCE_KEYS = ('module_library_dirs', 'external_modules_dir', 'use_builtin_modules')
+MODULE_SOURCE_KEYS = ('module_library_dirs', 'external_modules_dir')
 
 #: The user_inputs keys about the manifest itself, beyond the ones ``update_study`` documents,
 #: that a caller holding the parsed config passes on (``CVS0DParamID(study_settings=...)``).
@@ -653,7 +655,7 @@ def _system_sources(paths, system):
     key = ('system', paths.root) + tuple(
         (p, os.stat(p).st_mtime_ns, os.stat(p).st_size)
         for p in files + tuple(derivations.values())) + (
-        tuple(libraries), tuple(externals), system.get('use_builtin_modules'))
+        tuple(libraries), tuple(externals))
     if key in _BROUGHT and os.path.isdir(_BROUGHT[key][0]):
         target, sources = _BROUGHT[key]
     else:
@@ -794,13 +796,11 @@ def _study_level(inp, study_dir):
     if system.get('module_array'):
         system.update({key: inp[key] for key in MODULE_SOURCE_KEYS
                        if inp.get(key) not in (None, [], '')})
-        if inp.get('use_builtin_modules') is None:
-            # unset: what ModuleSources used, so the working dir regenerates the same model
-            from libcuflynx.utilities.library_download import pinned_library_dir
-            pinned = pinned_library_dir()
-            if pinned is not None:
-                system['module_library_dirs'] = list(system.get('module_library_dirs', [])) + [pinned]
-            system['use_builtin_modules'] = pinned is None
+        # the pinned release ModuleSources used, so the working dir regenerates the same model
+        from libcuflynx.utilities.library_download import pinned_library_dir
+        pinned = pinned_library_dir()
+        if pinned is not None:
+            system['module_library_dirs'] = list(system.get('module_library_dirs', [])) + [pinned]
     emulator = None
     if inp.get('use_emulator') and inp.get('emulator_dir'):
         emulator = inp['emulator_dir']
@@ -842,9 +842,7 @@ def _encode_system(paths, system):
         system = _system_sources(paths, system)
     out = {}
     for name, value in system.items():
-        if name == 'use_builtin_modules':
-            out[name] = value
-        elif isinstance(value, (list, tuple)):
+        if isinstance(value, (list, tuple)):
             out[name] = [paths.input(v, 'system') for v in value]
         else:
             out[name] = paths.input(value, 'system')
@@ -949,7 +947,7 @@ def update_study(inp, section=None, entry=None, emulator=None, workflow=None):
             ``cuflynx_working_dir``, ``user_inputs_path``, ``model_path``,
             ``param_id_obs_path``, ``params_for_id_path``, the ``*_funcs_external_path``
             keys, ``vessels_csv_abs_path``, ``parameters_csv_abs_path``,
-            ``module_library_dirs``, ``external_modules_dir``, ``use_builtin_modules``, ``solver``,
+            ``module_library_dirs``, ``external_modules_dir``, ``solver``,
             ``solver_info``, ``dt``, ``pre_time``, ``sim_time``, ``use_emulator`` and
             ``emulator_dir``.
         section: ``'runs'`` or ``'sensitivity'`` to record an output directory.
@@ -1048,9 +1046,9 @@ def read_study(path):
     if isinstance(out.get('user_funcs'), dict):
         out['user_funcs'] = {name: resolve(p) for name, p in out['user_funcs'].items() if p}
     if isinstance(out.get('system'), dict):
-        out['system'] = {name: (p if isinstance(p, bool) else
-                                [resolve(v) for v in p] if isinstance(p, list) else resolve(p))
-                         for name, p in out['system'].items() if p is not None}
+        out['system'] = {name: [resolve(v) for v in p] if isinstance(p, list) else resolve(p)
+                         for name, p in out['system'].items()
+                         if p is not None and name != 'use_builtin_modules'}
     for section in ENTRY_SECTIONS:
         out[section] = [{**e, 'dir': resolve(e['dir']),
                          **({'obs_data': resolve(e['obs_data'])} if e.get('obs_data') else {})}

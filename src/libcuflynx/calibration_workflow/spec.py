@@ -13,8 +13,11 @@ one of :data:`STEP_KINDS` (default ``calibration``):
   With ``"method": "manual"`` the choice is made by hand: it keeps the ``parameters`` named,
   for the ``reason`` given, of its own ``params_for_id``, and reads no sensitivity step;
 * ``emulation`` -- trains an emulator (``emulator_settings``) that later calibration and
-  sensitivity steps run on through ``emulator_from``, with the emulation step's model; it may
-  be trained on a reduction's parameters (``params_for_id_from``). A calibration may instead
+  sensitivity steps run on through ``emulator_from``, with the emulation step's model and
+  params_for_id. Their obs_data may differ (another subject's values and weights): the step
+  checks at its start that it has the operations and protocol the emulator was trained on
+  (``EmulatorBundle.check_matches``). The emulator may be trained on a reduction's parameters
+  (``params_for_id_from``). A calibration may instead
   take a reduction's parameters on the emulator of the params_for_id they were reduced from:
   it calibrates those and holds the emulator's other parameters at the model's values
   (``Workflow.holds_entries``);
@@ -57,7 +60,8 @@ file. A sweep or simulate step names a ``model``, and an
   from that copy. A step with one needs the same file as the target.
 
 Paths are relative to the workflow file. A step may take the calibrated values of earlier steps
-as fixed parameter values (``fixed_from``) or, from steps that stored their posterior
+as fixed parameter values (``fixed_from``; ``"all"``, every earlier step whose values reach the
+target: :func:`fixed_from_entries`) or, from steps that stored their posterior
 (``store_distribution``, or a ``uq`` step), as priors (``priors_from``). A calibration may start
 its own parameters from an earlier step's values (``start_from``). A step may run on an emulator
 trained by an emulation step (``emulator_from``) or outside the workflow (``emulator_dir``).
@@ -80,7 +84,7 @@ ALLOWED_SETTINGS = (
     'param_id_method', 'optimiser_options', 'debug_optimiser_options',
     'model_type', 'solver', 'solver_info', 'dt', 'pre_time', 'sim_time',
     'DEBUG', 'do_ad', 'UQ_options', 'debug_UQ_options',
-    'use_builtin_modules', 'external_modules_dir',
+    'external_modules_dir',
     'operation_funcs_external_path', 'cost_funcs_external_path', 'modifier_funcs_external_path',
     'write_cuflynx_study', 'cuflynx_study_copy_inputs', 'sa_options', 'ia_options',
     'emulator_settings',
@@ -105,6 +109,8 @@ MANUAL_REDUCTION = 'manual'
 COMBINE_METHODS = ('best_fit', 'mean')
 #: the kinds whose values pass on to later steps and reach the target
 VALUE_KINDS = ('calibration', 'set', 'combine')
+#: the ``fixed_from`` that names every earlier step whose values reach the target
+FIXED_FROM_ALL = 'all'
 #: what a set step's scale ``of`` names to scale the target's own value
 INHERITED_BASE = 'inherited'
 #: the source keys of a step and the kinds of step each may name
@@ -178,16 +184,23 @@ class ModuleArray:
 class Selection:
     '''Instances of the workflow's module-array target (``names``: record names, or paths into
     a super instance such as ``heart/lv``), calibrated as they are in the target. The resolver
-    gives the model the step runs (``select.resolve_selection``).'''
+    gives the model the step runs (``select.resolve_selection``). ``parameterisation`` (one
+    instance): its module's parameterisation the step starts from in place of the target's
+    values for the instance.'''
     names: tuple
+    parameterisation: str = None
 
     kind = 'selection'
 
     def label(self):
-        return 'selection ' + ', '.join(self.names)
+        label = 'selection ' + ', '.join(self.names)
+        return f'{label} ({self.parameterisation})' if self.parameterisation else label
 
     def as_dict(self):
-        return {'select': list(self.names)}
+        out = {'select': list(self.names)}
+        if self.parameterisation:
+            out['parameterisation'] = self.parameterisation
+        return out
 
 
 @dataclass(frozen=True)
@@ -464,6 +477,22 @@ def _refuse_external_figures(raw, where):
             f'"simulate" step runs a model for it); see "Figure steps" in the '
             f'parameter-identification docs.')
 
+def _refuse_use_builtin_modules(raw, where):
+    '''use_builtin_modules is no longer needed: models always come from the pinned
+    physiome-modules release plus the user's own module sources.'''
+    from libcuflynx.utilities.module_library import refuse_use_builtin_modules
+    if not isinstance(raw, dict):
+        return
+    steps = [s for s in raw.get('steps') or [] if isinstance(s, dict)]
+    for settings, at in [(raw.get('settings'), 'settings')] + \
+            [(s.get('settings'), f'step "{s.get("id")}" settings') for s in steps]:
+        try:
+            refuse_use_builtin_modules(settings if isinstance(settings, dict) else {},
+                                       where=f'{where}: {at}')
+        except ValueError as exc:
+            raise WorkflowError(str(exc)) from exc
+
+
 def refuse_older_step_keys(raw, where):
     '''A step that names its place with the older keys ("vessel", "vessel_map") is refused,
     naming the upgrade that renames them.'''
@@ -487,6 +516,7 @@ def parse_workflow(raw, path=None, module_library_dirs=None):
     _refuse_reduction_options_outside_reduction_steps(raw, where)
     _refuse_external_figures(raw, where)
     refuse_older_step_keys(raw, where)
+    _refuse_use_builtin_modules(raw, where)
     try:
         validate(CALIBRATION_WORKFLOW_SCHEMA, raw, source=where, what='calibration workflow')
     except SchemaValidationError as exc:
@@ -502,7 +532,8 @@ def parse_workflow(raw, path=None, module_library_dirs=None):
         if extra not in library_dirs:
             library_dirs.append(extra)
     workflow = Workflow(name=raw['workflow_name'].strip(), target=_model(raw['target'], base_dir),
-                        steps=[_step(s, where, base_dir) for s in raw['steps']],
+                        steps=[_step(s, where, base_dir, fixed_from_entries(raw['steps'], i, where))
+                               for i, s in enumerate(raw['steps'])],
                         settings=_settings(raw.get('settings', {}), base_dir),
                         module_library_dirs=library_dirs,
                         description=raw.get('description', '') or '', path=path, raw=raw)
@@ -550,7 +581,9 @@ def _model(value, base_dir):
     if 'external_model_path' in value:
         return ExternalModel(_path(value['external_model_path'], base_dir))
     if 'select' in value:
-        return Selection(tuple(name.strip() for name in value['select']))
+        return Selection(tuple(name.strip() for name in value['select']),
+                         value['parameterisation'].strip() if value.get('parameterisation')
+                         else None)
     if 'module_array' in value:
         array = _path(value['module_array'], base_dir)
         parameters = (_path(value['parameters'], base_dir) if 'parameters' in value else
@@ -598,6 +631,26 @@ def _prior_source(value):
                        parameters=tuple(parameters) if parameters is not None else None)
 
 
+def fixed_from_entries(raw_steps, index, where='calibration workflow'):
+    '''The ``fixed_from`` of step ``raw_steps[index]`` (steps as the workflow file writes them),
+    with ``"all"`` read as the ids of every calibration, set and combine step listed before it
+    whose values reach the target, in workflow order: not a point step, nor a step whose values
+    an earlier combine step gives in place of its own.'''
+    entries = raw_steps[index].get('fixed_from', [])
+    if entries != FIXED_FROM_ALL:
+        return entries
+    earlier = [s for s in raw_steps[:index]
+               if s.get('kind', DEFAULT_KIND) in VALUE_KINDS and not s.get('point')]
+    combined = {i.strip() for s in earlier for i in s.get('combine_from', [])}
+    ids = [s['id'].strip() for s in earlier if s['id'].strip() not in combined]
+    if not ids:
+        raise WorkflowError(f'{where}: step "{raw_steps[index]["id"].strip()}": "fixed_from": '
+                            f'"all" '
+                            f'names every calibration, set and combine step listed before it '
+                            f'whose values reach the target, and there is none.')
+    return ids
+
+
 def _fixed_sources(entries, label):
     '''``(step ids, {step id: names})`` of a ``fixed_from``: an entry is a step id (all its
     values) or ``{"step", "parameters"}`` (only those, named as the source step's model names
@@ -613,7 +666,7 @@ def _fixed_sources(entries, label):
     return ids, subsets
 
 
-def _step(value, where, base_dir):
+def _step(value, where, base_dir, fixed_entries=()):
     step_id = value['id'].strip()
     label = f'{where}: step "{step_id}"'
     kind = value.get('kind', DEFAULT_KIND)
@@ -621,7 +674,7 @@ def _step(value, where, base_dir):
             ('emulator_from', 'result_from', 'sensitivity_from', 'params_for_id_from',
              'start_from')}
     emulator_path = _path(value['emulator_dir'], base_dir) if value.get('emulator_dir') else None
-    fixed_from, fixed_parameters = _fixed_sources(value.get('fixed_from', []), label)
+    fixed_from, fixed_parameters = _fixed_sources(fixed_entries, label)
     priors_from = [_prior_source(p) for p in value.get('priors_from', [])]
     store = value.get('store_distribution', False)
     for key, users in _SOURCE_USERS.items():
@@ -856,9 +909,9 @@ def check_workflow(workflow):
                         f'{" or ".join(wanted)} step.')
         if step.emulator_from:
             emulation = workflow.step(step.emulator_from)
-            differ = [k for k in ('model', 'obs_data', 'params_for_id', 'params_for_id_from')
+            differ = [k for k in ('model', 'params_for_id', 'params_for_id_from')
                       if getattr(step, k) != getattr(emulation, k)]
-            if workflow.holds_entries(step) and not set(differ) & {'model', 'obs_data'}:
+            if workflow.holds_entries(step) and 'model' not in differ:
                 # a reduction's parameters, calibrated on the emulator of all of them
                 reduction = workflow.step(step.params_for_id_from)
                 if workflow.reduced_from(reduction) != (emulation.params_for_id,
@@ -879,7 +932,7 @@ def check_workflow(workflow):
                 raise WorkflowError(
                     f'step "{step.id}" uses the emulator of "{emulation.id}" but names a '
                     f'different {" and ".join(differ)}. An emulator answers only for what it '
-                    f'was trained on: give the same model, obs_data and params_for_id (or '
+                    f'was trained on: give the same model and params_for_id (or '
                     f'params_for_id_from).')
         if step.sensitivity_from:
             method = (workflow.step_settings(workflow.step(step.sensitivity_from))

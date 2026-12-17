@@ -22,7 +22,7 @@ from libcuflynx.calibration_workflow.protocol_factors import has_factors
 from libcuflynx.calibration_workflow.select import resolve_selection
 from libcuflynx.utilities.parameter_names import flat_name
 from libcuflynx.calibration_workflow.spec import SWEEP_KINDS, WorkflowError
-from libcuflynx.parsers.PrimitiveParsers import ObsAndParamDataParser, param_entry_labels
+from libcuflynx.parsers.PrimitiveParsers import ObsAndParamDataParser, written_entry_labels
 from libcuflynx.utilities.config_schemas import is_supermodule_entry, read_module_array_records
 from libcuflynx.utilities.parameterisations import parameterisations_dir
 from libcuflynx.utilities.supermodules import submodule_path_parts
@@ -346,10 +346,9 @@ class ResolvedWorkflow:
 
 def library_inputs(workflow, settings=None):
     '''The generation keys that locate modules: the workflow's library dirs, plus any
-    use_builtin_modules / external_modules_dir in its settings.'''
+    external_modules_dir in its settings.'''
     settings = workflow.settings if settings is None else settings
-    inputs = {'module_library_dirs': list(workflow.module_library_dirs),
-              'use_builtin_modules': settings.get('use_builtin_modules')}
+    inputs = {'module_library_dirs': list(workflow.module_library_dirs)}
     if settings.get('external_modules_dir'):
         inputs['external_modules_dir'] = settings['external_modules_dir']
     return inputs
@@ -849,12 +848,13 @@ def read_calibrated_parameters(params_for_id_path, where='', keep=None):
         raise WorkflowError(f'{where}: cannot read {params_for_id_path}: {exc}') from exc
     entries = list(info['param_names'])
     if keep is not None:
-        labels = param_entry_labels(info)
-        unknown = [name for name in keep if name not in labels]
+        written = written_entry_labels(info)
+        keep = [written.get(name, name) for name in keep]
+        unknown = [name for name in keep if name not in written.values()]
         if unknown:
             raise WorkflowError(f'{where}: {params_for_id_path} has no entry for {unknown} '
-                                f'(its parameters: {labels}).')
-        entries = [names for names, label in zip(entries, labels) if label in keep]
+                                f'(its parameters: {list(written.values())}).')
+        entries = [names for names, label in zip(entries, written.values()) if label in keep]
     parameters = []
     for names in entries:
         for qname in (names if isinstance(names, (list, tuple)) else [names]):

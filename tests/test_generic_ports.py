@@ -29,7 +29,7 @@ def _mapped(connections, comp_a, var_a, comp_b, var_b):
             (var_b, var_a) in connections.get((comp_b, comp_a), []))
 
 
-def _generate(tmp_path, prefix, array_text, parameter_rows, builtin_modules=False):
+def _generate(tmp_path, prefix, array_text, parameter_rows):
     work = tmp_path / 'resources'
     work.mkdir(exist_ok=True)
     (work / f'{prefix}_module_array.csv').write_text(array_text)
@@ -37,9 +37,7 @@ def _generate(tmp_path, prefix, array_text, parameter_rows, builtin_modules=Fals
     config = {'file_prefix': prefix, 'input_param_file': f'{prefix}_parameters.json',
               'model_type': 'cellml', 'solver': 'CVODE_myokit', 'resources_dir': str(work),
               'generated_models_dir': str(tmp_path / 'generated'), 'DEBUG': False}
-    if builtin_modules:
-        config['use_builtin_modules'] = True
-    ok =generate_with_new_architecture(False, config)
+    ok = generate_with_new_architecture(False, config)
     text = (tmp_path / 'generated' / prefix / f'{prefix}.cellml').read_text()
     return ok, text
 
@@ -64,23 +62,6 @@ def test_neighbour_port_index_follows_the_neighbour_list():
     assert index('ctrl') is None
     # one single port of a type: the caller's default decides
     assert neighbour_port_index(ports, ['ctrl'], 'ctrl', 'other', types.get) is None
-
-
-@pytest.mark.integration
-def test_inputs_take_same_type_entrance_ports_in_inp_instances_order(tmp_path):
-    """The rows of a built-in merge junction's inputs do not decide which entrance port each takes:
-    b's row comes first, but a is listed first, so a feeds v_in_1."""
-    array = ('name,module_subtype,module_type,inp_instances,out_instances\n'
-             'src_b,nn_constant,inlet_flow,,b\n'
-             'b,vp,arterial,src_b,m\n'
-             'src_a,nn_constant,inlet_flow,,a\n'
-             'a,vp,arterial,src_a,m\n'
-             'm,vp,merge_junction,a b,sink\n'
-             'sink,nn_constant,outlet_pressure,m,\n')
-    _, text = _generate(tmp_path, 'merge_order', array, [], builtin_modules=True)
-    conns = _connections(text)
-    assert _mapped(conns, 'a_module', 'v', 'm_module', 'v_in_1')
-    assert _mapped(conns, 'b_module', 'v', 'm_module', 'v_in_2')
 
 
 @pytest.mark.integration

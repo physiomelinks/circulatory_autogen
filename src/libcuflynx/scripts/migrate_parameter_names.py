@@ -28,10 +28,8 @@ import io
 import os
 import sys
 
-from libcuflynx.utilities.config_schemas import (is_supermodule_entry, load_component_registry,
-                                                 load_supermodule_array,
-                                                 load_module_config, load_supermodule_registry,
-                                                 read_module_array_records)
+from libcuflynx.utilities.config_schemas import (is_supermodule_entry, load_supermodule_array,
+                                                 load_module_config, read_module_array_records)
 from libcuflynx.utilities.parameterisations import parameterisations_dir
 from libcuflynx.utilities.module_library import ModuleSources
 from libcuflynx.utilities.parameter_names import SEPARATOR, flat_name
@@ -126,14 +124,14 @@ def _rewrite_rows(path, places, variables_of, kind=None):
 
 def _sources(args):
     return ModuleSources({'module_library_dirs': args.module_library_dirs or None,
-                          'external_modules_dir': args.external_modules_dir,
-                          'use_builtin_modules': False if args.no_builtin_modules else None}).config_files
+                          'external_modules_dir': args.external_modules_dirs})
 
 
-def host_places(module_array, config_files):
-    '''``({joined vessel name: written}, variables_of)`` for a host file's module array.'''
-    supermodules = load_supermodule_registry(config_files)
-    components = load_component_registry(config_files)
+def host_places(module_array, sources):
+    '''``({joined vessel name: written}, variables_of)`` for a host file's module array, its
+    modules from ``sources`` (a ModuleSources).'''
+    supermodules = sources.supermodule_registry()
+    components = sources.component_registry()
     written = {}
     for record in read_module_array_records(module_array):
         entry = supermodules.get((record['module_type'], record['module_subtype']))
@@ -155,10 +153,11 @@ def host_places(module_array, config_files):
     return places, (lambda name: variables.get(name, {}))
 
 
-def supermodule_places(entry, config_files):
-    '''``({joined submodule path: written}, variables_of)`` for a supermodule's rows.'''
-    supermodules = load_supermodule_registry(config_files)
-    components = load_component_registry(config_files)
+def supermodule_places(entry, sources):
+    '''``({joined submodule path: written}, variables_of)`` for a supermodule's rows, its
+    submodules from ``sources`` (a ModuleSources).'''
+    supermodules = sources.supermodule_registry()
+    components = sources.component_registry()
     variables, places = {}, {}
     for parts in submodule_path_parts(entry, supermodules):
         container, leaf = entry, None
@@ -206,27 +205,25 @@ def build_parser():
                                              'or the older .csv when there is no .json)')
     parser.add_argument('--module-library-dir', dest='module_library_dirs', action='append',
                         default=[], metavar='DIR', help='a module library (repeatable)')
-    parser.add_argument('--external-modules-dir', default=None, metavar='DIR')
-    parser.add_argument('--no-builtin-modules', action='store_true',
-                        help='leave libcuflynx\'s built-in modules out (as a module library '
-                             'with its own copies of them does)')
+    parser.add_argument('--external-modules-dir', dest='external_modules_dirs', action='append',
+                        metavar='DIR', help="the model's external_modules_dir (repeatable)")
     parser.add_argument('--dry-run', action='store_true', help='print, do not write')
     return parser
 
 
 def run(args):
-    config_files = _sources(args)
+    sources = _sources(args)
     from libcuflynx.utilities.parameters_file import MODEL, MODULE
     if args.module_array:
-        places, variables_of = host_places(args.module_array, config_files)
+        places, variables_of = host_places(args.module_array, sources)
         files = [args.parameters or _host_parameters(args.module_array)]
         kind = MODEL
     else:
-        if not args.module_library_dirs and not args.external_modules_dir:
+        if not args.module_library_dirs and not args.external_modules_dirs:
             raise SystemExit('--supermodule-config needs --module-library-dir (the library its '
                              'submodules come from), to check each name against them.')
         entry, files = supermodule_files(args.supermodule_config)
-        places, variables_of = supermodule_places(entry, config_files)
+        places, variables_of = supermodule_places(entry, sources)
         kind = MODULE
     status = 0
     for path in files:

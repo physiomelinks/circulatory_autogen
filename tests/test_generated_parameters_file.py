@@ -9,7 +9,7 @@ without the module library.
 
 The supermodule model is the module library's 3compartment system model (its heart a
 supermodule instance), run against the library CI pins (``tests/MODULE_LIBRARY_REF``; skipped
-without it). The host-only model is ``resources/3compartment`` on the built-in modules.
+without it). The host-only model is ``tests/test_inputs/resources/3compartment`` on the built-in modules.
 """
 import json
 import os
@@ -53,7 +53,7 @@ def _generate(work_dir, module_array, parameters, library_dirs=None):
               'generated_models_dir': os.path.join(str(work_dir), 'generated_models'),
               'DEBUG': False}
     if library_dirs:
-        config.update(module_library_dirs=list(library_dirs), use_builtin_modules=False)
+        config.update(module_library_dirs=list(library_dirs))
     assert generate_with_new_architecture(False, config), 'generation failed'
     return os.path.join(str(work_dir), 'generated_models', PREFIX)
 

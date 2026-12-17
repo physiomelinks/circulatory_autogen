@@ -72,7 +72,6 @@
       "tests/test_vessel_configurations_1d.py",
       "tests/test_generation_fixes.py",
       "tests/test_generic_ports.py",
-      "tests/test_heart_clock_phase.py",
       "tests/test_casadi_linear_solver.py",
       "tests/test_casadi_protocol_trace.py",
       "tests/test_offline_warm_up_reset.py",
