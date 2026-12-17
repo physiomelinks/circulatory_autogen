@@ -11,6 +11,15 @@ next release; add to that section as you land a change.
   `{"name": "aorta", "port_types": ["vessel_port"]}` in `inp_instances`/`out_instances`
   (physiome_schemas module_array). Without them a connection couples every shared port type, as
   before. The two sides must agree, and each type must be on both modules' facing ports.
+- `cuflynx_study.working_dir_runs` lists a working dir's runs (manifest `runs` and
+  `sensitivity` entries, and each calibration workflow's run folder) with their time, size and
+  status, locking a workflow step's run while a later step or the target takes from it, and
+  `cuflynx_study.prune_working_dir` deletes the runs not kept, the input versions only they
+  used and their manifest entries (`dry_run` says what it would delete), for preparing a
+  working dir for export (#878). A packed calibration workflow that a later pack replaced and
+  no manifest names goes too. `export_working_dir(..., leave_out=)` can keep the traces of
+  sweep and simulate steps (`'traces'`) or every run (`'results'`) out of the zip.
+
 - `optimiser_options` `save_all_outputs` (default true) turns off the best fit's
   `all_outputs_with_best_param_vals_exp_<e>.npz` (and its `_plot` copy), and
   `all_outputs_variables` keeps only the variables it names besides time and the obs_data
@@ -32,6 +41,7 @@ next release; add to that section as you land a change.
   `selection(..., parameterisation=)`), found where that module keeps its parameterisations.
   The step starts from its values in place of the target's for that instance, for that step
   only; its calibrated values reach the target as a selection's do (#848).
+
 - A calibration workflow step may write `"fixed_from": "all"`: every calibration, set and
   combine step listed before it whose values reach the target, in workflow order (not a point
   step, nor the inputs of an earlier combine step). A whole-model calibration after per-module
