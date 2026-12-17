@@ -1680,10 +1680,11 @@ class WorkflowBuilder:
         Returns:
             ``{'workflow_name', 'order', 'complete', 'steps'}``: ``complete`` is True when
             every step is done and current, and ``steps`` is ``{id: {'status' ('done' or
-            'not_run'), 'stale', 'library_changed', 'best_cost', 'finished',
-            'point_estimate'}}``. ``stale`` is True when the step's obs_data, params_for_id,
-            parameters, settings or functions file changed since it ran, or a step it takes
-            values from is stale or ran again after it.
+            'not_run'), 'stale', 'model_changed', 'library_changed', 'best_cost', 'finished',
+            'point_estimate'}}``. ``stale`` is True when the step's model, obs_data,
+            params_for_id, parameters, settings or functions file changed since it ran, or a
+            step it takes values from is stale or ran again after it; ``model_changed`` when
+            that change is one of model, so the target takes nothing from the result.
         """
         from libcuflynx.calibration_workflow.runner import workflow_status
         return workflow_status(self.write(), os.fspath(output_dir or self.output_dir))

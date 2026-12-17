@@ -459,7 +459,14 @@
               "minItems": 1
             }
           ],
-          "description": "How the ground truth is drawn: one plot type, or a list of them, each drawn (a list may hold one separate_vs_* type). The types: \"horizontal\", \"vertical\", \"horizontal_from_min\", \"series\", \"frequency\", \"separate_vs_subexp\" (a constant drawn on a figure of its own against the subexperiment index, for a feature not in its trace's units) or \"separate_vs_params_to_change\" (the same figure against the value a params_to_change entry sets in each subexperiment: the first that is a number in every subexperiment of the experiment and not the same in all; against the index when none is); null or \"None\" draws no marker. Default: \"series\" for a series, \"frequency\" for a frequency item; for a constant whose unit is its trace's, \"horizontal\" when its experiment has one subexperiment, else a separate_vs_* type (separate_vs_params_to_change when a params_to_change entry varies across the experiment's subexperiments, else separate_vs_subexp) followed by \"horizontal\"; for a constant in another unit, that separate_vs_* type only."
+          "description": "How the ground truth is drawn: one plot type, or a list of them, each drawn. The types: \"horizontal\", \"vertical\", \"horizontal_from_min\", \"series\", \"frequency\", \"pooled\" (a constant drawn on a figure of its own with every constant of its label, item_name_for_plotting, in any experiment or subexperiment, against the params_to_change value that varies across them: plot_vs, else the first key that is a number or null at every item and not the same at all, null being the model's value; a second varying key colours the points; against the experiment when none varies) or \"pooled_vs_exp_name\" (the same figure against each item's experiment label); null or \"None\" draws no marker. Default: \"series\" for a series, \"frequency\" for a frequency item; for a constant whose unit is its trace's, \"horizontal\", and \"pooled\" too when another constant shares its label; for a constant in another unit, \"pooled\" only."
+        },
+        "plot_vs": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The params_to_change key a pooled figure draws the item against; constants sharing a label must name the same one. Default: chosen from the params_to_change values that vary across the figure's items."
         },
         "plot_color": {
           "type": [

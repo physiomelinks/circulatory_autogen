@@ -304,16 +304,27 @@ def test_settings_are_stale_only_where_a_step_s_own_settings_changed(library, tm
 def test_a_changed_module_library_is_reported_and_warned_about(library, tmp_path):
     out = str(tmp_path / 'run')
     run_calibration_workflow(library['chain_rest'], output_dir=out)
-    config = next(os.path.join(root, name) for root, _, files in os.walk(library['modules'])
-                  for name in files if name.endswith('_modules_config.json'))
-    with open(config, 'a') as f:
-        f.write('\n')
+
+    def edit(module_type):
+        with open(os.path.join(library['modules'], module_type, 'versions', 'v1',
+                               f'{module_type}_v1_modules_config.json'), 'a') as f:
+            f.write('\n')
+    edit('lin_b')           # no step's model uses it
     fit_a = _nodes(provenance_graph(out))['fit_a']
     assert {e['key']: e['status'] for e in fit_a['inputs']}['module_library'] == 'stale'
     assert 'module library changed since it ran' in fit_a['lines'] and not fit_a['stale']
     step = workflow_status(library['chain_rest'], out)['steps']['fit_a']
     assert step['library_changed'] and not step['stale']
     with pytest.warns(UserWarning, match='module library has changed since "fit_a" ran'):
+        run_calibration_workflow(library['chain_rest'], output_dir=out, only='rest')
+
+    edit('lin_a')           # fit_a's model, and a submodule of rest's
+    nodes = _nodes(provenance_graph(out))
+    assert nodes['fit_a']['stale'] and nodes['rest']['stale']
+    assert {e['key']: e['status'] for e in nodes['rest']['inputs']}['library_modules'] == 'stale'
+    steps = workflow_status(library['chain_rest'], out)['steps']
+    assert all(steps[s]['stale'] and steps[s]['model_changed'] for s in ('fit_a', 'rest'))
+    with pytest.raises(WorkflowError, match='library module its model uses has changed since'):
         run_calibration_workflow(library['chain_rest'], output_dir=out, only='rest')
 
 
