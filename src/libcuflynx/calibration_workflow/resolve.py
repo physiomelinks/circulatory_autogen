@@ -384,7 +384,7 @@ def resolve_workflow(workflow, target_overlap='warn'):
                             f'workflow "{workflow.name}" target')
     resolved = {}
     claimed = {}
-    for step in workflow.steps:
+    for step in workflow.with_parts():
         where = f'step "{step.id}"'
         if step.kind == 'reduction':
             # reads a sensitivity step's results, or keeps the entries named of its own
@@ -401,12 +401,17 @@ def resolve_workflow(workflow, target_overlap='warn'):
         if step.kind == 'set':
             resolved[step.id] = _resolve_set_step(step, target, claimed)
             continue
-        if step.kind == 'combine':
-            continue      # after the steps it combines, below
+        if step.kind in ('combine', 'shared_fit'):
+            continue      # after the steps it combines or refits, below
         if step.kind == 'figure':
             # reads other steps' results; its script is checked without importing it
             from libcuflynx.calibration_workflow.figures import check_script
             check_script(step)
+            resolved[step.id] = ResolvedStep(step=step, model=None, vessel_map=None,
+                                             parameters=[], target=target)
+            continue
+        if step.model is None:
+            # a uq step on a shared fit step: samples its parts, on their models
             resolved[step.id] = ResolvedStep(step=step, model=None, vessel_map=None,
                                              parameters=[], target=target)
             continue
@@ -476,14 +481,17 @@ def resolve_workflow(workflow, target_overlap='warn'):
                     f'"{landing}" of the target {workflow.target.label()}, which has no such '
                     f'module (its modules: {sorted(target.vessels)}). Map it with '
                     f'"module_map" (a module array) or "module"/"submodule" (a library module).')
-            if not workflow.chosen_at_run(step):
-                # a reduction's candidates are not what it calibrates: the run checks those
+            if not workflow.chosen_at_run(step) and not step.part_of:
+                # a reduction's candidates are not what it calibrates: the run checks those.
+                # A shared fit's part gives its values through the shared fit step.
                 claimed.setdefault(name, []).append(step.id)
         resolved[step.id] = resolved_step
     for step in workflow.topological_order():
         if step.kind == 'combine':
             resolved[step.id] = _resolve_combine_step(workflow, step, resolved, target, claimed)
-    resolved = {step.id: resolved[step.id] for step in workflow.steps}
+        if step.kind == 'shared_fit':
+            resolved[step.id] = _resolve_shared_fit_step(workflow, step, resolved, target, claimed)
+    resolved = {step.id: resolved[step.id] for step in workflow.with_parts()}
     overlap = check_given_once(workflow, claimed, f'the target {workflow.target.label()}',
                                on_clash=target_overlap)
 
@@ -491,7 +499,10 @@ def resolve_workflow(workflow, target_overlap='warn'):
                               config_files=sources.config_files, library_inputs=inputs,
                               components=components, supermodules=supermodules,
                               target_overlap=overlap)
-    for step in workflow.steps:
+    for step in workflow.with_parts():
+        if step.model is None:
+            # a shared fit step's parts are checked themselves; a uq step on one runs them
+            continue
         flows = step.fixed_from + [p.step for p in step.priors_from] + \
             [s for s in (step.result_from, step.start_from) if s]
         for source in flows:
@@ -711,6 +722,37 @@ def _resolve_combine_step(workflow, step, resolved, target, claimed):
     return out
 
 
+def shared_fit_names(rs, parameter):
+    '''The names a shared fit step's ``tie`` may give ``parameter`` of the part ``rs`` (a resolved
+    calibration step), as the target names it: ``vessel/param`` and, for a library target,
+    its parameterisation's name.'''
+    host = naming.host_row_name(rs.to_target(parameter.vessel), parameter.param)
+    return {host, rs.target_parameterisation_name(parameter)} - {None}
+
+
+def _resolve_shared_fit_step(workflow, step, resolved, target, claimed):
+    '''A shared fit step's parameters: every parameter its parts calibrate, named as the target
+    names them. Its map is the target's own. Each name a tie gives is one a part calibrates.'''
+    out = ResolvedStep(step=step, model=None, parameters=[], target=target,
+                       vessel_map=naming.Renamed({}, target.vessels))
+    named = set()
+    for part in step.parts:
+        rs = resolved[part.id]
+        for parameter in rs.parameters:
+            in_target = CalibratedParameter(rs.to_target(parameter.vessel), parameter.param)
+            named |= shared_fit_names(rs, parameter)
+            if in_target not in out.parameters:
+                out.parameters.append(in_target)
+                claimed.setdefault(in_target.model_name, []).append(step.id)
+    unknown = sorted({n for group in step.tie for n in group} - named)
+    if unknown:
+        raise WorkflowError(
+            f'shared fit step "{step.id}" ties {unknown}, which none of its parts '
+            f'{[part.part_id for part in step.parts]} calibrates; name each as the target '
+            f'names it ("vessel/param").')
+    return out
+
+
 def _left(workflow, givers):
     '''The steps of ``givers`` whose value is not replaced by a step that takes from them,
     directly or through other steps, in run order.'''
@@ -810,8 +852,10 @@ def _check_steps_given_once(result):
         return out
 
     for step in workflow.topological_order():
-        if step.on_target:
-            continue        # given what the target is, which is checked as the target
+        if step.on_target or step.model is None and step.kind == 'uq':
+            # given what the target is, which is checked as the target; or a uq step on a
+            # shared fit step, which runs its parts as they ran
+            continue
         given = {key: owners for key, owners in received(step).items()
                  if key not in own.get(step.id, ())}
         if step.kind in spec.VALUE_KINDS:

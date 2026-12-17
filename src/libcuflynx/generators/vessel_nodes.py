@@ -32,6 +32,7 @@ too, and neighbours beyond the last port share the last one. General ports are n
 from collections import namedtuple
 
 from libcuflynx.generators.multi_port import MULTI_PORT_SUM, is_multi_port, list_multi_port
+from libcuflynx.generators.port_order import couples
 from libcuflynx.utilities.vessel_bc import is_vessel_module
 
 VESSEL_PORT = 'vessel_port'
@@ -80,9 +81,11 @@ def find_vessel_nodes(rows):
     for name, row in rows.items():
         if not has_side(name, EXIT):
             continue
-        outs = [n for n in row['out_instances'] if has_side(n, ENTRANCE)]
+        outs = [n for n in row['out_instances'] if has_side(n, ENTRANCE)
+                and couples(row.get('out_port_types'), n, VESSEL_PORT)]
         for position, out_name in enumerate(outs):
-            inps = [n for n in rows[out_name]['inp_instances'] if has_side(n, EXIT)]
+            inps = [n for n in rows[out_name]['inp_instances'] if has_side(n, EXIT)
+                    and couples(rows[out_name].get('inp_port_types'), n, VESSEL_PORT)]
             if name not in inps:
                 continue
             upstream = End(name, EXIT, _port_taken(row, EXIT, position))

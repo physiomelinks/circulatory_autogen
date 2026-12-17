@@ -7,6 +7,38 @@ next release; add to that section as you land a change.
 
 ### Added
 
+- A module-array connection may name the port types it couples:
+  `{"name": "aorta", "port_types": ["vessel_port"]}` in `inp_instances`/`out_instances`
+  (physiome_schemas module_array). Without them a connection couples every shared port type, as
+  before. The two sides must agree, and each type must be on both modules' facing ports.
+- A `shared_fit` calibration workflow step fits two or more `parts` together in one fit, each
+  a model with its own obs_data and params_for_id given inline in the step, over the mean cost
+  of all their observables. The parts are not steps and are not fitted on their own first: the
+  fit starts from each part's model values and shows as one step in the workflow. Each group of
+  `tie` names target values that are one parameter of the fit, so separate module models can
+  share a constant the target holds once. Its values pass to later steps and the target as a
+  calibration's. Part `p` writes to `<step>/parts/p` and is viewed
+  (`workflow_model(..., '<step>/p')`) as its own model with the values the shared fit gave it,
+  its outputs and the shared fit cost history beside them; builder
+  `add_shared_fit(id, parts, tie=, fixed_from=, settings=)` (#882).
+- A shared fit step's cost (`SharedFitCost`) has a log posterior, which MCMC or the `likelihood`
+  objective can use: the sum of its parts' log likelihoods plus one prior term per slot, so a
+  tied value's prior counts once and must be the same in every part. Built on parts made with
+  `MCMC.from_param_id`, each likelihood is the one that part's own MCMC samples (weights
+  flattened). `ParamID.lnprior_term`, `prior_spec` and `joint_lnprior` give a part's prior
+  term by term.
+- A `uq` workflow step with no model, whose `result_from` is a shared fit step, samples the joint
+  posterior of its parts with MCMC from the shared fit, and stores it as its distribution, one
+  parameter per shared fit value (`shared_fit_cost.shared_fit_mcmc`; builder `add_uq(id, result_from=...)`).
+- `cuflynx_study.working_dir_runs` lists a working dir's runs (manifest `runs` and
+  `sensitivity` entries, and each calibration workflow's run folder) with their time, size and
+  status, locking a workflow step's run while a later step or the target takes from it, and
+  `cuflynx_study.prune_working_dir` deletes the runs not kept, the input versions only they
+  used and their manifest entries (`dry_run` says what it would delete), for preparing a
+  working dir for export (#878). A packed calibration workflow that a later pack replaced and
+  no manifest names goes too. `export_working_dir(..., leave_out=)` can keep the traces of
+  sweep and simulate steps (`'traces'`) or every run (`'results'`) out of the zip.
+
 - `optimiser_options` `save_all_outputs` (default true) turns off the best fit's
   `all_outputs_with_best_param_vals_exp_<e>.npz` (and its `_plot` copy), and
   `all_outputs_variables` keeps only the variables it names besides time and the obs_data
@@ -28,6 +60,7 @@ next release; add to that section as you land a change.
   `selection(..., parameterisation=)`), found where that module keeps its parameterisations.
   The step starts from its values in place of the target's for that instance, for that step
   only; its calibrated values reach the target as a selection's do (#848).
+
 - A calibration workflow step may write `"fixed_from": "all"`: every calibration, set and
   combine step listed before it whose values reach the target, in workflow order (not a point
   step, nor the inputs of an earlier combine step). A whole-model calibration after per-module
@@ -143,6 +176,13 @@ next release; add to that section as you land a change.
 
 ### Changed
 
+- **Breaking:** `user_inputs.yaml` no longer holds `pre_time` or `sim_time`. Every run, a plain
+  simulation too, takes its times from the `protocol_info` of the obs_data that
+  `param_id_obs_path` names (a plain simulation runs experiment 0's first sub-experiment; its
+  obs_data may have no data items). A user_inputs file that sets them is refused;
+  `cuflynx-upgrade user-inputs <user_inputs.yaml>` moves them into that obs_data's
+  `protocol_info` when it has none, warns when it has different times, and removes them from
+  the file. A configuration dict built in code may still set them. (#597)
 - A calibration workflow's calibration step saves no reconstruction or error-bar figure: each page
   was three files (eps, pdf and png) per observable and experiment, which filled a study of many
   runs with thousands of files. The step keeps its data and error vectors, and the run still draws its
@@ -205,9 +245,10 @@ next release; add to that section as you land a change.
 - `CVODE_myokit` returns a constant output (one Myokit cannot log) at every output time, not as
   a single value, so it lines up with the time series.
 - The module config, module array and parameters schemas are now
-  [physiome_schemas](https://github.com/physiomelinks/physiome_schemas) v0.1.0, shared with
-  PhLynx, CUFLynx and physiome-modules. Their rules are unchanged; their `$id` names
-  physiome_schemas. They ship in `libcuflynx/schemas/physiome_schemas/`, and
+  [physiome_schemas](https://github.com/physiomelinks/physiome_schemas) v0.2.0, shared with
+  PhLynx, CUFLynx and physiome-modules. Apart from port types in module arrays (above), their
+  rules are unchanged; their `$id` names physiome_schemas. They ship in
+  `libcuflynx/schemas/physiome_schemas/`, and
   `libcuflynx.schemas.PHYSIOME_SCHEMAS` gives the pinned tag and commit. Format changes to these
   files are physiome_schemas PRs; `python -m libcuflynx.schemas.pin_physiome_schemas` re-pins.
 - The module library is now [physiome-modules](https://github.com/physiomelinks/physiome-modules)

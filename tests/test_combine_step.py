@@ -110,7 +110,7 @@ def test_a_combine_step_is_read_and_runs_after_its_inputs(library):
     (lambda s: s.update(combine_from=['good', 'missing']), 'unknown step "missing"'),
     (lambda s: s.update(combine_from=['good', 'scan']), '"combine_from" names "scan", a sweep '
                                                         'step; it takes a calibration or set or '
-                                                        'combine step'),
+                                                        'combine or shared_fit step'),
 ])
 def test_a_combine_step_that_cannot_be_read_is_refused(library, change, match):
     fit_a, poor, good = _two_fits(library)

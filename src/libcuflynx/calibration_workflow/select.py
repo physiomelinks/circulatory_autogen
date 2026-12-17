@@ -214,8 +214,8 @@ def _entry(record, components, supermodules, where):
 def step_input_paths(step_dir, step):
     '''Where :func:`write_step_inputs` writes the renamed obs_data and params_for_id.'''
     directory = os.path.join(step_dir, 'inputs')
-    return (os.path.join(directory, f'{step.id}_obs_data.json'),
-            os.path.join(directory, f'{step.id}_params_for_id.json'))
+    return (os.path.join(directory, f'{step.file_name}_obs_data.json'),
+            os.path.join(directory, f'{step.file_name}_params_for_id.json'))
 
 
 def write_step_inputs(step_dir, step, params_for_id, vessel_map, target_vessels):

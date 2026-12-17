@@ -67,7 +67,7 @@ from libcuflynx.calibration_workflow.distributions import (DISTRIBUTION_DIR,
 from libcuflynx.calibration_workflow.generate import (UnsetModelParameters, generate_model,
                                                       read_parameter_rows)
 from libcuflynx.calibration_workflow.protocol_factors import has_factors, resolve_factors
-from libcuflynx.calibration_workflow.resolve import (CalibratedParameter,
+from libcuflynx.calibration_workflow.resolve import (CalibratedParameter, shared_fit_names,
                                                      read_calibrated_parameters,
                                                      resolve_workflow,
                                                      check_merged_once)
@@ -75,7 +75,8 @@ from libcuflynx.calibration_workflow.select import (UnsetParametersError, protoc
                                                     step_input_paths, write_step_inputs)
 from libcuflynx.sensitivity_analysis.parameter_reduction import ParamReduction
 from libcuflynx.sensitivity_analysis.parameter_reduction import REPORT_FILE as REDUCTION_REPORT_FILE
-from libcuflynx.calibration_workflow.spec import (INHERITED_BASE, PATH_SETTINGS, SWEEP_KINDS,
+from libcuflynx.calibration_workflow.spec import (INHERITED_BASE, PART_SEP, PATH_SETTINGS,
+                                                  SWEEP_KINDS,
                                                   TARGET_SOURCE_KINDS,
                                                   WORKFLOW_FILE_NAME, WorkflowError,
                                                   load_workflow, refuse_older_step_keys,
@@ -143,6 +144,7 @@ STEP_OUTPUTS = {'calibration': ('param_id_output_dir', 'distribution_dir', 'cali
                 'identifiability': ('laplace', 'profile_likelihood_dir'),
                 'set': (),
                 'combine': (),
+                'shared_fit': ('param_id_output_dir',),
                 'sweep': ('sweep_dir', 'sweep_results'),
                 'uq': ('uq_output_dir', 'distribution_dir', 'posterior_predictive_dir',
                        'posterior_predictive_draws', 'posterior_predictive_coverage',
@@ -208,6 +210,10 @@ def step_settings_digest(workflow, step):
         return settings_digest(step.set_values + step.set_thetas)
     if step.kind == 'combine':
         return settings_digest({'combine_from': step.combine_from, 'combine': step.combine})
+    if step.kind == 'shared_fit':
+        # each part's files and settings are inputs of their own (Runner.inputs)
+        return settings_digest({'parts': [part.part_id for part in step.parts], 'tie': step.tie,
+                                'settings': digest_settings(workflow.step_settings(step))})
     if step.kind == 'reduction':
         return settings_digest(step.reduction)
     settings = digest_settings(workflow.step_settings(step))
@@ -287,7 +293,9 @@ def input_digest(key, path):
     '''The digest a step's input ``key`` records for ``path``: the CellML model's covers its
     imports, an emulator's its directory, the module library's every library directory, a
     parameters file's its values (:func:`parameters_digest`), and any other input's is the
-    file's sha256. Both the runner and the provenance graph use it.'''
+    file's sha256, ``key`` read without a shared fit part's ``<part>/``. Both the runner and the
+    provenance graph use it.'''
+    key = key.rpartition(PART_SEP)[2]
     if key == CELLML_INPUT:
         return cellml_digest(path)
     if key == EMULATOR_INPUT:
@@ -560,7 +568,9 @@ class _Run:
         return run_on_root(self.comm, fn)
 
     def step_dir(self, step_id):
-        return os.path.join(self.output_dir, step_id)
+        '''A step's directory; a shared fit's part ``"<step>/<part>"`` is ``<step>/parts/<part>``.'''
+        step, _, part = step_id.partition(PART_SEP)
+        return os.path.join(self.output_dir, step, *(('parts', part) if part else ()))
 
     def obs_data_read(self, step):
         '''The obs_data a step reads: its own, or the copy written into its directory.'''
@@ -625,9 +635,10 @@ class _Run:
 
     def _model_free_inputs(self, step):
         '''The inputs of a reduction (its options; the rest are its sensitivity step's, or
-        the params_for_id a choice made by hand keeps entries of), a combine step (its inputs
-        and options), a set step (its entries, and the target's values when it scales them) or
-        a figure step (its declaration, its script and the files it lists).'''
+        the params_for_id a choice made by hand keeps entries of), a combine or shared fit step (its
+        inputs and options), a set step (its entries, and the target's values when it scales them) or
+        a figure step (its declaration, its script and the files it lists); a shared fit step's
+        also each part's, as a calibration step's, under ``<part>/``.'''
         inputs = {SETTINGS_INPUT: {'path': self.workflow.path,
                                    'sha256': step_settings_digest(self.workflow, step)}}
         if step.chosen_by_hand and os.path.isfile(step.params_for_id):
@@ -636,6 +647,10 @@ class _Run:
         if step.kind == 'figure':
             inputs.update({key: {'path': path, 'sha256': sha256(path)}
                            for key, path in figures.input_files(step).items()})
+        for part in step.parts:
+            # a shared fit's part: its inputs as a calibration step's, under "<part>/"
+            inputs.update({f'{part.part_id}{PART_SEP}{key}': value
+                           for key, value in self.inputs(part.id).items()})
         if any(entry.get('of') == INHERITED_BASE for entry in step.set_values):
             # an external target's values are its model file's defaults, a CellML target's its
             # file's with its parameters file's over them
@@ -778,7 +793,7 @@ class _Run:
         run = {'calibration': self._run_calibration, 'sensitivity': self._run_sensitivity,
                'reduction': self._run_reduction, 'emulation': self._run_emulation,
                'identifiability': self._run_identifiability, 'set': self._run_set,
-               'combine': self._run_combine,
+               'combine': self._run_combine, 'shared_fit': self._run_shared_fit,
                'sweep': self._run_sweep, 'uq': self._run_uq, 'simulate': self._run_sweep,
                'figure': self._run_figure}[step.kind]
         record = run(step, self.workflow.step_settings(step))
@@ -953,7 +968,7 @@ class _Run:
                                              f'{self.workflow.name}, step {row["from_step"]}'}
                           for name, row in sorted(start.items())]
             generated = generate_step_model(
-                resolved, os.path.join(step_dir, 'model'), step.id,
+                resolved, os.path.join(step_dir, 'model'), step.file_name,
                 under(resolved.base_rows, overrides), obs_data, self.resolved.library_inputs,
                 settings)
         self.emulator_points[step.id] = ({name: float(row['value'])
@@ -978,14 +993,14 @@ class _Run:
                 obs_data, resolved_obs, model_rows, fixed, refused, f'step "{step.id}"')
         if priors:
             source_path = params_for_id
-            params_for_id = os.path.join(step_dir, f'{step.id}_params_for_id.json')
+            params_for_id = os.path.join(step_dir, f'{step.file_name}_params_for_id.json')
             _write_params_for_id_with_priors(
                 source_path, params_for_id, priors, step.id,
                 lambda target: resolved.in_model(
                     CalibratedParameter(*output_model_name(target).split('/', 1))).model_name)
         if thetas:
             source_path = params_for_id
-            params_for_id = os.path.join(step_dir, f'{step.id}_params_for_id.json')
+            params_for_id = os.path.join(step_dir, f'{step.file_name}_params_for_id.json')
             _write_params_for_id_with_thetas(source_path, params_for_id, thetas, step.id)
         units = {k: v.get('units', '') for k, v in model_rows.items()}
         return generated, params_for_id, units, fixed, priors
@@ -994,14 +1009,14 @@ class _Run:
         '''The user_inputs of one step's run. A step on an emulator runs the emulation step's
         model (its files carry that step's prefix) with its emulator.'''
         step_dir = self.step_dir(step.id)
-        prefix = step.emulator_from or step.id
+        prefix = step.emulator_from or step.file_name
         resolved = self.resolved.steps[step.id]
         obs_data = self.obs_data_read(step)
         inp = copy.deepcopy(STEP_DEFAULTS)
         inp.update(copy.deepcopy(settings))
         inp.update({
             'file_prefix': prefix,
-            'study_name': step.id,
+            'study_name': step.file_name,
             'resources_dir': generated['resources_dir'],
             'generated_models_dir': generated['generated_models_dir'],
             'input_param_file': f'{prefix}_parameters.json',
@@ -1374,6 +1389,8 @@ class _Run:
         from libcuflynx.parsers.PrimitiveParsers import ObsAndParamDataParser
         from libcuflynx.scripts.param_id_run_script import run_uq
 
+        if step.model is None:
+            return self._run_shared_fit_uq(step, settings)
         generated, params_for_id, _, fixed, _ = self.on_root(
             lambda: self._prepare(step, settings))
         info = ObsAndParamDataParser().get_param_id_info(params_for_id)
@@ -1427,6 +1444,49 @@ class _Run:
             return record
         checked = self._posterior_predictive(step, options, outcome, drawn.get('samples'))
         return self.on_root(lambda: dict(record, **checked))
+
+    def _run_shared_fit_uq(self, step, settings):
+        '''A uq step with no model: MCMC over the joint posterior of the shared fit step
+        ``result_from`` (``shared_fit_cost.shared_fit_mcmc``: the sum of its parts' log likelihoods, one
+        prior per slot), started at the shared fit, each part on the model, obs_data and
+        params_for_id the shared fit ran (in ``uq/parts/<part>``). The chain is stored as the step's
+        distribution under the shared fit step's slots, each named by the target values it sets.'''
+        from libcuflynx.param_id import paramID
+        from libcuflynx.param_id.shared_fit_cost import shared_fit_mcmc
+        shared_fit = self.workflow.step(step.result_from)
+        step_dir = self.step_dir(step.id)
+        out_dir = os.path.join(step_dir, UQ_DIR)
+
+        def read():
+            if os.path.isdir(step_dir):
+                shutil.rmtree(step_dir)
+            os.makedirs(out_dir)
+            return self.require_current(shared_fit.id, step.id)
+
+        fit = self.on_root(read)
+        engines, _, vector, shared_fit_info, inps = self._shared_fit_parts(
+            step, shared_fit, [fit['parts'][part.part_id] for part in shared_fit.parts],
+            dict(self.workflow.step_settings(shared_fit), **settings),
+            os.path.join(out_dir, 'parts'))
+        for engine, inp in zip(engines, inps):
+            paramID.ensure_mle_cost_type_for_bayesian_inner(engine.param_id, inp)
+        at = [float(v) for v in fit['best_fit']]
+        options = {k: v for k, v in _uq_options(settings).items()
+                   if k not in ('method', 'posterior_predictive', 'posterior_predictive_samples')}
+        paramID.mcmc_object = shared_fit_mcmc([e.param_id for e in engines], vector.slots, at,
+                                         shared_fit_info, options, out_dir,
+                                         calibration_output_dir=fit['param_id_output_dir'])
+        self._run_stage(step, 'mcmc uncertainty quantification', paramID.mcmc_object.run)
+
+        def finish():
+            return {'method': 'mcmc', 'parameters': [n[0] for n in shared_fit_info['param_names']],
+                    'at': at, 'at_source': shared_fit.id, 'uq_output_dir': out_dir,
+                    'parts': [part.part_id for part in shared_fit.parts],
+                    'settings': settings,
+                    'distribution_dir': self._store_distribution(step, out_dir, shared_fit_info,
+                                                                 settings)}
+
+        return self.on_root(finish)
 
     def _posterior_predictive(self, step, options, outcome, samples):
         '''The posterior predictive check of a uq step (``param_id.posterior_predictive``), on
@@ -1588,6 +1648,154 @@ class _Run:
             records.append(combined)
         return dict(out, calibrated=records)
 
+    #: the settings of a shared fit step that are its fit's, not its parts'
+    SHARED_FIT_SETTINGS = ('param_id_method', 'optimiser_options', 'DEBUG')
+
+    def _prepare_parts(self, step):
+        '''Rank 0: a clean directory for shared fit step ``step`` and each part's model, generated
+        in ``<step>/parts/<part>`` as a calibration step's is (``_prepare``). Returns one record per
+        part: ``{generated, params_for_id_used, fixed, protocol_factors}``.'''
+        step_dir = self.step_dir(step.id)
+        if os.path.isdir(step_dir):
+            shutil.rmtree(step_dir)
+        os.makedirs(os.path.join(step_dir, 'param_id'))
+        records = []
+        for part in step.parts:
+            generated, params_for_id, _, fixed, _ = self._prepare(
+                part, self.workflow.step_settings(part))
+            records.append({'generated': generated, 'params_for_id_used': params_for_id,
+                            'fixed': [dict(row) for _, row in sorted(fixed.items())],
+                            'protocol_factors': self._factors.pop(part.id, None)})
+        return records
+
+    def _shared_fit_parts(self, step, shared_fit, records, settings, parts_dir=None):
+        '''The parts of the shared fit step ``shared_fit`` (``records``: each part's generated
+        model and params_for_id, as ``_prepare_parts`` gives them), each built as an engine with
+        output in ``parts_dir/<part>`` (default its own directory's ``param_id``), for ``step``
+        (the shared fit step, or a uq step on it): ``(engines, infos, vector, shared_fit_info,
+        inps)``, ``vector`` the shared fit vector (``shared_fit.shared_fit_vector``), each entry
+        starting at its part model's value, and ``shared_fit_info`` its slots as a params_for_id
+        info, each slot named by the target values it sets.'''
+        from libcuflynx.calibration_workflow.shared_fit import Entry, shared_fit_vector
+        from libcuflynx.parsers.PrimitiveParsers import ObsAndParamDataParser, param_entry_labels
+        from libcuflynx.parsers.PrimitiveParsers import YamlFileParser
+        from libcuflynx.scripts.param_id_run_script import _engine
+        engines, infos, parts, inps = [], [], [], []
+        own = {k: settings[k] for k in self.SHARED_FIT_SETTINGS if k in settings}
+        for part, record in zip(shared_fit.parts, records):
+            params_for_id = record['params_for_id_used']
+            info = ObsAndParamDataParser(
+                modifier_funcs_external_path=self.workflow.step_settings(part).get(
+                    'modifier_funcs_external_path')).get_param_id_info(params_for_id)
+            if info.get('modifiers'):
+                raise WorkflowStepError(step.id, f'part "{part.part_id}" has modifier entries, '
+                                                 f'which a shared fit step does not fit yet.')
+            inp = self._inp(part, dict(self.workflow.step_settings(part), **own),
+                            record['generated'], params_for_id)
+            if parts_dir is not None:
+                inp['param_id_output_dir'] = os.path.join(parts_dir, part.part_id)
+            inp.update(do_uq=False, do_ia=False)
+            inp = YamlFileParser().parse_user_inputs_file(
+                inp, obs_path_needed=True, do_generation_with_fit_parameters=False)
+            inps.append(inp)
+            engine = self._run_stage(step, 'param_id', _engine, inp, False)
+            engines.append(engine)
+            infos.append(info)
+            rs = self.resolved.steps[part.id]
+            start = engine.param_id.initial_param_vals()
+            entries = []
+            for j, (label, qnames) in enumerate(zip(param_entry_labels(info),
+                                                    info['param_names'])):
+                names = []
+                for qname in qnames:
+                    vessel, _, param = str(qname).partition('/')
+                    names.append(shared_fit_names(
+                        rs, rs.in_model(CalibratedParameter(vessel, param))))
+                entries.append(Entry(part=part.part_id, label=label, names=names,
+                                     min=float(info['param_mins'][j]),
+                                     max=float(info['param_maxs'][j]), start=float(start[j])))
+            parts.append(entries)
+        vector = shared_fit_vector(parts, shared_fit.tie, f'shared fit step "{shared_fit.id}"')
+        shared_fit_info = {'param_names': [[sorted(q)[0] for e in slot for q in e.names]
+                                           for slot in vector.entries],
+                           'param_mins': vector.mins, 'param_maxs': vector.maxs}
+        return engines, infos, vector, shared_fit_info, inps
+
+    def _run_shared_fit(self, step, settings):
+        '''Fit the ``parts`` together, in one fit (``shared_fit.py``): each part's model is
+        generated in ``<step>/parts/<part>`` with the values it is given and runs its obs_data
+        and params_for_id there, and one optimiser calibrates the shared fit vector over the mean
+        cost of them all (``SharedFitCost``), starting from the parts' model values.'''
+        from libcuflynx.param_id.shared_fit_cost import SharedFitCost
+        from libcuflynx.param_id.optimisers import save_npy_atomic
+        from libcuflynx.param_id.run_history import save_param_bounds
+        from libcuflynx.utilities.utility_funcs import Normalise_class
+        where = f'shared fit step "{step.id}"'
+        run_dir = os.path.join(self.step_dir(step.id), 'param_id')
+        records = self.on_root(lambda: self._prepare_parts(step))
+        engines, infos, vector, shared_fit_info, _ = self._shared_fit_parts(
+            step, step, records, settings)
+        cost = SharedFitCost([e.param_id for e in engines], vector.slots, vector.starts)
+        self.on_root(lambda: save_param_bounds(shared_fit_info, run_dir))
+        optimiser = engines[0].param_id.make_optimiser(
+            cost, shared_fit_info, Normalise_class(vector.mins, vector.maxs), run_dir)
+        self._run_stage(step, 'shared fit', optimiser.run)
+        best = np.asarray(optimiser.best_param_vals, dtype=float)
+
+        def finish():
+            save_npy_atomic(os.path.join(run_dir, 'best_param_vals'), best)
+            save_npy_atomic(os.path.join(run_dir, 'best_cost'), float(optimiser.best_cost))
+            part_costs = cost.part_costs(best)
+            start_costs = cost.part_costs(np.asarray(vector.starts, dtype=float))
+            calibrated, parts = {}, {}
+            history = os.path.join(run_dir, 'best_cost_history.csv')
+            for i, (part, record, engine) in enumerate(zip(step.parts, records, engines)):
+                values = cost.part_vals(best, i)
+                pid = engine.param_id
+                pid.best_param_vals = values
+                case_dir = engine.output_dir
+                save_npy_atomic(os.path.join(case_dir, 'best_param_vals'), values)
+                save_npy_atomic(os.path.join(case_dir, 'best_cost'), float(part_costs[i]))
+                # the cost the part was fitted under: the shared fit one
+                if os.path.isfile(history):
+                    shutil.copyfile(history, os.path.join(case_dir, 'best_cost_history.csv'))
+                try:
+                    pid.save_all_outputs_per_experiment(values, suffix='')
+                    engine._write_best_fit_errors()
+                except Exception as exc:
+                    warnings.warn(f'{where}: the outputs of part "{part.part_id}" at the shared '
+                                  f'fit were not written: {exc}', UserWarning, stacklevel=2)
+                rs = self.resolved.steps[part.id]
+                units = {r['variable_name']: r.get('units', '') for r in
+                         read_parameter_rows(record['generated']['parameters_path'])}
+                for qnames, value in zip(infos[i]['param_names'], values):
+                    for qname in qnames:
+                        row = _value_row(rs, qname, value)
+                        name = row['target_model_name']
+                        if name in calibrated:
+                            continue
+                        calibrated[name] = dict(row, module=rs.to_target(row['module']),
+                                                model_name=name,
+                                                units=units.get(row['model_name'], ''),
+                                                joined_from=part.part_id)
+                parts[part.part_id] = dict(record, best_cost=float(part_costs[i]),
+                                           start_cost=float(start_costs[i]),
+                                           param_id_output_dir=case_dir)
+            return {
+                'method': self.workflow.step_settings(step).get('param_id_method'),
+                'best_cost': float(optimiser.best_cost), 'point_estimate': POINT_BEST_FIT,
+                'best_fit': [float(v) for v in best],
+                'calibrated': list(calibrated.values()),
+                'tie': [list(g) for g in step.tie],
+                'tied': [[f'{e.part}: {e.label}' for e in vector.entries[slot]]
+                         for slot in vector.tied],
+                'parts': parts,
+                'settings': settings,
+                'param_id_output_dir': run_dir,
+            }
+
+        return self.on_root(finish)
+
     def _run_sweep(self, step, settings):
         resolved = self.resolved.steps[step.id]
         where = f'{step.kind} step "{step.id}"'
@@ -1676,8 +1884,8 @@ class _Run:
         distribution = StoredDistribution.from_chain(
             chain, parameters, burn_in_index=start,
             source={'workflow': self.workflow.name, 'step': step.id,
-                    'model': step.model.as_dict(),
-                    'obs_data_sha256': sha256(step.obs_data),
+                    'model': step.model.as_dict() if step.model else None,
+                    'obs_data_sha256': sha256(step.obs_data) if step.obs_data else None,
                     'chain': chain_path, 'created': _now()})
         return distribution.save(os.path.join(self.step_dir(step.id), DISTRIBUTION_DIR),
                                  chain=chain)
@@ -2248,13 +2456,14 @@ def plan_workflow(source, module_library_dirs=None):
             'depends_on': list(step.depends_on),
             'obs_data': rs.obs_data_path,
             'params_for_id': step.params_for_id,
-            'calibrates': gives if step.kind == 'calibration' else [],
+            'calibrates': gives if step.kind in ('calibration', 'shared_fit') else [],
             'estimates': gives if step.kind == 'uq' else [],
             'sets': gives if step.kind == 'set' else [],
             'fixed_from': fixed,
             'priors_from': [p.as_dict() for p in step.priors_from],
             'store_distribution': step.store_distribution,
-            'settings': workflow.step_settings(step) if step.model is not None else {},
+            'settings': (workflow.step_settings(step)
+                         if step.model is not None or step.kind == 'shared_fit' else {}),
             'overwritten_by': replaced.get(step.id, []),
         }
         if step.kind == 'combine':
@@ -2263,6 +2472,12 @@ def plan_workflow(source, module_library_dirs=None):
                 {'target_model_name': rs.target_model_name(p),
                  'target_parameterisation_name': rs.target_parameterisation_name(p)}
                 for p in rs.parameters])
+        if step.kind == 'shared_fit':
+            entry['parts'] = [{'id': part.part_id, 'model': part.model.as_dict(),
+                               'place': resolved.steps[part.id].place,
+                               'obs_data': resolved.steps[part.id].obs_data_path,
+                               'params_for_id': part.params_for_id} for part in step.parts]
+            entry['tie'] = [list(group) for group in step.tie]
         for key in ('emulator_from', 'emulator_dir', 'result_from', 'start_from',
                     'sensitivity_from', 'params_for_id_from'):
             if getattr(step, key):
@@ -2437,17 +2652,20 @@ def _users(resolved):
     is the set of names the target's model uses. A module array's or library model's names are
     read from it as generated, so a boundary value a port connection supplies is used only where
     a model leaves the port unconnected; a CellML or external model uses each of its constants.
-    A set or combine step runs no model. ``(None, None)``, with a warning, when a model cannot
+    A set or combine step runs no model; a shared fit step runs its parts'. ``(None, None)``, with a warning, when a model cannot
     be generated.'''
     try:
         users = {}
         for step in resolved.workflow.topological_order():
-            rs = resolved.steps[step.id]
-            if rs.model is None or step.kind in ('set', 'combine'):
-                continue
-            for name in _model_names(resolved, rs.model, rs.to_target, _kept_names(resolved, rs)
-                                     if rs.model.kind in ('array', 'library') else None):
-                users.setdefault(name, []).append(step.id)
+            # a shared fit step uses its parts' models
+            for model_step in step.parts or [step]:
+                rs = resolved.steps[model_step.id]
+                if rs.model is None or step.kind in ('set', 'combine'):
+                    continue
+                for name in _model_names(resolved, rs.model, rs.to_target,
+                                         _kept_names(resolved, rs)
+                                         if rs.model.kind in ('array', 'library') else None):
+                    users.setdefault(name, []).append(step.id)
         target = resolved.target
         kept = _model_names(resolved, target, lambda vessel: vessel,
                             _kept_names(resolved, None)
@@ -2508,16 +2726,15 @@ def _kept_names(resolved, rs):
     keeps, as its model names them: generated as CellML from its base rows and protocol, not
     validated, once per state of the files that decide them (the target's, once a step on the
     same model has given them).'''
-    import contextlib
-    import io
     from libcuflynx.utilities.parameter_names import model_name
     key = _kept_key(resolved, rs)
     if key not in _KEPT_NAMES:
         inputs = dict(resolved.library_inputs, validate_generated_model=False)
-        with tempfile.TemporaryDirectory() as work_dir, \
-                contextlib.redirect_stdout(io.StringIO()):
+        # not silenced by swapping sys.stdout: servers plan in several threads at once, and a
+        # swap restores another thread's stream after it has closed (#867)
+        with tempfile.TemporaryDirectory() as work_dir:
             generated = (_generate_target(resolved, work_dir, inputs) if rs is None else
-                         generate_step_model(rs, work_dir, rs.step.id, rs.base_rows,
+                         generate_step_model(rs, work_dir, rs.step.file_name, rs.base_rows,
                                              rs.obs_data_path, inputs, {'model_type': 'cellml'}))
             _KEPT_NAMES[key] = frozenset(
                 model_name(r['variable_name'])
@@ -2715,13 +2932,48 @@ def _steps_status(run):
 
 
 TARGET_VIEW = 'target'
+#: Between a shared fit step's id and one of its parts in a view's name (``step/part``): step ids
+#: hold no ``/``.
+SHARED_FIT_PART = PART_SEP
+
+
+def shared_fit_part_view(shared_fit_id, part_id):
+    '''The view of part ``part_id`` of shared fit step ``shared_fit_id``: its own model, with the values
+    the shared fit gave it.'''
+    return f'{shared_fit_id}{SHARED_FIT_PART}{part_id}'
+
+
+def _shared_fit_part_result(result, shared_fit, rs):
+    '''The shared fit step's ``result`` as its part ``rs`` (a resolved calibration step) sees it:
+    the part's values, named in its own model, its best cost and output directory, and the
+    shared fit's under ``shared_fit``. A result not done is returned as it is.'''
+    if not result or result.get('status') != 'done':
+        return result
+    part = rs.step.part_id
+    info = (result.get('parts') or {}).get(part) or {}
+    by_target = {r['target_model_name']: r for r in result.get('calibrated') or []}
+    calibrated = []
+    for parameter in rs.parameters:
+        in_target = CalibratedParameter(rs.to_target(parameter.vessel), parameter.param)
+        record = by_target.get(in_target.model_name)
+        if record is not None:
+            calibrated.append(dict(record, module=parameter.vessel, param=parameter.param,
+                                   model_name=parameter.model_name))
+    return dict(result, calibrated=calibrated, best_cost=info.get('best_cost'),
+                param_id_output_dir=info.get('param_id_output_dir'),
+                shared_fit={'step': shared_fit.id, 'part': part, 'best_cost': result.get('best_cost'),
+                       'start_cost': info.get('start_cost'),
+                       'param_id_output_dir': result.get('param_id_output_dir')})
 
 
 def workflow_model(source, view, *, output_dir, work_dir, module_library_dirs=None,
                    with_own_results=True, validate=True):
     """Generate the model one tab of a workflow shows, from whatever results exist so far.
 
-    ``view`` is a step id, or ``'target'`` for the workflow's target. A step's model gets
+    ``view`` is a step id, ``'target'`` for the workflow's target, or ``shared fit/part``
+    (:func:`shared_fit_part_view`) for a part of a shared fit step: the part's model, fixed as its own
+    view is, with the values the shared fit gave it, its result the shared fit step's as the part
+    sees it (``shared_fit`` names the shared fit's). A step's model gets
     the values its ``fixed_from`` and ``result_from`` steps calibrated (those that have run
     into ``output_dir``) and, with ``with_own_results``, its own calibrated values once it has
     run. The target
@@ -2789,7 +3041,17 @@ def workflow_model(source, view, *, output_dir, work_dir, module_library_dirs=No
         place = ''
         own_result = run.step_result(own_step.id) if own_step else None
     else:
-        step = workflow.step(view)
+        step_id, _, part_id = view.partition(SHARED_FIT_PART)
+        step = workflow.step(step_id)
+        shared_fit = None
+        if step.kind == 'shared_fit':
+            if part_id not in [part.part_id for part in step.parts]:
+                raise WorkflowError(
+                    f'step "{step.id}" is a shared fit step: view one of its parts, '
+                    f'{[shared_fit_part_view(step.id, p.part_id) for p in step.parts]}.')
+            shared_fit, step = step, workflow.step(view)
+        elif part_id:
+            raise WorkflowError(f'step "{step.id}" is not a shared fit step, so it has no parts.')
         if step.model is None:
             raise WorkflowError(f'step "{step.id}" is a {step.kind} step, which has no model.')
         kind, model = 'step', step.model
@@ -2824,20 +3086,27 @@ def workflow_model(source, view, *, output_dir, work_dir, module_library_dirs=No
                 fixed.append({'model_name': name, 'value': record['value'],
                               'units': record.get('units', ''), 'from_step': origin})
         own_step = step
-        own_result = run.step_result(step.id)
+        if shared_fit is None:
+            own_result = run.step_result(step.id)
+        else:
+            available(shared_fit.id)
+            own_result = _shared_fit_part_result(run.step_result(shared_fit.id), shared_fit, rs)
+        valued_by = step.id if shared_fit is None else shared_fit.id
         if own_result and own_result.get('status') == 'done':
             calibrated = [{'model_name': r['model_name'], 'value': r['value'],
-                           'units': r.get('units', ''), 'from_step': step.id}
+                           'units': r.get('units', ''), 'from_step': valued_by}
                           for r in own_result['calibrated']]
             if with_own_results:
                 for r, record in zip(own_result['calibrated'], calibrated):
                     overrides.setdefault(naming.host_row_name(r['module'], r['param']),
-                                         (record, step.id))
+                                         (record, valued_by))
     rows = [{'variable_name': name, 'units': rec.get('units', ''),
              'value': repr(float(rec['value'])),
              'data_reference': f'calibration workflow {workflow.name}, step {sid}'}
             for name, (rec, sid) in sorted(overrides.items())]
-    view_dir = os.path.join(os.path.abspath(work_dir), view)
+    # a shared fit part's view is a folder and a file name of its own, not one in its shared fit step's
+    view_name = view.replace(SHARED_FIT_PART, '__')
+    view_dir = os.path.join(os.path.abspath(work_dir), view_name)
     if os.path.isdir(view_dir):
         shutil.rmtree(view_dir)
     settings = workflow.step_settings(own_step) if kind == 'step' else workflow.settings
@@ -2849,11 +3118,11 @@ def workflow_model(source, view, *, output_dir, work_dir, module_library_dirs=No
             os.makedirs(view_dir)
             obs_data, params_for_id = write_step_inputs(view_dir, own_step, params_for_id,
                                                         rs.vessel_map, resolved.target.vessels)
-        generated = generate_step_model(rs, view_dir, view, under(base_rows, rows), obs_data,
+        generated = generate_step_model(rs, view_dir, view_name, under(base_rows, rows), obs_data,
                                         library_inputs, settings)
     else:
         generated = generate_model(
-            model, view_dir, view, rows, library_inputs=library_inputs,
+            model, view_dir, view_name, rows, library_inputs=library_inputs,
             model_type=settings.get('model_type', STEP_DEFAULTS['model_type']),
             solver=settings.get('solver'))
     if has_factors(obs_data):
@@ -2882,6 +3151,7 @@ def workflow_model(source, view, *, output_dir, work_dir, module_library_dirs=No
         'waiting_for': sorted(set(waiting)), 'stale': sorted(set(stale)),
         'result': own_result,
         'param_id_output_dir': (own_result or {}).get('param_id_output_dir'),
+        'shared_fit': (own_result or {}).get('shared_fit') if kind == 'step' and shared_fit else None,
     }
 
 

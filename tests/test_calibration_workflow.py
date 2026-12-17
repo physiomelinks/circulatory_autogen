@@ -23,6 +23,7 @@ import json
 import os
 import re
 import shutil
+import sys
 import warnings
 
 import numpy as np
@@ -2065,6 +2066,20 @@ def test_debug_without_debug_uq_options_falls_back_to_uq_options():
     settings['debug_UQ_options'] = {'num_steps': 2}
     assert select_uq_options(settings, True) == {'num_steps': 2}
     assert select_uq_options(settings, False) == {'num_steps': 7}
+
+
+@pytest.mark.unit
+def test_planning_does_not_swap_stdout_around_the_models_it_generates(library, monkeypatch):
+    # a server plans in several threads, where a swap can put back another's closed stream
+    from libcuflynx.calibration_workflow import runner
+    seen = []
+    for name in ('generate_step_model', '_generate_target'):
+        real = getattr(runner, name)
+        monkeypatch.setattr(runner, name,
+                            lambda *a, _real=real, **k: (seen.append(sys.stdout), _real(*a, **k))[1])
+    monkeypatch.setattr(runner, '_KEPT_NAMES', {})
+    plan_workflow(library['chain_array'])
+    assert seen and all(stream is sys.stdout for stream in seen)
 
 
 @pytest.mark.integration

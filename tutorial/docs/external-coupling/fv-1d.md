@@ -60,8 +60,8 @@ solver_1d_type: py
 cpp_generated_models_dir: generated_models/aortic_bif_hybrid_cpp
 cpp_1d_model_config_path: generated_models/aortic_bif_hybrid_1d/run000/input.ini
 coupler_pipe_dir: /tmp/my_pipes        # optional
-pre_time: 0.0
-sim_time: 3.3                          # 3 periods of T = 1.1 s
+param_id_obs_path: aortic_bif_hybrid_obs_data.json   # its protocol_info gives the times:
+                                       # pre_times: [0.0], sim_times: [[3.3]] (3 periods of T = 1.1 s)
 dt: 0.01
 solver_info: {solver: CVODE, dt_solver: 0.0001}
 ```
