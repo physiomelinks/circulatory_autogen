@@ -17,9 +17,9 @@ import matplotlib.pyplot as plt
 import numpy as np
 from libcuflynx.utilities.obs_data_helpers import (obs_item_names, obs_item_labels,
                                                     obs_trace_labels, obs_item_references,
-                                                    data_reference_line, SEPARATE_PLOT_TYPES,
-                                                    draws_only_off_trace, plot_type_list,
-                                                    separate_feature_axis, separate_plot_type)
+                                                    data_reference_line, POOLED_PLOT_TYPES,
+                                                    draws_only_off_trace, plot_type_list)
+from libcuflynx.utilities.pooled_plots import draw_pooled, pooled_groups, pooled_layout
 from libcuflynx.utilities.paperPlotSetup import paper_style
 
 #: The best fit's error per observable, in a calibration's output directory: percent and
@@ -143,7 +143,7 @@ class ParamIDPlotOutputs:
                 n_steps_per_sub_count,
             )
         )
-        self.plot_subexp_feature_pages(list_of_obs_dicts)
+        self.plot_pooled_pages(list_of_obs_dicts)
         self.save_error_vectors(percent_error_vec, std_error_vec)
         obs_names_for_plot = self._observable_names_for_error_plots()
         self.plot_percent_error_bar_pages(obs_names_for_plot, percent_error_vec)
@@ -349,7 +349,7 @@ class ParamIDPlotOutputs:
             tup = (group_name, obs_info["experiment_idxs"][idx])
             if tup not in obs_tuples_unique:
                 obs_tuples_unique.append(tup)
-        # Pages whose every item is drawn by plot_subexp_feature_pages instead: their errors
+        # Pages whose every item is drawn by plot_pooled_pages instead: their errors
         # are still computed below, but no page is saved for them.
         off_trace_pages = {
             tup for tup in obs_tuples_unique
@@ -616,15 +616,15 @@ class ParamIDPlotOutputs:
                                 color=obs_info["plot_colors"][II],
                                 label=f'{obs_info["operations"][II]} output',
                             )
-                        elif pt in SEPARATE_PLOT_TYPES:
-                            pass  # drawn on figures of their own by plot_subexp_feature_pages
+                        elif pt in POOLED_PLOT_TYPES:
+                            pass  # drawn on figures of their own by plot_pooled_pages
                         elif save_figures:
                             raise CAInputError(
                                 f'plot_type for {obs_item_names(obs_info)[II]} '
                                 f"of {pt} is not recognised: "
                                 "for constants it must be in [None, horizontal, vertical, "
                                 "horizontal_from_min, vertical_from_subexp_start, "
-                                f"{', '.join(SEPARATE_PLOT_TYPES)}]")
+                                f"{', '.join(POOLED_PLOT_TYPES)}]")
                 elif (obs_info["data_types"][II] == "series"
                       and len(obs_info["ground_truth_series"][series_idx]) > 0):
                     start_time = np.sum(
@@ -817,65 +817,70 @@ class ParamIDPlotOutputs:
 
         return percent_error_vec, std_error_vec, phase_error_vec
 
+    def _model_param_value(self, key, exp_idx=None):
+        """The model's value of parameter ``key`` at the best fit: its calibrated value when
+        it is calibrated, else the model's own; None when neither can be read."""
+        param_id = self.client.param_id
+        names = (getattr(param_id, "param_id_info", None) or {}).get("param_names") or []
+        best = getattr(param_id, "best_param_vals", None)
+        if best is not None:
+            for name, val in zip(names, best):
+                if key == name or (isinstance(name, (list, tuple)) and key in name):
+                    return float(val)
+        try:
+            return float(param_id.sim_helper.get_default_param_vals([key])[0])
+        except Exception:  # noqa: BLE001 - any backend failure leaves the point out
+            return None
+
     @paper_style()
-    def plot_subexp_feature_pages(self, list_of_obs_dicts) -> List[str]:
-        """``subexp_features_<prefix>_<obs>_<n>`` (.pdf, .png) per experiment and group of
-        constants whose ``plot_type`` is in ``SEPARATE_PLOT_TYPES``, a group being the items
-        that share an ``item_name_for_plotting``: per subexperiment, the data with a +-1 std
-        bar and the best fit's value beside it, against the subexperiment index or, for
-        separate_vs_params_to_change, the value its params_to_change entry sets
-        (``separate_feature_axis``). Returns the png paths."""
+    def plot_pooled_pages(self, list_of_obs_dicts) -> List[str]:
+        """``pooled_<prefix>_<obs>_<n>`` (.pdf, .png) per label and pooled kind
+        (``utilities.pooled_plots``): every constant of that label whose ``plot_type`` holds
+        the kind, in any experiment, its data with a +-1 std bar and the best fit's value
+        beside it, against the params_to_change value that varies across them (``pooled``)
+        or the experiment (``pooled_vs_exp_name``). Returns the png paths."""
         obs_info = self.client.obs_info
-        num_sub_per_exp = self.client.protocol_info["num_sub_per_exp"]
-        params_to_change = self.client.protocol_info.get("params_to_change") or {}
+        protocol_info = self.client.protocol_info
+        num_sub_per_exp = protocol_info["num_sub_per_exp"]
         names = obs_item_names(obs_info)
         labels = obs_item_labels(obs_info)
-        pages = {}
-        const_idx = -1
-        for II in range(obs_info["num_obs"]):
-            if obs_info["data_types"][II] != "constant":
-                continue
-            const_idx += 1
-            if separate_plot_type(obs_info["plot_type"][II]) is None:
-                continue
-            exp_idx = obs_info["experiment_idxs"][II]
-            sub_idx = obs_info["subexperiment_idxs"][II]
-            subexp_count = int(np.sum(num_sub_per_exp[:exp_idx]) + sub_idx)
-            label = str(labels[II]) if II < len(labels) and labels[II] else str(names[II])
-            # in the item's own unit (utilities.obs_units)
-            f = obs_info.get("unit_factors", [1.0] * obs_info["num_obs"])[II]
-            pages.setdefault((label, exp_idx), []).append((
-                II, sub_idx, obs_info["ground_truth_const"][const_idx] / f,
-                obs_info["std_const_vec"][const_idx] / f,
-                list_of_obs_dicts[subexp_count]["const"][const_idx] / f))
+        labels = [str(labels[II]) if II < len(labels) and labels[II] else str(names[II])
+                  for II in range(obs_info["num_obs"])]
+        const_idx = {obs_idx: k for k, obs_idx in enumerate(
+            II for II in range(obs_info["num_obs"]) if obs_info["data_types"][II] == "constant")}
+        plot_types = [obs_info["plot_type"][II] if II in const_idx else []
+                      for II in range(obs_info["num_obs"])]
+        factors = obs_info.get("unit_factors") or [1.0] * obs_info["num_obs"]
+        plot_vs = obs_info.get("plot_vs") or [None] * obs_info["num_obs"]
         paths = []
-        for n, ((label, exp_idx), rows) in enumerate(pages.items()):
-            first = rows[0][0]
-            value, std, model = (np.array([row[k] for row in rows], dtype=float)
-                                 for k in range(2, 5))
-            xs, xlabel, step = separate_feature_axis(
-                separate_plot_type(obs_info["plot_type"][first]), params_to_change, exp_idx,
-                [row[1] for row in rows])
-            xs = np.array(xs, dtype=float)
+        for n, ((label, kind), idxs) in enumerate(pooled_groups(labels, plot_types).items()):
+            points = []
+            for II in idxs:
+                exp_idx = int(obs_info["experiment_idxs"][II])
+                sub_idx = int(obs_info["subexperiment_idxs"][II])
+                k, f = const_idx[II], factors[II]  # drawn in the item's own unit
+                segment = list_of_obs_dicts[int(np.sum(num_sub_per_exp[:exp_idx]) + sub_idx)]
+                points.append({
+                    "exp": exp_idx, "sub": sub_idx,
+                    "value": obs_info["ground_truth_const"][k] / f,
+                    "std": obs_info["std_const_vec"][k] / f,
+                    "model": segment["const"][k] / f})
+            chosen = next((plot_vs[II] for II in idxs if plot_vs[II] is not None
+                           and not (isinstance(plot_vs[II], float) and np.isnan(plot_vs[II]))),
+                          None)
+            layout = pooled_layout(
+                kind, points, protocol_info.get("params_to_change"), self._model_param_value,
+                protocol_info.get("experiment_labels"), chosen, where=f"pooled figure of {label}")
             fig, ax = plt.subplots()
-            has = np.isfinite(value)
-            if has.any():
-                ax.errorbar(xs[has] - 0.1 * step, value[has],
-                            yerr=np.where(np.isfinite(std[has]), np.abs(std[has]), 0.0),
-                            fmt="o", color="k", capsize=4, label="data")
-            ax.plot(xs + 0.1 * step, model, linestyle="", marker="o", markerfacecolor="none",
-                    color=obs_info["plot_colors"][first], label="model output")
-            ax.set_xticks(sorted(set(xs)))
-            ax.set_xlim(xs.min() - 0.5 * step, xs.max() + 0.5 * step)
-            ax.set_xlabel(xlabel, fontsize=18)
-            unit = obs_info["units"][first]
+            if not draw_pooled(ax, points, layout, obs_info["plot_colors"][idxs[0]], 18):
+                plt.close(fig)
+                continue
+            unit = obs_info["units"][idxs[0]]
             ax.set_ylabel(f"{label} [{unit}]" if unit else label, fontsize=18)
-            ax.set_title(f"experiment {exp_idx}")
-            ax.legend(fontsize=12)
             fig.tight_layout()
             base = os.path.join(
                 self.client.plot_dir,
-                f"subexp_features_{self.client.file_name_prefix}_"
+                f"pooled_{self.client.file_name_prefix}_"
                 f"{self.client.param_id_obs_file_prefix}_{n}")
             fig.savefig(base + ".pdf")
             fig.savefig(base + ".png")

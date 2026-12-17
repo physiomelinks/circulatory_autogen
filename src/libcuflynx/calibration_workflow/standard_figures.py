@@ -820,11 +820,6 @@ OFF_TRACE = ('', 'time')
 PHASE_LABEL_SIZE = 7
 
 
-def _off_trace(item):
-    '''Whether ``item`` is a constant measured on no trace of its own (OFF_TRACE).'''
-    return item['data_type'] == 'constant' and item['trace_name'] in OFF_TRACE
-
-
 def best_fit(fit, out_dir):
     '''``best_fit_<trace>_exp_<e>.png`` per trace a data_item is measured on and experiment:
     ``draw_best_fit`` in png.'''
@@ -849,20 +844,15 @@ def draw_best_fit(fit, out_dir, formats=('png',)):
     operation_kwargs) only the model's value is drawn, solid, its legend naming the items it
     feeds. Legend keys say what the dashed, shaded and solid marks are. The legend names each
     item's source; the title the experiment and the sources. Constants whose ``plot_type``
-    holds a separate_vs_* type are drawn by ``_subexp_features`` too; those with no other
-    type, or measured on no trace of their own (OFF_TRACE), only there. Returns every file
-    written.'''
+    holds a pooled type are drawn by ``_pooled`` too; those whose types are all pooled, or
+    measured on no trace of their own (OFF_TRACE), only there. Returns every file written.'''
     from libcuflynx.param_id import trace_plot_rules as rules
-    from libcuflynx.utilities.obs_data_helpers import draws_only_off_trace, separate_plot_type
+    from libcuflynx.utilities.obs_data_helpers import draws_only_off_trace
     items = [item for item in fit['items'] if item['data_type'] in ('constant', 'series')]
     feeds = _feeds(fit['items'])
     cost_funcs = _cost_funcs(fit.get('cost_funcs_path'))
-    pages, separate = {}, {}
+    pages = {}
     for item in items:
-        if separate_plot_type(item['plot_type']):
-            separate.setdefault((item['item_name'], item['experiment_idx']), []).append(item)
-        elif _off_trace(item):
-            separate.setdefault((item['data_item_name'], item['experiment_idx']), []).append(item)
         if not draws_only_off_trace(item['plot_type']) and not _off_trace(item):
             pages.setdefault((item['trace_name'], item['experiment_idx']), []).append(item)
     labels = fit.get('experiment_labels') or []
@@ -924,8 +914,7 @@ def draw_best_fit(fit, out_dir, formats=('png',)):
         figure.tight_layout()
         _raise_above(ax, phase_texts)
         paths += _save_formats(figure, out_dir, f'best_fit_{_stem(trace)}_exp_{e}', formats)
-    paths += _subexp_features(separate, labels, fit.get('params_to_change') or {}, out_dir,
-                              formats, cost_funcs)
+    paths += _pooled(items, fit, out_dir, formats, cost_funcs)
     if not paths:
         raise ValueError('no data_item of the calibration has a model trace or a value to '
                          'draw.')
@@ -1144,49 +1133,57 @@ def _cost_funcs(external_path=None):
     return get_cost_funcs_dict_for_mode('numpy', external_path)
 
 
-def _subexp_features(groups, labels, params_to_change, out_dir, formats=('png',),
-                     cost_funcs=None):
-    '''``best_fit_<item>_exp_<e>.<format>`` per (item_name, experiment) of ``best_fit``'s
-    constants drawn on a figure of their own (and per data_item of a constant measured on no
-    trace of its own, OFF_TRACE): per subexperiment, the data with its 80% likelihood
-    interval as a bar (``_interval_bars``) and the
-    calibrated model's value beside it, against the subexperiment index or, for
-    separate_vs_params_to_change, the value its params_to_change entry sets.'''
-    from libcuflynx.utilities.obs_data_helpers import separate_feature_axis, separate_plot_type
+
+def _bar(item, cost_funcs):
+    '''``(below, above)`` of a constant's likelihood interval, or None.'''
+    bars = _interval_bars(item, cost_funcs)
+    return None if bars is None else (bars[0][0], bars[1][0])
+
+
+def _off_trace(item):
+    '''Whether ``item`` is a constant measured on no trace of its own (OFF_TRACE).'''
+    return item['data_type'] == 'constant' and item['trace_name'] in OFF_TRACE
+
+
+def _pooled(items, fit, out_dir, formats=('png',), cost_funcs=None):
+    '''``best_fit_<item>_pooled.png`` (``_pooled_vs_exp_name.png``) per label of ``best_fit``'s
+    constants with a pooled plot type (``utilities.pooled_plots``): each item's data with its
+    80% likelihood interval as a bar (``_interval_bars``; none for a cost with none) and the
+    calibrated model's value beside it, against the params_to_change value
+    that varies across them or the experiment. A constant measured on no trace of its own
+    (OFF_TRACE) with no pooled type is drawn as ``pooled``.'''
+    from libcuflynx.utilities.obs_data_helpers import (POOLED, POOLED_VS_EXP_NAME,
+                                                       pooled_plot_types)
+    from libcuflynx.utilities.pooled_plots import draw_pooled, pooled_groups, pooled_layout
+    constants = [item for item in items if item['data_type'] == 'constant']
+    model_params = fit.get('model_params') or {}
     plt = _pyplot()
     paths = []
-    for (name, e), group in groups.items():
-        xs, xlabel, step = separate_feature_axis(
-            separate_plot_type(group[0]['plot_type']), params_to_change, e,
-            [item['subexperiment_idx'] for item in group])
+    groups = pooled_groups(
+        [item['item_name'] for item in constants],
+        [[POOLED] if _off_trace(item) and not pooled_plot_types(item['plot_type'])
+         else item['plot_type'] for item in constants])
+    for (name, kind), idxs in groups.items():
+        group = [constants[i] for i in idxs]
+        points = [{'exp': item['experiment_idx'], 'sub': item['subexperiment_idx'],
+                   'value': item['value'], 'std': item['std'], 'model': item['fit'],
+                   'bars': _bar(item, cost_funcs)} for item in group]
+        layout = pooled_layout(
+            kind, points, fit.get('params_to_change'),
+            lambda key, e: (model_params.get(e) or {}).get(key),
+            fit.get('experiment_labels'),
+            next((item.get('plot_vs') for item in group if item.get('plot_vs')), None),
+            where=f'pooled figure of {name}')
         figure, ax = plt.subplots(figsize=(6.4, 3.8))
-        drawn = False
-        for x, item in zip(xs, group):
-            value, fit = item['value'], item['fit']
-            if value is not None:
-                ax.errorbar(x - 0.1 * step, value, fmt='o', color='k', markersize=4, capsize=3,
-                            yerr=_interval_bars(item, cost_funcs),
-                            label=f'data ({INTERVAL_LABEL} interval)' if not drawn
-                            else '_nolegend_')
-            if fit is not None:
-                ax.plot(x + 0.1 * step, fit, 'o', color=PALETTE[0], markerfacecolor='none',
-                        label='model' if not drawn else '_nolegend_')
-            drawn = drawn or value is not None or fit is not None
-        if not drawn:
+        if not draw_pooled(ax, points, layout, PALETTE[0], 8, f'{INTERVAL_LABEL} interval'):
             plt.close(figure)
             continue
-        ticks = sorted(set(xs))
-        ax.set_xticks(ticks)
-        ax.set_xlim(ticks[0] - 0.5 * step, ticks[-1] + 0.5 * step)
-        ax.set_xlabel(xlabel if xlabel != 'subexperiment' else 'sub-experiment', fontsize=8)
         unit = group[0]['unit']
         ax.set_ylabel(f'{name} [{unit}]' if unit else name, fontsize=8)
         ax.tick_params(labelsize=7)
-        ax.legend(fontsize=6)
-        ax.set_title(labels[e] if e < len(labels) and labels[e] else f'experiment {e}',
-                     fontsize=9)
         figure.tight_layout()
-        paths += _save_formats(figure, out_dir, f'best_fit_{_stem(name)}_exp_{e}', formats)
+        suffix = 'pooled_vs_exp_name' if kind == POOLED_VS_EXP_NAME else 'pooled'
+        paths += _save_formats(figure, out_dir, f'best_fit_{_stem(name)}_{suffix}', formats)
     return paths
 
 

@@ -266,12 +266,12 @@ def test_a_series_std_error_is_its_mean_misfit_in_stds(tmp_path, monkeypatch):
     assert percent[0] == pytest.approx(100 * 2.0 / 3.0)
 
 
-def _separate_vs_subexp_case(tmp_path):
-    """p_max on the trace, and a period measured on subexperiments 0 and 1 drawn
-    separate_vs_subexp: data 1.0 and 2.0 (std 0.1, 0.2), best fit 1.5 and 2.5."""
+def _pooled_case(tmp_path):
+    """p_max on the trace, and a period measured on subexperiments 0 and 1 drawn pooled:
+    data 1.0 and 2.0 (std 0.1, 0.2), best fit 1.5 and 2.5."""
     items = [("p_max", "p", 0), ("T_0", "p", 0), ("T_1", "p", 1)]
     info = _obs_info(items)
-    info.update(plot_type=["horizontal", "separate_vs_subexp", "separate_vs_subexp"],
+    info.update(plot_type=[["horizontal"], ["pooled"], ["pooled"]],
                 item_names_for_plotting=["p (max)", "period", "period"],
                 units=["J_per_m3", "second", "second"],
                 ground_truth_const=np.array([1.0, 1.0, 2.0]),
@@ -283,9 +283,24 @@ def _separate_vs_subexp_case(tmp_path):
     return items, info, plotter, obs_dicts
 
 
-def test_separate_vs_subexp_items_are_off_the_trace_page_but_scored(tmp_path, monkeypatch):
+def _pooled_axes(plotter, obs_dicts, monkeypatch):
+    """The paths plot_pooled_pages saves and the axes of each figure."""
+    import matplotlib.figure
+    axes = []
+    save = matplotlib.figure.Figure.savefig
+
+    def _capture(fig, *args, **kwargs):
+        if not axes or axes[-1] is not fig.axes[0]:
+            axes.append(fig.axes[0])
+        return save(fig, *args, **kwargs)
+
+    monkeypatch.setattr(matplotlib.figure.Figure, "savefig", _capture)
+    return plotter.plot_pooled_pages(obs_dicts), axes
+
+
+def test_pooled_items_are_off_the_trace_page_but_scored(tmp_path, monkeypatch):
     """Their units are not the trace's, so no line is drawn on it; they still have errors."""
-    items, info, _, _ = _separate_vs_subexp_case(tmp_path)
+    items, info, _, _ = _pooled_case(tmp_path)
     pages, _, std = _run(tmp_path, items, 2, monkeypatch, obs_info=info)
     (page,) = pages
     assert [label for label in page["labels"] if not label.startswith("_")].count("max output") == 1
@@ -295,51 +310,42 @@ def test_separate_vs_subexp_items_are_off_the_trace_page_but_scored(tmp_path, mo
 
 
 def test_a_plot_type_list_draws_each_type(tmp_path, monkeypatch):
-    """[separate_vs_subexp, horizontal]: on the trace page as well as on a page of its own."""
-    items, info, plotter, obs_dicts = _separate_vs_subexp_case(tmp_path)
-    info["plot_type"] = [["horizontal"]] + [["separate_vs_subexp", "horizontal"]] * 2
+    """[pooled, horizontal]: on the trace page as well as on the pooled figure."""
+    items, info, plotter, obs_dicts = _pooled_case(tmp_path)
+    info["plot_type"] = [["horizontal"]] + [["pooled", "horizontal"]] * 2
     pages, _, _ = _run(tmp_path, items, 2, monkeypatch, obs_info=info)
     (page,) = pages
     assert page["labels"].count("max gt") == 3
-    paths = plotter.plot_subexp_feature_pages(obs_dicts)
-    assert [os.path.basename(path) for path in paths] == ["subexp_features_model_obs_0.png"]
+    paths = plotter.plot_pooled_pages(obs_dicts)
+    assert [os.path.basename(path) for path in paths] == ["pooled_model_obs_0.png"]
 
 
-def test_separate_vs_subexp_items_get_a_page_against_the_subexperiment(tmp_path, monkeypatch):
-    """One page per group: the data at each subexperiment index with its std bar, and the
-    best fit beside it."""
-    import matplotlib.figure
-    _, _, plotter, obs_dicts = _separate_vs_subexp_case(tmp_path)
-    axes = []
-    save = matplotlib.figure.Figure.savefig
-
-    def _capture(fig, *args, **kwargs):
-        axes.append(fig.axes[0])
-        return save(fig, *args, **kwargs)
-
-    monkeypatch.setattr(matplotlib.figure.Figure, "savefig", _capture)
-    paths = plotter.plot_subexp_feature_pages(obs_dicts)
-    assert [os.path.basename(path) for path in paths] == ["subexp_features_model_obs_0.png"]
+def test_pooled_items_with_no_varying_input_are_drawn_against_the_experiment(
+        tmp_path, monkeypatch):
+    """No params_to_change: one tick per subexperiment of the experiment, the data with its
+    std bar a tenth of a step left and the best fit a tenth right."""
+    _, _, plotter, obs_dicts = _pooled_case(tmp_path)
+    paths, axes = _pooled_axes(plotter, obs_dicts, monkeypatch)
+    assert [os.path.basename(path) for path in paths] == ["pooled_model_obs_0.png"]
     assert os.path.isfile(paths[0])
     ax = axes[-1]
-    (data,) = ax.containers
-    np.testing.assert_allclose(data.lines[0].get_xdata(), [-0.1, 0.9])
-    np.testing.assert_allclose(data.lines[0].get_ydata(), [1.0, 2.0])
-    segments = data.lines[2][0].get_segments()
-    np.testing.assert_allclose([seg[:, 1] for seg in segments], [[0.9, 1.1], [1.8, 2.2]])
-    (model,) = [line for line in ax.get_lines() if line.get_label() == "model output"]
-    np.testing.assert_allclose(model.get_xdata(), [0.1, 1.1])
-    np.testing.assert_allclose(model.get_ydata(), [1.5, 2.5])
-    assert (ax.get_xlabel(), ax.get_ylabel()) == ("subexperiment", "period [second]")
-    assert list(ax.get_xticks()) == [0, 1]
+    data = ax.containers
+    np.testing.assert_allclose([c.lines[0].get_xdata()[0] for c in data], [-0.1, 0.9])
+    np.testing.assert_allclose([c.lines[0].get_ydata()[0] for c in data], [1.0, 2.0])
+    np.testing.assert_allclose([c.lines[2][0].get_segments()[0][:, 1] for c in data],
+                               [[0.9, 1.1], [1.8, 2.2]])
+    model = [line for line in ax.get_lines() if line.get_marker() == "o"]
+    np.testing.assert_allclose([m.get_xdata()[0] for m in model], [0.1, 1.1])
+    np.testing.assert_allclose([m.get_ydata()[0] for m in model], [1.5, 2.5])
+    assert (ax.get_xlabel(), ax.get_ylabel()) == ("experiment", "period [second]")
+    assert [t.get_text() for t in ax.get_xticklabels()] == [
+        "experiment 0 / sub 0", "experiment 0 / sub 1"]
 
 
-
-def test_a_page_of_only_separate_vs_subexp_items_is_not_saved(tmp_path, monkeypatch):
+def test_a_page_of_only_pooled_items_is_not_saved(tmp_path, monkeypatch):
     """A period whose first operand is time groups on a page of its own; with every item on
-    it drawn against the subexperiment, that page would only repeat another trace. Its
-    items are still scored."""
-    items, info, _, _ = _separate_vs_subexp_case(tmp_path)
+    it drawn pooled, that page would only repeat another trace. Its items are still scored."""
+    items, info, _, _ = _pooled_case(tmp_path)
     items = [items[0], ("T_0", "time", 0), ("T_1", "time", 1)]
     info["trace_names_for_plotting"] = ["p", "time", "time"]
     pages, _, std = _run(tmp_path, items, 2, monkeypatch, obs_info=info)
@@ -347,38 +353,57 @@ def test_a_page_of_only_separate_vs_subexp_items_is_not_saved(tmp_path, monkeypa
     np.testing.assert_allclose(std, [0.0, 0.0, (1.0 - 2.0) / 0.2])
 
 
-def test_separate_vs_params_to_change_items_are_drawn_against_the_input(tmp_path, monkeypatch):
-    """The x of each point is the value the protocol's params_to_change entry sets in its
-    subexperiment (a number in each, not the same in all), offset a tenth of the spacing."""
-    import matplotlib.figure
-    _, info, plotter, obs_dicts = _separate_vs_subexp_case(tmp_path)
-    info["plot_type"] = ["horizontal"] + ["separate_vs_params_to_change"] * 2
+class _ParamID:
+    """A calibration of cell/g_K (best fit 7) on a model whose cell/g_Na is 20."""
+    param_id_info = {"param_names": [["cell/g_K", "cell/g_K_copy"]]}
+    best_param_vals = np.array([7.0])
+
+    class sim_helper:
+        @staticmethod
+        def get_default_param_vals(names):
+            return [{"cell/g_Na": 20.0}[name] for name in names]
+
+
+def test_pooled_items_are_drawn_against_the_input_that_varies(tmp_path, monkeypatch):
+    """The x of each point is the value params_to_change sets in its subexperiment (a trace
+    key is no x); a null one is the model's value, marked; offset a tenth of the spacing."""
+    _, info, plotter, obs_dicts = _pooled_case(tmp_path)
+    plotter.client.param_id = _ParamID()
     plotter.client.protocol_info["params_to_change"] = {
-        "cell/I_fixed": [["trace_a", "trace_b"]],  # a trace: not a constant entry
-        "cell/g_Na": [[10.0, 30.0]]}
-    axes = []
-    save = matplotlib.figure.Figure.savefig
-
-    def _capture(fig, *args, **kwargs):
-        axes.append(fig.axes[0])
-        return save(fig, *args, **kwargs)
-
-    monkeypatch.setattr(matplotlib.figure.Figure, "savefig", _capture)
-    plotter.plot_subexp_feature_pages(obs_dicts)
+        "cell/I_fixed": [["trace_a", "trace_b"]],
+        "cell/g_Na": [[None, 30.0]]}
+    _, axes = _pooled_axes(plotter, obs_dicts, monkeypatch)
     ax = axes[-1]
-    (data,) = ax.containers
-    np.testing.assert_allclose(data.lines[0].get_xdata(), [8.0, 28.0])
-    (model,) = [line for line in ax.get_lines() if line.get_label() == "model output"]
-    np.testing.assert_allclose(model.get_xdata(), [12.0, 32.0])
-    np.testing.assert_allclose(model.get_ydata(), [1.5, 2.5])
+    np.testing.assert_allclose([c.lines[0].get_xdata()[0] for c in ax.containers], [19.0, 29.0])
+    model = [line for line in ax.get_lines() if line.get_marker() == "o"]
+    np.testing.assert_allclose([m.get_xdata()[0] for m in model], [21.0, 31.0])
     assert ax.get_xlabel() == "cell/g_Na"
-    assert list(ax.get_xticks()) == [10.0, 30.0]
+    assert list(ax.get_xticks()) == [20.0, 30.0]
+    assert [t.get_text() for t in ax.texts] == ["model value"]
 
 
-def test_separate_vs_params_to_change_items_are_off_the_trace_page(tmp_path, monkeypatch):
-    items, info, _, _ = _separate_vs_subexp_case(tmp_path)
-    info["plot_type"] = ["horizontal"] + ["separate_vs_params_to_change"] * 2
-    pages, _, std = _run(tmp_path, items, 2, monkeypatch, obs_info=info)
-    (page,) = pages
-    assert page["labels"].count("max gt") == 1
-    np.testing.assert_allclose(std, [0.0, 0.0, (1.0 - 2.0) / 0.2])
+def test_a_calibrated_x_is_its_best_fit_value(tmp_path, monkeypatch):
+    _, info, plotter, obs_dicts = _pooled_case(tmp_path)
+    plotter.client.param_id = _ParamID()
+    plotter.client.protocol_info["params_to_change"] = {"cell/g_K": [[None, 9.0]]}
+    _, axes = _pooled_axes(plotter, obs_dicts, monkeypatch)
+    assert list(axes[-1].get_xticks()) == [7.0, 9.0]
+
+
+def test_pooled_items_of_several_experiments_share_one_figure(tmp_path, monkeypatch):
+    """The label pools across experiments; plot_vs picks x over the first varying key."""
+    _, info, plotter, _ = _pooled_case(tmp_path)
+    info["experiment_idxs"] = [0, 0, 1]
+    info["subexperiment_idxs"] = [0, 0, 0]
+    info["plot_vs"] = [None, None, "b/y"]
+    plotter.client.protocol_info.update(
+        num_experiments=2, num_sub_per_exp=[1, 1], experiment_labels=["rest", "exercise"],
+        params_to_change={"a/x": [[1.0], [2.0]], "b/y": [[5.0], [3.0]]})
+    obs_dicts = [{"const": np.array([1.0, 1.5, 9.9])}, {"const": np.array([1.0, 9.9, 2.5])}]
+    paths, axes = _pooled_axes(plotter, obs_dicts, monkeypatch)
+    assert len(paths) == 1
+    ax = axes[-1]
+    assert ax.get_xlabel() == "b/y"
+    model = [line for line in ax.get_lines() if line.get_marker() == "o"]
+    np.testing.assert_allclose([(m.get_xdata()[0], m.get_ydata()[0]) for m in model],
+                               [(5.2, 1.5), (3.2, 2.5)])
