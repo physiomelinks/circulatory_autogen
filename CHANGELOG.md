@@ -237,6 +237,12 @@ next release; add to that section as you land a change.
   value over the item's window, dotted, labelled with the items it feeds
   (`u_e_with_sugar (model, feeds u_e_depolarisation)`). A legend key says the dotted lines
   are the calibrated model's values; they are drawn above the model's trace (T-1108).
+- A trace plot draws each target's data dashed with its 80% likelihood interval shaded, in
+  place of a ±1 std band, so a target scored by any likelihood gets the right interval:
+  `trace_plot_rules.likelihood_interval` gives value ± 1.28 std for `gaussian_MLE` and `MSE`,
+  ± ln 5 std for `AE`, and for any other `@is_MLE` cost the 10th and 90th percentiles of its
+  likelihood on a grid. A cost that is not a likelihood says `no interval`; an item with
+  weight 0 says `weight=0` in the legend (T-1108).
 
 - AADC's `semi_implicit_signed` tape strategy computes the rates at each sub-step's time, as
   the forward run does. It computed them at t = 0, so for a model whose rates depend on the

@@ -443,6 +443,9 @@ def test_the_best_fit_input_reads_each_item_over_its_subexperiment(analysis_run)
     np.testing.assert_allclose(course['model'], 1.0 + np.linspace(0.0, 1.0, 5))
     np.testing.assert_allclose(course['obs_t'], [0.0, 0.5, 1.0])
     assert course['fit'] is None
+    # the cost each item is scored with, for its likelihood interval: the default when unset
+    assert (z_max['cost_type'], z_max['cost_kwargs']) == ('gaussian_MLE', {})
+    assert loaded['cost_funcs_path'] is None
 
 
 @pytest.mark.unit
@@ -860,6 +863,12 @@ def test_a_best_fit_separate_vs_params_to_change_item_is_drawn_against_the_input
     assert list(ax.get_xticks()) == [5.0, 15.0]
     (model,) = [line for line in ax.get_lines() if line.get_label() == 'model']
     np.testing.assert_allclose(model.get_xdata(), [6.0])
+    # the data's bar is its 80% likelihood interval (gaussian_MLE: +- 1.2816 std)
+    assert sorted(t.get_text() for t in ax.get_legend().get_texts()) == [
+        'data (80% interval)', 'model']
+    (bar,) = [c for c in ax.collections if hasattr(c, 'get_segments')][:1]
+    np.testing.assert_allclose(bar.get_segments()[0][:, 1], [1.0 - 0.12816, 1.0 + 0.12816],
+                               atol=1e-4)
 
 
 @pytest.mark.unit
@@ -903,7 +912,7 @@ def test_a_trace_plot_draws_changing_inputs_above_and_derived_items_on_their_own
                                          'held: c_K_init 127 mM')
     # c_Na_sugar has a placeholder std and no model value: nothing drawn, nothing in the legend
     assert [t.get_text() for t in trace.get_legend().get_texts()] == [
-        'Model', 'c_Na_rest (Smith 2020, fitted)']
+        'Model', 'c_Na_rest (Smith 2020, fitted)', 'dashed: data, shaded: 80% interval']
     # the 1 s pulse is too narrow for a label; the two rests are labelled
     assert [t.get_text() for t in trace.texts] == ['rest', 'rest']
 
@@ -941,7 +950,8 @@ def test_a_helper_item_draws_the_models_value_and_names_the_item_it_feeds(tmp_pa
     trace = kept[0].axes[-1]
     assert [t.get_text() for t in trace.get_legend().get_texts()] == [
         'Model', 'u_e_rest (Smith 2020, fitted)',
-        'u_e_with_sugar (model, feeds u_e_depolarisation)', "dotted: calibrated model's value"]
+        'u_e_with_sugar (model, feeds u_e_depolarisation)',
+        'dashed: data, shaded: 80% interval', "dotted: calibrated model's value"]
     (helper,) = [line for line in trace.get_lines()
                  if line.get_label().startswith('u_e_with_sugar')]
     assert helper.get_linestyle() == ':'
@@ -980,3 +990,50 @@ def test_a_phase_label_sits_clear_of_a_trace_that_ends_high(tmp_path, monkeypatc
     to_data = trace.transData.inverted()
     (left, bottom), (right, _) = to_data.transform([[box.x0, box.y0], [box.x1, box.y0]])
     assert np.interp([left, right], t, model).max() < bottom
+
+
+@pytest.mark.unit
+def test_trace_plot_data_are_dashed_with_their_likelihood_interval_and_weight_0_named(
+        tmp_path, monkeypatch):
+    """Each data value is a dashed line with its 80% likelihood interval shaded (a
+    gaussian_MLE item: value +- 1.2816 std); an item with weight 0 says "weight=0" in its
+    legend and is hatched; a cost with no likelihood (a user cost not @is_MLE) draws the data
+    alone and says "no interval"."""
+    import matplotlib.pyplot as plt
+    from libcuflynx.calibration_workflow import standard_figures
+
+    def item(name, k, value, std, weight=1.0, cost_type=None):
+        return {'data_item_name': name, 'trace_name': 'cell/c_Na', 'item_name': 'c_Na (mean)',
+                'data_type': 'constant', 'operation': 'mean', 'operation_kwargs': {},
+                'plot_type': 'horizontal', 'unit': 'mM', 'experiment_idx': 0,
+                'subexperiment_idx': k, 'window': [(0, 100), (100, 200), (200, 300)][k],
+                'value': value, 'std': std, 'weight': weight, 'cost_type': cost_type,
+                'data_reference': None, 't': None, 'model': None, 'obs_t': None, 'fit': None,
+                'experiment_t': np.array([0.0, 300.0]),
+                'experiment_model': np.array([14.0, 16.0])}
+
+    def bound(output, desired_mean, std, weight):
+        return float(abs(output[0] - desired_mean) > std) * weight
+
+    monkeypatch.setattr(standard_figures, '_cost_funcs',
+                        lambda path=None: {'bound': bound})
+    fit = {'items': [item('rest', 0, 15.0, 2.0), item('shown', 1, 16.0, 1.0, weight=0.0),
+                     item('bounded', 2, 17.0, 1.0, cost_type='bound')],
+           'experiment_labels': ['x'],
+           'protocol_info': {'sim_times': [[100.0, 100.0, 100.0]], 'params_to_change': {}}}
+    kept = []
+    monkeypatch.setattr(plt, 'close', kept.append)
+    standard_figures.draw_best_fit(fit, str(tmp_path))
+    trace = kept[0].axes[-1]
+    assert [t.get_text() for t in trace.get_legend().get_texts()] == [
+        'Model', 'rest (fitted)', 'shown (weight=0)', 'bounded (fitted, no interval)',
+        'dashed: data, shaded: 80% interval']
+    rest, shown = trace.collections
+    np.testing.assert_allclose(rest.get_paths()[0].vertices[:, 1].min(), 15.0 - 1.2816 * 2.0,
+                               atol=1e-3)
+    np.testing.assert_allclose(rest.get_paths()[0].vertices[:, 1].max(), 15.0 + 1.2816 * 2.0,
+                               atol=1e-3)
+    assert rest.get_hatch() is None and shown.get_hatch() == '//'
+    data = [line for line in trace.get_lines() if list(line.get_xdata()) in (
+        [0, 100], [100, 200], [200, 300])]
+    assert len(data) == 3 and {line.get_linestyle() for line in data} == {'--'}

@@ -53,6 +53,8 @@ import re
 
 import numpy as np
 
+from libcuflynx.param_id import trace_plot_rules
+
 #: line and bar colours, in order
 PALETTE = ('#5b9bd5', '#ed7d31', '#70ad47', '#ffc000', '#a142f4', '#e84a5f')
 #: the most points of a sweep named in a legend
@@ -830,15 +832,17 @@ def draw_best_fit(fit, out_dir, formats=('png',)):
     model's trace over the whole experiment, its sub-experiments as phases (alternate ones
     shaded, labelled when wide enough), and the experiment's controlled inputs
     (``params_to_change``) that change in it on their own axes above it, those held in one
-    line under the title. Per item: a constant (``plot_type``
-    horizontal) is a band of +-1 std over its subexperiment (or the part of it the operation
-    reads) with a line at its value, and the calibrated model's value dotted; one measured
-    from the trace's minimum (horizontal_from_min) is drawn from that minimum; vertical is a
-    time. A series is its values with +-1 std bars. An item that is not fitted (weight 0, or
-    a placeholder std) says so in the legend and is drawn hatched; with a placeholder std (a
+    line under the title. Per item, the data are dashed with their 80% likelihood interval
+    (``trace_plot_rules.likelihood_interval``, from the item's cost_type) shaded, and the
+    calibrated model's value dotted: a constant (``plot_type`` horizontal) over its
+    subexperiment (or the part of it the operation reads); one measured from the trace's
+    minimum (horizontal_from_min) from that minimum; vertical is a time. A series is its
+    values with interval bars. A cost with no interval draws the data alone and says "no
+    interval" in the legend. An item that is not fitted says so in the legend ("weight=0",
+    or "not fitted" for a placeholder std) and is drawn hatched; with a placeholder std (a
     helper item, read by a later item's operation_kwargs) only the model's value is drawn,
-    dotted, its legend naming the items it feeds. A legend key says the dotted lines are the
-    calibrated model's values. The legend names each item's source; the title the experiment and the
+    dotted, its legend naming the items it feeds. Legend keys say what the dashed, shaded and
+    dotted marks are. The legend names each item's source; the title the experiment and the
     sources. Constants whose ``plot_type`` is separate_vs_subexp or
     separate_vs_params_to_change, or measured on no trace of their own (OFF_TRACE), are drawn
     by ``_subexp_features`` instead. Returns every file written.'''
@@ -846,6 +850,7 @@ def draw_best_fit(fit, out_dir, formats=('png',)):
     from libcuflynx.utilities.obs_data_helpers import SEPARATE_PLOT_TYPES
     items = [item for item in fit['items'] if item['data_type'] in ('constant', 'series')]
     feeds = _feeds(fit['items'])
+    cost_funcs = _cost_funcs(fit.get('cost_funcs_path'))
     pages, separate = {}, {}
     for item in items:
         if item['plot_type'] in SEPARATE_PLOT_TYPES:
@@ -884,7 +889,7 @@ def draw_best_fit(fit, out_dir, formats=('png',)):
             _draw_phases(axis, phases)
         for axis, (name, values) in zip(axes, inputs.items()):
             _draw_input(axis, name, values, windows, durations, units.get(name) or '')
-        drawn = _draw_page(ax, page, factor, rules, feeds)
+        drawn = _draw_page(ax, page, factor, rules, feeds, cost_funcs)
         if not drawn:
             plt.close(figure)
             continue
@@ -914,7 +919,7 @@ def draw_best_fit(fit, out_dir, formats=('png',)):
         _raise_above(ax, phase_texts)
         paths += _save_formats(figure, out_dir, f'best_fit_{_stem(trace)}_exp_{e}', formats)
     paths += _subexp_features(separate, labels, fit.get('params_to_change') or {}, out_dir,
-                              formats)
+                              formats, cost_funcs)
     if not paths:
         raise ValueError('no data_item of the calibration has a model trace or a value to '
                          'draw.')
@@ -995,6 +1000,8 @@ def _draw_input(ax, name, values, windows, durations, unit=''):
     ax.tick_params(labelsize=6)
 
 
+#: the data's interval, as its legend names it
+INTERVAL_LABEL = f'{trace_plot_rules.INTERVAL_LEVEL:.0%}'
 #: the model's values are dotted above its trace (zorder 3), which is often flat under them
 DOTTED_Z = 4
 
@@ -1011,9 +1018,9 @@ def _feeds(items):
     return feeds
 
 
-def _draw_page(ax, page, factor, rules, feeds=None):
+def _draw_page(ax, page, factor, rules, feeds=None, cost_funcs=None):
     '''The model's trace and each item of one trace plot; whether anything was drawn.'''
-    drawn = dotted = False
+    drawn = dotted = data = False
     whole = next((item for item in page if item.get('experiment_model') is not None), None)
     if whole is not None:
         ax.plot(whole['experiment_t'], factor * whole['experiment_model'], color=MODEL_COLOUR,
@@ -1033,22 +1040,27 @@ def _draw_page(ax, page, factor, rules, feeds=None):
         if value is None:
             continue
         fitted = rules.is_fitted(item.get('weight'), std)
-        label = rules.legend_label(item.get('legend_name') or item['data_item_name'],
-                                   rules.data_source(item['data_reference']),
-                                   fitted)
         placeholder = std is not None and np.all(
             np.abs(np.asarray(std, dtype=float)) >= rules.NOT_FITTED_STD)
+        bars = None if placeholder else _interval_bars(item, cost_funcs)
+        label = rules.legend_label(item.get('legend_name') or item['data_item_name'],
+                                   rules.data_source(item['data_reference']), fitted,
+                                   item.get('weight'), placeholder or bars is not None)
         if item['data_type'] == 'series':
             ax.errorbar(item['obs_t'], factor * np.asarray(value, dtype=float),
-                        yerr=None if std is None or placeholder
-                        else factor * np.asarray(std, dtype=float),
+                        yerr=None if bars is None else factor * bars,
                         fmt='o', markersize=3, linewidth=0.8,
                         color='k' if fitted else '#9aa3ab', label=label)
-            drawn = True
+            drawn = data = True
             continue
         plot_type = item['plot_type']
         if plot_type == 'vertical':
+            if bars is not None:
+                ax.axvspan(value - bars[0][0], value + bars[1][0], color=colour,
+                           alpha=0.25 if fitted else 0.1, hatch=None if fitted else '//',
+                           linewidth=0)
             ax.axvline(value, color=colour, linestyle='--', label=label)
+            data = True
             if item['fit'] is not None:
                 ax.axvline(item['fit'], color=colour, linestyle=':', zorder=DOTTED_Z)
                 dotted = True
@@ -1070,22 +1082,45 @@ def _draw_page(ax, page, factor, rules, feeds=None):
                         label=f"{name} (model{', feeds ' + ', '.join(fed) if fed else ''})")
                 drawn = dotted = True
             continue
-        if std is not None and np.isfinite(std):
-            ax.fill_between(span, factor * (base + value - std), factor * (base + value + std),
+        if bars is not None:
+            ax.fill_between(span, factor * (base + value - bars[0][0]),
+                            factor * (base + value + bars[1][0]),
                             color=colour, alpha=0.25 if fitted else 0.1,
                             hatch=None if fitted else '//', linewidth=0, label=label)
             label = '_nolegend_'
         ax.plot(span, factor * np.full(2, base + value), color=colour, linewidth=1.0,
-                label=label)
+                linestyle='--', label=label)
+        data = True
         if item['fit'] is not None:
             ax.plot(span, factor * np.full(2, base + item['fit']), color=colour,
                     linestyle=':', linewidth=1.0, zorder=DOTTED_Z)
             dotted = True
         drawn = True
+    if data:
+        ax.plot([], [], color='0.4', linestyle='--', linewidth=1.0,
+                label=f'dashed: data, shaded: {INTERVAL_LABEL} interval')
     if dotted:
         ax.plot([], [], color='0.4', linestyle=':', linewidth=1.0,
                 label="dotted: calibrated model's value")
     return drawn
+
+
+def _interval_bars(item, cost_funcs=None):
+    '''``[[below], [above]]`` of a data item's value (one column per value of a series) to the
+    ends of its likelihood interval (``trace_plot_rules.likelihood_interval``); None when its
+    cost has none.'''
+    from libcuflynx.param_id import trace_plot_rules as rules
+    values = np.atleast_1d(np.asarray(item['value'], dtype=float))
+    stds = np.broadcast_to(np.asarray(
+        np.nan if item['std'] is None else item['std'], dtype=float), values.shape)
+    bars = []
+    for value, std in zip(values, stds):
+        interval = rules.likelihood_interval({**item, 'value': value, 'std': std},
+                                             rules.INTERVAL_LEVEL, cost_funcs)
+        if interval is None:
+            return None
+        bars.append((value - interval[0], interval[1] - value))
+    return np.array(bars, dtype=float).T
 
 
 def _save_formats(figure, out_dir, stem, formats):
@@ -1097,10 +1132,19 @@ def _save_formats(figure, out_dir, stem, formats):
     return paths
 
 
-def _subexp_features(groups, labels, params_to_change, out_dir, formats=('png',)):
+def _cost_funcs(external_path=None):
+    '''The cost functions a calibration scored with: the built-in ones and, given its
+    cost_funcs_external_path, the user's.'''
+    from libcuflynx.funcs.cost_funcs_user import get_cost_funcs_dict_for_mode
+    return get_cost_funcs_dict_for_mode('numpy', external_path)
+
+
+def _subexp_features(groups, labels, params_to_change, out_dir, formats=('png',),
+                     cost_funcs=None):
     '''``best_fit_<item>_exp_<e>.<format>`` per (item_name, experiment) of ``best_fit``'s
     constants drawn on a figure of their own (and per data_item of a constant measured on no
-    trace of its own, OFF_TRACE): per subexperiment, the data with a +-1 std bar and the
+    trace of its own, OFF_TRACE): per subexperiment, the data with its 80% likelihood
+    interval as a bar (``_interval_bars``) and the
     calibrated model's value beside it, against the subexperiment index or, for
     separate_vs_params_to_change, the value its params_to_change entry sets.'''
     from libcuflynx.utilities.obs_data_helpers import separate_feature_axis
@@ -1113,11 +1157,12 @@ def _subexp_features(groups, labels, params_to_change, out_dir, formats=('png',)
         figure, ax = plt.subplots(figsize=(6.4, 3.8))
         drawn = False
         for x, item in zip(xs, group):
-            value, std, fit = item['value'], item['std'], item['fit']
+            value, fit = item['value'], item['fit']
             if value is not None:
                 ax.errorbar(x - 0.1 * step, value, fmt='o', color='k', markersize=4, capsize=3,
-                            yerr=None if std is None or not np.isfinite(std) else abs(std),
-                            label='data' if not drawn else '_nolegend_')
+                            yerr=_interval_bars(item, cost_funcs),
+                            label=f'data ({INTERVAL_LABEL} interval)' if not drawn
+                            else '_nolegend_')
             if fit is not None:
                 ax.plot(x + 0.1 * step, fit, 'o', color=PALETTE[0], markerfacecolor='none',
                         label='model' if not drawn else '_nolegend_')
