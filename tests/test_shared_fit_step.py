@@ -267,6 +267,7 @@ def test_the_joint_posterior_sums_the_likelihoods_and_counts_a_tied_prior_once()
 @pytest.mark.integration
 def test_a_tied_value_is_fitted_to_both_parts_data_in_one_fit_and_reaches_the_target(library,
                                                                                       tmp_path):
+    obs_b = _parts(library)[1]['obs_data']
     path, out = _write(library, _raw(library, _shared_fit(library))), str(tmp_path / 'out')
     plan = plan_workflow(path)
     (entry,) = plan['steps']
@@ -309,7 +310,7 @@ def test_a_tied_value_is_fitted_to_both_parts_data_in_one_fit_and_reaches_the_ta
 
     status = workflow_status(path, out)['steps']
     assert list(status) == ['both'] and not status['both']['stale']
-    with open(os.path.join(os.path.dirname(path), _parts(library)[1]['obs_data']), 'a') as f:
+    with open(os.path.join(os.path.dirname(path), obs_b), 'a') as f:
         f.write('\n')
     assert workflow_status(path, out)['steps']['both']['stale']
 

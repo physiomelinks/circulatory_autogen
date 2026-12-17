@@ -293,7 +293,9 @@ def input_digest(key, path):
     '''The digest a step's input ``key`` records for ``path``: the CellML model's covers its
     imports, an emulator's its directory, the module library's every library directory, a
     parameters file's its values (:func:`parameters_digest`), and any other input's is the
-    file's sha256. Both the runner and the provenance graph use it.'''
+    file's sha256, ``key`` read without a shared fit part's ``<part>/``. Both the runner and the
+    provenance graph use it.'''
+    key = key.rpartition(PART_SEP)[2]
     if key == CELLML_INPUT:
         return cellml_digest(path)
     if key == EMULATOR_INPUT:
