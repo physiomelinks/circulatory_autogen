@@ -72,8 +72,7 @@ Put a module config next to the file: `well_mixed_tissue_module_config.json`.
 The **port** decides what is exchanged. `GE_capillary` has an exit port
 `capillary_to_flux_port [ub_O2_t, flux_O2_c]`, so this module's entrance port of the same type
 pairs `C_t` with `ub_O2_t` and `J_c` with `flux_O2_c`. Matching an existing CellML module's port
-(here the tissue cell's: `tissue_diffusion` in the built-in modules,
-`tissue_diffusion_volume` in the module library) means a model can swap between the CellML module and yours by
+(here the tissue cell's: `tissue_diffusion_volume` in the module library) means a model can swap between the CellML module and yours by
 changing one row. The **directions** come from the CellML side:
 - `ub_O2_t` is a boundary condition of `GE_capillary`, so the class sets `C_t`;
 - `flux_O2_c` is computed, so the class receives `J_c`.

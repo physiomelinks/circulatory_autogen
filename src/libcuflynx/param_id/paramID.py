@@ -1875,8 +1875,35 @@ class CVS0DParamID():
         else:
             return self.param_id.best_param_vals
 
+    def _best_fit_or_none(self):
+        """The best fit in memory, else the calibration's ``best_param_vals.npy``, else None."""
+        best = self.get_best_param_vals()
+        saved = os.path.join(self.calibration_output_dir, 'best_param_vals.npy')
+        if best is None and os.path.isfile(saved):
+            best = np.load(saved)
+        return best
+
+    def derived_values(self):
+        """``{parameter: (value, units)}`` of every parameter a python derivation of the model
+        sets and the calibration does not, with the derivations run at the best fit
+        (``derivations.runtime.PythonDerivations.evaluate``); a parameter is named as the
+        simulation helper takes it (``lung/k_w``). Empty without python derivations or a best
+        fit."""
+        from libcuflynx.param_id.calibrated_model import calibrated_parameter_values
+        engine = mcmc_object if self.mcmc_instead else self.param_id
+        runtime = getattr(getattr(engine, 'sim_helper', None), 'python_derivations', None)
+        best = self._best_fit_or_none()
+        if runtime is None or best is None:
+            return {}
+        names, values = calibrated_parameter_values(engine.param_id_info, best)
+        calibrated = {runtime.key(name) for name in names}
+        return {name: (value, runtime.output_units.get(runtime.key(name), ''))
+                for name, value in runtime.evaluate(names, values).items()
+                if runtime.key(name) not in calibrated}
+
     def write_calibrated_model(self, cellml_path=None, output_dir=None, flatten=None):
-        """Write the model with this calibration's best fit, on rank 0.
+        """Write the model with this calibration's best fit, on rank 0, with the values its
+        python derivations give at that fit (:meth:`derived_values`).
 
         Writes ``<output_dir>/<file_prefix>_calibrated.cellml``, ``output_dir`` defaulting to
         ``param_id_output_dir`` (the study's working dir, where the study manifest finds it as
@@ -1898,10 +1925,7 @@ class CVS0DParamID():
         if not cellml_path or not str(cellml_path).endswith('.cellml'):
             print('[param_id] no CellML model given, so no calibrated model is written')
             return None
-        best = self.get_best_param_vals()
-        saved = os.path.join(self.calibration_output_dir, 'best_param_vals.npy')
-        if best is None and os.path.isfile(saved):
-            best = np.load(saved)
+        best = self._best_fit_or_none()
         if best is None:
             print('[param_id] no best fit yet, so no calibrated model is written')
             return None
@@ -1909,7 +1933,8 @@ class CVS0DParamID():
         path = os.path.join(output_dir or self.param_id_output_dir,
                             calibrated_model_name(self.file_name_prefix))
         self.calibrated_model_report = write_calibrated_model(
-            cellml_path, engine.param_id_info, best, path, flatten=flatten, return_report=True)
+            cellml_path, engine.param_id_info, best, path, flatten=flatten, return_report=True,
+            derived={name: value for name, (value, _) in self.derived_values().items()})
         if self._study_inp:
             cuflynx_study.update_study(self._study_inp)
         print(f'calibrated model saved in {path}')
@@ -2663,6 +2688,11 @@ class ParamID():
                 "from. Re-run with use_emulator: false for simulated outputs."
             )
             return
+        options = self.optimiser_options or {}
+        if options.get('save_all_outputs', True) is False:
+            print("[param_id] not saving the all-outputs npz: optimiser_options "
+                  "save_all_outputs is false")
+            return
         if self.output_dir is None or self.protocol_info is None:
             print(
                 "[param_id] WARNING: cannot save all-outputs npz "
@@ -2673,10 +2703,17 @@ class ParamID():
         # plot against; its traces are saved by save_prediction_data instead.
         for exp_idx in cost_experiment_idxs(self.protocol_info):
             try:
-                self.simulate_once(
-                    param_vals, reset=True, only_one_exp=exp_idx
+                # The whole experiment, every sub-experiment joined on one time axis.
+                all_outputs_dict = self._protocol_executor.run_experiment_all_outputs(
+                    self.protocol_info, exp_idx,
+                    id_param_names=self.param_id_info["param_names"],
+                    id_param_vals=expand_modifier_param_vals(self.param_id_info, param_vals),
                 )
-                all_outputs_dict = self.sim_helper.get_all_results_dict()
+                if all_outputs_dict is None:
+                    raise RuntimeError("simulation failed")
+                if options.get('all_outputs_variables') is not None:
+                    all_outputs_dict = self._kept_outputs(
+                        all_outputs_dict, options['all_outputs_variables'])
                 path = os.path.join(
                     self.output_dir,
                     f"all_outputs_with_best_param_vals_exp_{exp_idx}{suffix}.npz",
@@ -2688,6 +2725,25 @@ class ParamID():
                     f"[param_id] WARNING: failed to write exp {exp_idx} npz "
                     f"(suffix={suffix!r}): {e}"
                 )
+
+    def _kept_outputs(self, all_outputs, variables):
+        """The entries of ``all_outputs`` (an experiment's all-outputs dict) that
+        optimiser_options all_outputs_variables keeps: time, every obs_data operand and each of
+        ``variables``. A variable the model does not have is named in a warning."""
+        from libcuflynx.solver_wrappers.name_resolver import output_key
+        operands = [name for item in (self.obs_info or {}).get('operands', [])
+                    for name in (item if isinstance(item, (list, tuple)) else [item]) if name]
+        kept = {'environment.time'} | {output_key(name, all_outputs) for name in operands}
+        missing = []
+        for name in variables:
+            key = output_key(name, all_outputs)
+            if key is None:
+                missing.append(name)
+            kept.add(key)
+        if missing:
+            print(f"[param_id] WARNING: all_outputs_variables {missing} are not model "
+                  f"outputs; not saved")
+        return {key: value for key, value in all_outputs.items() if key in kept}
 
     def make_optimiser(self, cost_obj, param_id_info, param_norm_obj, output_dir,
                        optimiser_options=None):
@@ -2775,8 +2831,8 @@ class ParamID():
         # taken as a scale factor.
         self.param_init = apply_modifier_identity_nominals(
             self.param_id_info,
-            np.array([v[0] if isinstance(v, (list, tuple)) else v for v in raw_init],
-                     dtype=float))
+            self._derived_start(np.array([v[0] if isinstance(v, (list, tuple)) else v
+                                          for v in raw_init], dtype=float)))
 
         # The param_modifiers.json written at parse time has baselines: None -- no simulation
         # helper existed yet. Re-save now they are resolved; without baselines the recorded
@@ -4066,6 +4122,21 @@ A caller that steps through the segments in order does so inside
         An entry a python derivation reads takes finite differences instead
         (``_python_derivation_gradient``)."""
         return self._python_derivation_gradient(param_vals, self._backend_gradient(param_vals))
+
+    def _derived_start(self, init):
+        """``init`` (one start value per entry) with each entry whose parameter a python
+        derivation of the model sets starting at the value the derivation gave it
+        (``derivations.runtime.PythonDerivations.start_value``), clipped to the entry's bounds."""
+        runtime = getattr(self.sim_helper, 'python_derivations', None)
+        if runtime is None:
+            return init
+        for j, names in enumerate(self.param_id_info['param_names']):
+            first = names[0] if isinstance(names, (list, tuple)) else names
+            value = runtime.start_value(first, None)
+            if value is not None:
+                init[j] = min(max(value, self.param_id_info['param_mins'][j]),
+                              self.param_id_info['param_maxs'][j])
+        return init
 
     def _python_derivation_gradient(self, param_vals, gradient):
         """``gradient`` with the entries a python derivation of the model reads (one of their

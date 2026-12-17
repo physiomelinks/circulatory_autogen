@@ -50,7 +50,7 @@ def _resources(tmp_path, derivations=DERIVATIONS, obs=True):
     resources = tmp_path / 'resources'
     (resources / 'derivations').mkdir(parents=True)
     for suffix in ('_module_array.csv', '_parameters.json', '_obs_data.json'):
-        shutil.copy(os.path.join(REPO, 'resources', PREFIX + suffix), resources)
+        shutil.copy(os.path.join(REPO, 'tests', 'test_inputs', 'resources', PREFIX + suffix), resources)
     for name in os.listdir(INPUTS):
         shutil.copy(os.path.join(INPUTS, name), resources / 'derivations')
     (resources / f'{PREFIX}_derivations.json').write_text(json.dumps(derivations))

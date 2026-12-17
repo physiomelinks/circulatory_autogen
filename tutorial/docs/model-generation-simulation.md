@@ -14,7 +14,7 @@ The Circulatory_Autogen project (`[project_dir]`) contains five folders as prese
 - **src**: Containts the source code for autogeneration, parameter id, and other utilities.
 - **user_run_files**: Includes bash run files for the user and the `user_inputs.yaml` file, which is the main config file for the run settings.
 - **funcs_user**: Where *you* put your own functions for calculating output features from model outputs (operations), your own cost functions, and your own modifier functions. Name the file in `user_inputs.yaml` with `operation_funcs_external_path` / `cost_funcs_external_path` / `modifier_funcs_external_path`; copy one of the `*_funcs_example.py` templates to start, and see `funcs_user/README.md`. The built-in operations and costs ship inside the package, at `[project_dir]/src/libcuflynx/param_id/operation_funcs.py` and `[project_dir]/src/libcuflynx/funcs/`.
-- **module_config_user**: Contains user defined units, CellML modules, and configuration files for those modules. This allows the user to create their own modules and specify how they can be coupled with other modules. The corresponding source directory, which contains all built-in modules and configs, is `[project_dir]/src/libcuflynx/generators/resources/` in a checkout, and ships inside the installed package as `libcuflynx/generators/resources/`.  
+- **module_config_user**: Contains user defined units, CellML modules, and configuration files for those modules. This allows the user to create their own modules and specify how they can be coupled with other modules. The other modules come from the module library, [physiome-modules](https://github.com/physiomelinks/physiome-modules): libcuflynx pins one release and downloads it on first use.  
 
 !!! Note 
     For recommended use, the user should create a separate `[CA_user_dir]` for the specific model they are creating. In this dir there should be the following:
@@ -23,7 +23,7 @@ The Circulatory_Autogen project (`[project_dir]`) contains five folders as prese
     - **resources**: Contains the files that define the model connection network ([file_prefix]_module_array.csv) and parameter values ([file_prefix]_parameters.json) that will be generated and config files to prescribe the parameters to calibrate ([file_prefix]_params_for_id.json) and the ground truth to calibrate towards ([file_prefix]_obs_data.json).
 
 !!! Note 
-    Set `external_modules_dir` to a directory where you store additional `*_modules.cellml` and `*_modules_config.json` files if you want modules external to the repo. This path can be relative to your `user_inputs.yaml` location. To load a whole module library (one module per subdirectory), use `module_library_dirs`, and set `use_builtin_modules: false` to use it instead of the built-in modules; see [Designing a model](design-model.md).
+    Set `external_modules_dir` to a directory where you store additional `*_modules.cellml` and `*_modules_config.json` files if you want modules external to the repo. This path can be relative to your `user_inputs.yaml` location. To load a whole module library (one module per subdirectory), use `module_library_dirs`; see [Designing a model](design-model.md).
 
 The following folders will be generated in `[CA_user_dir]` (or `[project_dir]` if `user_inputs_path_override` isn't defined) after running model autogeneration and parameter identification.
 
@@ -46,8 +46,11 @@ The following are the steps for model autogeneration.
 !!! info
     If the name of your model is *3compartment*, the user files needed for generation are:
 
-    - `3compartment_module_array.csv`
+    - `3compartment_module_array.json`
     - `3compartment_parameters.json`
+
+    The 3compartment model is a system model of the module library; copy it into your resources
+    directory with `cuflynx-modules system-model 3compartment`.
 
 !!! Note
     You can refer to the section [Designing a new model](design-model.md) for more details on creating module_array and parameters files.

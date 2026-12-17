@@ -134,7 +134,7 @@ class CSV0DModelParser(object):
             self.obs_data_path = None
         self.external_modules_dir = inp_data_dict['external_modules_dir']
         self.parameter_id_dir = parameter_id_dir
-        # Built-in, module_config_user, external_modules_dir and module_library_dirs configs;
+        # The pinned release, module_config_user, external_modules_dir and module_library_dirs configs;
         # the CellML generator resolves its module files from the same ModuleSources.
         self.module_sources = ModuleSources(inp_data_dict)
         self.csv_parser = CSVFileParser()
@@ -552,7 +552,8 @@ class CSV0DModelParser(object):
         validate_module_config_apis(module_df)
 
         # add module info to each row of module array
-        self.json_parser.append_module_config_info_to_vessel_df(vessels_df, module_df)
+        self.json_parser.append_module_config_info_to_vessel_df(
+            vessels_df, module_df, self.module_sources.version_renames())
 
         ports_columns = ["entrance_ports", "exit_ports", "general_ports"]
         for col in ports_columns:

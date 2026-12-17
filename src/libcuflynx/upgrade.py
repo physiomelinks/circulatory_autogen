@@ -153,11 +153,11 @@ def _write(path, text, dry_run, changes):
 
 # ------------------------------------------------------------------------------ module configs
 
-def upgrade_module_config(path, dry_run=False, module_library_dirs=(), builtin_modules=True):
+def upgrade_module_config(path, dry_run=False, module_library_dirs=()):
     '''Convert the module config at ``path``; returns the changes made (empty if none).
-    ``module_library_dirs`` (and the built-in modules, unless ``builtin_modules`` is False) are
-    where a supermodule's submodule versions, whose parameterisations give its instances' values,
-    are looked for.'''
+    ``module_library_dirs``, then the pinned physiome-modules release and ``module_config_user``,
+    are where a supermodule's submodule versions, whose parameterisations give its instances'
+    values, are looked for.'''
     text = open(path, encoding='utf-8-sig').read()
     doc = json.loads(text)
     changes = []
@@ -184,31 +184,29 @@ def upgrade_module_config(path, dry_run=False, module_library_dirs=(), builtin_m
         if entry.get('default_parameters'):
             changes.append(_default_parameters_to_parameterisation(path, entry, dry_run))
         if isinstance(entry.get('submodules'), list):
-            changes += _submodules_to_versions(path, entry, dry_run, module_library_dirs,
-                                               builtin_modules, doc)
+            changes += _submodules_to_versions(path, entry, dry_run, module_library_dirs, doc)
     if len(changes) > rewritten:
         text = json.dumps(doc, indent=2, ensure_ascii=False) + '\n'
     if changes:
         _write(path, text, dry_run, changes)
         if not dry_run:
-            upgrade_parameters(path)
+            _convert_config(path, dry_run)
     return changes
 
 
-def _version_entries(module_library_dirs, builtin_modules):
+def _version_entries(module_library_dirs):
     '''``{(module_type, module_subtype): (entry, config path)}`` of every config entry in the
     module sources, read as written (so older supermodules are found too).'''
     # listed, not read through ModuleSources, which refuses the older forms being converted
     from libcuflynx.utilities.module_library import (_is_any_json, _is_library_config_json,
                                                      _list_flat, _list_recursive)
-    from libcuflynx.utilities.package_resources import builtin_modules_dir
+    from libcuflynx.utilities.library_download import pinned_library_dir
     from libcuflynx.utilities.paths import default_module_config_user_dir
+    pinned = pinned_library_dir()
     files = []
-    for directory in module_library_dirs:
+    for directory in list(module_library_dirs) + ([pinned] if pinned else []):
         files += _list_recursive(directory, _is_library_config_json)
-    if builtin_modules:
-        files += (_list_flat(default_module_config_user_dir(), _is_any_json)
-                  + _list_flat(builtin_modules_dir(), _is_any_json))
+    files += _list_flat(default_module_config_user_dir(), _is_any_json)
     found = {}
     for config in files:
         try:
@@ -275,8 +273,7 @@ def parameter_from_row(row):
     return leaf_from_row(row)
 
 
-def _submodules_to_versions(config_path, entry, dry_run, module_library_dirs, builtin_modules,
-                            siblings=()):
+def _submodules_to_versions(config_path, entry, dry_run, module_library_dirs, siblings=()):
     '''A supermodule entry's inline ``submodules``: its instances to its own module array file,
     ``submodule_versions`` in the entry, and its parameters file. Each instance's values there
     come from the parameterisation it named (its version's default if none), with the rows
@@ -297,7 +294,7 @@ def _submodules_to_versions(config_path, entry, dry_run, module_library_dirs, bu
     own = entry.setdefault('default_parameterisation', 'default')
     changes = [f'submodules moved to {os.path.basename(array)}, with submodule_versions',
                f'their parameter values written to its default parameterisation "{own}"']
-    sources = _version_entries(module_library_dirs, builtin_modules)
+    sources = _version_entries(module_library_dirs)
     sources.update({(e['module_type'], e['module_subtype']): (e, config_path) for e in siblings
                     if isinstance(e, dict) and 'module_type' in e and 'module_subtype' in e})
     instances, folded = {}, []
@@ -674,6 +671,16 @@ def _is_parameters_csv(path):
     return all(c in [str(x).strip() for x in columns] for c in _PARAMETERS_CSV_COLUMNS)
 
 
+def _is_module_config(path):
+    '''Whether ``path`` is a module config, whatever its name: a JSON list, in a file the module
+    sources read as a config (not a module array or parameters file).'''
+    from libcuflynx.utilities.module_library import _is_any_json
+    if not (os.path.isfile(path) and _is_any_json(os.path.basename(path))):
+        return False
+    with open(path, encoding='utf-8-sig') as f:
+        return isinstance(json.load(f), list)
+
+
 def _parameterisation_config(path):
     '''``(config path, entries)`` of the module version a parameterisation file at
     ``<version>/parameterisations/<name>/<file>`` belongs to; ``(None, [])`` for a file that is
@@ -683,10 +690,11 @@ def _parameterisation_config(path):
     if os.path.basename(os.path.dirname(directory)) != PARAMETERISATIONS_DIR:
         return None, []
     version_dir = os.path.dirname(os.path.dirname(directory))
-    configs = sorted(n for n in os.listdir(version_dir) if n.endswith('_modules_config.json'))
+    configs = sorted(n for n in os.listdir(version_dir)
+                     if _is_module_config(os.path.join(version_dir, n)))
     if not configs:
-        raise CAInputError(f'{path}: a parameterisation, but {version_dir} has no '
-                         f'*_modules_config.json, which says which of its rows are globals.')
+        raise CAInputError(f'{path}: a parameterisation, but {version_dir} has no module config, '
+                         f'which says which of its rows are globals.')
     config = os.path.join(version_dir, configs[0])
     entries = json.load(open(config, encoding='utf-8-sig'))
     return config, [e for e in entries if isinstance(e, dict)] if isinstance(entries, list) else []
@@ -849,7 +857,8 @@ def _convert_config(path, dry_run):
 
 def upgrade_parameters(path, dry_run=False):
     '''Convert the parameters of ``path`` -- a parameters CSV, a model's parameters JSON with the
-    older instance directory beside it, a ``*_modules_config.json``, or a directory of them --
+    older instance directory beside it, a module config (``*_modules_config.json`` or a JSON list
+    under another name), or a directory of them --
     to nested JSON (see the module docstring). Returns the changes made.'''
     changes = []
     if os.path.isdir(path):
@@ -858,7 +867,7 @@ def upgrade_parameters(path, dry_run=False):
             dirs[:] = sorted(d for d in dirs if not d.startswith('.'))
             for name in sorted(files):
                 full = os.path.join(root, name)
-                if name.endswith('_modules_config.json'):
+                if name.endswith('_modules_config.json') or _is_module_config(full):
                     configs.append(full)
                 else:
                     others.append(full)
@@ -873,7 +882,7 @@ def upgrade_parameters(path, dry_run=False):
                     other[:-len('_parameters.json')] + '_supermodule_parameters'):
                 changes += _fold_model_json(other, dry_run)
         return changes
-    if path.endswith('_modules_config.json'):
+    if path.endswith('_modules_config.json') or _is_module_config(path):
         return _convert_config(path, dry_run)
     if path.lower().endswith('.json'):
         return _fold_model_json(path, dry_run)
@@ -1012,7 +1021,7 @@ def upgrade_workflow(path, dry_run=False):
 
 # ------------------------------------------------------------------ supermodule instances
 
-def upgrade_supermodule_instances(path, dry_run=False, module_library_dirs=(), builtin_modules=True,
+def upgrade_supermodule_instances(path, dry_run=False, module_library_dirs=(),
                                   external_modules_dir=None, instances=None, replace=False,
                                   parameters=None):
     '''Write the values of the supermodule instances of the model whose module array is ``path``
@@ -1021,8 +1030,7 @@ def upgrade_supermodule_instances(path, dry_run=False, module_library_dirs=(), b
     from libcuflynx.utilities.module_library import ModuleSources
     from libcuflynx.utilities.supermodules import write_instance_parameters
     sources = ModuleSources({'module_library_dirs': list(module_library_dirs),
-                             'external_modules_dir': external_modules_dir,
-                             'use_builtin_modules': builtin_modules})
+                             'external_modules_dir': external_modules_dir})
     try:
         done = write_instance_parameters(path, sources.supermodule_registry(), instances, replace,
                                          dry_run, parameters)
@@ -1083,8 +1091,9 @@ def main(argv=None):
                                   f'renames.json says what replaces each {replaced}; default: '
                                   '$CUFLYNX_MODULE_LIBRARY')
         if name in ('junctions', 'heart'):
-            sub.add_argument('--external-modules-dir', metavar='DIR',
-                             help="the model's external_modules_dir")
+            sub.add_argument('--external-modules-dir', dest='external_modules_dirs',
+                             action='append', metavar='DIR',
+                             help="the model's external_modules_dir (repeatable)")
         if name in ('module-config', 'supermodule-instances'):
             sub.add_argument('--module-library-dir', dest='module_library_dirs', action='append',
                              default=[], metavar='DIR',
@@ -1093,11 +1102,10 @@ def main(argv=None):
                                   "instances' values" if name == 'module-config' else
                                   "a module library (repeatable), as the model's "
                                   "module_library_dirs")
-            sub.add_argument('--no-builtin-modules', action='store_true',
-                             help="leave libcuflynx's built-in modules out")
         if name == 'supermodule-instances':
-            sub.add_argument('--external-modules-dir', metavar='DIR',
-                             help="the model's external_modules_dir")
+            sub.add_argument('--external-modules-dir', dest='external_modules_dirs',
+                             action='append', metavar='DIR',
+                             help="the model's external_modules_dir (repeatable)")
             sub.add_argument('--instance', dest='instances', action='append', metavar='NAME',
                              help='only this supermodule instance (repeatable)')
             sub.add_argument('--replace', action='store_true',
@@ -1124,14 +1132,12 @@ def main(argv=None):
 def _upgrade_one(args, path):
     '''Upgrade one path with the parsed command; True when it changed (or would).'''
     if args.command == 'module-config':
-        return bool(upgrade_module_config(path, args.dry_run, args.module_library_dirs,
-                                          not args.no_builtin_modules))
+        return bool(upgrade_module_config(path, args.dry_run, args.module_library_dirs))
     if args.command == 'module-array':
         return bool(upgrade_module_array(path, args.dry_run))
     if args.command == 'supermodule-instances':
         return bool(upgrade_supermodule_instances(
-            path, args.dry_run, args.module_library_dirs, not args.no_builtin_modules,
-            args.external_modules_dir, args.instances, args.replace, args.parameters))
+            path, args.dry_run, args.module_library_dirs, args.external_modules_dirs, args.instances, args.replace, args.parameters))
     if args.command == 'parameters':
         return bool(upgrade_parameters(path, args.dry_run))
     if args.command == 'params-for-id':
@@ -1145,7 +1151,7 @@ def _upgrade_one(args, path):
         if args.command == 'module-names':
             return bool(upgrade_module_names(path, dirs, args.dry_run))
         upgrade = upgrade_junctions if args.command == 'junctions' else upgrade_heart
-        return bool(upgrade(path, dirs, args.external_modules_dir, args.dry_run))
+        return bool(upgrade(path, dirs, args.external_modules_dirs, args.dry_run))
     if args.command == 'workflow':
         return bool(upgrade_workflow(path, args.dry_run))
     if args.command == 'user-inputs':

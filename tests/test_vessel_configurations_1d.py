@@ -85,7 +85,7 @@ def test_summing_nodes_downstream_of_1d_vessels(user_inputs_dir, resources_dir, 
                              couple_to_1d=True, create_main_0d=True, generate_1d=True, solver_1d_type='py',
                              cpp_generated_models_dir=str(cpp_dir), cpp_1d_model_config_path=str(ini),
                              dt=0.001, pre_time=0.0, sim_time=1.1, coupler_pipe_dir=str(tmp_path / 'pipes'),
-                             module_library_dirs=[library], use_builtin_modules=False)
+                             module_library_dirs=[library])
     resources = tmp_path / 'resources'
     _write_model(resources)
     inp.update(file_prefix=PREFIX, input_param_file=f'{PREFIX}_parameters.json')

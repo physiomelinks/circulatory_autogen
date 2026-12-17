@@ -182,9 +182,9 @@ class Optimiser(ABC):
         What this does and does not buy, measured rather than assumed (#344). It makes two runs
         of the same configuration *at the same rank count* draw the same candidates, so a
         comparison is repeatable at all. It does **not** make a run rank-independent: CMA-ES asks
-        a whole generation per loop, but nevergrad sizes that population from ``num_workers``
-        too (at least ranks + 1), so once the rank count reaches the population size the
-        trajectory and the number of evaluations before the run stops change with it. Making a
+        a whole generation per loop, and that population is a multiple of the rank count
+        (``cma_for_ranks``), so the trajectory and the number of evaluations before the run
+        stops change with the rank count once it reaches the population size. Making a
         scaling sweep equal-work needs the population decoupled from the rank count, which is
         why the run records what it actually did rather than claiming the counts must match.
         """
@@ -790,6 +790,28 @@ class BayesianOptimiser(Optimiser):
         self._save_best_params()
 
 
+def cma_for_ranks(parametrization, budget, num_workers):
+    """nevergrad's ``CMA`` for this problem, with a population that fills every rank.
+
+    Returns the optimiser and its population (candidates per generation). nevergrad picks the
+    CMA variant from the problem; for a bounded ``Array`` that is an elitist CMA, whose
+    population nevergrad sets to at least ``num_workers + 1``: each generation would be a full
+    round of evaluations and then a round of one. The variant is kept and its population
+    rounded up to a multiple of ``num_workers``. A variant without a population (the (1+1)-ES nevergrad picks
+    for one parameter) is returned as it is, with one candidate per rank.
+    """
+    optimizer = ng.optimizers.CMA(parametrization=parametrization, budget=budget,
+                                  num_workers=num_workers)
+    popsize = getattr(optimizer.optim, '_popsize', None)
+    if popsize is None:
+        return optimizer, num_workers
+    popsize = -(-popsize // num_workers) * num_workers
+    config = dict(optimizer.optim._config._config, popsize=popsize)
+    optimizer = ng.optimizers.ParametrizedCMA(**config)(
+        parametrization=parametrization, budget=budget, num_workers=num_workers)
+    return optimizer, popsize
+
+
 class CMAESOptimiser(Optimiser):
     """
     CMA-ES optimiser for parameter identification using Nevergrad.
@@ -930,22 +952,15 @@ class CMAESOptimiser(Optimiser):
         
         # Create CMA-ES optimizer
         if rank == 0:
-            optimizer = ng.optimizers.CMA(
-                parametrization=parametrization,
-                budget=self.budget,
-                num_workers=num_workers
-            )
+            optimizer, popsize = cma_for_ranks(parametrization, self.budget, num_workers)
             # nevergrad draws from the parametrization's own RandomState, not numpy's global
             # one, so seeding numpy above is not enough to make the candidates reproducible.
             seed = self.optimiser_options.get('seed')
             if seed is not None:
                 optimizer.parametrization.random_state = np.random.RandomState(int(seed))
-            # Candidates per CMA-ES generation, asked and told together each loop and spread
-            # over the ranks, so that nevergrad never asks pycma for the next generation before
-            # the last one is told. nevergrad picks its CMA variant from the problem; a
-            # 1-parameter problem gets a (1+1)-ES with no population, and then one candidate
-            # per rank is asked.
-            popsize = getattr(getattr(optimizer, 'optim', None), '_popsize', None) or num_workers
+            # The popsize candidates of a generation are asked and told together each loop and
+            # spread over the ranks, so that nevergrad never asks pycma for the next generation
+            # before the last one is told.
             print(f'  Population size: {popsize} candidates per generation')
 
         batch = self._batches_costs()

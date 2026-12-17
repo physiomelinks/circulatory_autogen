@@ -252,8 +252,9 @@ def write_cellml_values(cellml_path, values, output_path, *, flatten=None):
 
 
 def write_calibrated_model(cellml_path, param_id_info, best_param_vals, output_path, *,
-                           flatten=None, return_report=False):
-    """Write ``cellml_path`` with ``best_param_vals`` set to ``output_path``.
+                           flatten=None, return_report=False, derived=None):
+    """Write ``cellml_path`` with ``best_param_vals`` set to ``output_path``, and ``derived``
+    (``{parameter: value}``, what the model's python derivations give at the fit) under them.
 
     Each model parameter a row sets (:func:`calibrated_parameter_values`) is written by
     :func:`write_cellml_values`, which ``flatten`` is passed to: by default a model with
@@ -264,7 +265,8 @@ def write_calibrated_model(cellml_path, param_id_info, best_param_vals, output_p
     :func:`write_cellml_values`, keyed by model parameter (``component/variable``).
     """
     names, values = calibrated_parameter_values(param_id_info, best_param_vals)
-    report = write_cellml_values(cellml_path, dict(zip(names, values)), output_path,
+    report = write_cellml_values(cellml_path, {**(derived or {}), **dict(zip(names, values))},
+                                 output_path,
                                  flatten=flatten)
     if report['unresolved']:
         warnings.warn(f'{output_path}: {cellml_path} has no constant named '

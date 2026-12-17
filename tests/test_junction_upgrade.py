@@ -180,7 +180,7 @@ def _generate(resources, library_dir, out_dir, external=None):
     config = {'file_prefix': 'junction_net', 'input_param_file': 'junction_net_parameters.json',
               'model_type': 'cellml', 'solver': 'CVODE_myokit', 'resources_dir': str(resources),
               'generated_models_dir': str(out_dir), 'DEBUG': False,
-              'module_library_dirs': [library_dir], 'use_builtin_modules': False}
+              'module_library_dirs': [library_dir]}
     if external:
         config['external_modules_dir'] = external
     assert generate_with_new_architecture(False, config)
@@ -197,19 +197,45 @@ def _states(path):
     return {n: np.asarray(r, dtype=float).ravel() for n, r in zip(names, results)}
 
 
-@pytest.mark.integration
-@pytest.mark.filterwarnings('ignore::UserWarning')
-def test_upgraded_model_is_the_same_model(model, tmp_path):
+def _library_with_junction_entries():
     from _module_library import modules_dir_or_skip
     library_dir = str(modules_dir_or_skip())
     if not os.path.exists(os.path.join(library_dir, 'renames.json')) or BY not in open(
             os.path.join(library_dir, 'renames.json')).read():
         pytest.skip('the module library has no junction entries in renames.json yet')
-    original = _states(_generate(model, library_dir, tmp_path / 'original',
-                                 external=os.path.join(FIXTURES, 'modules')))
+    return library_dir
+
+
+@pytest.mark.integration
+@pytest.mark.filterwarnings('ignore::UserWarning')
+def test_upgraded_model_is_the_same_model(model, tmp_path):
+    """junction_net_states.npz holds the states of junction_net generated as it is, with its
+    junction modules, by the generator that still had the generic junction walk."""
+    library_dir = _library_with_junction_entries()
+    original = dict(np.load(os.path.join(FIXTURES, 'junction_net_states.npz')))
     upgrade_junctions(str(model / 'junction_net_module_array.json'), [library_dir])
     upgraded = _states(_generate(model, library_dir, tmp_path / 'upgraded'))
     assert set(original) == set(upgraded)
     for name, values in original.items():
         scale = max(np.max(np.abs(values)), np.ptp(values), 1e-300)
         assert np.max(np.abs(values - upgraded[name])) / scale < 1e-8, name
+
+
+@pytest.mark.integration
+@pytest.mark.filterwarnings('ignore::UserWarning')
+def test_a_model_with_generic_junctions_is_refused(model, tmp_path):
+    from _module_library import modules_dir_or_skip
+    library_dir = str(modules_dir_or_skip())
+    with pytest.raises(CAInputError, match=r'(?s)M \(Min_junction\).*cuflynx-upgrade junctions'):
+        _generate(model, library_dir, tmp_path / 'original', external=os.path.join(FIXTURES, 'modules'))
+
+
+@pytest.mark.unit
+def test_check_no_generic_junctions():
+    import pandas as pd
+    from libcuflynx.generators.CVSCellMLGenerator import check_no_generic_junctions
+    check_no_generic_junctions(pd.DataFrame({'name': ['a'], 'module_type': ['arterial']}))
+    for module_type in ('Min_junction', 'Nout_junction', 'MinNout_junction'):
+        with pytest.raises(CAInputError, match='cuflynx-upgrade junctions'):
+            check_no_generic_junctions(pd.DataFrame({'name': ['a', 'j'],
+                                                     'module_type': ['arterial', module_type]}))

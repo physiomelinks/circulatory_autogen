@@ -143,6 +143,34 @@ def _number(value, what):
     return number
 
 
+def series_value(item, what):
+    '''``{'t': ndarray, 'value': ndarray}`` of the series obs_data item ``item``: its samples
+    (``value``, or the .npy file ``value_path``) and their times in seconds from the start of
+    its sub-experiment, ``k * obs_dt`` as a calibration places them (``obs_dt`` defaults to the
+    mean spacing of the .npy file ``t_path``).'''
+    import numpy as np
+    if item.get('value_path'):
+        values = np.load(item['value_path'])
+    elif item.get('value') is not None:
+        values = item['value']
+    else:
+        raise DerivationError(f'{what}: the series has no value.')
+    values = np.asarray(values, dtype=np.float64).ravel()
+    obs_dt = item.get('obs_dt')
+    if obs_dt is None and item.get('t_path'):
+        t = np.load(item['t_path'])
+        obs_dt = float(np.mean(np.diff(t))) if len(t) > 1 else 1.0
+    obs_dt = _number(obs_dt, f'{what}: obs_dt')
+    if not values.size or not np.all(np.isfinite(values)):
+        raise DerivationError(f'{what}: a series input needs finite samples.')
+    return {'t': np.arange(values.size) * obs_dt, 'value': values}
+
+
+def is_series(item):
+    '''Whether the obs_data item ``item`` is a series.'''
+    return item.get('data_type') == 'series'
+
+
 def order_derivations(derivations, doc):
     '''``derivations`` in an order that evaluates each after those whose outputs it reads as
     parameter inputs. DerivationError for a parameter two derivations set, or a loop.'''
@@ -210,7 +238,8 @@ def load_obs_items(obs_data):
 def resolve_inputs(derivation, doc, obs_items, derived=None):
     '''``{symbol: {'kind', 'reference', 'value', 'units', 'std', 'data_reference'}}``
     of ``derivation``'s inputs. A parameter's value is ``derived[path]`` when an earlier
-    derivation set it, otherwise its value in ``doc``.'''
+    derivation set it, otherwise its value in ``doc``. A series item's value is
+    ``series_value``'s ``{'t', 'value'}``; only a python derivation reads one.'''
     derived = derived or {}
     resolved = {}
     for symbol, (kind, ref) in derivation.inputs.items():
@@ -226,14 +255,21 @@ def resolve_inputs(derivation, doc, obs_items, derived=None):
             item = obs_items[kind].get(ref)
             if item is None:
                 raise DerivationError(f'{what}: no obs_data has a {kind} named {ref!r}.')
-            if kind == 'data_item' and item.get('data_type') not in (None, 'constant'):
-                raise DerivationError(f"{what}: a {item.get('data_type')} data_item is not one "
-                                      f"number; an input is a constant item.")
-            value = _number(item.get('value'), what)
+            if is_series(item):
+                if derivation.method != 'python':
+                    raise DerivationError(f"{what} is a series, which a "
+                                          f"{derivation.method} derivation cannot read; a "
+                                          f"python derivation reads series.")
+                value = series_value(item, what)
+            elif item.get('data_type') not in (None, 'constant'):
+                raise DerivationError(f"{what}: a {item.get('data_type')} {kind} is not one "
+                                      f"number; an input is a constant or series item.")
+            else:
+                value = _number(item.get('value'), what)
             units = str(item.get('unit') or '').strip()
             std = item.get('std')
             record = {'value': value, 'units': units,
-                      'std': None if std is None else float(std),
+                      'std': None if std is None or is_series(item) else float(std),
                       'data_reference': item.get('data_reference')}
         if not units:
             raise DerivationError(f'{what} has no units.')
@@ -265,14 +301,33 @@ def unresolved_inputs(derivations, doc, obs_data=None):
 class DerivationResult:
     '''One evaluated derivation: its inputs (``resolve_inputs``), outputs
     (``{symbol: {'parameter', 'path', 'value', 'units', 'cached'}}``, ``cached`` the value text in
-    the parameters file) and fixed constants (``{name: {'value', 'units'}}``: a CellML model's
-    initial values, a python derivation's own (the parameters file's
-    ``derivation_<name>/<symbol>``, else its ``value``), with the ``origin``, ``data_reference``
+    the parameters file) and fixed constants (``{name: {'value', 'units'}}``: the parameters
+    file's ``derivation_<name>/<symbol>``, else a CellML model's initial value or a python
+    derivation's ``value``, as the generated model takes them), with the ``origin``, ``data_reference``
     and ``reason`` the derivation declares for it).'''
     derivation: Derivation
     inputs: dict
     outputs: dict = field(default_factory=dict)
     fixed_constants: dict = field(default_factory=dict)
+
+
+def own_fixed_value(derivation, doc, name):
+    '''The parameters file's leaf ``derivation_<derivation name>/<name>`` in ``doc``, or None:
+    the value the generated model gives that fixed constant in place of the derivation's.'''
+    return pf.get_leaf(doc, [OWN_PREFIX + derivation.name, name])
+
+
+def own_fixed_values(derivation, doc, fixed, with_units):
+    '''``fixed`` (``{name: {'value', 'units', ...}}``, the derivation's own values) with each
+    constant that ``doc`` gives (:func:`own_fixed_value`) taking the file's value, and its units
+    too when ``with_units`` and the leaf has some.'''
+    for name, record in fixed.items():
+        leaf = own_fixed_value(derivation, doc, name)
+        if leaf is not None:
+            record['value'] = _number(leaf.get('value'), f"{OWN_PREFIX}{derivation.name}/{name}")
+            if with_units and str(leaf.get('units') or '').strip():
+                record['units'] = str(leaf['units']).strip()
+    return fixed
 
 
 def evaluate_derivations(derivations, doc, obs_data=None):
@@ -290,25 +345,22 @@ def evaluate_derivations(derivations, doc, obs_data=None):
                   for symbol, name in d.outputs.items()}
         output_units = {s: (str(leaf.get('units') or '').strip() or None)
                         for s, leaf in leaves.items()}
-        fixed = {}
         if d.method == 'cellml':
             try:
+                fixed = own_fixed_values(d, doc, {
+                    name: {'value': value, 'units': units, **d.fixed_info.get(name, {})}
+                    for name, (value, units)
+                    in fixed_constant_values(d.files()[0], d.fixed_constants).items()}, True)
+                # each fixed constant goes in as an input, so a value in other units converts
                 values = evaluate_cellml(d.files()[0],
-                                         {s: (i['value'], i['units']) for s, i in inputs.items()},
-                                         output_units, d.fixed_constants)
-                fixed = {name: {'value': value, 'units': units, **d.fixed_info.get(name, {})}
-                         for name, (value, units)
-                         in fixed_constant_values(d.files()[0], d.fixed_constants).items()}
+                                         {s: (i['value'], i['units'])
+                                          for s, i in {**inputs, **fixed}.items()},
+                                         output_units)
             except DerivationModelError as e:
                 raise DerivationModelError(f"derivation '{d.name}': {e}") from None
         else:
-            # a fixed constant's value is the parameters file's derivation_<name>/<symbol>, else
-            # the derivation's
-            for name, info in d.fixed_info.items():
-                leaf = pf.get_leaf(doc, [OWN_PREFIX + d.name, name])
-                value = info['value'] if leaf is None else _number(
-                    leaf.get('value'), f"{OWN_PREFIX}{d.name}/{name}")
-                fixed[name] = dict(info, value=value)
+            fixed = own_fixed_values(d, doc, {name: dict(info)
+                                              for name, info in d.fixed_info.items()}, False)
             units = {s: i['units'] for s, i in inputs.items()}
             units.update({name: f['units'] for name, f in fixed.items()})
             units.update(output_units)
@@ -421,3 +473,21 @@ def derivation_files(derivations_path):
     for d in load_derivations(derivations_path):
         files += [f for f in d.files() if f not in files]
     return files
+
+
+def copy_derivations(parameters_source, parameters_dest, copy):
+    '''Copy the derivations file beside ``parameters_source``, if there is one, beside
+    ``parameters_dest`` and named to match it, with the files it reads at their paths relative
+    to it, by calling ``copy(source, destination)``; ``destination`` is relative where
+    ``parameters_dest`` is. ValueError for a file it reads outside its own directory.'''
+    source = derivations_file_for(parameters_source)
+    if not os.path.isfile(source):
+        return
+    copy(source, derivations_file_for(parameters_dest))
+    here, there = os.path.dirname(os.path.abspath(source)), os.path.dirname(parameters_dest)
+    for path in derivation_files(source):
+        relative = os.path.relpath(path, here)
+        if relative.startswith(os.pardir):
+            raise ValueError(f'{source} reads {path}, outside its directory; keep the files '
+                             f'a derivation reads in its directory or below.')
+        copy(path, os.path.join(there, relative))

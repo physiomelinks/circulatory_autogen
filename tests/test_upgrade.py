@@ -34,8 +34,10 @@ def _write(path, obj):
     return str(path)
 
 
-def test_a_module_config_is_converted(tmp_path):
-    path = _write(tmp_path / 'm_modules_config.json', [OLD_COMPONENT, OLD_SUPERMODULE])
+@pytest.mark.parametrize('name', ['m_modules_config.json', 'heart_wCont_2port.json'])
+def test_a_module_config_is_converted(tmp_path, name):
+    """A module config is converted whatever its file is called."""
+    path = _write(tmp_path / name, [OLD_COMPONENT, OLD_SUPERMODULE])
     (tmp_path / 'pair_defaults.csv').write_text('variable_name,units,value,data_reference\n'
                                                 'a/v,m3_per_s,1,r\n')
     with pytest.raises(ValueError, match='cuflynx-upgrade module-config'):
@@ -324,8 +326,7 @@ def test_each_instance_s_values_are_written_to_the_template(tmp_path):
     _csv_parameters(directory / 'parameterisations' / 'base' / 'base_parameters.csv',
                     [('c/k', '9'), ('T', '305')])
     _csv_parameters(directory / 'parameterisations' / 'alt' / 'alt_parameters.csv', [('a/k', '8')])
-    assert upgrade(['module-config', path, '--module-library-dir', library,
-                    '--no-builtin-modules']) == 0
+    assert upgrade(['module-config', path, '--module-library-dir', library]) == 0
     entry = json.loads(open(path).read())[0]
     assert entry['submodule_versions'] == [{'module_type': 'src', 'module_subtype': 'v1'}]
     assert entry['default_parameterisation'] == 'base'
@@ -351,8 +352,7 @@ def test_each_instance_s_values_are_written_to_the_template(tmp_path):
 def test_a_supermodule_without_parameterisations_gets_a_default_one(tmp_path):
     library = _library(tmp_path / 'lib')
     path, directory = _supermodule(tmp_path, [_sub('a', parameterisation='fast')])
-    assert upgrade(['module-config', path, '--module-library-dir', library,
-                    '--no-builtin-modules']) == 0
+    assert upgrade(['module-config', path, '--module-library-dir', library]) == 0
     entry = json.loads(open(path).read())[0]
     assert entry['default_parameterisation'] == 'default'
     assert _template(directory) == {'a': {'k': '5'}}
@@ -363,8 +363,7 @@ def test_a_supermodule_without_parameterisations_gets_a_default_one(tmp_path):
 def test_a_submodule_at_its_default_is_written_with_its_default_s_values(tmp_path):
     library = _library(tmp_path / 'lib')
     path, directory = _supermodule(tmp_path, [_sub('a', parameterisation='default')])
-    assert upgrade(['module-config', path, '--module-library-dir', library,
-                    '--no-builtin-modules']) == 0
+    assert upgrade(['module-config', path, '--module-library-dir', library]) == 0
     entry = json.loads(open(path).read())[0]
     assert entry['default_parameterisation'] == 'default'
     assert 'parameterisation' not in read_module_array_records(
@@ -378,8 +377,7 @@ def test_a_nested_supermodule_s_values_are_paths_into_it(tmp_path):
     library = _library(tmp_path / 'lib')
     path, directory = _supermodule(
         tmp_path, [_sub('in', module_type='inner', parameterisation='p'), _sub('s')])
-    assert upgrade(['module-config', path, '--module-library-dir', library,
-                    '--no-builtin-modules']) == 0
+    assert upgrade(['module-config', path, '--module-library-dir', library]) == 0
     assert json.loads(open(path).read())[0]['submodule_versions'] == [
         {'module_type': 'inner', 'module_subtype': 'v1'},
         {'module_type': 'src', 'module_subtype': 'v1'}]
@@ -394,7 +392,7 @@ def test_a_submodule_version_without_its_library_is_refused_and_nothing_written(
     before = open(path).read()
     with pytest.raises(SystemExit, match=r'submodule "a" is of '
                                          r"\('src', 'v1'\).*pass --module-library-dir"):
-        upgrade(['module-config', path, '--no-builtin-modules'])
+        upgrade(['module-config', path])
     assert open(path).read() == before
     assert sorted(os.listdir(directory)) == ['sup_v1_modules_config.json']
 
@@ -411,8 +409,7 @@ def test_a_dry_run_writes_no_module_array(tmp_path):
     library = _library(tmp_path / 'lib')
     path, directory = _supermodule(tmp_path, [_sub('a', parameterisation='fast')])
     before = open(path).read()
-    assert upgrade(['module-config', path, '--dry-run', '--module-library-dir', library,
-                    '--no-builtin-modules']) == 0
+    assert upgrade(['module-config', path, '--dry-run', '--module-library-dir', library]) == 0
     assert open(path).read() == before
     assert sorted(os.listdir(directory)) == ['sup_v1_modules_config.json']
 
@@ -427,16 +424,14 @@ def _model_library(tmp_path):
     path, directory = _supermodule(tmp_path, [_sub('a', parameterisation='fast'),
                                               _sub('in', module_type='inner', parameterisation='p')])
     _parameters(directory / 'parameterisations' / 'alt' / 'alt_parameters.json', [('a/k', '8')])
-    assert upgrade(['module-config', path, '--module-library-dir', library,
-                    '--no-builtin-modules']) == 0
+    assert upgrade(['module-config', path, '--module-library-dir', library]) == 0
     model = tmp_path / 'model'
     model.mkdir()
     array = _write(model / 'm_module_array.json', [
         {'name': 'S', 'module_type': 'sup', 'module_subtype': 'v1'},
         {'name': 'S2', 'module_type': 'sup', 'module_subtype': 'v1', 'parameterisation': 'alt'},
         {'name': 'k', 'module_type': 'src', 'module_subtype': 'v1'}])
-    return array, ['--module-library-dir', library, '--module-library-dir', str(tmp_path / 'sup'),
-                   '--no-builtin-modules']
+    return array, ['--module-library-dir', library, '--module-library-dir', str(tmp_path / 'sup')]
 
 
 def _instance_values(model, name):

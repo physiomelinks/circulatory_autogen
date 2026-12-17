@@ -108,6 +108,23 @@ def test_pca_keeps_one_of_two_parameters_that_move_the_data_together(tmp_path):
 
 
 @pytest.mark.unit
+def test_a_reduction_names_a_nested_vessels_parameters_by_their_path(tmp_path):
+    """Sobol names a nested vessel's parameter by its model name (h__lv/C); the reduction
+    reports it as the params_for_id writes it (h/lv/C), which add_reduction takes back."""
+    model_names = ['m/A', 'm/B', 'h__lv/C', 'h__lv/D']
+    run = _write_sobol_run(str(tmp_path / 'sa'), params=model_names)
+    source = _params_for_id(str(tmp_path / 'params_for_id.json'),
+                            ['m/A', 'm/B', 'h/lv/C', 'h/lv/D'])
+    kept = SobolReduction(n_params=2).reduce(run, source, str(tmp_path / 'out' / 'kept.json'))
+    assert {row['parameter'] for row in kept} == {'h/lv/C', 'h/lv/D'}
+    report = json.loads((tmp_path / 'out' / 'param_reduction.json').read_text())
+    assert {row['parameter'] for row in report['selected']} == {'h/lv/C', 'h/lv/D'}
+    for names in (['h/lv/C', 'm/A'], ['h__lv/C', 'm/A']):
+        out = str(tmp_path / 'by_hand' / 'kept.json')
+        assert ParamReduction.write_params_for_id(source, out, names) == 2
+
+
+@pytest.mark.unit
 def test_a_mode_inside_the_noise_is_not_informative(tmp_path):
     source = _params_for_id(str(tmp_path / 'params_for_id.json'))
     quiet = _write_sobol_run(str(tmp_path / 'quiet'), std_scale=1e3)
