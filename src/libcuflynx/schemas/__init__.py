@@ -114,5 +114,5 @@ def _physiome_schemas_pin():
 
 
 #: The physiome_schemas version of the module config, module array and parameters schemas:
-#: ``{"tag": "v0.1.0", "commit": "<sha>"}``, read from ``physiome_schemas/pin.json``.
+#: ``{"tag": "v0.2.0", "commit": "<sha>"}``, read from ``physiome_schemas/pin.json``.
 PHYSIOME_SCHEMAS = _physiome_schemas_pin()
