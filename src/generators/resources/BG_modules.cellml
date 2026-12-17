@@ -16124,6 +16124,16 @@ u_out = 0{J_per_m3};-->
                             </apply>
                         </apply>
                     </apply>
+                    <apply>
+                        <times/>
+                        <cn cellml:units="dimensionless">2</cn>
+                        <ci>K_tube_visco</ci>
+                        <apply>
+                            <minus/>
+                            <ci>v_in_sum</ci>
+                            <ci>v</ci>
+                        </apply>
+                    </apply>
                     <ci>u_ext</ci>
                 </apply>
             </apply>
@@ -16156,6 +16166,16 @@ u_out = 0{J_per_m3};-->
                                 </apply>
                                 <ci>n_tube</ci>
                             </apply>
+                        </apply>
+                    </apply>
+                    <apply>
+                        <times/>
+                        <cn cellml:units="dimensionless">2</cn>
+                        <ci>K_tube_visco</ci>
+                        <apply>
+                            <minus/>
+                            <ci>v</ci>
+                            <ci>v_out_sum</ci>
                         </apply>
                     </apply>
                     <ci>u_ext</ci>
@@ -18592,6 +18612,16 @@ u_out = 0{J_per_m3};-->
                             </apply>
                         </apply>
                     </apply>
+                    <apply>
+                        <times/>
+                        <cn cellml:units="dimensionless">2</cn>
+                        <ci>K_tube_visco</ci>
+                        <apply>
+                            <minus/>
+                            <ci>v_in_sum</ci>
+                            <ci>v</ci>
+                        </apply>
+                    </apply>
                     <ci>u_ext</ci>
                 </apply>
             </apply>
@@ -18624,6 +18654,16 @@ u_out = 0{J_per_m3};-->
                                 </apply>
                                 <ci>n_tube</ci>
                             </apply>
+                        </apply>
+                    </apply>
+                    <apply>
+                        <times/>
+                        <cn cellml:units="dimensionless">2</cn>
+                        <ci>K_tube_visco</ci>
+                        <apply>
+                            <minus/>
+                            <ci>v</ci>
+                            <ci>v_out</ci>
                         </apply>
                     </apply>
                     <ci>u_ext</ci>
@@ -21181,6 +21221,16 @@ u_out = 0{J_per_m3};-->
                             </apply>
                         </apply>
                     </apply>
+                    <apply>
+                        <times/>
+                        <cn cellml:units="dimensionless">2</cn>
+                        <ci>K_tube_visco</ci>
+                        <apply>
+                            <minus/>
+                            <ci>v_in</ci>
+                            <ci>v</ci>
+                        </apply>
+                    </apply>
                     <ci>u_ext</ci>
                 </apply>
             </apply>
@@ -21213,6 +21263,16 @@ u_out = 0{J_per_m3};-->
                                 </apply>
                                 <ci>n_tube</ci>
                             </apply>
+                        </apply>
+                    </apply>
+                    <apply>
+                        <times/>
+                        <cn cellml:units="dimensionless">2</cn>
+                        <ci>K_tube_visco</ci>
+                        <apply>
+                            <minus/>
+                            <ci>v</ci>
+                            <ci>v_out_sum</ci>
                         </apply>
                     </apply>
                     <ci>u_ext</ci>
