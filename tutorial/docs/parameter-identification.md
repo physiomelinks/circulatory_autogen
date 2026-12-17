@@ -800,7 +800,7 @@ Before doing calibration, a solver for the model needs to be chosen
     CVODES forward sensitivities (FSA) for `cellml` on `CVODE_myokit`, CasADi AD for
     `casadi_python`. On `cvodes` or `idas` CasADi AD is computed by CVODES forward sensitivities
     (one per calibrated parameter), which match finite differences on the stiff 3compartment
-    model, warm-up included. (The CVODES adshared_fit, CasADi's reverse mode, fails there with
+    model, warm-up included. (The CVODES adjoint, CasADi's reverse mode, fails there with
     `CV_TOO_MUCH_WORK`, so it is not used.) `do_ad: false`, the default, uses finite
     differences. `gradient_sources(model_type, solver)` lists the choices for a model and marks
     the one to pre-select; `default_gradient_source(model_type, solver)` returns it.

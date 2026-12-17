@@ -1924,9 +1924,9 @@ the module, the port's variables, the 1D vessel and the 0D modules.
   trace steps. It used to refuse a trace.
 - CasADi AD on `cvodes` / `idas` uses CVODES forward sensitivities, which match finite
   differences on the stiff 3compartment model, warm-up included, and Myokit FSA on a
-  trace-driven model; the adshared_fit fails there with `CV_TOO_MUCH_WORK`. Every casadi_integrator
+  trace-driven model; the adjoint fails there with `CV_TOO_MUCH_WORK`. Every casadi_integrator
   method is now in `ad_suitable_methods`, and the warning about a nonzero pre_time with an
-  adshared_fit integrator is gone.
+  adjoint integrator is gone.
 - casadi_integrator `cvodes` / `idas` use the `csparse` (sparse LU) linear solver instead of CasADi's
   default sparse QR, which mis-solves the ill-conditioned Newton matrix of large stiff models
   (physiological: 5x the steps and an error of 1.8 against CVODE_myokit, now 9e-4). Override with
@@ -3625,7 +3625,7 @@ get when it is missing (#435):
 | Extra | Brings | Why it is optional |
 |---|---|---|
 | `[mpi]` | mpi4py, schwimmbad | only 5 MB, but it compiles against a system MPI at install time — the commonest `pip install` failure on macOS and Windows. A serial run needs none of it. |
-| `[casadi]` | casadi | 221 MB; only `model_type: casadi_python`, `solver: casadi_integrator` and symbolic-adshared_fit AD use it |
+| `[casadi]` | casadi | 221 MB; only `model_type: casadi_python`, `solver: casadi_integrator` and symbolic-adjoint AD use it |
 | `[uq]` | pymc, arviz | 65 MB and pytensor builds C extensions; the built-in emcee sampler needs neither |
 | `[emulation]` | autoemulate | ~750 MB of torch/gpytorch/lightgbm, and requires Python >=3.10,<3.13 |
 | `[cpp]` | *(nothing)* | `model_type: cpp` needs a toolchain, not a Python package |
