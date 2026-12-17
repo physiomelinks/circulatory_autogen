@@ -800,7 +800,7 @@ Before doing calibration, a solver for the model needs to be chosen
     CVODES forward sensitivities (FSA) for `cellml` on `CVODE_myokit`, CasADi AD for
     `casadi_python`. On `cvodes` or `idas` CasADi AD is computed by CVODES forward sensitivities
     (one per calibrated parameter), which match finite differences on the stiff 3compartment
-    model, warm-up included. (The CVODES adjoint, CasADi's reverse mode, fails there with
+    model, warm-up included. (The CVODES adshared_fit, CasADi's reverse mode, fails there with
     `CV_TOO_MUCH_WORK`, so it is not used.) `do_ad: false`, the default, uses finite
     differences. `gradient_sources(model_type, solver)` lists the choices for a model and marks
     the one to pre-select; `default_gradient_source(model_type, solver)` returns it.
@@ -1752,10 +1752,10 @@ step's `model` (an external Python model).
 | `reduction` | keeps the parameters a Sobol step found most influential, or those chosen by hand (`"method": "manual"`) | `sensitivity_from`, `param_reduction_options` in its settings; no model or files (chosen by hand: `params_for_id`, and no `sensitivity_from`) | |
 | `emulation` | trains an emulator of the observables | `emulator_settings` (optional) | `fixed_from`, `params_for_id_from` |
 | `identifiability` | Identifiability analysis (Laplace or a profile likelihood) at a step's values, or at the model's own | `ia_options` | `fixed_from`, `result_from` |
-| `uq` | MCMC or a Laplace approximation at a step's values, or at the model's own, with no fit of its own; stores the distribution. With no model, MCMC of a joint step's parts ([below](#values-several-calibrations-share)) | `UQ_options` with `method` `mcmc` (default) or `laplace` | `fixed_from`, `result_from`, `emulator_from` |
+| `uq` | MCMC or a Laplace approximation at a step's values, or at the model's own, with no fit of its own; stores the distribution. With no model, MCMC of a shared fit step's parts ([below](#values-several-calibrations-share)) | `UQ_options` with `method` `mcmc` (default) or `laplace` | `fixed_from`, `result_from`, `emulator_from` |
 | `set` | declares values or scales by hand, each with a reason; with `"point": true` they are only a point for other steps and never reach the target | `set`; no model or files | the calibration or set steps it scales |
 | `combine` | gives one value per parameter from several steps: the values of the calibration with the lowest cost (`best_fit`), or each parameter's mean (`mean`). Its values are used in place of theirs, in later steps and in the target ([below](#one-value-per-parameter)) | `combine_from`, `combine`; no model or files | the calibration, set or combine steps it combines |
-| `joint` | refits calibration steps together, each on its own model, obs_data and params_for_id, with values tied to one parameter. Its values are used in place of theirs, in later steps and in the target ([below](#values-several-calibrations-share)) | `joint_from`, optionally `tie` and `settings`; no model or files | the calibrations it refits |
+| `shared_fit` | refits calibration steps together, each on its own model, obs_data and params_for_id, with values tied to one parameter. Its values are used in place of theirs, in later steps and in the target ([below](#values-several-calibrations-share)) | `parts`, optionally `tie` and `settings`; no model or files | the calibrations it refits |
 | `sweep` | runs a model across chosen parameter values and keeps every run | `model` (or `"on_target": true`), `sweep`, `dt`, and `sim_time` or an `obs_data`; no `params_for_id` | `fixed_from`, `result_from` |
 | `simulate` | runs a model once through its protocol; a sweep of no parameters | `model` (or `"on_target": true`), `dt`, and `sim_time` or an `obs_data`; `simulate.outputs` or prediction items | `fixed_from`, `result_from` |
 | `figure` | calls a Python function that draws figures from other steps' results | `function`, `inputs`; no model or files of data | the steps its `inputs` name |
@@ -1769,7 +1769,7 @@ The keys that pass something on, each naming one step of the kind shown:
 | `result_from` | calibration, set or combine | its values, including those of the parameters this step analyses: a local sensitivity, identifiability analysis or uq step is then at that point. Without it, they are at the model's own values |
 | `start_from` | calibration, set or combine | its values of the parameters this calibration fits, as the point the fit starts from |
 | `combine_from` | calibration, set or combine (two or more) | a combine step's inputs: the values it gives one of per parameter |
-| `joint_from` | calibration (two or more) | a joint step's parts: their model, obs_data, params_for_id and best fit, refitted together |
+| `parts` | calibration (two or more) | a shared fit step's parts: their model, obs_data, params_for_id and best fit, refitted together |
 | `emulator_from` | emulation | its emulator, which this step (a calibration or sensitivity) runs on instead of the model. The step names the same model, obs_data and params_for_id as the emulation step (an emulator answers only for what it was trained on) and has no `fixed_from` or `result_from`: it runs on a copy of that step's model, with the values that step was given. One exception: a calibration may take a reduction's parameters (`params_for_id_from`) on the emulator of the params_for_id they were reduced from. It calibrates the parameters the reduction kept and holds the emulator's other parameters at their values in the emulation step's model, so the emulator is always evaluated at every parameter it was trained on and no second emulator is trained. Its result lists the held parameters and their values under `held`, and the run directory has `held_entries.json`. A held value must be inside its params_for_id bounds. Such a step has no `store_distribution` or `priors_from` |
 | `sensitivity_from` | sensitivity (Sobol) | a reduction's indices |
 | `emulator_dir` | (a path, not a step) | an emulator trained outside the workflow, as `emulator_from` gives one: a directory holding `emulator_metadata.json` (`cuflynx-train-emulator`'s, or an emulation step's of another run), relative to the workflow file. Not with `emulator_from`. Its files are hashed into the step's inputs, so a retrained emulator makes the step stale, and a pack copies it to `inputs/<step_id>/`. It must have been trained on the step's model, obs_data and params_for_id. The step's `result_from` point is only where the emulator is evaluated: it is not written into the step's model, which stays the one the emulator was trained on |
@@ -2157,10 +2157,10 @@ a step fitting it is checked before anything runs, like any other calibration. T
 
 Calibrations of separate modules each fit their own copy of a value that is one quantity in
 the target: a transporter's and a pump's constant for the same ion in the same compartment.
-A `joint` step refits them together, with those values tied:
+A `shared_fit` step refits them together, with those values tied:
 
 ```json
-{"id": "na_constants", "kind": "joint", "joint_from": ["sglt1", "nka"],
+{"id": "na_constants", "kind": "shared_fit", "parts": ["sglt1", "nka"],
  "tie": [["SGLT1/K_Na_i", "NKA/K_Nai"]]}
 ```
 
@@ -2181,11 +2181,11 @@ workflow's). Its parts are plain calibrations: not on an emulator, with no `prio
 `store_distribution`, and no modifier entries. Its `step_result.json` lists the values under
 `calibrated`, each with `joined_from` (the part it came from); `tied` lists the entries tied,
 and `parts` each part's cost before and after, and its run directory
-(`param_id/parts/<step>`, with its outputs at the joint fit). The target and later steps take
-its values in place of its parts'. The builder's `add_joint(id, joint_from, tie=, settings=)`.
+(`param_id/parts/<step>`, with its outputs at the shared fit). The target and later steps take
+its values in place of its parts'. The builder's `add_shared_fit(id, parts, tie=, settings=)`.
 
-A `uq` step with no `model`, `obs_data` or `params_for_id`, whose `result_from` is a joint step,
-samples the joint posterior of its parts with MCMC, starting from the joint fit:
+A `uq` step with no `model`, `obs_data` or `params_for_id`, whose `result_from` is a shared fit step,
+samples the joint posterior of its parts with MCMC, starting from the shared fit:
 
 ```json
 {"id": "both_uq", "kind": "uq", "result_from": "both",
@@ -2193,11 +2193,11 @@ samples the joint posterior of its parts with MCMC, starting from the joint fit:
 ```
 
 The log posterior is the sum of the parts' log likelihoods (each part's data are independent)
-plus one prior per joint value, so a tied value's prior counts once; tied entries must have the
+plus one prior per shared fit value, so a tied value's prior counts once; tied entries must have the
 same prior. Each part runs on its own model, obs_data and params_for_id (in `uq/parts/<step>`),
-and the chain is stored as the step's distribution, one parameter per joint value, named by the
+and the chain is stored as the step's distribution, one parameter per shared fit value, named by the
 target values it sets. Only `mcmc` is supported here, and there is no posterior predictive check
-yet. The builder's `add_uq(id, result_from=<joint step>, uq_options=...)`.
+yet. The builder's `add_uq(id, result_from=<shared fit step>, uq_options=...)`.
 
 #### Overwritten values and different values on one path
 

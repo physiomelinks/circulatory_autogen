@@ -148,7 +148,7 @@ def _load_validation(run_dir, step_id, result):
         return json.load(f)
 
 
-@input_kind('values', ('calibration', 'set', 'combine', 'joint'),
+@input_kind('values', ('calibration', 'set', 'combine', 'shared_fit'),
             'the values a step calibrated, set by hand or combined, '
             '{"<module>/<parameter>": value}, named as a params_for_id names them (a nested '
             'module by its path, heart/lv/E; a global as global/R; a combine step: as the '

@@ -97,7 +97,7 @@ _MARKS = {'operation': [('series_to_constant', 'series_to_constant'),
 #: TARGET_DIR, cuflynx_study.INPUTS_DIR); the schema refuses them too
 _RESERVED_IDS = frozenset({'models', 'target', '_target', 'inputs'})
 #: the kinds of step that name no model (spec._NO_MODEL_KINDS)
-_NO_MODEL_KINDS = ('reduction', 'set', 'combine', 'joint', 'figure')
+_NO_MODEL_KINDS = ('reduction', 'set', 'combine', 'shared_fit', 'figure')
 #: the file formats plot_outputs saves a figure in
 PLOT_FORMATS = ('png', 'pdf', 'eps')
 #: the calibration method of a step whose settings name none (the parser's default)
@@ -109,7 +109,7 @@ _STEP_KEYS = ('id', 'kind', 'description', 'comment', 'model', 'obs_data', 'para
               'submodule', 'module', 'module_map', 'fixed_from', 'priors_from',
               'store_distribution', 'on_target', 'settings', 'emulator_from', 'emulator_dir',
               'result_from', 'start_from', 'sensitivity_from', 'params_for_id_from', 'set',
-              'point', 'combine_from', 'combine', 'joint_from', 'tie', 'sweep', 'simulate', 'function', 'inputs',
+              'point', 'combine_from', 'combine', 'parts', 'tie', 'sweep', 'simulate', 'function', 'inputs',
               'files')
 #: the keys of a model that are paths, relative to the workflow file when written
 _MODEL_PATH_KEYS = ('module_array', 'parameters', 'external_model_path', 'cellml_model_path')
@@ -775,8 +775,8 @@ class WorkflowBuilder:
                 ``'laplace'``), written into the step's settings (copied, never changed).
                 Default ``{}``: the workflow's, else MCMC with the engine's defaults.
             result_from: the calibration or set step whose values it is at. Default: the
-                model's own values. A joint step, with no ``obs_data``, ``params_for_id`` or
-                ``model``: MCMC samples the joint posterior of its parts from the joint fit.
+                model's own values. A shared fit step, with no ``obs_data``, ``params_for_id`` or
+                ``model``: MCMC samples the joint posterior of its parts from the shared fit.
 
         The other arguments, what is returned and when files are written are as for
         :meth:`add_calibration`.
@@ -824,22 +824,22 @@ class WorkflowBuilder:
                              combine={'method': method},
                              **_given({'description': description, 'comment': comment}))
 
-    def add_joint(self, id, joint_from, *, tie=(), settings=None, description=None,
+    def add_shared_fit(self, id, parts, *, tie=(), settings=None, description=None,
                   comment=None):
-        """Add a joint step: refit calibration steps together, each on its own model, obs_data
+        """Add a shared fit step: refit calibration steps together, each on its own model, obs_data
         and params_for_id, with the target values each group of ``tie`` names as one parameter.
         Later steps and the target take its values in place of theirs.
 
         Args:
             id: the step's name (see :meth:`add_calibration`).
-            joint_from: the ids of the calibration steps refitted (two or more).
+            parts: the ids of the calibration steps refitted (two or more).
             tie: groups of target values (``"SGLT1/K_Na_i"``) that are one parameter.
             settings: its fit's settings (``param_id_method``, ``optimiser_options``).
             description, comment: free text.
 
         Returns ``id``.
         """
-        return self.add_step(id, kind='joint', joint_from=list(joint_from),
+        return self.add_step(id, kind='shared_fit', parts=list(parts),
                              **_given({'tie': [list(group) for group in tie] or None,
                                        'settings': settings, 'description': description,
                                        'comment': comment}))
@@ -937,10 +937,10 @@ class WorkflowBuilder:
         for key, value in raw.items():
             if value is not None:
                 step[key] = copy.deepcopy(value)
-        # a uq step with no obs_data samples the joint step its result_from names
-        joint_uq = kind == 'uq' and 'obs_data' not in step
+        # a uq step with no obs_data samples the shared fit step its result_from names
+        shared_fit_uq = kind == 'uq' and 'obs_data' not in step
         if 'model' not in step and kind not in _NO_MODEL_KINDS and not step.get('on_target') \
-                and not joint_uq:
+                and not shared_fit_uq:
             step['model'] = copy.deepcopy(self._head['target'])
         if 'obs_data' in step:
             step['obs_data'] = self._obs_data(id, step['obs_data'])

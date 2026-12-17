@@ -7,22 +7,22 @@ next release; add to that section as you land a change.
 
 ### Added
 
-- A `joint` calibration workflow step refits calibration steps together (`joint_from`), each
+- A `shared_fit` calibration workflow step refits calibration steps together (`parts`), each
   on its own model, obs_data and params_for_id, over the mean cost of all their observables.
   Each group of `tie` names target values that are one parameter of the fit, so separate
   module calibrations can share a constant the target holds once. It starts from the parts'
   best fits, and its values replace theirs in later steps and in the target. Each part is viewed
-  (`workflow_model(..., 'joint/part')`) as its own model with the values the joint fit gave it,
-  its outputs and the joint cost history beside them (#876).
-- A joint step's cost (`JointCost`) has a log posterior, which MCMC or the `likelihood`
+  (`workflow_model(..., 'shared fit/part')`) as its own model with the values the shared fit gave it,
+  its outputs and the shared fit cost history beside them (#876).
+- A shared fit step's cost (`SharedFitCost`) has a log posterior, which MCMC or the `likelihood`
   objective can use: the sum of its parts' log likelihoods plus one prior term per slot, so a
   tied value's prior counts once and must be the same in every part. Built on parts made with
   `MCMC.from_param_id`, each likelihood is the one that part's own MCMC samples (weights
   flattened). `ParamID.lnprior_term`, `prior_spec` and `joint_lnprior` give a part's prior
   term by term.
-- A `uq` workflow step with no model, whose `result_from` is a joint step, samples the joint
-  posterior of its parts with MCMC from the joint fit, and stores it as its distribution, one
-  parameter per joint value (`joint_cost.joint_mcmc`; builder `add_uq(id, result_from=...)`).
+- A `uq` workflow step with no model, whose `result_from` is a shared fit step, samples the shared fit
+  posterior of its parts with MCMC from the shared fit, and stores it as its distribution, one
+  parameter per shared fit value (`shared_fit_cost.shared_fit_mcmc`; builder `add_uq(id, result_from=...)`).
 - A calibration workflow step may write `"fixed_from": "all"`: every calibration, set and
   combine step listed before it whose values reach the target, in workflow order (not a point
   step, nor the inputs of an earlier combine step). A whole-model calibration after per-module
@@ -1924,9 +1924,9 @@ the module, the port's variables, the 1D vessel and the 0D modules.
   trace steps. It used to refuse a trace.
 - CasADi AD on `cvodes` / `idas` uses CVODES forward sensitivities, which match finite
   differences on the stiff 3compartment model, warm-up included, and Myokit FSA on a
-  trace-driven model; the adjoint fails there with `CV_TOO_MUCH_WORK`. Every casadi_integrator
+  trace-driven model; the adshared_fit fails there with `CV_TOO_MUCH_WORK`. Every casadi_integrator
   method is now in `ad_suitable_methods`, and the warning about a nonzero pre_time with an
-  adjoint integrator is gone.
+  adshared_fit integrator is gone.
 - casadi_integrator `cvodes` / `idas` use the `csparse` (sparse LU) linear solver instead of CasADi's
   default sparse QR, which mis-solves the ill-conditioned Newton matrix of large stiff models
   (physiological: 5x the steps and an error of 1.8 against CVODE_myokit, now 9e-4). Override with
@@ -3625,7 +3625,7 @@ get when it is missing (#435):
 | Extra | Brings | Why it is optional |
 |---|---|---|
 | `[mpi]` | mpi4py, schwimmbad | only 5 MB, but it compiles against a system MPI at install time — the commonest `pip install` failure on macOS and Windows. A serial run needs none of it. |
-| `[casadi]` | casadi | 221 MB; only `model_type: casadi_python`, `solver: casadi_integrator` and symbolic-adjoint AD use it |
+| `[casadi]` | casadi | 221 MB; only `model_type: casadi_python`, `solver: casadi_integrator` and symbolic-adshared_fit AD use it |
 | `[uq]` | pymc, arviz | 65 MB and pytensor builds C extensions; the built-in emcee sampler needs neither |
 | `[emulation]` | autoemulate | ~750 MB of torch/gpytorch/lightgbm, and requires Python >=3.10,<3.13 |
 | `[cpp]` | *(nothing)* | `model_type: cpp` needs a toolchain, not a Python package |

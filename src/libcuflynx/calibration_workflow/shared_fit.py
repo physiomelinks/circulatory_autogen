@@ -1,4 +1,4 @@
-'''The parameter vector of a joint step (``spec.py``): its parts' params_for_id entries, with the
+'''The parameter vector of a shared fit step (``spec.py``): its parts' params_for_id entries, with the
 entries the step ties, or that set one target value, in one slot.'''
 from dataclasses import dataclass, field
 
@@ -20,7 +20,7 @@ class Entry:
 
 
 @dataclass
-class JointVector:
+class SharedFitVector:
     slots: list                     # [[slot of each entry] per part]
     entries: list = field(default_factory=list)    # [[Entry] per slot]
     mins: np.ndarray = None
@@ -33,8 +33,8 @@ class JointVector:
         return [i for i, entries in enumerate(self.entries) if len(entries) > 1]
 
 
-def joint_vector(parts, tie, where):
-    '''The joint vector of ``parts`` (``[[Entry] per part]``, each part's entries in its
+def shared_fit_vector(parts, tie, where):
+    '''The shared fit vector of ``parts`` (``[[Entry] per part]``, each part's entries in its
     params_for_id order): one slot per group of entries a group of ``tie`` (target names) joins,
     or that set the same target value. A slot is bounded by the intersection of its entries'
     bounds and starts at the mean of where their fits ended, within those bounds.'''
@@ -88,5 +88,5 @@ def joint_vector(parts, tie, where):
     for part_entries in parts:
         slots.append([slot_of[root(k + j)] for j in range(len(part_entries))])
         k += len(part_entries)
-    return JointVector(slots=slots, entries=entries, mins=np.array(mins),
+    return SharedFitVector(slots=slots, entries=entries, mins=np.array(mins),
                        maxs=np.array(maxs), starts=np.array(starts))

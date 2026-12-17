@@ -1,5 +1,5 @@
 """
-A joint step: calibration steps refitted together, each on its own model, with target values
+A shared fit step: calibration steps refitted together, each on its own model, with target values
 tied to one parameter (#876).
 
 On ``twin_split`` of the workflow test library: ``fit_a`` calibrates p of A (y = 2 p^2 = Y_A,
@@ -15,13 +15,13 @@ import pytest
 
 from libcuflynx.calibration_workflow import (WorkflowBuilder, WorkflowError, plan_workflow,
                                              resolve_workflow, run_calibration_workflow)
-from libcuflynx.calibration_workflow.joint import Entry, joint_vector
-from libcuflynx.calibration_workflow.runner import joint_part_view, workflow_model, workflow_status
+from libcuflynx.calibration_workflow.shared_fit import Entry, shared_fit_vector
+from libcuflynx.calibration_workflow.runner import shared_fit_part_view, workflow_model, workflow_status
 from libcuflynx.param_id.run_history import read_run_history
 from libcuflynx.calibration_workflow.spec import parse_workflow
 from libcuflynx.external_testing.workflow_library import (STD_A, STD_B, Y_A, Y_B,
                                                           build_workflow_library)
-from libcuflynx.param_id.joint_cost import JointCost
+from libcuflynx.param_id.shared_fit_cost import SharedFitCost
 from libcuflynx.reporting.methods import workflow_methods_latex
 from libcuflynx.reporting.provenance import provenance_graph
 from libcuflynx.schemas import CALIBRATION_WORKFLOW_SCHEMA, load_schema
@@ -46,8 +46,8 @@ def _raw(library, *extra):
     return raw
 
 
-def _joint(tie=(('A/p', 'B/p'),), **more):
-    return dict({'id': 'both', 'kind': 'joint', 'joint_from': ['fit_a', 'fit_b'],
+def _shared_fit(tie=(('A/p', 'B/p'),), **more):
+    return dict({'id': 'both', 'kind': 'shared_fit', 'parts': ['fit_a', 'fit_b'],
                  'tie': [list(group) for group in tie]}, **more)
 
 
@@ -62,61 +62,61 @@ def _write(library, raw):
 # --------------------------------------------------------------------------------------------
 
 @pytest.mark.unit
-def test_the_schema_has_the_joint_step():
+def test_the_schema_has_the_shared_fit_step():
     step = load_schema(CALIBRATION_WORKFLOW_SCHEMA)['$defs']['step']['properties']
-    assert 'joint' in step['kind']['enum']
-    assert step['joint_from']['minItems'] == 2
+    assert 'shared_fit' in step['kind']['enum']
+    assert step['parts']['minItems'] == 2
     assert step['tie']['items']['minItems'] == 2
 
 
 @pytest.mark.unit
-def test_a_joint_step_is_read_and_runs_after_its_parts(library):
-    workflow = parse_workflow(_raw(library, _joint()), path=library['twin_split'])
+def test_a_shared_fit_step_is_read_and_runs_after_its_parts(library):
+    workflow = parse_workflow(_raw(library, _shared_fit()), path=library['twin_split'])
     both = workflow.step('both')
-    assert (both.kind, both.model, both.joint_from, both.tie) == (
-        'joint', None, ['fit_a', 'fit_b'], [['A/p', 'B/p']])
-    assert both.sources()['joint_from'] == ['fit_a', 'fit_b']
+    assert (both.kind, both.model, both.parts, both.tie) == (
+        'shared_fit', None, ['fit_a', 'fit_b'], [['A/p', 'B/p']])
+    assert both.sources()['parts'] == ['fit_a', 'fit_b']
     assert [s.id for s in workflow.topological_order()] == ['fit_a', 'fit_b', 'both']
 
 
 @pytest.mark.unit
 @pytest.mark.parametrize('step, match', [
-    (_joint(joint_from=['fit_a']), r"joint_from: \['fit_a'\] is too short"),
-    (_joint(tie=[['A/p']]), r"\['A/p'\] is too short"),
-    (_joint(tie=[['A/p', 'B/p'], ['B/p', 'C/q']]), 'more than one tie'),
-    (_joint(joint_from=['fit_a', 'missing']), 'unknown step "missing"'),
-    (_joint(model={'select': ['A']}), r'refits the calibration steps it names'),
-    ({'id': 'both', 'kind': 'joint', 'tie': [['A/p', 'B/p']]}, 'joint_from'),
+    (_shared_fit(parts=['fit_a']), r"parts: \['fit_a'\] is too short"),
+    (_shared_fit(tie=[['A/p']]), r"\['A/p'\] is too short"),
+    (_shared_fit(tie=[['A/p', 'B/p'], ['B/p', 'C/q']]), 'more than one tie'),
+    (_shared_fit(parts=['fit_a', 'missing']), 'unknown step "missing"'),
+    (_shared_fit(model={'select': ['A']}), r'refits the calibration steps it names'),
+    ({'id': 'both', 'kind': 'shared_fit', 'tie': [['A/p', 'B/p']]}, 'parts'),
 ])
-def test_a_joint_step_that_cannot_be_read_is_refused(library, step, match):
+def test_a_shared_fit_step_that_cannot_be_read_is_refused(library, step, match):
     with pytest.raises(WorkflowError, match=match):
         parse_workflow(_raw(library, step), path=library['twin_split'])
 
 
 @pytest.mark.unit
-def test_a_joint_step_refits_only_plain_calibrations(library):
-    raw = _raw(library, _joint())
+def test_a_shared_fit_step_refits_only_plain_calibrations(library):
+    raw = _raw(library, _shared_fit())
     raw['steps'][0]['store_distribution'] = True
     with pytest.raises(WorkflowError, match='"fit_a", which stores a distribution'):
         parse_workflow(raw, path=library['twin_split'])
-    raw = _raw(library, _joint(joint_from=['fit_a', 'tied']),
+    raw = _raw(library, _shared_fit(parts=['fit_a', 'tied']),
                {'id': 'tied', 'kind': 'set', 'set': [
                    {'parameter': 'mod__B/p', 'value': 3.0, 'reason': 'a guess'}]})
-    with pytest.raises(WorkflowError, match='"joint_from" names "tied", a set step'):
+    with pytest.raises(WorkflowError, match='"parts" names "tied", a set step'):
         parse_workflow(raw, path=library['twin_split'])
 
 
 @pytest.mark.unit
 def test_a_tie_names_values_its_parts_calibrate(library):
-    workflow = parse_workflow(_raw(library, _joint(tie=[['A/p', 'C/q']])),
+    workflow = parse_workflow(_raw(library, _shared_fit(tie=[['A/p', 'C/q']])),
                               path=library['twin_split'])
     with pytest.raises(WorkflowError, match=r"ties \['C/q'\], which none of"):
         resolve_workflow(workflow)
 
 
 @pytest.mark.unit
-def test_the_joint_step_replaces_its_parts_in_the_target(library):
-    '''Two unrelated calibrations of one target value clash; a joint step of both settles it,
+def test_the_shared_fit_step_replaces_its_parts_in_the_target(library):
+    '''Two unrelated calibrations of one target value clash; a shared fit step of both settles it,
     as a combine step does.'''
     raw = _raw(library)
     raw['steps'][1] = dict(raw['steps'][1], model=raw['steps'][0]['model'],
@@ -124,12 +124,12 @@ def test_the_joint_step_replaces_its_parts_in_the_target(library):
                            params_for_id=raw['steps'][0]['params_for_id'])
     with pytest.raises(WorkflowError, match='do not take from each other'):
         resolve_workflow(parse_workflow(raw, path=library['twin_split']), target_overlap='error')
-    raw['steps'].append(_joint(tie=()))
+    raw['steps'].append(_shared_fit(tie=()))
     resolve_workflow(parse_workflow(raw, path=library['twin_split']), target_overlap='error')
 
 
 # --------------------------------------------------------------------------------------------
-# the joint vector and its cost
+# the shared fit vector and its cost
 # --------------------------------------------------------------------------------------------
 
 def _entry(part, label, names, low, high, start):
@@ -144,7 +144,7 @@ def test_tied_entries_and_shared_values_are_one_slot():
     b = [_entry('b', 'K', [{'Y/K_i'}], 2.0, 20.0, 4.0),
          _entry('b', 'k', [{'X/k'}], 0.5, 2.0, 1.0),
          _entry('b', 'z', [{'Y/z'}], -1.0, 1.0, 0.0)]
-    vector = joint_vector([a, b], [['X/K_i', 'Y/K_i']], 'joint step "j"')
+    vector = shared_fit_vector([a, b], [['X/K_i', 'Y/K_i']], 'shared fit step "j"')
     # X/k is calibrated by both parts: one value, so one slot, without a tie
     assert vector.slots == [[0, 1], [1, 0, 2]]
     assert vector.mins.tolist() == [0.5, 2.0, -1.0]
@@ -158,7 +158,7 @@ def test_entries_tied_with_no_common_bounds_are_refused():
     a = [_entry('a', 'k', [{'X/k'}], 0.0, 1.0, 0.5)]
     b = [_entry('b', 'k', [{'Y/k'}], 2.0, 3.0, 2.5)]
     with pytest.raises(WorkflowError, match='bounds do not overlap'):
-        joint_vector([a, b], [['X/k', 'Y/k']], 'joint step "j"')
+        shared_fit_vector([a, b], [['X/k', 'Y/k']], 'shared fit step "j"')
 
 
 class _Part:
@@ -182,9 +182,9 @@ class _Part:
 
 
 @pytest.mark.unit
-def test_the_joint_cost_is_the_mean_over_every_observable():
+def test_the_shared_fit_cost_is_the_mean_over_every_observable():
     one, two = _Part([1.0, 5.0], n=1), _Part([3.0], n=3)
-    cost = JointCost([one, two], [[0, 1], [0]], [0.0, 0.0])
+    cost = SharedFitCost([one, two], [[0, 1], [0]], [0.0, 0.0])
     x = np.array([2.0, 5.0])
     assert cost.part_vals(x, 0).tolist() == [2.0, 5.0]
     assert cost.part_costs(x) == [1.0, 1.0]
@@ -221,7 +221,7 @@ class _BayesPart(_Part):
 def test_the_joint_posterior_sums_the_likelihoods_and_counts_a_tied_prior_once():
     one = _BayesPart([1.0, 5.0], n=1, priors=[(0.0, 2.0), (4.0, 1.0)])
     two = _BayesPart([3.0], n=3, priors=[(0.0, 2.0)], hi=2.5)
-    cost = JointCost([one, two], [[0, 1], [0]], [0.0, 0.0])
+    cost = SharedFitCost([one, two], [[0, 1], [0]], [0.0, 0.0])
     x = np.array([2.0, 5.0])
     lnlike = -(1.0 * 1) - (1.0 * 3)
     lnprior = -0.5 * (2.0 / 2.0) ** 2 - 0.5 * (1.0 / 1.0) ** 2   # the tied slot once
@@ -232,7 +232,7 @@ def test_the_joint_posterior_sums_the_likelihoods_and_counts_a_tied_prior_once()
 
     other = _BayesPart([3.0], n=3, priors=[(1.0, 2.0)])
     with pytest.raises(ValueError, match='different priors'):
-        JointCost([one, other], [[0, 1], [0]], [0.0, 0.0]).get_lnprior_from_params(x)
+        SharedFitCost([one, other], [[0, 1], [0]], [0.0, 0.0]).get_lnprior_from_params(x)
 
 
 # --------------------------------------------------------------------------------------------
@@ -241,10 +241,10 @@ def test_the_joint_posterior_sums_the_likelihoods_and_counts_a_tied_prior_once()
 
 @pytest.mark.integration
 def test_a_tied_value_is_fitted_to_both_parts_data_and_reaches_the_target(library, tmp_path):
-    path, out = _write(library, _raw(library, _joint())), str(tmp_path / 'out')
+    path, out = _write(library, _raw(library, _shared_fit())), str(tmp_path / 'out')
     plan = plan_workflow(path)
     entry = next(s for s in plan['steps'] if s['id'] == 'both')
-    assert (entry['joint_from'], entry['tie']) == (['fit_a', 'fit_b'], [['A/p', 'B/p']])
+    assert (entry['parts'], entry['tie']) == (['fit_a', 'fit_b'], [['A/p', 'B/p']])
     assert sorted(c['target_parameterisation_name'] for c in entry['calibrates']) == [
         'A/p', 'B/p']
 
@@ -278,38 +278,38 @@ def test_a_tied_value_is_fitted_to_both_parts_data_and_reaches_the_target(librar
 
 
 @pytest.mark.integration
-def test_a_part_of_a_joint_step_is_viewed_with_the_joint_fit_and_its_history(library, tmp_path):
-    path, out = _write(library, _raw(library, _joint())), str(tmp_path / 'out')
+def test_a_part_of_a_shared_fit_step_is_viewed_with_the_shared_fit_fit_and_its_history(library, tmp_path):
+    path, out = _write(library, _raw(library, _shared_fit())), str(tmp_path / 'out')
     run_calibration_workflow(path, output_dir=out)
     with open(os.path.join(out, 'both', 'step_result.json')) as f:
         both = json.load(f)
     tied = next(r['value'] for r in both['calibrated'] if r['target_parameterisation_name'] == 'B/p')
 
-    view = workflow_model(path, joint_part_view('both', 'fit_b'), output_dir=out,
+    view = workflow_model(path, shared_fit_part_view('both', 'fit_b'), output_dir=out,
                           work_dir=str(tmp_path / 'views'))
     assert (view['kind'], view['step_id']) == ('step', 'fit_b')
     assert [(c['value'], c['from_step']) for c in view['calibrated']] == [(tied, 'both')]
     assert view['param_id_output_dir'] == both['parts']['fit_b']['param_id_output_dir']
-    assert view['joint'] == {'step': 'both', 'part': 'fit_b', 'best_cost': both['best_cost'],
+    assert view['shared_fit'] == {'step': 'both', 'part': 'fit_b', 'best_cost': both['best_cost'],
                              'start_cost': both['parts']['fit_b']['start_cost'],
                              'param_id_output_dir': both['param_id_output_dir']}
     with open(view['parameters_path']) as f:
         assert repr(tied) in f.read()
 
-    # the joint history reads as a calibration's, and each part carries its cost
-    joint = read_run_history(both['param_id_output_dir'])
-    assert joint['cost_history'] and len(joint['param_labels']) == 1
-    assert read_run_history(view['param_id_output_dir'])['cost_history'] == joint['cost_history']
+    # the shared fit history reads as a calibration's, and each part carries its cost
+    shared_fit = read_run_history(both['param_id_output_dir'])
+    assert shared_fit['cost_history'] and len(shared_fit['param_labels']) == 1
+    assert read_run_history(view['param_id_output_dir'])['cost_history'] == shared_fit['cost_history']
 
     with pytest.raises(WorkflowError, match='view one of its parts'):
         workflow_model(path, 'both', output_dir=out, work_dir=str(tmp_path / 'views'))
-    with pytest.raises(WorkflowError, match='not a joint step'):
+    with pytest.raises(WorkflowError, match='not a shared fit step'):
         workflow_model(path, 'fit_a/fit_b', output_dir=out, work_dir=str(tmp_path / 'views'))
 
 
 @pytest.mark.integration
 def test_untied_parts_keep_their_own_answers(library, tmp_path):
-    path, out = _write(library, _raw(library, _joint(tie=()))), str(tmp_path / 'out')
+    path, out = _write(library, _raw(library, _shared_fit(tie=()))), str(tmp_path / 'out')
     run_calibration_workflow(path, output_dir=out)
     with open(os.path.join(out, 'both', 'step_result.json')) as f:
         both = json.load(f)
@@ -319,40 +319,40 @@ def test_untied_parts_keep_their_own_answers(library, tmp_path):
 
 
 @pytest.mark.unit
-def test_the_builder_adds_a_joint_step(library):
+def test_the_builder_adds_a_shared_fit_step(library):
     wf = WorkflowBuilder.load(library['twin_split'])
-    assert wf.add_joint('both', ['fit_a', 'fit_b'], tie=[['A/p', 'B/p']],
+    assert wf.add_shared_fit('both', ['fit_a', 'fit_b'], tie=[['A/p', 'B/p']],
                         settings={'param_id_method': 'CMA-ES'}) == 'both'
     assert wf.to_dict()['steps'][-1] == {
-        'id': 'both', 'kind': 'joint', 'settings': {'param_id_method': 'CMA-ES'},
-        'joint_from': ['fit_a', 'fit_b'], 'tie': [['A/p', 'B/p']]}
+        'id': 'both', 'kind': 'shared_fit', 'settings': {'param_id_method': 'CMA-ES'},
+        'parts': ['fit_a', 'fit_b'], 'tie': [['A/p', 'B/p']]}
     with pytest.raises(WorkflowError):
-        wf.add_joint('one', ['fit_a'])
+        wf.add_shared_fit('one', ['fit_a'])
 
 
 @pytest.mark.integration
-def test_a_joint_step_samples_its_parts_posterior_under_mcmc(library, tmp_path, monkeypatch):
-    '''The joint step's cost, on its parts' MCMC likelihoods (obs_data weights flattened, as
+def test_a_shared_fit_step_samples_its_parts_posterior_under_mcmc(library, tmp_path, monkeypatch):
+    '''The shared fit step's cost, on its parts' MCMC likelihoods (obs_data weights flattened, as
     each part's own MCMC has them), is the sum of the parts' log posteriors with the tied p's
     uniform prior once, and emcee sampling it centres on the tied p.'''
     emcee = pytest.importorskip('emcee')
-    import libcuflynx.param_id.joint_cost as joint_cost
+    import libcuflynx.param_id.shared_fit_cost as shared_fit_cost
     from libcuflynx.param_id.paramID import MCMC
 
     built = []
 
-    class Recorded(joint_cost.JointCost):
+    class Recorded(shared_fit_cost.SharedFitCost):
         def __init__(self, *args, **kwargs):
             super().__init__(*args, **kwargs)
             built.append(self)
 
-    monkeypatch.setattr(joint_cost, 'JointCost', Recorded)
-    path, out = _write(library, _raw(library, _joint())), str(tmp_path / 'out')
+    monkeypatch.setattr(shared_fit_cost, 'SharedFitCost', Recorded)
+    path, out = _write(library, _raw(library, _shared_fit())), str(tmp_path / 'out')
     run_calibration_workflow(path, output_dir=out)
     (fit,) = built
     parts = [MCMC.from_param_id(part, UQ_options={'num_steps': 1, 'num_walkers': 2})
              for part in fit.parts]
-    posterior = JointCost(parts, fit.slots, fit.param_init)
+    posterior = SharedFitCost(parts, fit.slots, fit.param_init)
 
     for p in (_tied_p(), 0.99 * _tied_p(), 2.2):
         x = np.array([p])
@@ -372,7 +372,7 @@ def test_a_joint_step_samples_its_parts_posterior_under_mcmc(library, tmp_path, 
 
 
 
-def _joint_uq(**more):
+def _shared_fit_uq(**more):
     return dict({'id': 'both_uq', 'kind': 'uq', 'result_from': 'both',
                  'settings': {'UQ_options': {'num_steps': 300, 'num_walkers': 4,
                                              'burn_in': 0.5,
@@ -380,8 +380,8 @@ def _joint_uq(**more):
 
 
 @pytest.mark.unit
-def test_a_uq_step_on_a_joint_step_names_no_model(library):
-    workflow = parse_workflow(_raw(library, _joint(), _joint_uq()), path=library['twin_split'])
+def test_a_uq_step_on_a_shared_fit_step_names_no_model(library):
+    workflow = parse_workflow(_raw(library, _shared_fit(), _shared_fit_uq()), path=library['twin_split'])
     uq = workflow.step('both_uq')
     assert (uq.kind, uq.model, uq.obs_data, uq.result_from) == ('uq', None, None, 'both')
     assert [s.id for s in workflow.topological_order()][-1] == 'both_uq'
@@ -389,25 +389,25 @@ def test_a_uq_step_on_a_joint_step_names_no_model(library):
 
 @pytest.mark.unit
 @pytest.mark.parametrize('step, match', [
-    (_joint_uq(result_from='fit_a'), 'with no model samples a joint step'),
+    (_shared_fit_uq(result_from='fit_a'), 'with no model samples a shared fit step'),
     ({'id': 'both_uq', 'kind': 'uq', 'settings': {'UQ_options': {}}},
-     'with no model samples a joint step'),
-    (_joint_uq(obs_data='x.json'), 'samples the joint step "both" on its parts'),
-    (_joint_uq(fixed_from=['fit_a']), 'samples the joint step "both" on its parts'),
+     'with no model samples a shared fit step'),
+    (_shared_fit_uq(obs_data='x.json'), 'samples the shared fit step "both" on its parts'),
+    (_shared_fit_uq(fixed_from=['fit_a']), 'samples the shared fit step "both" on its parts'),
 ])
-def test_a_uq_step_with_no_model_is_refused_unless_on_a_joint_step(library, step, match):
+def test_a_uq_step_with_no_model_is_refused_unless_on_a_shared_fit_step(library, step, match):
     with pytest.raises(WorkflowError, match=match):
-        parse_workflow(_raw(library, _joint(), step), path=library['twin_split'])
+        parse_workflow(_raw(library, _shared_fit(), step), path=library['twin_split'])
 
 
 @pytest.mark.integration
-def test_a_uq_step_samples_a_joint_steps_posterior(library, tmp_path):
-    '''A uq step whose result_from is the joint step samples the joint posterior of its parts
-    from the joint fit (MCMC) and stores it under the tied target value: centred on the tied p,
-    with the joint step's names and bounds.'''
+def test_a_uq_step_samples_a_shared_fit_steps_posterior(library, tmp_path):
+    '''A uq step whose result_from is the shared fit step samples the joint posterior of its parts
+    from the shared fit (MCMC) and stores it under the tied target value: centred on the tied p,
+    with the shared fit step's names and bounds.'''
     pytest.importorskip('emcee')
     from libcuflynx.calibration_workflow.distributions import StoredDistribution
-    path = _write(library, _raw(library, _joint(), _joint_uq()))
+    path = _write(library, _raw(library, _shared_fit(), _shared_fit_uq()))
     out = str(tmp_path / 'out')
     np.random.seed(0)
     run_calibration_workflow(path, output_dir=out)
@@ -426,9 +426,9 @@ def test_a_uq_step_samples_a_joint_steps_posterior(library, tmp_path):
 
 
 @pytest.mark.unit
-def test_the_builder_adds_a_uq_step_on_a_joint_step(library):
+def test_the_builder_adds_a_uq_step_on_a_shared_fit_step(library):
     wf = WorkflowBuilder.load(library['twin_split'])
-    wf.add_joint('both', ['fit_a', 'fit_b'], tie=[['A/p', 'B/p']])
+    wf.add_shared_fit('both', ['fit_a', 'fit_b'], tie=[['A/p', 'B/p']])
     wf.add_uq('both_uq', result_from='both', uq_options={'num_steps': 10})
     assert wf.to_dict()['steps'][-1] == {
         'id': 'both_uq', 'kind': 'uq', 'result_from': 'both',

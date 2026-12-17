@@ -1,9 +1,9 @@
 """Several param_ids calibrated together, over one parameter vector.
 
-A joint calibration fits the experiments of several param_ids at once, each on its own model,
+A shared fit calibration fits the experiments of several param_ids at once, each on its own model,
 obs_data and params_for_id, with some of their entries tied to one value: the cost an optimiser
 sees is the mean over every weighted observable of them all, as one param_id's is over its own
-(``ParamID.get_cost_obs_and_pred_from_params``). The joint vector has one slot per tied group of
+(``ParamID.get_cost_obs_and_pred_from_params``). The shared fit vector has one slot per tied group of
 entries and one per entry no tie names.
 
 Its log posterior is the sum of the parts' log likelihoods (each part's data are independent of
@@ -16,14 +16,14 @@ import contextlib
 import numpy as np
 
 
-class JointCost:
+class SharedFitCost:
     """The ``cost_obj`` an optimiser calibrates (``ParamID.make_optimiser``) for the param_ids
-    ``parts``, over the joint vector.
+    ``parts``, over the shared fit vector.
 
     Args:
         parts: the ParamIDs.
-        slots: for each part, the joint slot of each of its entries, in its params_for_id order.
-        param_init: the start of the joint vector.
+        slots: for each part, the shared fit slot of each of its entries, in its params_for_id order.
+        param_init: the start of the shared fit vector.
     """
 
     def __init__(self, parts, slots, param_init):
@@ -37,7 +37,7 @@ class JointCost:
             if len(slot) != len(part.param_id_info['param_names']):
                 raise ValueError('a part has a slot per entry of its params_for_id.')
             if len(slot) and (slot.min() < 0 or slot.max() >= self.num_params):
-                raise ValueError(f'slots {slot.tolist()} are not all of the joint vector\'s '
+                raise ValueError(f'slots {slot.tolist()} are not all of the shared fit vector\'s '
                                  f'{self.num_params}.')
         self.weights = [float(part._total_weighted_obs_denominator()) for part in self.parts]
         self.best_param_vals = None
@@ -57,17 +57,17 @@ class JointCost:
                 continue
             specs = {self.parts[i].prior_spec(j) for i, j in entries}
             if len(specs) > 1:
-                raise ValueError(f'joint slot {k} ties entries with different priors '
+                raise ValueError(f'shared fit slot {k} ties entries with different priors '
                                  f'{sorted(specs, key=str)}; give them the same prior.')
             for i, j in entries:
                 for indices, _ in getattr(self.parts[i], 'joint_priors', None) or []:
                     if j in list(indices):
-                        raise ValueError(f'joint slot {k} is tied and under a joint prior of a '
+                        raise ValueError(f'shared fit slot {k} is tied and under a joint prior of a '
                                          f'part, which would count it once per part.')
         self._priors_checked = True
 
     def part_vals(self, param_vals, index):
-        """Part ``index``'s vector at the joint ``param_vals``."""
+        """Part ``index``'s vector at the shared fit ``param_vals``."""
         return np.asarray(param_vals, dtype=float).ravel()[self.slots[index]]
 
     def _mean(self, costs):
@@ -77,7 +77,7 @@ class JointCost:
         return float(np.dot(costs, self.weights) / sum(self.weights))
 
     def part_costs(self, param_vals):
-        """Each part's own cost at the joint ``param_vals``."""
+        """Each part's own cost at the shared fit ``param_vals``."""
         return [part.get_cost_from_params(self.part_vals(param_vals, i))
                 for i, part in enumerate(self.parts)]
 
@@ -132,41 +132,41 @@ class JointCost:
         self.best_param_vals = np.asarray(param_vals, dtype=float)
 
 
-def joint_mcmc(engines, slots, at, param_id_info, UQ_options, output_dir,
+def shared_fit_mcmc(engines, slots, at, param_id_info, UQ_options, output_dir,
                calibration_output_dir=None):
     """An MCMC over the joint posterior of the param_ids ``engines`` (each part an ``MCMC``
     built from its engine, so each likelihood is the one its own MCMC samples), started at the
-    joint vector ``at``. ``param_id_info`` names the joint slots (``param_names``,
+    shared fit vector ``at``. ``param_id_info`` names the shared fit slots (``param_names``,
     ``param_mins``, ``param_maxs``); the chain and statistics go in ``output_dir``, and
-    ``calibration_output_dir`` holds the joint fit's ``best_cost.npy``."""
+    ``calibration_output_dir`` holds the shared fit's ``best_cost.npy``."""
     from libcuflynx.param_id.paramID import MCMC
     from libcuflynx.utilities.utility_funcs import Normalise_class
 
-    class JointMCMC(MCMC):
-        """``MCMC``'s sampling, chain and statistics, with the joint posterior ``self.joint``
+    class SharedFitMCMC(MCMC):
+        """``MCMC``'s sampling, chain and statistics, with the joint posterior ``self.shared_fit``
         in place of one param_id's."""
 
         def get_lnlikelihood_lnprior_from_params(self, param_vals, reset=True):
-            return self.joint.get_lnlikelihood_lnprior_from_params(param_vals)
+            return self.shared_fit.get_lnlikelihood_lnprior_from_params(param_vals)
 
         def can_batch_costs(self):
             return False
 
         def get_cost_and_obs_from_params(self, param_vals, reset=True):
-            return np.array([self.joint.get_cost_from_params(param_vals)]), None
+            return np.array([self.shared_fit.get_cost_from_params(param_vals)]), None
 
         @contextlib.contextmanager
         def calibration_weighting(self):
             with contextlib.ExitStack() as stack:
-                for part in self.joint.parts:
+                for part in self.shared_fit.parts:
                     stack.enter_context(part.calibration_weighting())
                 yield
 
     parts = [MCMC.from_param_id(engine, dict(UQ_options)) for engine in engines]
     at = np.asarray(at, dtype=float)
-    obj = JointMCMC.__new__(JointMCMC)
+    obj = SharedFitMCMC.__new__(SharedFitMCMC)
     obj.__dict__.update(parts[0].__dict__)
-    obj.joint = JointCost(parts, slots, at)
+    obj.shared_fit = SharedFitCost(parts, slots, at)
     obj.num_params = len(at)
     obj.param_id_info = param_id_info
     obj.param_norm_obj = Normalise_class(param_id_info['param_mins'],
