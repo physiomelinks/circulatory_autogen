@@ -218,6 +218,11 @@ Set `use_emulator: true` and run any of the usual scripts unchanged:
 Nothing else in the configuration changes. To sanity-check a result, run the same analysis with
 `use_emulator: false` and compare — that is what keeping `solver:` meaningful is for.
 
+On an emulator, the genetic algorithm and CMA-ES predict each generation, and emcee and zeus
+each step's walkers, in one emulator call on rank 0: one prediction of a whole population costs
+about what one point does. The other ranks wait during those calls, so a calibration on an
+emulator gains nothing from more than one rank.
+
 ## Prediction features
 
 With `include_prediction_items: true`, the emulator is also trained on the `prediction_items`

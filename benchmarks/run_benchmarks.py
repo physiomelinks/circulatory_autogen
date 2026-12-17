@@ -99,7 +99,7 @@ def run_child(args):
 
     selected = _select_benchmarks(args, list(specs.BENCHMARKS.keys()))
     base_config = _load_base_config()
-    resources_dir = os.path.join(ROOT, "resources")
+    resources_dir = os.path.join(ROOT, "tests", "test_inputs", "resources")
 
     results = []
     failures = []

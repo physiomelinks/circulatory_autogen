@@ -39,7 +39,7 @@ Usage::
     print(result.summary())
 """
 from libcuflynx.utilities.obs_data_helpers import (obs_item_names,
-                                                   obs_trace_labels)
+                                                   obs_trace_labels, plot_type_list)
 import json
 import os
 
@@ -590,7 +590,7 @@ def series_metadata(client, series, ground_truth, std, predictions=None):
             'label': labels[const_idx] if const_idx < len(labels) else str(const_idx),
             'value': float(ground_truth[const_idx]),
             'std': float(std[const_idx]),
-            'plot_type': str(plot_types[obs_idx]) if obs_idx < len(plot_types) else 'None',
+            'plot_type': plot_type_list(plot_types[obs_idx]) if obs_idx < len(plot_types) else [],
             'kind': 'constant',
             # What the model made of the same statistic. The median over draws
             # rather than the mean: one diverged draw should not move the line
@@ -639,7 +639,7 @@ def series_metadata(client, series, ground_truth, std, predictions=None):
                 protocol_info, exp_idx, sub_idx, values.size).tolist(),
             'values': values.tolist(),
             'weight': weight,
-            'plot_type': 'series',
+            'plot_type': ['series'],
             'kind': 'series',
         })
 

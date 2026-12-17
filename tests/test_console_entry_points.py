@@ -203,8 +203,8 @@ _SHELL_SCRIPTS = sorted(p.name for p in only_tracked(_LAUNCHER_DIR.glob("*.sh"))
 
 LAUNCHERS = [name for name in _SHELL_SCRIPTS if name not in _SOURCED_HELPERS]
 
-#: launcher -> command it must invoke, for the pipeline stages CLAUDE.md documents. The
-#: derived sweeps below catch a launcher that invokes *anything* by path; this catches one
+#: launcher -> command it must invoke, for the pipeline stages docs/agents/commands.md documents.
+#: The derived sweeps below catch a launcher that invokes *anything* by path; this catches one
 #: that quietly stops driving the stage it is named after.
 PIPELINE_LAUNCHERS = {
     "run_autogeneration.sh": "cuflynx-generate",
@@ -484,3 +484,26 @@ def test_load_user_inputs_rejects_a_non_mapping(tmp_path):
     parser = _cli.build_parser("test")
     with pytest.raises(SystemExit, match="mapping of settings"):
         _cli.load_user_inputs(parser.parse_args(["--user-inputs", str(path)]))
+
+
+@pytest.mark.unit
+def test_a_failed_stage_flushes_its_traceback_before_aborting_with_status_1(capsys):
+    """MPI_Abort kills the process without flushing stdout, so the traceback must be
+    flushed first (under tee it was lost, leaving only the abort line)."""
+    from libcuflynx.scripts import _cli
+
+    class _Comm:
+        def Abort(self, errorcode=0):
+            out = capsys.readouterr().out
+            assert 'stage went wrong' in out
+            raise SystemExit(errorcode)
+
+    class _MPI:
+        COMM_WORLD = _Comm()
+
+    def stage():
+        raise ValueError('stage went wrong')
+
+    with pytest.raises(SystemExit) as stop:
+        _cli.run_stage(stage, _MPI)
+    assert stop.value.code == 1

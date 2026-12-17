@@ -77,8 +77,14 @@ def test_param_id_method_options_match_optimiser_reads():
     """The advertised options must be the ones the optimiser classes actually read from
     optimiser_options -- otherwise a tool would offer settings that do nothing (or omit real
     ones). Guards against PARAM_ID_METHODS drifting from optimisers.py."""
+    # Every method also reads OUTPUT_OPTIONS, through ParamID.save_all_outputs_per_experiment.
+    output = {'save_all_outputs', 'all_outputs_variables'}
+
     def names(method):
-        return {opt['name'] for opt in param_id_method_options(method)}
+        return {opt['name'] for opt in param_id_method_options(method)} - output
+
+    for method in PARAM_ID_METHODS:
+        assert output <= {opt['name'] for opt in param_id_method_options(method)}, method
 
     # Keys each optimiser reads from optimiser_options (see param_id/optimisers.py).
     # `seed` joined the two population methods with #344: unseeded, the number of evaluations a
@@ -176,9 +182,12 @@ def test_solver_integrator_keys_derived_from_schema():
         'reltol', 'abstol', 'rtol', 'atol', 'max_num_steps', 'max_step_size', 'max_step',
         'options', 'jit', 'compiler', 'jit_options'}
     # 'max_step' comes with the stiff BDF methods (bdf_newton / semi_implicit_signed).
-    # 'gradient_strategy' selects tape vs kernel for semi_implicit_signed (issue #346).
+    # 'gradient_strategy' selects tape vs kernel vs vbdf for semi_implicit_signed (issue #346).
+    # The vbdf_* keys are read only by the vbdf strategy (aadc-ode >= 0.15); added with it.
     assert _SOLVER_INTEGRATOR_KEYS['aadc_semi_implicit'] == {
-        'tol', 'threads', 'max_step', 'gradient_strategy', 'jac_lag'}
+        'tol', 'threads', 'max_step', 'gradient_strategy', 'jac_lag',
+        'vbdf_controller', 'vbdf_switch_stops', 'vbdf_rtol', 'vbdf_scale_floor',
+        'vbdf_gradient'}
 
 
 def test_schema_settings_are_actually_read_by_the_code():
@@ -235,7 +244,8 @@ def test_schema_settings_are_actually_read_by_the_code():
 # protocol_runner.py relays every key into get_simulation_helper's solver_info whether or not the
 # backend does anything with it, so a repo-wide substring search counts a pass-through as a read.
 #
-# The solver -> backend-module mapping below is DERIVED from get_simulation_helper's own dispatch
+# The solver -> backend-module mapping below is DERIVED from the factory's own dispatch
+# (`_DISPATCH`, the function get_simulation_helper calls to build the backend)
 # rather than hand-written. A hand-maintained map is the very failure mode this check exists to
 # prevent: it drifts silently, and a solver whose entry went stale gets checked against the wrong
 # file -- or, if its entry is simply missing, is not checked at all.
@@ -295,13 +305,16 @@ def _local_string_lists(func):
     return out
 
 
+_DISPATCH = '_simulation_helper'
+
+
 def _derive_solver_consumers():
-    """Read solver -> backend module out of `get_simulation_helper`'s if/elif dispatch."""
+    """Read solver -> backend module out of the factory's if/elif dispatch (`_DISPATCH`)."""
     factory_path = _SRC_DIR / 'libcuflynx' / 'solver_wrappers' / '__init__.py'
     tree = ast.parse(factory_path.read_text())
     aliases = _import_aliases(tree)
     func = next(n for n in ast.walk(tree)
-                if isinstance(n, ast.FunctionDef) and n.name == 'get_simulation_helper')
+                if isinstance(n, ast.FunctionDef) and n.name == _DISPATCH)
     string_lists = _local_string_lists(func)
 
     def solvers_matched_by(test):
@@ -412,13 +425,13 @@ def _consumers_by_solver():
 def test_solver_consumer_map_is_derived_from_the_factory_dispatch():
     """Guard on the derivation itself.
 
-    If get_simulation_helper is restructured so the AST walk stops recognising its dispatch, the
+    If the factory's dispatch (`_DISPATCH`) is restructured so the AST walk stops recognising its dispatch, the
     map silently empties and every per-solver check below passes vacuously. Pin that the
     derivation still finds each solver the factory really dispatches, and that it resolves to the
     backend that solver actually uses.
     """
     derived = _derive_solver_consumers()
-    assert derived, ('the dispatch in get_simulation_helper could not be read; '
+    assert derived, ('the dispatch in ' + _DISPATCH + ' could not be read; '
                      'test_each_solver_setting_is_read_by_that_solvers_consumer would pass '
                      'vacuously')
     # Spot-check the two shapes the dispatch uses: `solver == 'x'` and `solver in some_list`.
@@ -429,7 +442,7 @@ def test_solver_consumer_map_is_derived_from_the_factory_dispatch():
     assert derived['solve_ivp'] == ['libcuflynx/solver_wrappers/python_solver_helper.py']
     for solver, modules in derived.items():
         assert solver in SOLVER_INFO_FIELDS, (
-            'get_simulation_helper dispatches solver ' + solver + ' but SOLVER_INFO_FIELDS does '
+            _DISPATCH + ' dispatches solver ' + solver + ' but SOLVER_INFO_FIELDS does '
             'not declare its settings, so a front-end cannot build its form')
         for module in modules:
             assert (_SRC_DIR / module).exists(), module
@@ -446,7 +459,7 @@ def test_every_advertised_solver_has_a_consumer_to_check_against():
     unmapped = sorted(set(SOLVER_INFO_FIELDS) - set(_consumers_by_solver()))
     assert not unmapped, (
         'solvers advertising settings with no consumer to check them against: ' + str(unmapped)
-        + '. Add the backend to get_simulation_helper (preferred, since the map is derived from '
+        + '. Add the backend to the factory\'s dispatch, ' + _DISPATCH + ' (preferred, since the map is derived from '
         'it), or record the consumer in _EXTRA_CONSUMERS / _GENERATED_CODE_CONSUMERS with a '
         'comment saying why the derivation cannot see it.')
 
@@ -1484,7 +1497,9 @@ def test_semi_implicit_signed_replaces_the_two_bdf_gradient_names():
 
     strategy = [f for f in SOLVER_INFO_FIELDS['aadc_semi_implicit']
                 if f['name'] == 'gradient_strategy']
-    assert strategy and strategy[0]['choices'] == ['tape', 'kernel']
+    # 'vbdf' (aadc-ode >= 0.15 adaptive variable-order BDF) is the third strategy of the
+    # same scheme -- still a strategy, not a method (bdf_tape/bdf_kernel stay out of methods).
+    assert strategy and strategy[0]['choices'] == ['tape', 'kernel', 'vbdf']
 
 
 @pytest.mark.unit
@@ -1874,7 +1889,8 @@ def _cvode_inputs(tmp_path, model_type='cellml', solver_info=None, top_level=Tru
     resources.mkdir(exist_ok=True)
     for suffix in ('_module_array.csv', '_parameters.json'):
         shutil.copy(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                                 'resources', '3compartment' + suffix), resources)
+                                 'tests', 'test_inputs', 'resources',
+                                 '3compartment' + suffix), resources)
     inp = {'file_prefix': '3compartment', 'input_param_file': '3compartment_parameters.json',
            'model_type': model_type, 'resources_dir': str(resources),
            'generated_models_dir': str(tmp_path / 'generated'),

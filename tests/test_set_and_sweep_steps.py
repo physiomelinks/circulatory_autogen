@@ -280,7 +280,7 @@ def test_a_scale_of_a_sweep_or_an_unknown_step_is_refused(library):
     raw = _raw(library)
     raw['steps'] += [_sweep_step(raw), _set_step(entries=[
         {'parameter': 'mod__A/p', 'scale': 2.0, 'of': 'scan', 'reason': REASON}])]
-    with pytest.raises(WorkflowError, match='takes a calibration or set or combine step'):
+    with pytest.raises(WorkflowError, match='takes a calibration or set or combine or shared_fit step'):
         _parse(library, raw)
     raw['steps'][-1]['set'][0]['of'] = 'nope'
     with pytest.raises(WorkflowError, match='unknown step "nope"'):
@@ -292,7 +292,7 @@ def test_a_sweep_cannot_pass_values_on(library):
     raw = _raw(library)
     raw['steps'].append(_sweep_step(raw))
     raw['steps'][1]['fixed_from'] = ['scan']
-    with pytest.raises(WorkflowError, match='a sweep step; it takes a calibration or set or combine step'):
+    with pytest.raises(WorkflowError, match='a sweep step; it takes a calibration or set or combine or shared_fit step'):
         _parse(library, raw)
 
 

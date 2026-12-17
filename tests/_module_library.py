@@ -22,6 +22,7 @@ that silently went missing must not turn those tests into a green run that teste
 import os
 import pathlib
 import subprocess
+from unittest import mock
 
 import pytest
 
@@ -102,15 +103,33 @@ def modules_dir_or_skip():
     pytest.skip(message)
 
 
-# Test models (resources/<prefix>_module_array.csv) whose heart is the library's
-# vp_wCont_mitral, with mitral regurgitation off (M_rg_miv 0); the other test models use the
-# built-in modules. tests/test_module_library_locator.py keeps this list and the arrays in step.
-LIBRARY_MODELS = ('control_phys', 'control_parasymp')
+# Test models made of the test-only modules in tests/test_inputs/test_modules.
+TEST_MODULES_DIR = REPO_ROOT / 'tests' / 'test_inputs' / 'test_modules'
+TEST_MODULE_MODELS = ('ports_test', 'test_init_states')
 
 
 def library_inputs(file_prefix):
-    """The user inputs a test model needs to generate: ``module_library_dirs`` for a model in
-    LIBRARY_MODELS (skipping, or failing when required, without the library), else none."""
-    if file_prefix not in LIBRARY_MODELS:
-        return {}
-    return {'module_library_dirs': [str(modules_dir_or_skip())]}
+    """The user inputs a test model needs to generate: ``external_modules_dir`` for one in
+    TEST_MODULE_MODELS, else none (the others use the pinned module library release)."""
+    if file_prefix in TEST_MODULE_MODELS:
+        return {'external_modules_dir': str(TEST_MODULES_DIR)}
+    return {}
+
+
+def module_sources(**inputs):
+    """``ModuleSources(inputs)`` without the pinned physiome-modules release, for a test about
+    exactly the sources it names (and module_config_user, which a checkout lacks)."""
+    from libcuflynx.utilities.module_library import ModuleSources
+    with mock.patch('libcuflynx.utilities.library_download.pinned_library_dir', return_value=None):
+        return ModuleSources(inputs)
+
+
+def library_config_entries(*subdirs):
+    """Every entry of the library's ``*_modules_config.json`` files under ``modules/<subdirs>``,
+    in path order (skips without the library, as :func:`modules_dir_or_skip` does)."""
+    import json
+    root = modules_dir_or_skip().joinpath(*subdirs)
+    entries = []
+    for path in sorted(root.rglob('*_modules_config.json')):
+        entries += json.loads(path.read_text(encoding='utf-8-sig'))
+    return entries

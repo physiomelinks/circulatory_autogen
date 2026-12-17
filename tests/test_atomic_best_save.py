@@ -14,6 +14,7 @@ import pytest
 
 from libcuflynx.param_id import optimisers
 from libcuflynx.param_id.optimisers import save_npy_atomic
+from libcuflynx.utilities.mpi_utils import launcher_environment
 
 pytestmark = pytest.mark.unit
 
@@ -48,7 +49,8 @@ def test_a_run_killed_while_saving_leaves_a_whole_file(tmp_path):
         out = tmp_path / str(k)
         out.mkdir()
         proc = subprocess.Popen([sys.executable, '-I', str(script), str(out)],
-                                stdout=subprocess.PIPE, text=True)
+                                stdout=subprocess.PIPE, text=True,
+                                env=launcher_environment(os.environ))
         assert proc.stdout.readline().strip() == 'saved'
         time.sleep(random.uniform(0, 0.02))
         proc.kill()

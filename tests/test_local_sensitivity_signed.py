@@ -45,8 +45,7 @@ class _Engine:
 
 def _analysis(out_dir):
     sa = SensitivityAnalysis.__new__(SensitivityAnalysis)
-    sa.sa_options = {'method': 'local'}
-    sa.SA_manager = SimpleNamespace(include_prediction_items=False, output_dir=str(out_dir))
+    sa.sa_options = {'method': 'local', 'output_dir': str(out_dir)}
     sa._local_engine = SimpleNamespace(param_id=_Engine())
     sa._record_in_study = lambda method: None
     sa.local_sensitivities = None

@@ -13,8 +13,11 @@ one of :data:`STEP_KINDS` (default ``calibration``):
   With ``"method": "manual"`` the choice is made by hand: it keeps the ``parameters`` named,
   for the ``reason`` given, of its own ``params_for_id``, and reads no sensitivity step;
 * ``emulation`` -- trains an emulator (``emulator_settings``) that later calibration and
-  sensitivity steps run on through ``emulator_from``, with the emulation step's model; it may
-  be trained on a reduction's parameters (``params_for_id_from``). A calibration may instead
+  sensitivity steps run on through ``emulator_from``, with the emulation step's model and
+  params_for_id. Their obs_data may differ (another subject's values and weights): the step
+  checks at its start that it has the operations and protocol the emulator was trained on
+  (``EmulatorBundle.check_matches``). The emulator may be trained on a reduction's parameters
+  (``params_for_id_from``). A calibration may instead
   take a reduction's parameters on the emulator of the params_for_id they were reduced from:
   it calibrates those and holds the emulator's other parameters at the model's values
   (``Workflow.holds_entries``);
@@ -34,10 +37,16 @@ one of :data:`STEP_KINDS` (default ``calibration``):
   (``combine_from``): those of the calibration with the lowest cost (``"method": "best_fit"``)
   or each parameter's mean (``"mean"``). It runs no model. Its values pass on and reach the
   target as a calibration's do, in place of its inputs';
+* ``shared_fit`` -- calibrates its ``parts`` together, in one fit: each part names a
+  ``model``, ``obs_data`` and ``params_for_id`` as a calibration step does, and the cost is the
+  mean over all their observables. The target values each group of ``tie`` names
+  (``[["SGLT1/K_Na_i", "NKA/K_Nai"], ...]``) are one parameter, as is a target value two parts
+  calibrate. The parts are not steps: they run only inside the shared fit, which starts from
+  their params_for_id. Its values pass on and reach the target as a calibration's do;
 * ``sweep`` -- runs a model across chosen parameter values (``sweep``) and keeps every run. Its
   values go no further: no step takes from it and it does not reach the target. With
   ``"on_target": true`` it runs on the target, given every calibration's and set step's values
-Every kind but ``reduction``, ``set``, ``combine``, ``sweep``, ``simulate`` and ``figure`` names
+Every kind but ``reduction``, ``set``, ``combine``, ``shared_fit``, ``sweep``, ``simulate`` and ``figure`` names
 the three inputs of an ordinary run: a ``model``, an ``obs_data`` file and a ``params_for_id``
 file. A sweep or simulate step names a ``model``, and an
 ``obs_data`` file when its protocol or features come from one. A model is either
@@ -57,7 +66,8 @@ file. A sweep or simulate step names a ``model``, and an
   from that copy. A step with one needs the same file as the target.
 
 Paths are relative to the workflow file. A step may take the calibrated values of earlier steps
-as fixed parameter values (``fixed_from``) or, from steps that stored their posterior
+as fixed parameter values (``fixed_from``; ``"all"``, every earlier step whose values reach the
+target: :func:`fixed_from_entries`) or, from steps that stored their posterior
 (``store_distribution``, or a ``uq`` step), as priors (``priors_from``). A calibration may start
 its own parameters from an earlier step's values (``start_from``). A step may run on an emulator
 trained by an emulation step (``emulator_from``) or outside the workflow (``emulator_dir``).
@@ -80,7 +90,7 @@ ALLOWED_SETTINGS = (
     'param_id_method', 'optimiser_options', 'debug_optimiser_options',
     'model_type', 'solver', 'solver_info', 'dt', 'pre_time', 'sim_time',
     'DEBUG', 'do_ad', 'UQ_options', 'debug_UQ_options',
-    'use_builtin_modules', 'external_modules_dir',
+    'external_modules_dir',
     'operation_funcs_external_path', 'cost_funcs_external_path', 'modifier_funcs_external_path',
     'write_cuflynx_study', 'cuflynx_study_copy_inputs', 'sa_options', 'ia_options',
     'emulator_settings',
@@ -90,13 +100,13 @@ PRIOR_KINDS = ('mvnormal', 'normal', 'kde')
 DEFAULT_PRIOR_KIND = 'mvnormal'
 
 STEP_KINDS = ('calibration', 'sensitivity', 'reduction', 'emulation', 'identifiability', 'set',
-              'sweep', 'uq', 'combine', 'simulate', 'figure')
+              'sweep', 'uq', 'combine', 'shared_fit', 'simulate', 'figure')
 #: the kinds that run a model at chosen points and keep every run (``Step.sweep``)
 SWEEP_KINDS = ('sweep', 'simulate')
 DEFAULT_KIND = 'calibration'
 #: the kinds that name no model, and read no files of their own (but a reduction chosen by
 #: hand, which names the params_for_id it keeps entries of)
-_NO_MODEL_KINDS = ('reduction', 'set', 'combine', 'figure')
+_NO_MODEL_KINDS = ('reduction', 'set', 'combine', 'shared_fit', 'figure')
 #: the keys only a figure step has
 FIGURE_KEYS = ('function', 'inputs', 'files')
 #: the reduction method that is a choice made by hand
@@ -104,7 +114,11 @@ MANUAL_REDUCTION = 'manual'
 #: how a combine step gives one value per parameter, the first the default
 COMBINE_METHODS = ('best_fit', 'mean')
 #: the kinds whose values pass on to later steps and reach the target
-VALUE_KINDS = ('calibration', 'set', 'combine')
+VALUE_KINDS = ('calibration', 'set', 'combine', 'shared_fit')
+#: the ``fixed_from`` that names every earlier step whose values reach the target
+FIXED_FROM_ALL = 'all'
+#: between a shared fit step's id and one of its parts' (``step/part``): step ids hold no ``/``
+PART_SEP = '/'
 #: what a set step's scale ``of`` names to scale the target's own value
 INHERITED_BASE = 'inherited'
 #: the source keys of a step and the kinds of step each may name
@@ -115,7 +129,7 @@ SOURCE_KINDS = {'fixed_from': VALUE_KINDS, 'emulator_from': ('emulation',),
                 'combine_from': VALUE_KINDS}
 #: which kinds may use each source key (priors_from and store_distribution: calibration)
 _SOURCE_USERS = {'fixed_from': ('calibration', 'sensitivity', 'emulation', 'identifiability',
-                                'sweep', 'simulate', 'uq'),
+                                'sweep', 'simulate', 'uq', 'shared_fit'),
                  'emulator_from': ('calibration', 'sensitivity', 'identifiability', 'uq'),
                  'emulator_dir': ('calibration', 'sensitivity', 'identifiability', 'uq'),
                  'result_from': ('sensitivity', 'identifiability', 'sweep', 'simulate', 'uq'),
@@ -178,16 +192,23 @@ class ModuleArray:
 class Selection:
     '''Instances of the workflow's module-array target (``names``: record names, or paths into
     a super instance such as ``heart/lv``), calibrated as they are in the target. The resolver
-    gives the model the step runs (``select.resolve_selection``).'''
+    gives the model the step runs (``select.resolve_selection``). ``parameterisation`` (one
+    instance): its module's parameterisation the step starts from in place of the target's
+    values for the instance.'''
     names: tuple
+    parameterisation: str = None
 
     kind = 'selection'
 
     def label(self):
-        return 'selection ' + ', '.join(self.names)
+        label = 'selection ' + ', '.join(self.names)
+        return f'{label} ({self.parameterisation})' if self.parameterisation else label
 
     def as_dict(self):
-        return {'select': list(self.names)}
+        out = {'select': list(self.names)}
+        if self.parameterisation:
+            out['parameterisation'] = self.parameterisation
+        return out
 
 
 @dataclass(frozen=True)
@@ -300,12 +321,26 @@ class Step:
     point: bool = False            # (set) its values are a point only, not merged into the target
     combine_from: list = field(default_factory=list)  # (combine) the steps it combines
     combine: dict = field(default_factory=dict)      # (combine) its options: method
+    # (shared fit) its parts: calibration steps, each with id "<step>/<part>", run only by it
+    parts: list = field(default_factory=list)
+    tie: list = field(default_factory=list)          # (shared fit) groups of target values tied
+    part_of: str = None            # (a shared fit's part) the shared fit step's id
     sweep: dict = field(default_factory=dict)        # (sweep, simulate) design, outputs,
                                                      # parameters, zip
     on_target: bool = False        # (sweep, simulate) runs on the target with the merged values
     figure: dict = field(default_factory=dict)       # (figure) script, function, inputs, files
     settings: dict = field(default_factory=dict)
     description: str = ''
+
+    @property
+    def part_id(self):
+        '''(a shared fit's part) its id within the shared fit step.'''
+        return self.id[len(self.part_of) + len(PART_SEP):]
+
+    @property
+    def file_name(self):
+        '''What its files are named after: its id, or a part's id within its shared fit.'''
+        return self.part_id if self.part_of else self.id
 
     @property
     def chosen_by_hand(self):
@@ -350,7 +385,8 @@ class Workflow:
     raw: dict = None
 
     def step(self, step_id):
-        for step in self.steps:
+        '''The step ``step_id``, or the part of a shared fit step (``"<step>/<part>"``).'''
+        for step in self.with_parts():
             if step.id == step_id:
                 return step
         raise WorkflowError(f'workflow "{self.name}" has no step "{step_id}" '
@@ -359,13 +395,11 @@ class Workflow:
     def step_settings(self, step):
         '''The workflow's settings with the step's on top (one level of dict merge, so a
         step's optimiser_options add to the workflow's rather than replace them).'''
-        merged = copy.deepcopy(self.settings)
-        for key, value in step.settings.items():
-            if isinstance(value, dict) and isinstance(merged.get(key), dict):
-                merged[key] = {**merged[key], **copy.deepcopy(value)}
-            else:
-                merged[key] = copy.deepcopy(value)
-        return merged
+        return _merge_settings(self.settings, step.settings)
+
+    def with_parts(self):
+        '''The steps, each shared fit step's parts before it.'''
+        return [s for step in self.steps for s in step.parts + [step]]
 
     def topological_order(self):
         '''The steps, each after everything it depends on; ties keep file order.'''
@@ -464,6 +498,22 @@ def _refuse_external_figures(raw, where):
             f'"simulate" step runs a model for it); see "Figure steps" in the '
             f'parameter-identification docs.')
 
+def _refuse_use_builtin_modules(raw, where):
+    '''use_builtin_modules is no longer needed: models always come from the pinned
+    physiome-modules release plus the user's own module sources.'''
+    from libcuflynx.utilities.module_library import refuse_use_builtin_modules
+    if not isinstance(raw, dict):
+        return
+    steps = [s for s in raw.get('steps') or [] if isinstance(s, dict)]
+    for settings, at in [(raw.get('settings'), 'settings')] + \
+            [(s.get('settings'), f'step "{s.get("id")}" settings') for s in steps]:
+        try:
+            refuse_use_builtin_modules(settings if isinstance(settings, dict) else {},
+                                       where=f'{where}: {at}')
+        except ValueError as exc:
+            raise WorkflowError(str(exc)) from exc
+
+
 def refuse_older_step_keys(raw, where):
     '''A step that names its place with the older keys ("vessel", "vessel_map") is refused,
     naming the upgrade that renames them.'''
@@ -487,6 +537,7 @@ def parse_workflow(raw, path=None, module_library_dirs=None):
     _refuse_reduction_options_outside_reduction_steps(raw, where)
     _refuse_external_figures(raw, where)
     refuse_older_step_keys(raw, where)
+    _refuse_use_builtin_modules(raw, where)
     try:
         validate(CALIBRATION_WORKFLOW_SCHEMA, raw, source=where, what='calibration workflow')
     except SchemaValidationError as exc:
@@ -502,7 +553,8 @@ def parse_workflow(raw, path=None, module_library_dirs=None):
         if extra not in library_dirs:
             library_dirs.append(extra)
     workflow = Workflow(name=raw['workflow_name'].strip(), target=_model(raw['target'], base_dir),
-                        steps=[_step(s, where, base_dir) for s in raw['steps']],
+                        steps=[_step(s, where, base_dir, fixed_from_entries(raw['steps'], i, where))
+                               for i, s in enumerate(raw['steps'])],
                         settings=_settings(raw.get('settings', {}), base_dir),
                         module_library_dirs=library_dirs,
                         description=raw.get('description', '') or '', path=path, raw=raw)
@@ -550,7 +602,9 @@ def _model(value, base_dir):
     if 'external_model_path' in value:
         return ExternalModel(_path(value['external_model_path'], base_dir))
     if 'select' in value:
-        return Selection(tuple(name.strip() for name in value['select']))
+        return Selection(tuple(name.strip() for name in value['select']),
+                         value['parameterisation'].strip() if value.get('parameterisation')
+                         else None)
     if 'module_array' in value:
         array = _path(value['module_array'], base_dir)
         parameters = (_path(value['parameters'], base_dir) if 'parameters' in value else
@@ -598,6 +652,27 @@ def _prior_source(value):
                        parameters=tuple(parameters) if parameters is not None else None)
 
 
+def fixed_from_entries(raw_steps, index, where='calibration workflow'):
+    '''The ``fixed_from`` of step ``raw_steps[index]`` (steps as the workflow file writes them),
+    with ``"all"`` read as the ids of every calibration, set and combine step listed before it
+    whose values reach the target, in workflow order: not a point step, nor a step whose values
+    an earlier combine step gives in place of its own.'''
+    entries = raw_steps[index].get('fixed_from', [])
+    if entries != FIXED_FROM_ALL:
+        return entries
+    earlier = [s for s in raw_steps[:index]
+               if s.get('kind', DEFAULT_KIND) in VALUE_KINDS and not s.get('point')]
+    combined = {i.strip() for s in earlier
+                for i in s.get('combine_from', [])}
+    ids = [s['id'].strip() for s in earlier if s['id'].strip() not in combined]
+    if not ids:
+        raise WorkflowError(f'{where}: step "{raw_steps[index]["id"].strip()}": "fixed_from": '
+                            f'"all" '
+                            f'names every calibration, set and combine step listed before it '
+                            f'whose values reach the target, and there is none.')
+    return ids
+
+
 def _fixed_sources(entries, label):
     '''``(step ids, {step id: names})`` of a ``fixed_from``: an entry is a step id (all its
     values) or ``{"step", "parameters"}`` (only those, named as the source step's model names
@@ -613,7 +688,7 @@ def _fixed_sources(entries, label):
     return ids, subsets
 
 
-def _step(value, where, base_dir):
+def _step(value, where, base_dir, fixed_entries=()):
     step_id = value['id'].strip()
     label = f'{where}: step "{step_id}"'
     kind = value.get('kind', DEFAULT_KIND)
@@ -621,7 +696,7 @@ def _step(value, where, base_dir):
             ('emulator_from', 'result_from', 'sensitivity_from', 'params_for_id_from',
              'start_from')}
     emulator_path = _path(value['emulator_dir'], base_dir) if value.get('emulator_dir') else None
-    fixed_from, fixed_parameters = _fixed_sources(value.get('fixed_from', []), label)
+    fixed_from, fixed_parameters = _fixed_sources(fixed_entries, label)
     priors_from = [_prior_source(p) for p in value.get('priors_from', [])]
     store = value.get('store_distribution', False)
     for key, users in _SOURCE_USERS.items():
@@ -643,6 +718,12 @@ def _step(value, where, base_dir):
     if (kind == 'combine') != ('combine_from' in value):
         raise WorkflowError(f'{label}: "combine_from" (the steps combined) is for a combine '
                             f'step, and a combine step needs it.')
+    if (kind == 'shared_fit') != ('parts' in value):
+        raise WorkflowError(f'{label}: "parts" (the models, obs_data and params_for_id fitted '
+                            f'together) is for a shared fit step, and a shared fit step needs '
+                            f'it.')
+    if 'tie' in value and kind != 'shared_fit':
+        raise WorkflowError(f'{label}: "tie" is for a shared fit step, not a {kind} step.')
     for options_key in ('set', 'sweep', 'combine'):
         if (kind == options_key) != (options_key in value):
             raise WorkflowError(f'{label}: "{options_key}" (the options) is for a {options_key} '
@@ -664,6 +745,7 @@ def _step(value, where, base_dir):
                                   'reads a sensitivity step\'s results',
                      'set': 'declares values for the target',
                      'combine': 'combines the values of other steps',
+                     'shared_fit': 'names a model, obs_data and params_for_id per part',
                      'figure': 'reads the results of the steps its inputs name'}[kind]
             raise WorkflowError(f'{label}: a {kind} step {reads} and has no {present}.')
     if 'point' in value and kind != 'set':
@@ -702,6 +784,15 @@ def _step(value, where, base_dir):
                     depends_on=list(combine_from), combine_from=combine_from,
                     combine={'method': value['combine'].get('method', COMBINE_METHODS[0])},
                     description=value.get('description', '') or '')
+    if kind == 'shared_fit':
+        settings = _settings(value.get('settings', {}), base_dir)
+        parts = [_part(part, step_id, settings, where, base_dir, fixed_entries)
+                 for part in value['parts']]
+        tie = [[name.strip() for name in group] for group in value.get('tie', [])]
+        return Step(id=step_id, model=None, obs_data=None, params_for_id=None, kind=kind,
+                    depends_on=list(fixed_from), fixed_from=fixed_from,
+                    fixed_parameters=fixed_parameters, parts=parts, tie=tie,
+                    settings=settings, description=value.get('description', '') or '')
     if kind == 'reduction':
         settings = dict(value.get('settings') or {})
         other = sorted(set(settings) - {'param_reduction_options'})
@@ -749,6 +840,8 @@ def _step(value, where, base_dir):
         raise WorkflowError(f'{label}: a step that uses an emulator ("emulator_from") runs on '
                             f'the emulation step\'s model, with the values that step was given; '
                             f'it has no "fixed_from" or "result_from" of its own.')
+    if kind == 'uq' and 'model' not in value:
+        return _shared_fit_uq_step(value, step_id, label, refs['result_from'], base_dir)
     model = _model(value['model'], base_dir)
     submodule, module = value.get('submodule'), value.get('module')
     if kind in SWEEP_KINDS and model.kind == 'selection':
@@ -780,6 +873,46 @@ def _step(value, where, base_dir):
                 params_for_id_from=refs['params_for_id_from'],
                 start_from=refs['start_from'], emulator_dir=emulator_path,
                 sweep=_step_sweep(value) if kind in SWEEP_KINDS else {},
+                settings=_settings(value.get('settings', {}), base_dir),
+                description=value.get('description', '') or '')
+
+
+def _part(value, step_id, settings, where, base_dir, fixed_entries):
+    '''A part of shared fit step ``step_id``: a calibration step of id ``<step_id>/<part id>``,
+    given the shared fit's ``fixed_from`` and its ``settings`` under the part's own.'''
+    raw = dict(value, id=f'{step_id}{PART_SEP}{value["id"].strip()}', kind=DEFAULT_KIND)
+    part = _step(raw, where, base_dir, fixed_entries)
+    part.part_of = step_id
+    part.settings = _merge_settings(settings, part.settings)
+    return part
+
+
+def _merge_settings(base, over):
+    '''``over`` on top of ``base``, one level of dict merge (as Workflow.step_settings).'''
+    merged = copy.deepcopy(base)
+    for key, value in over.items():
+        if isinstance(value, dict) and isinstance(merged.get(key), dict):
+            merged[key] = {**merged[key], **copy.deepcopy(value)}
+        else:
+            merged[key] = copy.deepcopy(value)
+    return merged
+
+
+def _shared_fit_uq_step(value, step_id, label, result_from, base_dir):
+    '''A uq step with no model: it samples the shared fit step ``result_from`` names, on its parts'
+    models, obs_data and params_for_id (that it is a shared fit step: ``_check_uq_step``).'''
+    if not result_from:
+        raise WorkflowError(f'{label}: a uq step with no model samples a shared fit step; give '
+                            f'"result_from" naming it, or a "model".')
+    named = sorted(k for k in ('obs_data', 'params_for_id', 'params_for_id_from', 'fixed_from',
+                               'priors_from', 'emulator_from', 'emulator_dir', 'start_from',
+                               'submodule', 'module', 'module_map') if k in value)
+    if named:
+        raise WorkflowError(f'{label}: a uq step with no model samples the shared fit step '
+                            f'"{result_from}" on its parts\' models and data, so it names no '
+                            f'{named}.')
+    return Step(id=step_id, model=None, obs_data=None, params_for_id=None, kind='uq',
+                depends_on=[result_from], result_from=result_from,
                 settings=_settings(value.get('settings', {}), base_dir),
                 description=value.get('description', '') or '')
 
@@ -856,9 +989,9 @@ def check_workflow(workflow):
                         f'{" or ".join(wanted)} step.')
         if step.emulator_from:
             emulation = workflow.step(step.emulator_from)
-            differ = [k for k in ('model', 'obs_data', 'params_for_id', 'params_for_id_from')
+            differ = [k for k in ('model', 'params_for_id', 'params_for_id_from')
                       if getattr(step, k) != getattr(emulation, k)]
-            if workflow.holds_entries(step) and not set(differ) & {'model', 'obs_data'}:
+            if workflow.holds_entries(step) and 'model' not in differ:
                 # a reduction's parameters, calibrated on the emulator of all of them
                 reduction = workflow.step(step.params_for_id_from)
                 if workflow.reduced_from(reduction) != (emulation.params_for_id,
@@ -879,7 +1012,7 @@ def check_workflow(workflow):
                 raise WorkflowError(
                     f'step "{step.id}" uses the emulator of "{emulation.id}" but names a '
                     f'different {" and ".join(differ)}. An emulator answers only for what it '
-                    f'was trained on: give the same model, obs_data and params_for_id (or '
+                    f'was trained on: give the same model and params_for_id (or '
                     f'params_for_id_from).')
         if step.sensitivity_from:
             method = (workflow.step_settings(workflow.step(step.sensitivity_from))
@@ -907,6 +1040,8 @@ def check_workflow(workflow):
             _check_sweep_step(workflow, step)
         if step.kind == 'combine':
             _check_combine_step(workflow, step)
+        if step.kind == 'shared_fit':
+            _check_shared_fit_step(workflow, step)
         if step.kind == 'figure':
             from libcuflynx.calibration_workflow.figures import check_figure_step
             check_figure_step(workflow, step)
@@ -1001,6 +1136,15 @@ def _check_uq_step(workflow, step):
                             f'workflow\'s): its method, and for mcmc num_steps and num_walkers; '
                             f'{{}} for MCMC with the defaults.')
     method = uq_method(settings)
+    if step.model is None:
+        source = workflow.step(step.result_from)
+        if source.kind != 'shared_fit':
+            raise WorkflowError(f'uq step "{step.id}" with no model samples a shared fit step; '
+                                f'"{source.id}" is a {source.kind} step (name the model to '
+                                f'sample one).')
+        if method != 'mcmc':
+            raise WorkflowError(f'uq step "{step.id}" samples the shared fit step "{source.id}" '
+                                f'with MCMC; UQ_options.method is {method!r}.')
     if method not in UQ_METHODS:
         raise WorkflowError(f'uq step "{step.id}": UQ_options.method is {method!r}; one of '
                             f'{list(UQ_METHODS)}.')
@@ -1032,6 +1176,27 @@ def cost_type(settings):
     if settings.get('DEBUG'):
         options.update(settings.get('debug_optimiser_options') or {})
     return options.get('cost_type')
+
+
+def _check_shared_fit_step(workflow, step):
+    '''A shared fit step fits two or more parts, each with its own id; a tie names two or more
+    values, each in one tie.'''
+    where = f'shared fit step "{step.id}"'
+    ids = [part.part_id for part in step.parts]
+    twice = sorted({i for i in ids if ids.count(i) > 1})
+    if twice:
+        raise WorkflowError(f'{where}: two of its "parts" have the id {twice}; give each its '
+                            f'own.')
+    if len(step.parts) < 2:
+        raise WorkflowError(f'{where}: "parts" are the models fitted together, two or more.')
+    names = [name for group in step.tie for name in group]
+    short = [group for group in step.tie if len(set(group)) < 2]
+    if short:
+        raise WorkflowError(f'{where}: each "tie" names two or more target values; {short} '
+                            f'does not.')
+    again = sorted({n for n in names if names.count(n) > 1})
+    if again:
+        raise WorkflowError(f'{where}: {again} are in more than one tie; put them in one.')
 
 
 def _check_combine_step(workflow, step):

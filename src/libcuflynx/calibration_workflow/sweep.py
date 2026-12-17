@@ -161,6 +161,7 @@ class PointRunner:
         from libcuflynx.protocol_runners.protocol_runner import ProtocolRunner
 
         self.outputs = list(outputs)
+        self.model_path = model_path
         from libcuflynx.parsers.PrimitiveParsers import SOLVER_SCHEMA
         solver = settings.get('solver') or SOLVER_SCHEMA['default_solver_by_model_type'].get(
             settings.get('model_type'), DEFAULT_SOLVER)
@@ -214,7 +215,7 @@ class PointRunner:
                 self.runner._apply_protocol_info(self.protocol)
                 predicted = predict_on(self.runner._executor, self.protocol,
                                        self.prediction_info, self.funcs, id_param_names=names,
-                                       id_param_vals=values)
+                                       id_param_vals=values, model_path=self.model_path)
                 features, validation = predicted.features, predicted.validation
         except Exception:
             self.runner.sim_helper.reset_and_clear()

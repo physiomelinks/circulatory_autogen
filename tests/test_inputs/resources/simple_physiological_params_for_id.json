@@ -1,0 +1,48 @@
+{
+ "version": 1,
+ "params": [
+  {
+   "targets": [
+    "heart/lv/q_init"
+   ],
+   "min": 0.0014,
+   "max": 0.004,
+   "name_for_plotting": "q_{sbv}"
+  },
+  {
+   "targets": [
+    "leg_L_T/R_T",
+    "leg_R_T/R_T"
+   ],
+   "min": 600000.0,
+   "max": 5000000000.0,
+   "name_for_plotting": "R_{Tleg}"
+  },
+  {
+   "targets": [
+    "arm_L_T/R_T",
+    "arm_R_T/R_T"
+   ],
+   "min": 600000.0,
+   "max": 50000000000.0,
+   "name_for_plotting": "R_{Tarm}"
+  },
+  {
+   "targets": [
+    "head_L_T/R_T",
+    "head_R_T/R_T"
+   ],
+   "min": 600000.0,
+   "max": 50000000000.0,
+   "name_for_plotting": "R_{Thead}"
+  },
+  {
+   "targets": [
+    "trunk_C_T/R_T"
+   ],
+   "min": 600000.0,
+   "max": 5000000000.0,
+   "name_for_plotting": "R_{Ttrunk}"
+  }
+ ]
+}

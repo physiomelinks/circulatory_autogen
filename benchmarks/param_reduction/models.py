@@ -23,7 +23,7 @@ import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
-RESOURCES = os.path.join(REPO, 'resources')
+RESOURCES = os.path.join(REPO, 'tests', 'test_inputs', 'resources')
 
 
 @dataclass

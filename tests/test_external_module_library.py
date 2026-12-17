@@ -1,7 +1,7 @@
 """
-Tests for ``module_library_dirs`` / ``use_builtin_modules``: generating models from an
-external, per-module-directory library (e.g. physiome-modules) instead of, or as
-well as, the built-in modules.
+Tests for ``module_library_dirs`` and ``external_modules_dir``: generating models from a
+per-module-directory library (laid out like physiome-modules) or a flat directory of modules,
+beside the pinned physiome-modules release.
 """
 import os
 import textwrap
@@ -11,8 +11,9 @@ import pytest
 
 from libcuflynx.scripts.script_generate_with_new_architecture import generate_with_new_architecture
 from libcuflynx.solver_wrappers import get_simulation_helper
-from libcuflynx.utilities.module_library import ModuleShadowWarning, ModuleSources, collect_units
-from libcuflynx.utilities.package_resources import builtin_modules_dir
+from libcuflynx.utilities.module_library import ModuleSources, collect_units
+
+from _module_library import module_sources
 
 DECAY_CELLML = """\
 <?xml version='1.0' encoding='UTF-8'?>
@@ -94,7 +95,7 @@ def _write_resources(resources_dir, prefix, module_type, k=0.5, x_init=2.0):
                          """))
 
 
-def _config(tmp_path, prefix, library_dir, use_builtin_modules):
+def _config(tmp_path, prefix, library_dir):
     config = {
         'file_prefix': prefix,
         'input_param_file': f'{prefix}_parameters.json',
@@ -105,30 +106,25 @@ def _config(tmp_path, prefix, library_dir, use_builtin_modules):
         'module_library_dirs': [library_dir],
         'DEBUG': False,
     }
-    if use_builtin_modules is not None:
-        config['use_builtin_modules'] = use_builtin_modules
     return config
 
 
 @pytest.mark.integration
-def test_module_library_dir_only(tmp_path):
-    """With built-ins off, a model is generated from the library alone, and its units come
-    from the module's own units file."""
+def test_module_library_dir(tmp_path):
+    """A model is generated from a module in module_library_dirs, and its units come from the
+    module's own units file."""
     library_dir = str(tmp_path / 'library')
     _write_module(library_dir, 'decay', 'decay', 'decay_type')
     _write_resources(str(tmp_path / 'resources'), 'lib_decay', 'decay')
 
-    config = _config(tmp_path, 'lib_decay', library_dir, use_builtin_modules=False)
+    config = _config(tmp_path, 'lib_decay', library_dir)
     assert generate_with_new_architecture(False, config)
 
     generated_dir = tmp_path / 'generated_models' / 'lib_decay'
     modules_text = (generated_dir / 'lib_decay_modules.cellml').read_text()
     assert '<component name="decay_type"' in modules_text
-    # No built-in component made it into the model.
-    assert 'Lotka_Volterra' not in modules_text
     units_text = (generated_dir / 'lib_decay_units.cellml').read_text()
     assert 'lib_test_per_second' in units_text
-    assert 'J_per_m3' not in units_text  # built-in units.cellml was not used
 
     # The library model runs and matches x = x_init * exp(-k t).
     helper = get_simulation_helper(model_path=str(generated_dir / 'lib_decay.cellml'),
@@ -140,50 +136,10 @@ def test_module_library_dir_only(tmp_path):
     np.testing.assert_allclose(x, 2.0 * np.exp(-0.5 * t), rtol=1e-4)
 
 
-@pytest.mark.integration
-def test_module_library_redefines_builtin_when_builtins_off(tmp_path):
-    """A library may redefine a built-in (module_type, module_subtype) once built-ins are off."""
-    library_dir = str(tmp_path / 'library')
-    _write_module(library_dir, 'Lotka_Volterra', 'Lotka_Volterra', 'Lotka_Volterra_lib')
-    _write_resources(str(tmp_path / 'resources'), 'lib_lv', 'Lotka_Volterra')
-
-    config = _config(tmp_path, 'lib_lv', library_dir, use_builtin_modules=False)
-    assert generate_with_new_architecture(False, config)
-
-
-@pytest.mark.integration
-def test_module_library_redefines_builtin_with_a_warning_when_builtins_on(tmp_path):
-    """With built-ins on, a library's redefinition of a built-in pair wins over it (the more
-    specific source), with a ModuleShadowWarning: it used to stop generation as a duplicate.
-    See also tests/test_module_source_precedence.py."""
-    library_dir = str(tmp_path / 'library')
-    _write_module(library_dir, 'Lotka_Volterra', 'Lotka_Volterra', 'Lotka_Volterra_lib')
-    _write_resources(str(tmp_path / 'resources'), 'lib_lv_dup', 'Lotka_Volterra')
-
-    config = _config(tmp_path, 'lib_lv_dup', library_dir, use_builtin_modules=None)
-    with pytest.warns(ModuleShadowWarning, match='Lotka_Volterra/nn'):
-        assert generate_with_new_architecture(False, config)
-    modules_text = (tmp_path / 'generated_models' / 'lib_lv_dup'
-                    / 'lib_lv_dup_modules.cellml').read_text()
-    assert '<component name="Lotka_Volterra_lib"' in modules_text
-    assert '<component name="Lotka_Volterra">' not in modules_text
-
-
-def test_module_sources_default_is_builtin_library():
-    """Without the new keys, sources are exactly the built-in (and user) modules."""
-    sources = ModuleSources({'external_modules_dir': None})
-    builtin = builtin_modules_dir()
-    assert os.path.join(builtin, 'units.cellml') in sources.units_files
-    assert os.path.join(builtin, 'heart_modules.cellml') in sources.cellml_files
-    assert any(p.startswith(builtin) and p.endswith('.json') for p in sources.config_files)
-    assert sources.base_script == os.path.join(builtin, 'base_script.cellml')
-
-
-def test_module_sources_library_recursive_and_builtins_off(tmp_path):
+def test_module_sources_library_recursive(tmp_path):
     library_dir = str(tmp_path / 'library')
     _write_module(library_dir, 'decay', 'decay', 'decay_type')
-    sources = ModuleSources({'external_modules_dir': None, 'use_builtin_modules': False,
-                             'module_library_dirs': library_dir})
+    sources = module_sources(external_modules_dir=None, module_library_dirs=library_dir)
     assert [os.path.basename(p) for p in sources.cellml_files] == ['decay_modules.cellml']
     assert [os.path.basename(p) for p in sources.config_files] == ['decay_modules_config.json']
     assert [os.path.basename(p) for p in sources.units_files] == ['decay_units.cellml']
@@ -196,6 +152,27 @@ def test_identical_units_in_several_files_written_once(tmp_path):
     b = _write_module(library_dir, 'b', 'b', 'b_type')
     units = collect_units([os.path.join(a, 'a_units.cellml'), os.path.join(b, 'b_units.cellml')])
     assert [name for name, _ in units] == ['lib_test_per_second']
+
+
+def test_units_written_with_different_number_formats_are_the_same(tmp_path):
+    '''``-1`` and ``-1.0`` are one exponent (the fermenter benchmark's volt_per_sec and the
+    pinned library's), so the unit is written once, not refused.'''
+    library_dir = str(tmp_path / 'library')
+    a = _write_module(library_dir, 'a', 'a', 'a_type', units_exponent='-1')
+    b = _write_module(library_dir, 'b', 'b', 'b_type', units_exponent='-1.0')
+    units = collect_units([os.path.join(a, 'a_units.cellml'), os.path.join(b, 'b_units.cellml')])
+    assert [name for name, _ in units] == ['lib_test_per_second']
+
+
+def test_a_default_exponent_written_or_left_out_is_the_same():
+    from libcuflynx.utilities.module_library import _canonical_units
+    written = '<units name="u"><unit units="volt" exponent="1" multiplier="1.0"/></units>'
+    left_out = '<units name="u"><unit units="volt"/></units>'
+    assert _canonical_units(written) == _canonical_units(left_out)
+    assert _canonical_units('<units name="L"><unit units="meter" prefix="deci" exponent="3"/></units>') \
+        == _canonical_units('<units name="L"><unit units="metre" prefix="deci" exponent="3.0"/></units>')
+    assert _canonical_units(written) != _canonical_units(
+        '<units name="u"><unit units="volt" multiplier="1000"/></units>')
 
 
 def test_conflicting_units_raise(tmp_path):
@@ -212,10 +189,9 @@ def test_missing_library_dir_raises(tmp_path):
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize('use_builtin_modules', [True, False])
-def test_user_units_in_external_modules_dir(tmp_path, use_builtin_modules):
+def test_user_units_in_external_modules_dir(tmp_path):
     """A ``user_units.cellml`` in a flat external_modules_dir supplies the units of the
-    modules next to it, with or without the built-in modules (issue #603)."""
+    modules next to it (issue #603)."""
     library_dir = str(tmp_path / 'library')
     module_dir = _write_module(library_dir, 'decay', 'decay', 'decay_type')
     external_dir = tmp_path / 'external_modules'
@@ -225,7 +201,7 @@ def test_user_units_in_external_modules_dir(tmp_path, use_builtin_modules):
     os.replace(os.path.join(module_dir, 'decay_units.cellml'), external_dir / 'user_units.cellml')
     _write_resources(str(tmp_path / 'resources'), 'ext_decay', 'decay')
 
-    config = _config(tmp_path, 'ext_decay', None, use_builtin_modules)
+    config = _config(tmp_path, 'ext_decay', None)
     del config['module_library_dirs']
     config['external_modules_dir'] = str(external_dir)
     assert generate_with_new_architecture(False, config)
@@ -239,3 +215,45 @@ def test_user_units_in_external_modules_dir(tmp_path, use_builtin_modules):
     x = np.asarray(helper.get_results([['decay/x']], flatten=True)).ravel()
     t = np.asarray(helper.get_time())
     np.testing.assert_allclose(x, 2.0 * np.exp(-0.5 * t), rtol=1e-4)
+
+
+def _write_version_renames(directory, entries):
+    import json
+    os.makedirs(directory, exist_ok=True)
+    with open(os.path.join(directory, 'version_renames.json'), 'w') as f:
+        json.dump(entries, f)
+
+
+@pytest.mark.unit
+def test_a_renamed_version_names_its_replacement(tmp_path):
+    """A module array naming a version the library's version_renames.json renamed (here twice)
+    raises CAInputError naming the version it is now and the reasons."""
+    from libcuflynx.errors import CAInputError
+    library_dir = str(tmp_path / 'library')
+    _write_module(library_dir, 'decay', 'decay', 'decay_type')
+    _write_version_renames(library_dir, [
+        {'from': ['old_decay', 'nn'], 'to': ['decay', 'v0'], 'reason': 'folded into decay'},
+        {'from': ['decay', 'v0'], 'to': ['decay', 'nn'], 'reason': 'version renamed'}])
+    _write_resources(str(tmp_path / 'resources'), 'renamed', 'old_decay')
+    with pytest.raises(CAInputError, match=r'module_type = old_decay and module_subtype = nn was '
+                       r'renamed \(folded into decay; then version renamed\): it is now '
+                       r'module_type = decay and module_subtype = nn'):
+        generate_with_new_architecture(False, _config(tmp_path, 'renamed', library_dir))
+
+    # a version no file renames keeps the plain not-found error
+    _write_resources(str(tmp_path / 'resources'), 'renamed', 'missing_decay')
+    with pytest.raises(CAInputError, match="module_subtype = nn doesn't exist"):
+        generate_with_new_architecture(False, _config(tmp_path, 'renamed', library_dir))
+
+
+@pytest.mark.unit
+def test_version_renames_of_a_checkout_and_of_its_modules_folder(tmp_path):
+    from libcuflynx.utilities.module_library import version_renames
+    checkout, modules = tmp_path / 'checkout', tmp_path / 'release'
+    _write_version_renames(str(checkout / 'modules'), [{'from': ['a', 'nn'], 'to': ['a', 'v01']}])
+    _write_version_renames(str(modules), [{'from': ['a', 'nn'], 'to': ['a', 'v02']},
+                                          {'from': ['b', 'nn'], 'to': ['c', 'v01']}])
+    renames = version_renames([str(checkout), str(modules)])
+    assert {k: tuple(e['to']) for k, e in renames.items()} == {('a', 'nn'): ('a', 'v01'),
+                                                               ('b', 'nn'): ('c', 'v01')}
+    assert version_renames([str(tmp_path / 'empty')]) == {}

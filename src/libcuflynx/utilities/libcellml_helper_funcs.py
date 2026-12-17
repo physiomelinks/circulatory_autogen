@@ -45,9 +45,10 @@ def _dump_issues(source_method_name, logger):
 
 
 def parse_model(filename, strict_mode):
-    cellml_file = open(filename)
+    with open(filename) as cellml_file:
+        text = cellml_file.read()
     parser = Parser(strict_mode)
-    model = parser.parseModel(cellml_file.read())
+    model = parser.parseModel(text)
     _dump_issues("parse_model", parser)
     libcellml_utils.print_issues(parser)
     return model

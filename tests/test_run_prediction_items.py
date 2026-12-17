@@ -146,6 +146,21 @@ def test_run_prediction_items_validation_for_items_with_values(model):
     assert items[0]["rmse"] == pytest.approx(abs(result.features["x_max"] - 1.2))
 
 
+def test_validation_compares_a_directly_read_item_in_its_own_unit(model):
+    """comp/x is dimensionless; a series of it given in percent is compared in percent."""
+    def series(unit, scale):
+        return {"data_item_name": "x_series", "operands": ["comp/x"], "unit": unit,
+                "experiment_idx": 0, "subexperiment_idx": 1, "data_type": "series",
+                "obs_dt": 0.5, "value": [0.0, 0.3 * scale, 1.1 * scale], "std": 0.1 * scale}
+    plain, percent = (run_prediction_items(model, _obs([series(unit, scale)]), _DT,
+                                           _SOLVER_INFO).validation["items"][0]
+                      for unit, scale in (("dimensionless", 1.0), ("percent", 100.0)))
+    np.testing.assert_allclose(percent["model"], np.asarray(plain["model"]) * 100)
+    assert percent["mean_abs_z"] == pytest.approx(plain["mean_abs_z"])
+    assert percent["nrmse"] == pytest.approx(plain["nrmse"])
+    assert percent["unit"] == "percent"
+
+
 @pytest.mark.integration
 def test_run_prediction_items_unresolved_names_reported_together(model):
     items = [dict(_ITEMS[0], operands=["comp/nope_a"]),

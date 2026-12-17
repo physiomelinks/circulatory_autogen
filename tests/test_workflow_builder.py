@@ -29,6 +29,7 @@ from libcuflynx.external_testing.workflow_library import (EMULATOR_SETTINGS, IA_
 from libcuflynx.param_id.operation_funcs import series_to_constant
 from libcuflynx.schemas import CALIBRATION_WORKFLOW_SCHEMA, load_schema
 from libcuflynx.utilities.user_funcs_file import HEADERS, read_funcs_file
+from libcuflynx.utilities.mpi_utils import launcher_environment
 
 LIBRARY_WORKFLOWS = ('twin_split', 'chain_rest', 'chain_analysed', 'chain_pipeline',
                      'chain_array')
@@ -1054,7 +1055,7 @@ def test_a_submodule_used_through_its_package_is_imported(tmp_path):
     done = subprocess.run(
         [sys.executable, '-c', 'import runpy, sys; import numpy as np; '
          'print(runpy.run_path(sys.argv[1])["through_its_package"](np.ones(3)))', path],
-        capture_output=True, text=True)
+        capture_output=True, text=True, env=launcher_environment(os.environ))
     assert done.returncode == 0, done.stderr
     assert done.stdout.strip() == '1.0'
 
@@ -1485,6 +1486,8 @@ def test_show_plan_and_show_status_print_a_line_for_each_step(library, tmp_path,
     wf = _chain(library, tmp_path / 'wf')
     assert wf.show_plan() is None
     lines = capsys.readouterr().out.splitlines()
+    # planning generates the models, which print before the plan does
+    lines = lines[next(i for i, line in enumerate(lines) if line.startswith('[workflow]')):]
     assert lines[0].startswith('[workflow] chain_built: 2 steps, in run order')
     assert lines[1].split() == ['step', 'kind', 'model', 'takes', 'from', 'gives']
     assert lines[2].split()[:3] == ['fit_a', 'calibration', 'lin_a/v1/fit_a']

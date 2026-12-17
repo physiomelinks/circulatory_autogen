@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<model xmlns="http://www.cellml.org/cellml/2.0#" xmlns:cellml="http://www.cellml.org/cellml/2.0#" name="heart_period">
+  <units name="per_minute"><unit units="second" exponent="-1" multiplier="0.016666666666666666"/></units>
+  <units name="per_second"><unit units="second" exponent="-1"/></units>
+  <component name="derivation">
+    <variable name="HR" units="per_second" initial_value="1"/>
+    <variable name="T" units="second"/>
+    <math xmlns="http://www.w3.org/1998/Math/MathML" xmlns:cellml="http://www.cellml.org/cellml/2.0#">
+      <apply><eq/><ci>T</ci><apply><divide/><cn cellml:units="dimensionless">1</cn><ci>HR</ci></apply></apply>
+    </math>
+  </component>
+</model>

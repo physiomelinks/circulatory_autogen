@@ -66,7 +66,7 @@ from libcuflynx.utilities.supermodules import (instance_values_from_version,
 from _parameters import MODULE, read_parameters, write_parameters
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-RESOURCES_DIR = os.path.join(REPO_ROOT, 'resources')
+RESOURCES_DIR = os.path.join(REPO_ROOT, 'tests', 'test_inputs', 'resources')
 
 # --------------------------------------------------------------------------------------------
 # the real module library
@@ -86,8 +86,7 @@ def real_library():
     from libcuflynx.utilities.module_library import ModuleSources
     # the library holds its own copies of the built-in modules, so it is used alone, as its
     # own harness does
-    files = ModuleSources({'module_library_dirs': [modules],
-                           'use_builtin_modules': False}).config_files
+    files = module_library.module_sources(module_library_dirs=[modules]).config_files
     return types.SimpleNamespace(modules=modules, files=files,
                                  components=load_component_registry(files),
                                  supermodules=load_supermodule_registry(files))
@@ -743,6 +742,23 @@ def test_a_model_with_the_older_instance_directory_is_refused(tmp_path, library)
 
 
 @pytest.mark.unit
+def test_a_placeholder_value_in_a_parameterisation_is_left_out(tmp_path):
+    """physiome-modules gives a value it has none for (a boundary condition a connected module
+    supplies) as "TODO": that row is not read, so the parameter is unset rather than "TODO"."""
+    from libcuflynx.utilities.parameterisations import parameterisation_rows
+    config_path = tmp_path / 'm_v1_modules_config.json'
+    path = tmp_path / 'parameterisations' / 'default' / 'default_parameters.json'
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({'schema_version': 1, 'global': {}, 'C': {
+        'value': 1e-9, 'units': 'm6_per_J', 'data_reference': 'r'}, 'v_in': {
+        'value': 'TODO', 'units': 'm3_per_s', 'data_reference': 'TODO'}}))
+    entry = {'module_type': 'm', 'module_subtype': 'v1', 'config_path': str(config_path),
+             'default_parameterisation': 'default'}
+    _, rows = parameterisation_rows(entry, None, 'test')
+    assert [row['variable_name'] for row in rows] == ['C']
+
+
+@pytest.mark.unit
 def test_a_parameterisation_csv_is_refused_naming_the_converter(tmp_path, library):
     config, directory = _probe(tmp_path)
     csv_path = os.path.join(directory, 'parameterisations', 'old', 'old_parameters.csv')
@@ -882,7 +898,7 @@ def test_generation_uses_parameterisations_and_the_host_file_wins(tmp_path, real
     config = {'file_prefix': prefix, 'input_param_file': f'{prefix}_parameters.json',
               'model_type': 'cellml', 'solver': 'CVODE_myokit', 'resources_dir': str(resources),
               'generated_models_dir': str(generated), 'module_library_dirs': [lib.modules],
-              'use_builtin_modules': False, 'DEBUG': False}
+              'DEBUG': False}
     assert generate_with_new_architecture(False, config), f'generation of {prefix} failed'
     # the generated model's parameters, named as the model names them
     params = {row['variable_name']: (row['value'], row['data_reference'])

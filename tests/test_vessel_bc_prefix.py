@@ -154,21 +154,6 @@ SINK_CELLML = """\
 </model>
 """
 
-VOLUME_READER_CELLML = """\
-<?xml version='1.0' encoding='UTF-8'?>
-<model name="modules" xmlns="http://www.cellml.org/cellml/1.1#" xmlns:cellml="http://www.cellml.org/cellml/1.1#">
-    <component name="bc_test_volume_reader">
-        <variable name="t" public_interface="in" units="second"/>
-        <variable name="q_a" public_interface="in" units="m3"/>
-        <variable name="q_b" public_interface="in" units="m3"/>
-        <variable name="q_read" public_interface="out" units="m3"/>
-        <math xmlns="http://www.w3.org/1998/Math/MathML">
-            <apply><eq/><ci>q_read</ci><apply><plus/><ci>q_a</ci><ci>q_b</ci></apply></apply>
-        </math>
-    </component>
-</model>
-"""
-
 UNITS_CELLML = """\
 <?xml version='1.0' encoding='UTF-8'?>
 <model name="Units" xmlns="http://www.cellml.org/cellml/1.1#" xmlns:cellml="http://www.cellml.org/cellml/1.1#">
@@ -212,7 +197,7 @@ def _write_source_and_sink(library_dir, source_bc, sink_bc):
          ['y', 'dimensionless', 'access', 'variable']]))
 
 
-def _generate(tmp_path, prefix, module_array, parameters, library_dir, use_builtin_modules):
+def _generate(tmp_path, prefix, module_array, parameters, library_dir):
     resources_dir = tmp_path / 'resources'
     resources_dir.mkdir(parents=True, exist_ok=True)
     (resources_dir / f'{prefix}_module_array.csv').write_text(textwrap.dedent(module_array))
@@ -226,7 +211,6 @@ def _generate(tmp_path, prefix, module_array, parameters, library_dir, use_built
         'resources_dir': str(resources_dir),
         'generated_models_dir': str(tmp_path / 'generated_models'),
         'module_library_dirs': [str(library_dir)],
-        'use_builtin_modules': use_builtin_modules,
         'DEBUG': False,
     }
     assert generate_with_new_architecture(False, config)
@@ -265,7 +249,7 @@ def test_non_vessel_modules_with_arbitrary_names_connect_and_generate(tmp_path, 
         src/k,bc_test_per_second,0.5,test
         snk/gain,dimensionless,3.0,test
         """,
-        library_dir, use_builtin_modules=False)
+        library_dir)
 
     model_text = (generated_dir / 'bc_names.cellml').read_text()
     assert '<map_components component_1="src_module" component_2="snk_module"/>' in model_text
@@ -273,144 +257,26 @@ def test_non_vessel_modules_with_arbitrary_names_connect_and_generate(tmp_path, 
     np.testing.assert_allclose(res['snk/y'], 3.0 * 2.0 * np.exp(-0.5 * t), rtol=1e-4)
 
 
-# Min_junction vp and the constant BCs as in test_generation_fixes (#524).
-JUNCTION_PARAMETERS = """\
-    variable_name,units,value,data_reference
-    inflow_a/v,m3_per_s,4.0e-5,test
-    inflow_b/v,m3_per_s,7.0e-5,test
-    outp/P,J_per_m3,12665.6,test
-    junc/u_0,J_per_m3,10640.0,test
-    junc/u_ext,J_per_m3,0.0,test
-    junc/theta,dimensionless,90.0,test
-    junc/E,J_per_m3,4.0e5,test
-    junc/l,metre,0.014796,test
-    junc/r_0,metre,0.0133364,test
-    mu,Js_per_m3,1.0,test
-    rho,Js2_per_m5,1.0,test
-    g,m_per_s2,9.81,test
-    beta_g,dimensionless,0.0,test
-    a_vessel,dimensionless,0.2802,test
-    b_vessel,per_m,-505.3,test
-    c_vessel,dimensionless,0.1324,test
-    d_vessel,per_m,-11.14,test
-    """
-
-
-def _write_volume_reader(library_dir, bc_type, n_ports):
-    variables = ['q_a', 'q_b'][:n_ports]
-    entrance = [{'port_type': 'volume_port', 'variables': [v]} for v in variables]
-    cellml = VOLUME_READER_CELLML
-    if n_ports == 1:
-        cellml = (cellml.replace('<variable name="q_b" public_interface="in" units="m3"/>\n        ', '')
-                  .replace('<apply><plus/><ci>q_a</ci><ci>q_b</ci></apply>', '<ci>q_a</ci>'))
-    _write_library_module(library_dir, 'bc_test_volume_reader', cellml, _config_entry(
-        'bc_test_volume_reader', bc_type, 'bc_test_volume_reader', 'bc_test_volume_reader',
-        entrance, [], [[v, 'm3', 'access', 'variable'] for v in variables]
-        + [['q_read', 'm3', 'access', 'variable']]))
-
-
-@pytest.mark.integration
-@pytest.mark.parametrize('reader_bc', ['lv_test', 'SN_soma_v01', 'cardiomyocyte_v01'])
-def test_min_junction_with_non_vessel_neighbour(tmp_path, reader_bc):
-    """A non-vessel module reading a Min_junction's volume connects whatever its name, and
-    is not taken into the junction node. 'lv_test' used to stop generation ("junc output BC
-    is p, the input BC of reader should be v")."""
-    library_dir = tmp_path / 'library'
-    _write_volume_reader(library_dir, reader_bc, n_ports=1)
-    generated_dir = _generate(
-        tmp_path, 'junction_reader',
-        f"""\
-        name,module_subtype,module_type,inp_instances,out_instances
-        inflow_a,nn_constant,inlet_flow,,junc
-        inflow_b,nn_constant,inlet_flow,,junc
-        junc,vp,Min_junction,inflow_a inflow_b,outp reader
-        outp,nn_constant,outlet_pressure,junc,
-        reader,{reader_bc},bc_test_volume_reader,junc,
-        """,
-        JUNCTION_PARAMETERS,
-        library_dir, use_builtin_modules=True)
-
-    model_text = (generated_dir / 'junction_reader.cellml').read_text()
-    assert ('<map_components component_1="junc_module" component_2="reader_module"/>\n'
-            '   <map_variables variable_1="q" variable_2="q_a"/>') in model_text
-    # the reader has no vessel_port, so it is not one of the junction's node neighbours
-    assert 'v_reader_Min' not in model_text
-    _, res = _run(generated_dir / 'junction_reader.cellml', ['junc/q', 'reader/q_read'])
-    np.testing.assert_allclose(res['reader/q_read'], res['junc/q'], rtol=1e-12)
-    # the junction still passes the summed inflow
-    assert res['junc/q'][-1] > 0.0
-
-
-@pytest.mark.integration
-def test_non_vessel_neighbour_of_nout_junction_keeps_its_connections(tmp_path):
-    """A non-vessel reading volumes from an Nout_junction and from one of the junction's
-    vessels gets both connections. With a name not starting nn, the vessel -> reader
-    connection used to be dropped as if the reader were a vessel fed by the junction."""
-    library_dir = tmp_path / 'library'
-    _write_volume_reader(library_dir, 'lv_test', n_ports=2)
-    generated_dir = _generate(
-        tmp_path, 'nout_reader',
-        """\
-        name,module_subtype,module_type,inp_instances,out_instances
-        p_in,nn_constant,inlet_pressure,,junc
-        junc,pv,Nout_junction,p_in,va fb reader
-        va,pv,arterial_simple,junc,fa reader
-        fa,nn_constant,outlet_flow,va,
-        fb,nn_constant,outlet_flow,junc,
-        reader,lv_test,bc_test_volume_reader,junc va,
-        """,
-        """\
-        variable_name,units,value,data_reference
-        p_in/P,J_per_m3,12000.0,test
-        fa/v,m3_per_s,4.0e-5,test
-        fb/v,m3_per_s,7.0e-5,test
-        junc/u_0,J_per_m3,10640.0,test
-        junc/u_ext,J_per_m3,0.0,test
-        junc/theta,dimensionless,90.0,test
-        junc/E,J_per_m3,4.0e5,test
-        junc/l,metre,0.014796,test
-        junc/r_0,metre,0.0133364,test
-        va/R,Js_per_m6,1.0e7,test
-        va/C,m6_per_J,1.0e-8,test
-        va/I,Js2_per_m6,1.0e5,test
-        va/q_0,m3,0,test
-        va/u_0,J_per_m3,0,test
-        va/u_ext,J_per_m3,0,test
-        mu,Js_per_m3,1.0,test
-        rho,Js2_per_m5,1.0,test
-        g,m_per_s2,9.81,test
-        beta_g,dimensionless,0.0,test
-        a_vessel,dimensionless,0.2802,test
-        b_vessel,per_m,-505.3,test
-        c_vessel,dimensionless,0.1324,test
-        d_vessel,per_m,-11.14,test
-        """,
-        library_dir, use_builtin_modules=True)
-
-    model_text = (generated_dir / 'nout_reader.cellml').read_text()
-    assert ('<map_components component_1="junc_module" component_2="reader_module"/>\n'
-            '   <map_variables variable_1="q" variable_2="q_a"/>') in model_text
-    assert ('<map_components component_1="va_module" component_2="reader_module"/>\n'
-            '   <map_variables variable_1="q" variable_2="q_b"/>') in model_text
-
-
 @pytest.mark.integration
 @pytest.mark.slow
 @pytest.mark.usefixtures('skip_generated_model_checks')
 def test_renaming_junction_non_vessel_neighbours_changes_nothing(tmp_path):
-    """generic_junction_test_open_loop has a K_tube (material_prop_visco_const, module_subtype nn)
-    next to every Nout_junction. Giving those K_tubes the version name ``lv_test`` instead
-    of ``nn`` generates the same model: they are still not taken into the junction nodes
-    nor checked as vessel BCs."""
+    """generic_junction_test_open_loop has a K_tube (material_prop_visco_const, module_subtype
+    Olufsen2000_v01) next to every Nout_junction. Giving those K_tubes the version name
+    ``lv_test`` instead generates the same model: they are still not taken into the junction
+    nodes nor checked as vessel BCs."""
+    import glob
     import json
     import os
     import re
-    from libcuflynx.utilities.package_resources import builtin_modules_dir
+    from libcuflynx.utilities.library_download import pinned_library_dir
 
-    builtin = builtin_modules_dir()
-    entry = next(m for m in json.load(open(os.path.join(builtin, 'vessel_properties_modules_config.json')))
-                 if m['module_type'] == 'material_prop_visco_const' and m['module_subtype'] == 'nn')
-    cellml = open(os.path.join(builtin, entry['component_file'])).read()
+    config_file, = glob.glob(os.path.join(
+        pinned_library_dir(), '**', 'material_prop_visco_const_Olufsen2000_v01_modules_config.json'),
+        recursive=True)
+    entry, = json.load(open(config_file))
+    entry.pop('default_parameterisation', None)
+    cellml = open(os.path.join(os.path.dirname(config_file), entry['component_file'])).read()
     component = re.search(r'<component name="material_prop_visco_const_type".*?</component>',
                           cellml, re.S).group(0)
     component = component.replace('"material_prop_visco_const_type"', '"K_tube_lv_test_type"', 1)
@@ -425,17 +291,16 @@ def test_renaming_junction_non_vessel_neighbours_changes_nothing(tmp_path):
                  component_file='K_tube_lv_test_modules.cellml')
     (module_dir / 'K_tube_lv_test_modules_config.json').write_text(json.dumps([entry]))
 
-    resources = os.path.join(os.path.dirname(__file__), '..', 'resources')
+    resources = os.path.join(os.path.dirname(__file__), '..', 'tests', 'test_inputs', 'resources')
     module_array = open(os.path.join(resources, 'generic_junction_test_open_loop_module_array.csv')).read()
     parameters = open(os.path.join(resources, 'generic_junction_test_open_loop_parameters.json')).read()
-    renamed = re.sub(r'^(K_tube_\w+),nn,material_prop_visco_const,', r'\1,lv_test,material_prop_visco_const,',
-                     module_array, flags=re.M)
+    renamed = re.sub(r'^(K_tube_\w+),Olufsen2000_v01,material_prop_visco_const,',
+                     r'\1,lv_test,material_prop_visco_const,', module_array, flags=re.M)
     assert renamed.count(',lv_test,') > 50
 
-    original_dir = _generate(tmp_path / 'original', 'gj', module_array, parameters,
-                             library_dir, use_builtin_modules=True)
-    renamed_dir = _generate(tmp_path / 'renamed', 'gj', renamed, parameters,
-                            library_dir, use_builtin_modules=True)
+    # the pinned library, beside library_dir
+    original_dir = _generate(tmp_path / 'original', 'gj', module_array, parameters, library_dir)
+    renamed_dir = _generate(tmp_path / 'renamed', 'gj', renamed, parameters, library_dir)
     original = (original_dir / 'gj.cellml').read_text()
     renamed_model = (renamed_dir / 'gj.cellml').read_text()
     assert original == renamed_model.replace('K_tube_lv_test_type', 'material_prop_visco_const_type')

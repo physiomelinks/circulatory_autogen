@@ -109,6 +109,13 @@ def output_model_name(name):
     return f'{flat_name(p.strip() for p in path.split(SEPARATOR))}{SEPARATOR}{variable.strip()}'
 
 
+def path_name(name):
+    '''A ``<vessel>/<variable>`` name with its vessel written as its path, as a user writes it:
+    ``heart__lv/E`` -> ``heart/lv/E``. A name already in that form is returned unchanged.'''
+    vessel, sep, variable = str(name).rpartition(SEPARATOR)
+    return SEPARATOR.join(vessel.split(LEVEL_SEPARATOR) + [variable]) if sep else str(name)
+
+
 def is_path_name(name):
     '''Whether ``name`` is written in the ``/`` form.'''
     return SEPARATOR in str(name)

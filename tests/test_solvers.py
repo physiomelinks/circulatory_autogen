@@ -496,7 +496,7 @@ def test_myokit_multi_trace_protocol():
 
     tests_dir = os.path.dirname(__file__)
     cellml_path = os.path.join(tests_dir, "test_inputs", "Lotka_Volterra_forced.cellml")
-    obs_data_path = os.path.join(_TEST_ROOT, "resources", "Lotka_Volterra_forced_multi_trace_obs_data.json")
+    obs_data_path = os.path.join(_TEST_ROOT, "tests", "test_inputs", "resources", "Lotka_Volterra_forced_multi_trace_obs_data.json")
 
     assert os.path.exists(cellml_path), f"CellML model not found: {cellml_path}"
     assert os.path.exists(obs_data_path), f"obs_data not found: {obs_data_path}"

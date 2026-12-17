@@ -153,9 +153,13 @@ def test_a_calibration_leaves_a_working_dir_that_can_be_moved(base_user_inputs, 
 
         study = cuflynx_study.read_study(moved)
         assert study['runs'] and study['user_funcs'] and study['system']
-        # 3compartment's modules are all built in, so they are recorded, not copied
-        assert study['system']['use_builtin_modules'] is True
-        assert not os.path.exists(os.path.join(moved, 'inputs', 'system', 'modules'))
+        # the pinned library's versions are copied
+        from libcuflynx.utilities.library_download import pinned_library_dir
+        pinned = pinned_library_dir() is not None
+        assert 'use_builtin_modules' not in study['system']
+        system_dir = os.path.join(moved, 'inputs', 'system')
+        assert any(os.path.isdir(os.path.join(system_dir, dated, 'modules'))
+                   for dated in os.listdir(system_dir)) is pinned
         for path in _resolved_paths(study):
             assert os.path.commonpath([path, moved]) == moved, path
             assert os.path.exists(path), path
@@ -311,15 +315,17 @@ def test_sensitivity_output_defaults_into_the_working_dir(tmp_path, copy_inputs)
 
 
 @pytest.mark.integration
-def test_a_generated_models_system_regenerates_it_from_the_working_dir_alone(tmp_path):
+def test_a_generated_models_system_regenerates_it_from_the_working_dir_alone(tmp_path, monkeypatch):
     """``inputs/system/`` holds the module array, its parameters file and each module library
     version the array uses, so the model generates again, the same, with only the working dir
-    left. Built-in modules are not copied: they come with libcuflynx."""
+    left."""
     from libcuflynx.external_testing.workflow_library import build_workflow_library
     from libcuflynx.parsers.PrimitiveParsers import YamlFileParser
     from libcuflynx.scripts.script_generate_with_new_architecture import (
         generate_with_new_architecture)
 
+    # nothing pinned, so that only the workflow library is copied
+    monkeypatch.setattr('libcuflynx.utilities.library_download.pinned_library_dir', lambda: None)
     library = build_workflow_library(str(tmp_path / 'library'))
     working = tmp_path / 'study'
     generated = tmp_path / 'generated_models'
@@ -341,8 +347,7 @@ def test_a_generated_models_system_regenerates_it_from_the_working_dir_alone(tmp
     assert raw['system'] == {
         'module_array': os.path.join(system_dir, 'chain_module_array.json'),
         'parameters': os.path.join(system_dir, 'chain_parameters.json'),
-        'module_library_dirs': [os.path.join(system_dir, 'modules')],
-        'use_builtin_modules': True}
+        'module_library_dirs': [os.path.join(system_dir, 'modules')]}
     versions = sorted(os.path.relpath(root, working / system_dir / 'modules')
                       for root, _, names in os.walk(working / system_dir / 'modules')
                       if any(n.endswith('_modules_config.json') for n in names))

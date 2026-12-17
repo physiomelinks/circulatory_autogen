@@ -85,7 +85,7 @@ def build_comparison(root, benchmark, method, num_calls, work_dir, comm):
         comm.Barrier()
 
     base = _load_base_config(root)
-    resources = os.path.join(root, "resources")
+    resources = os.path.join(root, "tests", "test_inputs", "resources")
     try:
         config = builder(base, resources, out_dir, gen_dir)
     except TypeError:

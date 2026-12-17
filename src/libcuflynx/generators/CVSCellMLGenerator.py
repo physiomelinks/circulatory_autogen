@@ -17,6 +17,7 @@ from libcuflynx.utilities.module_library import (ModuleSources, ModuleShadowWarn
 from libcuflynx.generators.port_order import couples, neighbour_port_index
 from libcuflynx.generators.vessel_nodes import check_vessel_nodes
 from libcuflynx.errors import CAInputError
+from libcuflynx.derivations.embed import remove_generated, units_blocks as units_blocks_for_derivations
 from libcuflynx.utilities.vessel_bc import is_vessel_module
 
 generators_dir = os.path.dirname(__file__)
@@ -41,6 +42,24 @@ from libcuflynx.generators.multi_port import (MULTI_PORT_SUM, MULTI_PORT_MULTIPL
 OVERCONSTRAINED_ERROR = re.compile(
     r"Variable '(?P<variable>[^']+)' in component '(?P<component>[^']+)' is "
     r"(?:overconstrained|computed more than once)")
+
+
+GENERIC_JUNCTION_PREFIXES = ('Min_', 'Nout_', 'MinNout_')
+
+
+def check_no_generic_junctions(module_df):
+    """Raise CAInputError for a module whose type starts with Min_, Nout_ or MinNout_.
+
+    The generator has no generic junction component: a node of several vessels is joined by
+    a vessel end with a summing port (generators/vessel_nodes.py), which
+    ``cuflynx-upgrade junctions`` puts in place of each old junction module."""
+    junctions = [f'{row.name} ({row.module_type})' for row in module_df.itertuples()
+                 if row.module_type.startswith(GENERIC_JUNCTION_PREFIXES)]
+    if junctions:
+        raise CAInputError(
+            f'The model uses generic junction modules, which are no longer supported: '
+            f'{", ".join(junctions)}. Run `cuflynx-upgrade junctions <module array>` to replace '
+            f'them with vessels whose end sums the flows at the node.')
 
 
 def check_tissue_gas_mixing(module_df):
@@ -133,7 +152,7 @@ class CVS0DCellMLGenerator(object):
         else:
             self.resources_dir = inp_data_dict['resources_dir']
 
-        # Built-in, module_config_user, external_modules_dir and module_library_dirs modules
+        # The pinned release, module_config_user, external_modules_dir and module_library_dirs modules
         # are gathered in one place so the config parser sees exactly the same set.
         # (load_model already warned about types several sources define)
         with warnings.catch_warnings():
@@ -164,6 +183,7 @@ class CVS0DCellMLGenerator(object):
         if type(self.model).__name__ != "CVS0DModel":
             print("Error: The model should be a CVS0DModel representation")
             return
+        check_no_generic_junctions(self.model.vessels_df)
 
         if LIBCELLML_available:
             cellml.require_libcellml_version()
@@ -178,6 +198,10 @@ class CVS0DCellMLGenerator(object):
         self.__write_parameters_json()
         self.__generate_parameters_file()
         self.__generate_modules_file()
+        if self.__embedding():
+            self.__embedding().write_generated(self.output_dir, self.file_prefix)
+        else:
+            remove_generated(self.output_dir, self.file_prefix)
 
         # TODO check that model generation is successful, possibly by calling to opencor
         print('Model generation complete.')
@@ -370,6 +394,15 @@ class CVS0DCellMLGenerator(object):
                 pass
             raise
 
+    def __embedding(self):
+        '''The model's embedded derivations (derivations/embed.py), or None.'''
+        return getattr(self.model, 'embedded_derivations', None)
+
+    def __derived(self):
+        '''``{model name: (component, variable)}`` of the parameters derivations set.'''
+        embedding = self.__embedding()
+        return embedding.derived if embedding else {}
+
     def __adjust_units_import_line(self, line):
         if 'import xlink:href="units.cellml"' in line:
             line = re.sub('units', f'{self.file_prefix}_units', line)
@@ -423,12 +456,6 @@ class CVS0DCellMLGenerator(object):
                 self.__write_section_break(wf, 'terminal venous connection')
                 self.__write_terminal_venous_connection_comp(wf, self.model.vessels_df, flow_units)
 
-                # create the computation environment to sum flows from junctions 
-                # to have the total flow input into the flow-port of each junction connection.
-                print('writing environment to sum generic junctions input flows')
-                self.__write_section_break(wf, 'generic junction connection')
-                self.__write_generic_junction_connection_comp(wf, self.model.vessels_df, flow_units)
-
                 # sums for multi_port "sum" variables (nothing is written without any)
                 self.__write_multiport_sum_comps(wf)
 
@@ -455,6 +482,10 @@ class CVS0DCellMLGenerator(object):
                 print('writing mappings between constant params')
                 self.__write_section_break(wf, 'parameters mapping to modules')
                 self.__write_param_mappings(wf, self.model.vessels_df, params_array=self.model.parameters_array)
+
+                if self.__embedding():
+                    self.__write_section_break(wf, 'derivations')
+                    self.__write_derivations(wf)
 
                 # map environment time to module times
                 print('writing writing time mappings between environment and modules')
@@ -584,6 +615,8 @@ class CVS0DCellMLGenerator(object):
         # Units are merged from every units file in use; a unit defined identically in several
         # files (e.g. one per module in a module library) is written once.
         units_blocks = collect_units(self.units_scripts)
+        if self.__embedding():
+            units_blocks += units_blocks_for_derivations(self.__embedding(), units_blocks)
 
         def _write_units_file(wf):
             wf.write("<?xml version='1.0' encoding='UTF-8'?>\n")
@@ -619,8 +652,12 @@ class CVS0DCellMLGenerator(object):
 
             # A set, built once: this is tested on every line of every module file, and with
             # pandas 3 a test against `.values` (a StringArray) costs ~2 s per generation.
-            used_component_types = set(self.model.vessels_df.component_type)
+            # Keyed by file as well as name: two sources may each define a component of one
+            # name for different modules, and only the definition a module uses is written.
+            used_components = set(zip(self.model.vessels_df.component_path,
+                                      self.model.vessels_df.component_type))
             for II, module_file_path in enumerate(self.module_scripts):
+                real_path = os.path.realpath(module_file_path)
                 with open(module_file_path, 'r') as rf:
                     # skip first lines that are either intro lines written above or comments.
                     lines = rf.readlines()
@@ -644,9 +681,7 @@ class CVS0DCellMLGenerator(object):
                         if "<component name" in line:
                             # check the name of the module we are in
                             component_type = re.search('name="(.*?)"', line).group(1)
-                        if component_type in used_component_types \
-                                and self.module_sources.uses_component(module_file_path, component_type):
-                            # (a type a more specific module source defines is written from there)
+                        if (real_path, component_type) in used_components:
                             # Ids are left out: each instance imports the component, so the
                             # flattened model would repeat them (libCellML and Myokit refuse
                             # that), and this file does not declare the cmeta namespace.
@@ -694,7 +729,7 @@ class CVS0DCellMLGenerator(object):
         check_vessel_nodes(module_df)
         check_tissue_gas_mixing(module_df)
         self._multiport_sums = {}
-        # one-to-one mapped variable pairs, and BCs computed by a sum, Multiply or junction
+        # one-to-one mapped variable pairs, and BCs computed by a sum or Multiply
         self._plain_links = []
         self._bcs_supplied = set()
         # boundary_condition variables no connected module supplies, so they are parameters:
@@ -979,7 +1014,7 @@ class CVS0DCellMLGenerator(object):
 
                     # a list-form multi_port or a Multiply port on either side of this port pair
                     # (see generators/multi_port.py) decides the mapping per variable, and takes
-                    # precedence over the legacy junction/terminal special cases below.
+                    # precedence over the terminal special case below.
                     uses_list_multi_port = entrance_port_idx != -2 and self.__is_per_variable_pair(
                         module_exit_general_ports[out_port_idx],
                         out_module_entrance_general_ports[entrance_port_idx])
@@ -1000,27 +1035,6 @@ class CVS0DCellMLGenerator(object):
                         # when doing the venous_terminal_connection. Fine for now.
                         pass
 
-                    elif module_row["module_type"].startswith(('Nout_', 'MinNout_')):
-                        # the generic junction connections are done through the generic_junction_connection
-                        pass
-
-                    elif out_module_row["module_type"].startswith(('Min_', 'MinNout_')):
-                        # the generic junction connections are done through the generic_junction_connection
-                        pass
-
-                    elif (any(module_df.loc[module_df["name"] == vess, "module_type"].iloc[0].startswith(("Min_", "MinNout_"))
-                            for vess in module_row["out_instances"])):
-                        # the generic junction connections are done through the generic_junction_connection
-                        pass
-
-                    elif (any(
-                            any(module_df.loc[module_df["name"] == temp_inp_vess, "module_type"].iloc[0].startswith(("Nout_", "MinNout_"))
-                                for temp_inp_vess in module_df.loc[module_df["name"] == temp_out_vess, "inp_instances"].values[0])
-                                    for temp_out_vess in module_row["out_instances"]
-                                        if is_vessel_module(module_df.loc[module_df["name"] == temp_out_vess].squeeze()))):
-                        # the generic junction connections are done through the generic_junction_connection
-                        pass
-
                     elif entrance_port_idx == -2: #XXX TODO Bea add comment here to explain
                         pass
                     
@@ -1031,104 +1045,15 @@ class CVS0DCellMLGenerator(object):
                                               module_row['module_format'] == 'cellml' and
                                               out_module_row['module_format'] == 'cellml')
 
-                    # only assign connected if the port doesnt have a multi_ports flag
-                    if 'multi_port' in module_exit_general_ports[out_port_idx].keys():
-                        if module_exit_general_ports[out_port_idx]['multi_port']:
-                            pass
-                        else:
-                            port_types[port_type_idx]["connected"][this_type_port_idx] = True
-                    else:
-                        pass_port = False
-
-                        #XXX THIS IS NEEDED!!!
-                        for iV, temp_out_vess in enumerate(module_row["out_instances"]):
-                            temp_out_vess_module_subtype = module_df.loc[module_df["name"] == temp_out_vess, "module_type"].iloc[0]
-                            if temp_out_vess_module_subtype.startswith("Min_") or temp_out_vess_module_subtype.startswith("MinNout_"):
-                                temp_out_module_row = module_df.loc[module_df["name"] == temp_out_vess].squeeze()
-                                multi_port_found = False
-                                for iP in range(len(temp_out_module_row["entrance_ports"])):
-                                    if 'multi_port' in temp_out_module_row["entrance_ports"][iP].keys():
-                                        if (temp_out_module_row["entrance_ports"][iP]["port_type"]=='vessel_port' 
-                                            and temp_out_module_row["entrance_ports"][iP]['multi_port'] in ['True', True]):
-                                            multi_port_found = True
-                                            pass_port = True
-                                            break
-                                if multi_port_found:
-                                    break
-                        
-                        #XXX TECHNICALLY, NOT NEEDED
-                        # for iV, temp_inp_vess in enumerate(out_module_row["inp_instances"]):
-                        #     temp_inp_vess_module_subtype = module_df.loc[module_df["name"] == temp_inp_vess, "module_type"].iloc[0]
-                        #     if temp_inp_vess_module_subtype.startswith("Nout_") or temp_inp_vess_module_subtype.startswith("MinNout_"):
-                        #         temp_inp_module_row = module_df.loc[module_df["name"] == temp_inp_vess].squeeze()
-                        #         multi_port_found = False
-                        #         for iP in range(len(temp_inp_module_row["exit_ports"])):
-                        #             if 'multi_port' in temp_inp_module_row["exit_ports"][iP].keys():
-                        #                 if (temp_inp_module_row["exit_ports"][iP]["port_type"]=='vessel_port' 
-                        #                     and temp_inp_module_row["exit_ports"][iP]['multi_port'] in ['True', True]):
-                        #                     multi_port_found = True
-                        #                     pass_port = True
-                        #                     break
-                        #         if multi_port_found:
-                        #             break 
-
-                        if pass_port:
-                            pass
-                        else:
-                            port_types[port_type_idx]["connected"][this_type_port_idx] = True
-
-
-                    if entrance_port_idx == -2: #XXX TODO Bea add comment here to explain
-                        pass
-                    else:
-                        if 'multi_port' in out_module_entrance_general_ports[entrance_port_idx].keys():
-                            if is_multi_port(out_module_entrance_general_ports[entrance_port_idx]):
-                                pass
-                            else:
-                                entrance_general_ports_connected[out_module][entrance_port_idx] = True                  
-                        else:
-                            pass_port = False
-
-                            #XXX TECHNICALLY, NOT NEEDED
-                            # for iV, temp_out_vess in enumerate(module_row["out_instances"]):
-                            #     temp_out_vess_module_subtype = module_df.loc[module_df["name"] == temp_out_vess, "module_type"].iloc[0]
-                            #     if temp_out_vess_module_subtype.startswith("Min_") or temp_out_vess_module_subtype.startswith("MinNout_"):
-                            #         temp_out_module_row = module_df.loc[module_df["name"] == temp_out_vess].squeeze()
-                            #         multi_port_found = False
-                            #         for iP in range(len(temp_out_module_row["entrance_ports"])):
-                            #             if 'multi_port' in temp_out_module_row["entrance_ports"][iP].keys():
-                            #                 if (temp_out_module_row["entrance_ports"][iP]["port_type"]=='vessel_port' 
-                            #                     and temp_out_module_row["entrance_ports"][iP]['multi_port'] in ['True', True]):
-                            #                     multi_port_found = True
-                            #                     pass_port = True
-                            #                     break
-                            #         if multi_port_found:
-                            #             break
-
-                            #XXX THIS IS NEEDED!!!
-                            for iV, temp_inp_vess in enumerate(out_module_row["inp_instances"]):
-                                temp_inp_vess_module_subtype = module_df.loc[module_df["name"] == temp_inp_vess, "module_type"].iloc[0]
-                                if temp_inp_vess_module_subtype.startswith("Nout_") or temp_inp_vess_module_subtype.startswith("MinNout_"):
-                                    temp_inp_module_row = module_df.loc[module_df["name"] == temp_inp_vess].squeeze()
-                                    multi_port_found = False
-                                    for iP in range(len(temp_inp_module_row["exit_ports"])):
-                                        if 'multi_port' in temp_inp_module_row["exit_ports"][iP].keys():
-                                            if (temp_inp_module_row["exit_ports"][iP]["port_type"]=='vessel_port' 
-                                                and temp_inp_module_row["exit_ports"][iP]['multi_port']):
-                                                multi_port_found = True
-                                                pass_port = True
-                                                break
-                                    if multi_port_found:
-                                        break 
-
-                            if pass_port:
-                                pass
-                            else:
-                                entrance_general_ports_connected[out_module][entrance_port_idx] = True
-          
+                    # a multi_port stays open for further connections
+                    if not module_exit_general_ports[out_port_idx].get('multi_port'):
+                        port_types[port_type_idx]["connected"][this_type_port_idx] = True
+                    if entrance_port_idx != -2 and not is_multi_port(
+                            out_module_entrance_general_ports[entrance_port_idx]):
+                        entrance_general_ports_connected[out_module][entrance_port_idx] = True
 
                     if entrance_port_idx != -2 and not plain_or_per_variable:
-                        # the junction/terminal components compute these BCs
+                        # the terminal_venous_connection component computes these BCs
                         self.__set_bcs_supplied(main_module, variables_1, out_module, variables_2)
                 
                 else:
@@ -1619,377 +1544,6 @@ class CVS0DCellMLGenerator(object):
         wf.write('</component>\n')
 
 
-    def __junction_facing_port_variables(self, vessel_df, neighbour_name, sign, via_name):
-        """The (flow, pressure) variables of the ``vessel_port`` through which
-        ``neighbour_name`` meets a generic junction node, or None if it has no such port.
-
-        A neighbour flowing into the node (``sign`` +1) meets it with an exit port, one
-        flowing out of it (``sign`` -1) with an entrance port. Non-vessel modules such as
-        K_tube have no vessel_port there, so they are not part of the node. If the
-        neighbour has several vessel_ports on that side, the one at the position of
-        ``via_name`` in its inp_instances / out_instances is used.
-        """
-        row = vessel_df.loc[vessel_df["name"] == neighbour_name].squeeze()
-        if sign > 0:
-            ports, connected = row["exit_ports"], list(row["out_instances"])
-        else:
-            ports, connected = row["entrance_ports"], list(row["inp_instances"])
-        vessel_ports = [port for port in ports
-                        if port["port_type"] == "vessel_port" and len(port["variables"]) >= 2
-                        and port["variables"][0] and port["variables"][1]]
-        if not vessel_ports:
-            return None
-        port = vessel_ports[0]
-        if len(vessel_ports) > 1 and via_name in connected:
-            port = vessel_ports[min(connected.index(via_name), len(vessel_ports) - 1)]
-        return port["variables"][0], port["variables"][1]
-
-    def __junction_node_neighbours(self, vessel_df, vessel_tup, side):
-        """The modules meeting a generic junction at one of its nodes.
-
-        ``side`` is 'Min' for the junction's inlet node and 'Nout' for its outlet node.
-        Returns a list of (name, sign, flow_variable, pressure_variable), where sign is +1
-        for a neighbour flowing into the node and -1 for one flowing out of it, and the
-        variables are those of the neighbour's vessel_port facing the node. Any module
-        with such a port is included -- vessels and boundary conditions alike (#524).
-        The junction is the node's only end on its side (generators/vessel_nodes.py), so
-        every other end is a direct neighbour listed at that node of the junction.
-        """
-        vess_name = vessel_tup.name
-        direct_neighbours = vessel_tup.inp_instances if side == 'Min' else vessel_tup.out_instances
-
-        neighbours = []
-        for name in direct_neighbours:
-            row = vessel_df.loc[vessel_df["name"] == name].squeeze()
-            if vess_name in row["inp_instances"]:
-                sign = -1.
-            elif vess_name in row["out_instances"]:
-                sign = 1.
-            else:
-                continue
-            port_variables = self.__junction_facing_port_variables(vessel_df, name, sign, vess_name)
-            if port_variables is not None:
-                neighbours.append((name, sign) + port_variables)
-        return neighbours
-
-    def __write_junction_node_mappings(self, wf, vessel_df, vessel_tup, junction_label, side, u_1,
-                                       vess_names_per_junc, vess_signs_per_junc):
-        """Map a generic junction to the modules meeting it at one node.
-
-        The junction's pressure ``u_1`` is mapped to each neighbour's port pressure, for
-        continuity of pressure, and each neighbour's port flow to
-        generic_junction_connection, where the flows are summed for conservation of mass.
-        The neighbours' names and signs are appended to ``vess_names_per_junc`` /
-        ``vess_signs_per_junc`` (a neighbour whose flow is ``v_d`` is named ``d_<name>``).
-        """
-        vess_name = vessel_tup.name
-        neighbours = self.__junction_node_neighbours(vessel_df, vessel_tup, side)
-        node = 'inlet' if side == 'Min' else 'outlet'
-        if len(neighbours) == 0:
-            raise CAInputError(f'{junction_label} {vess_name} has NO other vessels connected to its {node} node, '
-                               f'even if it is a junction node')
-
-        names = []
-        for name, sign, flow_variable, pressure_variable in neighbours:
-            if flow_variable == 'v_d':
-                v_2 = f'v_d_{name}_{side}'
-                names.append('d_' + name)
-            else:
-                v_2 = f'v_{name}_{side}'
-                names.append(name)
-            self.__write_mapping(wf, vess_name+'_module', name+'_module', [u_1], [pressure_variable])
-            self.__write_mapping(wf, name+'_module', 'generic_junction_connection', [flow_variable], [v_2])
-
-        vess_names_per_junc.append(names)
-        vess_signs_per_junc.append([sign for _, sign, _, _ in neighbours])
-
-    def __write_generic_junction_connection_comp(self, wf, vessel_df, flow_units='m3_per_s'):
-        # this function creates the computation environment to sum flows from junctions 
-        # to have the total flow input into the flow-port of each junction connection
-        # as done for terminal venous connections
-        
-        flow_vess_names = []
-        flow_vess_types = []
-        vess_names_per_junc = []
-        vess_signs_per_junc = []
-
-        for vessel_tup in vessel_df.itertuples():
-            if vessel_tup.module_format != 'cellml':
-                # if not cellml then don't do anything for this vessel/module
-                continue
-
-            if 'Min_junction' in vessel_tup.module_type:
-                if not vessel_tup.module_subtype.startswith(('vv', 'vp')):
-                    raise CAInputError(f'Min_junction {vessel_tup.name} has wrong module_subtype {vessel_tup.module_subtype}')
-                self.__write_junction_node_mappings(wf, vessel_df, vessel_tup, 'Min_junction', 'Min', 'u',
-                                                    vess_names_per_junc, vess_signs_per_junc)
-
-            elif 'Nout_junction' in vessel_tup.module_type:
-                if 'MinNout_junction' in vessel_tup.module_type:
-                    if not vessel_tup.module_subtype.startswith('vv'):
-                        raise CAInputError(f'MinNout_junction {vessel_tup.name} has wrong module_subtype {vessel_tup.module_subtype}')
-                    self.__write_junction_node_mappings(wf, vessel_df, vessel_tup, 'MinNout_junction', 'Min', 'u',
-                                                        vess_names_per_junc, vess_signs_per_junc)
-                    self.__write_junction_node_mappings(wf, vessel_df, vessel_tup, 'MinNout_junction', 'Nout', 'u_d',
-                                                        vess_names_per_junc, vess_signs_per_junc)
-                else:
-                    if vessel_tup.module_subtype.startswith('vv'):
-                        u_1 = 'u_d'
-                    elif vessel_tup.module_subtype.startswith('pv'):
-                        u_1 = 'u'
-                    else:
-                        raise CAInputError(f'Nout_junction {vessel_tup.name} has wrong module_subtype {vessel_tup.module_subtype}')
-                    self.__write_junction_node_mappings(wf, vessel_df, vessel_tup, 'Nout_junction', 'Nout', u_1,
-                                                        vess_names_per_junc, vess_signs_per_junc)
-
-            # if vessel_tup.module_type.endswith('Min_junction'):
-            if 'Min_junction' in vessel_tup.module_type:
-                # print("Min_junction vessel found AGAIN")
-                vess_name = vessel_tup.name
-                flow_vess_names.append(vess_name)
-                flow_vess_types.append('Min')
-                
-                v_1 = f'v_{vess_name}_sum_Min' 
-                v_2 = 'v_in_sum'
-                self.__write_mapping(wf, 'generic_junction_connection', vess_name+'_module', [v_1], [v_2])
-            
-            # elif vessel_tup.module_type.endswith('Nout_junction'):
-            elif 'Nout_junction' in vessel_tup.module_type:
-                
-                # if vessel_tup.module_type.endswith('MinNout_junction'):
-                if 'MinNout_junction' in vessel_tup.module_type:
-                    # print("MinNout_junction vessel found AGAIN")
-                    vess_name = vessel_tup.name
-                    flow_vess_names.append(vess_name)
-                    flow_vess_names.append(vess_name) # same vessels repeated twice as it has junctions at both inlet and outlet nodes
-                    flow_vess_types.append('MinNout')
-                    flow_vess_types.append('MinNout')
-
-                    v_1 = f'v_{vess_name}_sum_Min'
-                    v_2 = 'v_in_sum'
-                    self.__write_mapping(wf, 'generic_junction_connection', vess_name+'_module', [v_1], [v_2])
-
-                    v_11 = f'v_{vess_name}_sum_Nout'
-                    v_22 = 'v_out_sum'
-                    self.__write_mapping(wf, 'generic_junction_connection', vess_name+'_module', [v_11], [v_22])
-
-                else:
-                    # print("Nout_junction vessel found AGAIN")
-                    vess_name = vessel_tup.name
-                    flow_vess_names.append(vess_name)
-                    flow_vess_types.append('Nout')
-
-                    v_1 = f'v_{vess_name}_sum_Nout'
-                    v_2 = 'v_out_sum'
-                    self.__write_mapping(wf, 'generic_junction_connection', vess_name+'_module', [v_1], [v_2])
-
-        # print(flow_vess_names)
-        # print(flow_vess_types)
-        # print(" ")
-        # print(vess_names_per_junc)
-        # print(vess_signs_per_junc)
-        # print(vess_bcs_per_junc)
-
-
-        # create the computation environment for junction connections, and 
-        # write the variable definition and calculation of flow to each junction flow port
-        wf.write(f'<component name="generic_junction_connection">\n')
-        variables = []
-        units = []
-        in_outs = []
-
-        nJ = len(flow_vess_names)
-
-        for idxV, flow_vess_name in enumerate(flow_vess_names):
-            if flow_vess_types[idxV]=='Min':
-                for press_vess_name in vess_names_per_junc[idxV]:
-                    variables.append(f'v_{press_vess_name}_Min')
-                    units.append(flow_units) # ('m3_per_s')
-                    in_outs.append('in')
-
-                variables.append(f'v_{flow_vess_name}_sum_Min')
-                units.append(flow_units) # ('m3_per_s')
-                in_outs.append('out')
-            elif flow_vess_types[idxV]=='Nout':
-                for press_vess_name in vess_names_per_junc[idxV]:
-                    variables.append(f'v_{press_vess_name}_Nout')
-                    units.append(flow_units) # ('m3_per_s')
-                    in_outs.append('in')
-
-                variables.append(f'v_{flow_vess_name}_sum_Nout')
-                units.append(flow_units) # ('m3_per_s')
-                in_outs.append('out')
-            elif flow_vess_types[idxV]=='MinNout':
-                if idxV==0:
-                    pass
-                else:
-                    if flow_vess_name == flow_vess_names[idxV-1]:
-                        for press_vess_name in vess_names_per_junc[idxV]:
-                            variables.append(f'v_{press_vess_name}_Nout')
-                            units.append(flow_units) # ('m3_per_s')
-                            in_outs.append('in')
-                        
-                        variables.append(f'v_{flow_vess_name}_sum_Nout')
-                        units.append(flow_units) # ('m3_per_s')
-                        in_outs.append('out')
-
-                        for press_vess_name in vess_names_per_junc[idxV-1]:
-                            variables.append(f'v_{press_vess_name}_Min')
-                            units.append(flow_units) # ('m3_per_s')
-                            in_outs.append('in')
-
-                        variables.append(f'v_{flow_vess_name}_sum_Min')
-                        units.append(flow_units) # ('m3_per_s')
-                        in_outs.append('out')
-                    else:
-                        pass
-
-        self.__write_variable_declarations(wf, variables, units, in_outs)
-
-        
-        for idxV, flow_vess_name in enumerate(flow_vess_names):
-            sum_case = -1
-            if nJ==1:
-                sum_case = 0
-            else:
-                count_vess = flow_vess_names.count(flow_vess_name)
-                if count_vess==1:
-                    sum_case = 0
-                else:
-                    if idxV==0:
-                        if flow_vess_name==flow_vess_names[idxV+1]:
-                            sum_case = 1
-                    elif idxV==nJ-1:
-                        if flow_vess_name==flow_vess_names[idxV-1]:
-                            sum_case = 2
-                    else:
-                        if flow_vess_name==flow_vess_names[idxV+1]:
-                            sum_case = 1
-                        elif flow_vess_name==flow_vess_names[idxV-1]:
-                            sum_case = 2
-                    
-            # print("junction", idxV, flow_vess_name, " || sum_case", sum_case)
-            
-            if sum_case==-1:
-                raise CAInputError("sum_case is -1 for "+str(idxV)+" "+flow_vess_name)
-            else:
-                if sum_case==0:
-                    rhs_variables = []
-                    rhs_signs = []
-                    if flow_vess_types[idxV]=='Min':
-                        lhs_variable = f'v_{flow_vess_name}_sum_Min'
-                        for press_vess_name in vess_names_per_junc[idxV]:
-                            rhs_variables.append(f'v_{press_vess_name}_Min')
-                        for press_vess_sign in vess_signs_per_junc[idxV]:
-                            rhs_signs.append(press_vess_sign)
-                    
-                    elif flow_vess_types[idxV]=='Nout':
-                        lhs_variable = f'v_{flow_vess_name}_sum_Nout'
-                        for press_vess_name in vess_names_per_junc[idxV]:
-                            rhs_variables.append(f'v_{press_vess_name}_Nout')
-                        for press_vess_sign in vess_signs_per_junc[idxV]:
-                            rhs_signs.append(press_vess_sign)
-                    
-                    self.__write_variable_sum_junc(wf, lhs_variable, rhs_variables, rhs_signs)
-                    
-                elif sum_case==1:
-                    rhs_variables = []
-                    rhs_signs = []
-                    lhs_variable = f'v_{flow_vess_name}_sum_Min'
-                    for press_vess_name in vess_names_per_junc[idxV]:
-                        rhs_variables.append(f'v_{press_vess_name}_Min')
-                    for press_vess_sign in vess_signs_per_junc[idxV]:
-                        rhs_signs.append(press_vess_sign)
-                    
-                    self.__write_variable_sum_junc(wf, lhs_variable, rhs_variables, rhs_signs)
-
-                elif sum_case==2:
-                    rhs_variables = []
-                    rhs_signs = []
-                    lhs_variable = f'v_{flow_vess_name}_sum_Nout'
-                    for press_vess_name in vess_names_per_junc[idxV]:
-                        rhs_variables.append(f'v_{press_vess_name}_Nout')
-                    for press_vess_sign in vess_signs_per_junc[idxV]:
-                        rhs_signs.append(press_vess_sign)
-                    
-                    self.__write_variable_sum_junc(wf, lhs_variable, rhs_variables, rhs_signs)
-
-        wf.write('</component>\n')
-
-        # print("writing environment to sum generic junctions input flows :: SUCCESSFUL")
-
-    def __write_variable_sum_junc(self, wf, lhs_variable, rhs_variables, rhs_signs):
-        # Add-on for writing the sum of flow variables for a generic junction connection
-
-        if lhs_variable.endswith('_Min'): #lhs_variable.endswith('_Jin'):
-            invert = False
-        elif lhs_variable.endswith('_Nout'): #lhs_variable.endswith('_Jout')
-            invert = True
-
-        wf.writelines('<math xmlns="http://www.w3.org/1998/Math/MathML">\n'
-                      '   <apply>\n'
-                      '       <eq/>\n'
-                      f'       <ci>{lhs_variable}</ci>\n')
-
-        if invert:
-            if len(rhs_variables) > 1:
-                # print("writing sum of multiple variables")
-                wf.write('       <apply>\n')
-                wf.write('           <plus/>\n')  # Start the sum block
-
-                for idx, var in enumerate(rhs_variables):
-                    sign = rhs_signs[idx]
-                    if sign < 0:
-                        wf.write(f'         <ci>{var}</ci>\n')  # Positive variables don't need an explicit <plus/>
-                    elif sign > 0:
-                        wf.write('        <apply>\n')
-                        wf.write('          <minus/>\n')
-                        wf.write(f'          <ci>{var}</ci>\n')
-                        wf.write('        </apply>\n')
-                
-                wf.write('       </apply>\n')
-
-            else:
-                # print("writing sum of single variable")
-                if rhs_signs[0] < 0.:
-                    wf.write(f'            <ci>{rhs_variables[0]}</ci>\n')
-                elif rhs_signs[0] > 0.:
-                    wf.write('            <apply>\n')
-                    wf.write('                <minus/>\n')
-                    wf.write(f'                <ci>{rhs_variables[0]}</ci>\n')
-                    wf.write('            </apply>\n')
-        else:
-            if len(rhs_variables) > 1:
-                # print("writing sum of multiple variables")
-                wf.write('       <apply>\n')
-                wf.write('           <plus/>\n')  # Start the sum block
-
-                for idx, var in enumerate(rhs_variables):
-                    sign = rhs_signs[idx]
-                    if sign > 0:
-                        wf.write(f'         <ci>{var}</ci>\n')  # Positive variables don't need an explicit <plus/>
-                    elif sign < 0:
-                        wf.write('        <apply>\n')
-                        wf.write('          <minus/>\n')
-                        wf.write(f'          <ci>{var}</ci>\n')
-                        wf.write('        </apply>\n')
-                
-                wf.write('       </apply>\n')
-
-            else:
-                # print("writing sum of single variable")
-                if rhs_signs[0] > 0.:
-                    wf.write(f'            <ci>{rhs_variables[0]}</ci>\n')
-                elif rhs_signs[0] < 0.:
-                    wf.write('            <apply>\n')
-                    wf.write('                <minus/>\n')
-                    wf.write(f'                <ci>{rhs_variables[0]}</ci>\n')
-                    wf.write('            </apply>\n')
-
-        wf.write('   </apply>\n')
-        wf.write('</math>\n')
-
-
     def __write_access_variables(self, wf, vessel_df):
         vessel_df.apply(self.__write_access_variables_for_row, args=(wf,), axis=1)
 
@@ -2018,6 +1572,8 @@ class CVS0DCellMLGenerator(object):
         for parameter, unit, const_type in zip(parameters_array["variable_name"], parameters_array["units"], parameters_array["const_type"]):
             if const_type == 'global_constant':
                 lines_to_write.append(f'   <variable name="{parameter}" public_interface="in" units="{unit}"/>\n')
+        for parameter, unit in self.__derived_globals().items():
+            lines_to_write.append(f'   <variable name="{parameter}" public_interface="in" units="{unit}"/>\n')
         wf.writelines(lines_to_write)
         wf.write('</component>\n')
 
@@ -2043,6 +1599,31 @@ class CVS0DCellMLGenerator(object):
         out_vars = inp_vars
 
         self.__write_mapping(wf, 'global', 'parameters_global' ,inp_vars, out_vars)
+        for parameter in self.__derived_globals():
+            component, variable = self.__derived()[parameter]
+            self._add_connection(component, 'global', [(variable, parameter)])
+
+    def __derived_globals(self):
+        '''``{name: units}`` of the global constants derivations set.'''
+        embedding = self.__embedding()
+        if not embedding:
+            return {}
+        units = {e.component: e.units for e in embedding.embedded}
+        globals_ = {v[0] for row in self.model.vessels_df["variables_and_units"]
+                    if isinstance(row, list) for v in row if len(v) > 3
+                    and v[3] == 'global_constant'}
+        return {name: units[component][variable]
+                for name, (component, variable) in embedding.derived.items()
+                if name in globals_}
+
+    def __write_derivations(self, wf):
+        '''Each embedded derivation's component, connected from the parameters and derivations
+        its constants read. Its outputs are connected where the parameters it sets are used
+        (__write_param_mappings_for_row).'''
+        for embedded in self.__embedding().embedded:
+            wf.write(embedded.component_xml())
+            for symbol, (component, variable) in embedded.sources.items():
+                self._add_connection(component, embedded.component, [(variable, symbol)])
 
     def __write_param_mappings(self, wf, vessel_df, params_array=None):
         vessel_df.apply(self.__write_param_mappings_for_row, args=(wf,), params_array=params_array, axis=1)
@@ -2071,6 +1652,16 @@ class CVS0DCellMLGenerator(object):
         global_vars = [vessel_row["variables_and_units"][i][0] for
                        i in range(len(vessel_row["variables_and_units"])) if
                        vessel_row["variables_and_units"][i][3] == 'global_constant']
+
+        # a parameter a derivation sets is connected from the derivation's component
+        derived = self.__derived()
+        for name, var in list(zip(module_vars, vars)) + list(zip(global_vars, global_vars)):
+            if name in derived:
+                component, variable = derived[name]
+                self._add_connection(component, vessel_name + module_addon, [(variable, var)])
+        vars = [var for name, var in zip(module_vars, vars) if name not in derived]
+        module_vars = [name for name in module_vars if name not in derived]
+        global_vars = [name for name in global_vars if name not in derived]
 
         # check that the variables are in the parameter array
         if params_array is not None:

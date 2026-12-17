@@ -512,7 +512,7 @@ def _generate_casadi_from_external_cellml(resources_dir, generated_models_dir, f
     PythonGenerator consumes a CellML *file* (the CSV pipeline only exists to produce one), so an
     external model works here -- provided it satisfies the libCellML Analyser, which is far
     stricter than the non-strict parse the Myokit path uses. The vendored PMR files were sanitised
-    for exactly that (see resources/modifications.txt).
+    for exactly that (see tests/test_inputs/resources/modifications.txt).
     """
     from libcuflynx.generators.PythonGenerator import PythonGenerator
     dest_dir = os.path.join(generated_models_dir, file_prefix)
@@ -555,7 +555,7 @@ def run_goodwin(base_config, resources_dir, output_dir, generated_models_dir,
     Gradient-free global searches (GA, CMA-ES) vs multi-start L-BFGS-B driven by finite
     differences, Myokit CVODES forward sensitivity (FSA) and CasADi AD. CasADi AD works on this
     *external* CellML because the vendored file was sanitised to satisfy the libCellML Analyser
-    (see resources/modifications.txt), which lets PythonGenerator emit a casadi_python model.
+    (see tests/test_inputs/resources/modifications.txt), which lets PythonGenerator emit a casadi_python model.
     AADC is still not offered (its tape backend is a separate port).
     """
     rank = mpi_comm.Get_rank()
@@ -744,7 +744,7 @@ def run_teusink(base_config, resources_dir, output_dir, generated_models_dir,
     study times them across MPI ranks too.
 
     CasADi AD is *not* offered for Teusink even though the file was sanitised so PythonGenerator
-    can emit a casadi_python model (see resources/modifications.txt and run_goodwin, where CasADi
+    can emit a casadi_python model (see tests/test_inputs/resources/modifications.txt and run_goodwin, where CasADi
     AD does run). The reason is numerical: CasADi's AD-suitable integrators are fixed-step, and on
     this stiff 14-state metabolic system 'bdf' fails to converge (FastNewton error) and
     'semi_implicit_euler' produces NaN. Myokit's adaptive CVODES handles the stiffness, so FSA is

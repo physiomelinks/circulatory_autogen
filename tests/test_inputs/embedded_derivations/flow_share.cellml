@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<model xmlns="http://www.cellml.org/cellml/2.0#" xmlns:cellml="http://www.cellml.org/cellml/2.0#" name="flow_share">
+  <units name="m3_per_s"><unit units="metre" exponent="3"/><unit units="second" exponent="-1"/></units>
+  <component name="derivation">
+    <variable name="CO" units="m3_per_s" initial_value="0"/>
+    <variable name="frac" units="dimensionless" initial_value="0.8"/>
+    <variable name="Q" units="m3_per_s"/>
+    <math xmlns="http://www.w3.org/1998/Math/MathML">
+      <apply><eq/><ci>Q</ci><apply><times/><ci>frac</ci><ci>CO</ci></apply></apply>
+    </math>
+  </component>
+</model>

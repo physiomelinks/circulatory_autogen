@@ -36,6 +36,7 @@ import re
 
 from libcuflynx.errors import CAInputError
 from libcuflynx.utilities.config_schemas import module_array_csv_to_records
+from libcuflynx.utilities.module_library import as_dir_list
 
 BY = 'cuflynx-upgrade junctions'
 RENAMES_FILE = 'renames.json'
@@ -43,18 +44,29 @@ RENAMES_FILE = 'renames.json'
 
 # ------------------------------------------------------------------------------------- library
 
-def library_entries(module_library_dirs):
-    '''{(module_type, version): entry} of every junction entry in the libraries' renames.json.'''
-    entries = {}
+def renames_files(module_library_dirs):
+    '''(path, document) of each library's renames.json, in the order of the libraries.'''
     for directory in module_library_dirs:
         path = os.path.join(directory, RENAMES_FILE)
-        if not os.path.exists(path):
-            continue
-        with open(path, encoding='utf-8') as f:
-            doc = json.load(f)
+        if os.path.exists(path):
+            with open(path, encoding='utf-8') as f:
+                yield path, json.load(f)
+
+
+def entries_by(module_library_dirs, by):
+    '''{(module_type, version): entry} of the libraries' renames.json entries whose ``by`` is
+    ``by`` (None: the plain renames); of two for one version the first library's is kept.'''
+    entries = {}
+    for _, doc in renames_files(module_library_dirs):
         for entry in doc.get('renames', []):
-            if entry.get('by') == BY:
+            if entry.get('by') == by:
                 entries.setdefault(tuple(entry['from']), entry)
+    return entries
+
+
+def library_entries(module_library_dirs):
+    '''{(module_type, version): entry} of every junction entry in the libraries' renames.json.'''
+    entries = entries_by(module_library_dirs, BY)
     if not entries:
         raise CAInputError(f'No junction entries ("by": "{BY}") in {RENAMES_FILE} of '
                          f'{", ".join(module_library_dirs) or "any module library"}. Give the '
@@ -309,7 +321,7 @@ def upgrade_junctions(path, module_library_dirs, external_modules_dir=None, dry_
     from libcuflynx.utilities.parameters_file import read_parameters_file, write_parameters_file
     entries = entries if entries is not None else library_entries(module_library_dirs)
     if configs is None:
-        configs = config_index(list(module_library_dirs) + ([external_modules_dir] if external_modules_dir else []))
+        configs = config_index(list(module_library_dirs) + as_dir_list(external_modules_dir))
     records = _read_records(path)
     if not any((r.get('module_type'), r.get('module_subtype')) in entries for r in records):
         return []

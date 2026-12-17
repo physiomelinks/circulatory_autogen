@@ -32,7 +32,22 @@ def create_unit_conversion_test_files(temp_model_dir):
     module_config_dir = os.path.join(temp_model_dir, 'module_config_user')
     os.makedirs(module_config_dir, exist_ok=True)  
       
-    # Create test_modules.cellml in module_config_user  
+    # the modules' units, so the test does not depend on which module source defines them
+    with open(os.path.join(module_config_dir, 'test_units.cellml'), 'w') as f:
+        f.write("""<?xml version='1.0' encoding='UTF-8'?>
+<model name="units" xmlns="http://www.cellml.org/cellml/1.1#">
+    <units name="m3_per_mol">
+        <unit exponent="3" units="metre"/>
+        <unit exponent="-1" units="mole"/>
+    </units>
+    <units name="L_per_mol">
+        <unit units="litre"/>
+        <unit exponent="-1" units="mole"/>
+    </units>
+</model>
+""")
+
+    # Create test_modules.cellml in module_config_user
     modules_file = os.path.join(module_config_dir, 'test_modules.cellml')  
     with open(modules_file, 'w') as f:  
         f.write("""<?xml version='1.0' encoding='UTF-8'?>

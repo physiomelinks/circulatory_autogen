@@ -15,13 +15,13 @@ This section describes how to design a model to be run in Circulatory Autogen. T
 
 This software is designed so the user can easily make their own modules and couple them with existing modules. The steps are as follows.
 
-1. Either choose an existing `[module_category]_modules.cellml` file to write your module, or if it is a new category of module, create a `[module_category]_modules.cellml` file in `[project_dir]/module_config_user/`.
+1. Create a `[module_category]_modules.cellml` file in `[project_dir]/module_config_user/` (or add to one you made before).
 
 2. Put your cellml model into the `[module_category]_modules.cellml` file.
 
-3. Create a corresponding module configuration entry in a JSON file within `[project_dir]/module_config_user/`. The code loads all `*.json` files in `module_config_user` (and in `src/libcuflynx/generators/resources`), so you can name it with your category (e.g. `[module_category]_modules_config.json`). These module declarations detail the variables that can be accessed, the constants that must be defined, and the available ports of the module.
+3. Create a corresponding module configuration entry in a JSON file within `[project_dir]/module_config_user/`. The code loads all `*.json` files in `module_config_user` (as well as the module library's configs), so you can name it with your category (e.g. `[module_category]_modules_config.json`). These module declarations detail the variables that can be accessed, the constants that must be defined, and the available ports of the module.
 
-4. When possible, use units defined in `[project_dir]/src/libcuflynx/generators/resources/units.cellml`. If you need to define new units, define them in `[project_dir]/module_config_user/user_units.cellml` (or in an external modules directory; see below).
+4. When possible, use units the module library defines. If you need to define new units, define them in `[project_dir]/module_config_user/user_units.cellml` (or in an external modules directory; see below).
 
 5. Include your new module into a `[CA_user_dir]/[file_prefix]_module_array.csv` file.
 
@@ -45,7 +45,7 @@ This section discusses creating a module_array and parameters files to build a n
 One standard module array file contains five important columns, described below. The names are PhLynx's (#163).
 
 - **name** is the name of the module instance, often a common organ or part of the cardiovascular system.
-- **module_type** is the module, which exists in the `[project_dir]/src/libcuflynx/generators/resources/*_modules_config.json` files, one of the `[project_dir]/module_config_user/*_config.json` files, or a module library.
+- **module_type** is the module, which exists in the module library ([physiome-modules](https://github.com/physiomelinks/physiome-modules), pinned by libcuflynx), one of the `[project_dir]/module_config_user/*_config.json` files, or your own `module_library_dirs` / `external_modules_dir`.
 - **module_subtype** is its variant: for a vessel, the type of the boundary condition at its input and output.
 - **inp_instances** are the instances feeding this one.
 - **out_instances** are the instances this one feeds.
@@ -152,7 +152,7 @@ A parameters CSV written in the older `[variable_name]_[vessel_name]` form is co
 
 ### Modules and definition of a new module
 
-In the `[CA_dir]/src/libcuflynx/generators/resources` directory, there are several CellML files which contain the modules that can be coupled together in your model. Each module file has a corresponding `*_modules_config.json` file that defines connection ports and variables. Additionally, CellML and JSON files in `module_config_user` contain extra modules you define locally.
+The modules that can be coupled together in your model come from the module library, [physiome-modules](https://github.com/physiomelinks/physiome-modules): libcuflynx pins one release of it and downloads it on first use (see [Downloaded module libraries](#downloaded-module-libraries)). Each module has its own folder there, with its CellML file. Each module file has a corresponding `*_modules_config.json` file that defines connection ports and variables. Additionally, CellML and JSON files in `module_config_user` contain extra modules you define locally.
 
 ![Modules](images/module-folder.png)
 
@@ -162,14 +162,13 @@ In the `[CA_dir]/src/libcuflynx/generators/resources` directory, there are sever
 
 If you want to create a new module, create or add to a `module_config_user/[module_category]_modules.cellml` file and a matching JSON config file (e.g. `module_config_user/[module_category]_modules_config.json`). You can also keep these files outside the repo by setting `external_modules_dir` in your `user_inputs.yaml` to a directory containing `*_modules.cellml`, `*_modules_config.json`, and optionally any `*units.cellml` files (e.g. `user_units.cellml`).
 
-To use a module library laid out one module per directory (for example [physiome-modules](https://github.com/physiomelinks/physiome-modules)), set `module_library_dirs` to one or more directories. Each one is searched recursively for `*_modules.cellml`, `*_modules_config.json` (or `*_module_config.json`) and `*units.cellml` files; other JSON files, such as parameter or obs_data files kept next to a module, are ignored. Set `use_builtin_modules: false` to use only external modules. The built-in and `module_config_user` modules are then not loaded. Units defined identically in several files are written once; a unit defined differently in two files is an error.
+To use a module library laid out one module per directory (for example [physiome-modules](https://github.com/physiomelinks/physiome-modules)), set `module_library_dirs` to one or more directories. Each one is searched recursively for `*_modules.cellml`, `*_modules_config.json` (or `*_module_config.json`) and `*units.cellml` files; other JSON files, such as parameter or obs_data files kept next to a module, are ignored. Units defined identically in several files are written once; a unit defined differently in two files is an error.
 
-A `(module_type, module_subtype)` defined in more than one source comes from the most specific source: `external_modules_dir` first, then `module_library_dirs` in the order you list them, then `module_config_user`, then the built-in modules. The other definitions' config entries and CellML components are left out of the model. Because one module silently replacing another is easy to miss, a `ModuleShadowWarning` lists every type defined more than once and which source won. For a library that replaces the built-in modules, set `use_builtin_modules: false` to avoid the warning. A type defined twice within one source (two files of one library, say) is an error.
+A `(module_type, module_subtype)` defined in more than one source comes from the most specific source: `external_modules_dir` first, then `module_library_dirs` in the order you list them, then the pinned physiome-modules release, then `module_config_user`. The other definitions' config entries and CellML components are left out of the model. Because one module silently replacing another is easy to miss, a `ModuleShadowWarning` says how many types are defined differently in more than one source and which sources they are taken from (naming the types when there are five or fewer). A copy identical to the one it shadows (the same config entry and CellML file) is used without a warning. The debug log (logger `libcuflynx.utilities.module_library`) lists every copy. A type defined twice within one source (two files of one library, say) is an error.
 
 ```yaml
 module_library_dirs:
   - /path/to/physiome-modules/modules
-use_builtin_modules: false
 ```
 
 #### Downloaded module libraries
@@ -178,11 +177,11 @@ A `module_library_dirs` entry can also be a release: the URL of a library archiv
 
 ```yaml
 module_library_dirs:
-  - url: https://github.com/physiomelinks/physiome-modules/releases/download/v2026.12.0/physiome-modules-v2026.12.0.tar.gz
+  - url: https://github.com/physiomelinks/physiome-modules/releases/download/v2026.12.2/physiome-modules-v2026.12.2.tar.gz
     sha256: <the release's .sha256 file>
 ```
 
-libcuflynx pins one physiome-modules release. When `use_builtin_modules` is not set, the pinned release takes the place of the built-in modules: it is downloaded on first use, and comes after any `module_library_dirs` you list and before `module_config_user`. Set `use_builtin_modules: true` to keep the built-in modules instead, or `false` to use only the libraries you list. Until the pin names a release, an unset `use_builtin_modules` means the built-in modules.
+libcuflynx ships no modules of its own: it pins one physiome-modules release, which every model is generated from. It is downloaded on first use, and comes after any `module_library_dirs` you list and before `module_config_user`. (`use_builtin_modules` is no longer read: a file that sets it is refused; delete the line.)
 
 The cache is `$CUFLYNX_CACHE_DIR` when set, else the platform's user cache (`~/.cache/libcuflynx` on Linux, `~/Library/Caches/libcuflynx` on macOS, `%LOCALAPPDATA%\libcuflynx` on Windows). On a machine without a network, such as an HPC compute node, download ahead of time on a login node:
 
@@ -218,7 +217,7 @@ The keys are PhLynx's. An entry with the older keys `vessel_type`, `BC_type` or 
 - **module_type**: This will be the "module_type" entry in the module_array file
 - **module_subtype**: This will be the "module_subtype" entry in the module_array file
 - **module_format**: `cellml` for a CellML module. `external_api` marks an entry that is not CellML but describes, in an `api` block, how the generated model talks to another model (see below).
-- **component_file**: The file within `[CA_dir]/src/libcuflynx/generators/resources/`, `[CA_dir]/module_config_user/`, or your `external_modules_dir` that contains the CellML module this config entry links to.
+- **component_file**: The file beside the config (in the module library, `[CA_dir]/module_config_user/`, or your `external_modules_dir`) that contains the CellML module this config entry links to.
 - **component_type**: The name of the module/computational_environment within the module cellml file.
 - **entrance_ports**: Specification of the port types that this module can take if it is connected as an output instance (in the other's `out_instances`) of another module. If a port_type matches to the port_type of a exit_port in a module coupled as an input, then the port_types variables, e.g. [v_in, u] get mapped to the variables in the coupled modules exit port e.g. [v, u_out].
 - **exit_ports**: Specification of the port types that this module can take if it is connected as an input instance (in the other's `inp_instances`) of another module.
@@ -291,15 +290,29 @@ and the others, which then owns the node. A node with several ends on **both** s
 owned by one end and is refused: join those vessels through a `vv` vessel they merge into and
 split from, whose inlet and outlet then each own a node. Nodes with a
 1D (`FV1D_vessel`) end are coupled by the 1D coupler and are not checked. See issue #616.
-`resources/generic_junction_test_open_loop_module_array.csv` follows the rule at every split;
+`tests/test_inputs/resources/generic_junction_test_open_loop_module_array.csv` follows the rule at every split;
 `generic_junction_test2_open_loop` is the same network with four of its splits mixed, and is refused.
+
+**Models made with renamed module versions.** The module library renamed many versions, most of
+them from the placeholder `nn` to the model's published name (`BVC_GI nn` is now `BVC_GI
+ArgusUNPUBLISHED_v01`, `baroreceptor nn` is `baroreceptor Ursino1998_v01`); generation then
+stops with "combination of module_type = ... and module_subtype = ... doesn't exist". The
+equations are the same, so convert the module array once with
+`cuflynx-upgrade module-names [resources_dir]/[file_prefix]_module_array.json --module-library-dir [library]/modules`
+(or with `CUFLYNX_MODULE_LIBRARY` set). It retypes each instance as the library's `renames.json`
+says; instance names, and so the parameters, obs_data and params_for_id, do not change. The
+instances of a junction module type are listed for `cuflynx-upgrade junctions`, below. A version
+renamed since (in the library's `version_renames.json`) stops generation with an error naming the
+type and version it is now, and why: change the module array's entry to those.
 
 **Models made with the junction module types.** The module library had junction module types
 (`Min_junction`, `Nout_junction`, `MinNout_junction`, `split_junction`, `merge_junction`,
 `2in2out_junction`, their `_simple` and `venous_` variants, the microvasculature's
 `<vessel>_Min`/`_Nout`/`_Minlet`/`_Noutlet`/`_MinNout`, `flow_merge` and `flow_split`): vessels
 with a fixed number of numbered ports, or a summed port named `v_in_sum`/`v_out_sum`. It replaced
-them by the ordinary vessels, whose compliant end sums its node as above. Convert a model once, after
+them by the ordinary vessels, whose compliant end sums its node as above. Generation refuses a model
+that still has a module type starting with `Min_`, `Nout_` or `MinNout_`, naming its instances and
+this command. Convert a model once, after
 `cuflynx-upgrade module-names`, with
 `cuflynx-upgrade junctions [resources_dir]/[file_prefix]_module_array.json --module-library-dir [library]/modules`.
 It retypes each junction to the version the library's `renames.json` names (the equations are the
@@ -330,9 +343,12 @@ into the submodules (`global/E_lv_A` becomes `heart/lv/E_A`; `T_ac` becomes `hea
 global. The library's `renames.json` (`heart_parameters`) says what each flat name becomes. The
 command refuses, and writes nothing, for a flat heart with no supermodule version (`vp_new_valve`,
 `vp_Ca`), for an output with no single counterpart (`heart/q_heart`, the sum of the chambers:
-sum `heart/ra/q` ... `heart/lv/q` instead), and for a `vp_LVprop` calibration of `E_lv_A`, which
-sets the four chambers' `E_A` at different factors: calibrate that through a `modifies` entry
-with the `scale` modifier.
+sum `heart/ra/q` ... `heart/lv/q` instead), and for a calibration of a flat parameter that now
+sets several parameters at different factors: calibrate that through a `modifies` entry with the
+`scale` modifier. Where `renames.json` names a parameterisation for a flat version, the heart
+takes it: a `vp_LVprop` heart takes `Argus2026_v01`'s `LVprop`, whose derivations set `ra`, `rv`
+and `la`'s elastances from `lv`'s in the model, so a calibration of `E_lv_A` becomes one of
+`heart/lv/E_A` and the other chambers follow it (see [In a module library](parameter-derivations.md#in-a-module-library)).
 
 ### Coupling to other models: the `api` block
 
@@ -401,7 +417,7 @@ A supermodule instance's values are in the model's parameters file, under its na
   cuflynx-upgrade supermodule-instances resources/3compartment_module_array.json --module-library-dir [library]
   ```
 
-  (with `--external-modules-dir` and `--no-builtin-modules` as the model is generated with, and `--parameters [file]` for a parameters file that is not `[prefix]_parameters.json` beside the array). It writes the values of each supermodule instance the file has no entry for, and leaves the others; `--instance [name]` picks instances and `--replace` writes theirs again from the version, over the model's values.
+  (with `--external-modules-dir` (repeatable) as the model is generated with, and `--parameters [file]` for a parameters file that is not `[prefix]_parameters.json` beside the array). It writes the values of each supermodule instance the file has no entry for, and leaves the others; `--instance [name]` picks instances and `--replace` writes theirs again from the version, over the model's values.
 - A named supermodule parameterisation replaces the default, so it sets every instance value the default sets; an instance made from one that lacks some is refused, naming them. (Its globals are read from it at generation; a global it lacks comes from the submodule version's default.)
 - After that the model's file holds the instance's values, so editing or calibrating one model changes no other. Generation refuses a supermodule instance the file has no entry for, naming that command.
 - Of the supermodule's parameterisation, generation reads only the globals. A value the model's file does not set comes from the submodule version's `default_parameterisation`.

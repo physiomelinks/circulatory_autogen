@@ -47,6 +47,12 @@ A supermodule instance's sub-instance values are in the model's parameters file,
 instance (``heart/lv/E_A``). Its version's default parameterisation is the template they are
 copied from when the instance is made (``supermodules.write_instance_parameters``); generation
 reads only a supermodule parameterisation's globals (``supermodules.read_supermodule_parameters``).
+
+A parameterisation may carry derivations, ``<name>_derivations.json`` beside its parameters file
+(``libcuflynx.derivations``): each derivation's own parameters (its fixed constants and obs_data
+inputs) are under a top key ``derivation_<derivation name>`` of the parameters file. Those keys
+are neither instances nor variables, so the readers here leave them out
+(``derivation_keys``); generation embeds the derivations (``derivations.embed``).
 '''
 
 import os
@@ -71,6 +77,9 @@ SOURCE_ROW_KEY = 'source'
 PARAMETER_COLUMNS = ('variable_name', 'units', 'value', 'data_reference')
 #: a parameterisation's global constants are rows named global/<variable>
 GLOBAL_PREFIX = GLOBAL + SEPARATOR
+#: the value physiome-modules gives a parameter its parameterisation has no value for (a
+#: boundary condition a connected module supplies); such a row is left out, as if absent
+PLACEHOLDER_VALUE = 'TODO'
 
 
 #: how to name a module library, appended to the errors of a module that has none
@@ -106,6 +115,31 @@ def record_parameterisation(record, where):
     names none.'''
     reject_instance_key(record, where)
     return record.get(PARAMETERISATION_KEY)
+
+
+def derivation_keys(parameters_path):
+    '''The top keys ``derivation_<name>`` the parameterisation whose parameters file is
+    ``parameters_path`` holds its derivations' own parameters under: one per derivation of the
+    derivations file beside it, none without one.'''
+    from libcuflynx.derivations.core import derivations_file_for, load_derivations
+    from libcuflynx.derivations.embed import COMPONENT_PREFIX
+    path = derivations_file_for(parameters_path)
+    if not os.path.isfile(path):
+        return frozenset()
+    return frozenset(COMPONENT_PREFIX + d.name for d in load_derivations(path))
+
+
+def _without_derivation_rows(path, rows):
+    keys = derivation_keys(path)
+    return [r for r in rows if r['variable_name'].split(SEPARATOR, 1)[0] not in keys]
+
+
+def used_parameterisation_path(entry, record, where):
+    '''The parameters file of the parameterisation the module-array ``record`` uses with the
+    config ``entry`` (the one it names, else the entry's default when its file exists), None
+    when it uses none.'''
+    used, _ = parameterisation_rows(entry, record_parameterisation(record, where), where)
+    return parameterisation_parameters_path(entry['config_path'], used) if used else None
 
 
 def parameterisations_dir(config_path):
@@ -152,11 +186,13 @@ def read_parameter_rows(path, where, what='parameters file'):
     The rows of the parameterisation's parameters file at ``path`` as ``{variable_name, units,
     value, data_reference}`` dicts of strings, with ``origin`` and ``reason`` where a row has
     them, in file order: its own variables named as they are (``C``, ``lv/E_A``), its globals
-    ``global/<variable>``. Other keys (``sourced``...) are dropped.
+    ``global/<variable>``. Other keys (``sourced``...) are dropped, and so are the rows whose
+    value is ``PLACEHOLDER_VALUE``.
     '''
     _refuse_csv_parameterisation(path, f'{where}: {what}')
     return [{c: row[c] for c in PARAMETER_COLUMNS + PROVENANCE_KEYS if c in row}
-            for row in _read_rows(path, f'{where}: {what} ', MODULE)]
+            for row in _read_rows(path, f'{where}: {what} ', MODULE)
+            if row['value'] != PLACEHOLDER_VALUE]
 
 
 def is_global_row(row):
@@ -184,8 +220,8 @@ def parameterisation_rows(entry, parameterisation, where):
     supermodule, carrying the ``config_path`` it was loaded from) and the record's
     ``parameterisation`` (None when the record names none). The rows are the raw
     ones of the parameterisation's parameters file, not yet renamed, each with ``SOURCE_ROW_KEY``
-    naming the parameterisation (``parameterisation_source``); ``(None, [])`` when nothing
-    applies.
+    naming the parameterisation (``parameterisation_source``), without its derivations' own
+    parameters (``derivation_keys``); ``(None, [])`` when nothing applies.
 
     * an explicit parameterisation must exist: ValueError naming the version directory and
       the parameterisations it has, or saying that the config has no parameterisations
@@ -202,8 +238,8 @@ def parameterisation_rows(entry, parameterisation, where):
         _refuse_csv_parameterisation(path, where)
         if not os.path.isfile(path):
             return None, []
-        return default, _sourced(entry, default, read_parameter_rows(
-            path, where, f'default parameterisation "{default}" file'))
+        return default, _sourced(entry, default, _without_derivation_rows(path, read_parameter_rows(
+            path, where, f'default parameterisation "{default}" file')))
 
     label = _entry_label(entry)
     if not config_path:
@@ -228,8 +264,8 @@ def parameterisation_rows(entry, parameterisation, where):
             f'{where}: unknown parameterisation "{parameterisation}" of {label}: {path} does not '
             f'exist. The parameterisations in {parameterisations_dir(config_path)} are '
             f'{existing or "none"}.')
-    return parameterisation, _sourced(entry, parameterisation, read_parameter_rows(
-        path, where, f'parameterisation "{parameterisation}" file'))
+    return parameterisation, _sourced(entry, parameterisation, _without_derivation_rows(
+        path, read_parameter_rows(path, where, f'parameterisation "{parameterisation}" file')))
 
 
 class ConflictingGlobalWarning(UserWarning):
