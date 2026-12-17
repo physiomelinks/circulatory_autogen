@@ -95,7 +95,7 @@ FUNCS_INPUTS = {'operation_funcs': 'operation_funcs_external_path',
                 'cost_funcs': 'cost_funcs_external_path',
                 'modifier_funcs': 'modifier_funcs_external_path'}
 LIBRARY_INPUT = 'module_library'
-#: the input that is the library files a step's model is generated from (``files``)
+#: the input that is the files defining the library modules a step's model uses (``files``)
 MODULES_INPUT = 'library_modules'
 #: what ``changed_inputs`` calls a step whose model, or its place in the target, is another
 MODEL_INPUT = 'model'
@@ -335,11 +335,9 @@ def module_library_digest(library_dirs):
 
 
 def files_digest(files):
-    '''The sha256 of ``files`` by name and content, wherever they are and in any order, a
-    parameters file's values only (:func:`parameters_digest`).'''
+    '''The sha256 of ``files`` by name and content, wherever they are and in any order.'''
     return settings_digest(sorted(
-        [os.path.basename(path), None if not os.path.isfile(path) else
-         parameters_digest(path) if path.endswith('_parameters.json') else sha256(path)]
+        [os.path.basename(path), sha256(path) if os.path.isfile(path) else '']
         for path in files))
 
 
@@ -2961,7 +2959,7 @@ def workflow_status(source, output_dir, module_library_dirs=None):
     params_for_id, parameters or settings changed since it ran, or a step it takes values from
     is stale or was rerun after it. ``model_changed`` says it is stale for its model, or for
     that of a step it takes values from: another model, another place in the target, or a
-    change to a file it is generated from, a library module's included. Such a result gives the
+    change to its file or to a library module it uses (not to a value a library module sets). Such a result gives the
     target nothing. ``library_changed`` says the module library changed; a library holds far
     more than a model uses, so that alone does not make a step stale.
     """
