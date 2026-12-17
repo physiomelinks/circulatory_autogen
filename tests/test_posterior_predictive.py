@@ -510,7 +510,7 @@ def test_a_recorded_trace_reaches_the_plot_metadata():
     recorded = [o for o in meta["observables"] if o.get("kind") == "series"]
     assert len(recorded) == 1
     assert recorded[0]["label"] == "Vgt_{0}"
-    assert recorded[0]["plot_type"] == "series"
+    assert recorded[0]["plot_type"] == ["series"]
 
 
 @pytest.mark.unit
@@ -530,7 +530,7 @@ def test_the_scalars_are_still_there_and_marked():
 
     constants = [o for o in meta["observables"] if o.get("kind") == "constant"]
     assert len(constants) == 1
-    assert constants[0]["plot_type"] == "horizontal"
+    assert constants[0]["plot_type"] == ["horizontal"]
 
 
 @pytest.mark.unit

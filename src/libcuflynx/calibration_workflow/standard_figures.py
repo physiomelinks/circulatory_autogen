@@ -820,6 +820,11 @@ OFF_TRACE = ('', 'time')
 PHASE_LABEL_SIZE = 7
 
 
+def _off_trace(item):
+    '''Whether ``item`` is a constant measured on no trace of its own (OFF_TRACE).'''
+    return item['data_type'] == 'constant' and item['trace_name'] in OFF_TRACE
+
+
 def best_fit(fit, out_dir):
     '''``best_fit_<trace>_exp_<e>.png`` per trace a data_item is measured on and experiment:
     ``draw_best_fit`` in png.'''
@@ -836,28 +841,29 @@ def draw_best_fit(fit, out_dir, formats=('png',)):
     (``trace_plot_rules.likelihood_interval``, from the item's cost_type) shaded, and the
     calibrated model's value as a solid line: a constant (``plot_type`` horizontal) over its
     subexperiment (or the part of it the operation reads); one measured from the trace's
-    minimum (horizontal_from_min) from that minimum; vertical is a time. A series is its
-    values with interval bars. A cost with no interval draws the data alone and says "no
-    interval" in the legend. An item that is not fitted says so in the legend ("weight=0",
-    or "not fitted" for a placeholder std) and is drawn hatched; with a placeholder std (a
-    helper item, read by a later item's operation_kwargs) only the model's value is drawn,
-    solid, its legend naming the items it feeds. Legend keys say what the dashed, shaded and
-    solid marks are. The legend names each item's source; the title the experiment and the
-    sources. Constants whose ``plot_type`` is separate_vs_subexp or
-    separate_vs_params_to_change, or measured on no trace of their own (OFF_TRACE), are drawn
-    by ``_subexp_features`` instead. Returns every file written.'''
+    minimum (horizontal_from_min) from that minimum; vertical is a time; an item draws each
+    type its ``plot_type`` lists. A series is its values with interval bars. A cost with no
+    interval draws the data alone and says "no interval" in the legend. An item that is not
+    fitted says so in the legend ("weight=0", or "not fitted" for a placeholder std) and is
+    drawn hatched; with a placeholder std (a helper item, read by a later item's
+    operation_kwargs) only the model's value is drawn, solid, its legend naming the items it
+    feeds. Legend keys say what the dashed, shaded and solid marks are. The legend names each
+    item's source; the title the experiment and the sources. Constants whose ``plot_type``
+    holds a separate_vs_* type are drawn by ``_subexp_features`` too; those with no other
+    type, or measured on no trace of their own (OFF_TRACE), only there. Returns every file
+    written.'''
     from libcuflynx.param_id import trace_plot_rules as rules
-    from libcuflynx.utilities.obs_data_helpers import SEPARATE_PLOT_TYPES
+    from libcuflynx.utilities.obs_data_helpers import draws_only_off_trace, separate_plot_type
     items = [item for item in fit['items'] if item['data_type'] in ('constant', 'series')]
     feeds = _feeds(fit['items'])
     cost_funcs = _cost_funcs(fit.get('cost_funcs_path'))
     pages, separate = {}, {}
     for item in items:
-        if item['plot_type'] in SEPARATE_PLOT_TYPES:
+        if separate_plot_type(item['plot_type']):
             separate.setdefault((item['item_name'], item['experiment_idx']), []).append(item)
-        elif item['trace_name'] in OFF_TRACE and item['data_type'] == 'constant':
+        elif _off_trace(item):
             separate.setdefault((item['data_item_name'], item['experiment_idx']), []).append(item)
-        else:
+        if not draws_only_off_trace(item['plot_type']) and not _off_trace(item):
             pages.setdefault((item['trace_name'], item['experiment_idx']), []).append(item)
     labels = fit.get('experiment_labels') or []
     protocol = fit.get('protocol_info') or {'params_to_change': fit.get('params_to_change')}
@@ -1020,6 +1026,7 @@ def _feeds(items):
 
 def _draw_page(ax, page, factor, rules, feeds=None, cost_funcs=None):
     '''The model's trace and each item of one trace plot; whether anything was drawn.'''
+    from libcuflynx.utilities.obs_data_helpers import plot_type_list
     drawn = model_value = data = False
     whole = next((item for item in page if item.get('experiment_model') is not None), None)
     if whole is not None:
@@ -1053,49 +1060,47 @@ def _draw_page(ax, page, factor, rules, feeds=None, cost_funcs=None):
                         color='k' if fitted else '#9aa3ab', label=label)
             drawn = data = True
             continue
-        plot_type = item['plot_type']
-        if plot_type == 'vertical':
+        for plot_type in plot_type_list(item['plot_type']):
+            if plot_type == 'vertical':
+                if bars is not None:
+                    ax.axvspan(value - bars[0][0], value + bars[1][0], color=colour,
+                               alpha=0.25 if fitted else 0.1, hatch=None if fitted else '//',
+                               linewidth=0)
+                ax.axvline(value, color=colour, linestyle='--', label=label)
+                if item['fit'] is not None:
+                    ax.axvline(item['fit'], color=colour, linestyle='-', zorder=VALUE_Z)
+                    model_value = True
+                label, drawn, data = '_nolegend_', True, True
+                continue
+            if plot_type == 'horizontal':
+                base = 0.0
+            elif plot_type == 'horizontal_from_min' and item['model'] is not None:
+                base = float(np.min(item['model']))
+            else:
+                continue
+            span = _constant_span(item['window'], item['operation_kwargs'])
+            if placeholder:
+                if item['fit'] is not None:
+                    fed = (feeds or {}).get(item['data_item_name'])
+                    name = item.get('legend_name') or item['data_item_name']
+                    ax.plot(span, factor * np.full(2, base + item['fit']), color=colour,
+                            linestyle='-', linewidth=1.0, zorder=VALUE_Z,
+                            label=f"{name} (model{', feeds ' + ', '.join(fed) if fed else ''})")
+                    drawn = model_value = True
+                continue
             if bars is not None:
-                ax.axvspan(value - bars[0][0], value + bars[1][0], color=colour,
-                           alpha=0.25 if fitted else 0.1, hatch=None if fitted else '//',
-                           linewidth=0)
-            ax.axvline(value, color=colour, linestyle='--', label=label)
-            data = True
+                ax.fill_between(span, factor * (base + value - bars[0][0]),
+                                factor * (base + value + bars[1][0]),
+                                color=colour, alpha=0.25 if fitted else 0.1,
+                                hatch=None if fitted else '//', linewidth=0, label=label)
+                label = '_nolegend_'
+            ax.plot(span, factor * np.full(2, base + value), color=colour, linewidth=1.0,
+                    linestyle='--', label=label)
             if item['fit'] is not None:
-                ax.axvline(item['fit'], color=colour, linestyle='-', zorder=VALUE_Z)
-                model_value = True
-            drawn = True
-            continue
-        if plot_type == 'horizontal':
-            base = 0.0
-        elif plot_type == 'horizontal_from_min' and item['model'] is not None:
-            base = float(np.min(item['model']))
-        else:
-            continue
-        span = _constant_span(item['window'], item['operation_kwargs'])
-        if placeholder:
-            if item['fit'] is not None:
-                fed = (feeds or {}).get(item['data_item_name'])
-                name = item.get('legend_name') or item['data_item_name']
                 ax.plot(span, factor * np.full(2, base + item['fit']), color=colour,
-                        linestyle='-', linewidth=1.0, zorder=VALUE_Z,
-                        label=f"{name} (model{', feeds ' + ', '.join(fed) if fed else ''})")
-                drawn = model_value = True
-            continue
-        if bars is not None:
-            ax.fill_between(span, factor * (base + value - bars[0][0]),
-                            factor * (base + value + bars[1][0]),
-                            color=colour, alpha=0.25 if fitted else 0.1,
-                            hatch=None if fitted else '//', linewidth=0, label=label)
-            label = '_nolegend_'
-        ax.plot(span, factor * np.full(2, base + value), color=colour, linewidth=1.0,
-                linestyle='--', label=label)
-        data = True
-        if item['fit'] is not None:
-            ax.plot(span, factor * np.full(2, base + item['fit']), color=colour,
-                    linestyle='-', linewidth=1.0, zorder=VALUE_Z)
-            model_value = True
-        drawn = True
+                        linestyle='-', linewidth=1.0, zorder=VALUE_Z)
+                model_value = True
+            label, drawn, data = '_nolegend_', True, True
     if data:
         ax.plot([], [], color='0.4', linestyle='--', linewidth=1.0,
                 label=f'dashed: data, shaded: {INTERVAL_LABEL} interval')
@@ -1147,12 +1152,12 @@ def _subexp_features(groups, labels, params_to_change, out_dir, formats=('png',)
     interval as a bar (``_interval_bars``) and the
     calibrated model's value beside it, against the subexperiment index or, for
     separate_vs_params_to_change, the value its params_to_change entry sets.'''
-    from libcuflynx.utilities.obs_data_helpers import separate_feature_axis
+    from libcuflynx.utilities.obs_data_helpers import separate_feature_axis, separate_plot_type
     plt = _pyplot()
     paths = []
     for (name, e), group in groups.items():
         xs, xlabel, step = separate_feature_axis(
-            group[0]['plot_type'], params_to_change, e,
+            separate_plot_type(group[0]['plot_type']), params_to_change, e,
             [item['subexperiment_idx'] for item in group])
         figure, ax = plt.subplots(figsize=(6.4, 3.8))
         drawn = False
