@@ -106,7 +106,7 @@ class _Plan:
                     named = _named(rs, p.vessel, p.param)
                     if named and 'value' in entry:
                         used[named[0]] = float(entry['value'])
-            elif step.kind in ('calibration', 'combine'):
+            elif step.kind in ('calibration', 'combine', 'shared_fit'):
                 used = {name: FITTED for name in self.gives.get(step.id, ())}
             if step.model is not None and not step.on_target:
                 varied = set() if step.kind in spec.SWEEP_KINDS else set(self.own[step.id])
