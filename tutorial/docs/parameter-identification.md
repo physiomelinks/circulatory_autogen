@@ -1157,6 +1157,17 @@ Following a successful parameter id process, the model with updated parameters c
     - `all_outputs_with_best_param_vals_exp_{i}.npz` — written when calibration completes successfully.
     - `all_outputs_with_best_param_vals_exp_{i}_plot.npz` — written at the start of every `plot_outputs()` call. Use these to recover trajectories after an interrupted run as long as `best_param_vals.npy` exists in the same output folder.
 
+    A long protocol makes these files hundreds of MB. Two `optimiser_options`, read by every calibration method, control them:
+
+    ```yaml
+    optimiser_options:
+      save_all_outputs: false          # write neither file (default true)
+      # or keep only some variables, besides time and the obs_data operands (always kept):
+      all_outputs_variables: [heart/q_lv, aortic_root/u]
+    ```
+
+    The calibration's own plots do not read these files. A workflow figure of the best fit (`best_fit`) does: with `save_all_outputs: false` it stops with an error saying so.
+
 ### The study working dir
 
 `param_id_output_dir` is the study's **working dir**: every calibration, MCMC, sensitivity
