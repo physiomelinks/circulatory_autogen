@@ -923,14 +923,13 @@ def test_a_steps_best_fit_npz_holds_the_whole_experiment(library, tmp_path):
 
     fit_a = workflow_model(library['chain_rest'], 'fit_a', output_dir=out,
                            work_dir=str(tmp_path / 'views'))
-    for suffix in ('', '_plot'):
-        with np.load(os.path.join(fit_a['param_id_output_dir'],
-                                  f'all_outputs_with_best_param_vals_exp_0{suffix}.npz')) as data:
-            t = data['environment.time']
-            assert t[0] == pytest.approx(0.0) and t[-1] == pytest.approx(3.0), (t[0], t[-1])
-            assert np.all(np.diff(t) > 0)
-            for key in data.files:
-                assert data[key].size in (1, t.size), (key, data[key].shape, t.shape)
+    with np.load(os.path.join(fit_a['param_id_output_dir'],
+                              'all_outputs_with_best_param_vals_exp_0.npz')) as data:
+        t = data['environment.time']
+        assert t[0] == pytest.approx(0.0) and t[-1] == pytest.approx(3.0), (t[0], t[-1])
+        assert np.all(np.diff(t) > 0)
+        for key in data.files:
+            assert data[key].size in (1, t.size), (key, data[key].shape, t.shape)
 
 
 @pytest.mark.integration

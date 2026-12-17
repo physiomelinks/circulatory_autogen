@@ -2197,7 +2197,7 @@ with different values of a parameter:
     provenance.svg                    that graph as a diagram to place in a report
     <step_id>/step_result.json        its kind; calibrated values, the fixed values and priors it was given, input hashes; an analysis's outputs and the point it analysed (at or nominal; not in fixed)
     <step_id>/model/                  the generated step model
-    <step_id>/param_id/               the usual param_id outputs; plots_param_id/ also holds the step's trace plots (below)
+    <step_id>/param_id/               the calibration's data and error vectors; plots_param_id/ holds the step's trace plots (below)
     <step_id>/distribution/           with store_distribution
     <step_id>/sensitivity/            a sensitivity step's indices and plots
     <step_id>/emulator/               an emulation step's emulator
@@ -2334,6 +2334,10 @@ figure of its own. A plot that cannot be drawn is a warning; the run still finis
 finished run's plots with
 `libcuflynx.calibration_workflow.figures.write_trace_plots(<run directory>, <step id>,
 formats=('png', 'pdf'), out_dir=None)`.
+
+`--no-trace-plots` (`run_calibration_workflow(..., trace_plots=False)`) leaves them out. They are
+the only figures a run draws for a calibration step: its reconstruction and error-bar pages
+(`plot_outputs`) are drawn when asked for, with `WorkflowBuilder.load(<workflow>).plot_step(<step id>)`.
 
 ### Figure steps
 

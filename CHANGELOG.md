@@ -134,6 +134,14 @@ next release; add to that section as you land a change.
 
 ### Changed
 
+- A calibration workflow's calibration step saves no reconstruction or error-bar figure: each page
+  was three files (eps, pdf and png) per observable and experiment, which filled a study of many
+  runs with thousands of files. The step keeps its data and error vectors, and the run still draws its
+  trace plots; `WorkflowBuilder.plot_step(id)` draws the other figures of a finished step.
+  `cuflynx-calibration-workflow --no-trace-plots` (`run_calibration_workflow(...,
+  trace_plots=False)`) leaves out the trace plots too, for an app that draws its own. The
+  `all_outputs_with_best_param_vals_exp_<e>_plot.npz` copies are no longer written in a step. A
+  step's result names its error vectors also when an item's label could not be drawn.
 - `ModuleShadowWarning` is one line: how many module types more than one source defines
   differently, and how many are taken from each source (the types named when five or fewer).
   It was one line per type with both config paths, about 490 KB for a physiome-modules

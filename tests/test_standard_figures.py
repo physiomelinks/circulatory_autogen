@@ -652,6 +652,40 @@ def test_a_workflow_run_leaves_each_calibrations_trace_plots(finished, tmp_path)
         figures.write_trace_plots(out, 'scan')
 
 
+def _drawn(directory):
+    """The image files anywhere under ``directory``."""
+    return sorted(name for _, _, names in os.walk(directory) for name in names
+                  if os.path.splitext(name)[1] in ('.png', '.pdf', '.eps', '.svg'))
+
+
+@pytest.mark.integration
+def test_a_calibration_step_keeps_its_errors_and_draws_only_its_trace_plots(finished):
+    """No reconstruction or error-bar figure (a study of many runs held thousands of them), and
+    the error vectors are in the result whatever the data are called: the trace name of rest's
+    item has more underscores than a reconstruction page's label allows."""
+    _, out = finished
+    for step_id in ('fit_a', 'rest'):
+        drawn = _drawn(os.path.join(out, step_id))
+        assert drawn and all(name.startswith('best_fit_') for name in drawn)
+        result = _read_json(os.path.join(out, step_id, 'step_result.json'))
+        percent = np.load(result['percent_error_vec'])
+        assert len(percent) == len(np.load(result['error_vec_names'])) == 1
+
+
+@pytest.mark.integration
+def test_no_trace_plots_leaves_a_calibration_step_without_a_figure(tmp_path):
+    """The data stay: write_trace_plots draws them from the finished run."""
+    from libcuflynx.scripts.calibration_workflow_run_script import build_parser, run
+    path = build_workflow_library(str(tmp_path / 'library'))['chain_rest']
+    out = str(tmp_path / 'out')
+    run(build_parser().parse_args([path, '--output-dir', out, '--only', 'fit_a',
+                                   '--no-trace-plots']))
+    assert _drawn(os.path.join(out, 'fit_a')) == []
+    assert os.path.isfile(_read_json(os.path.join(out, 'fit_a', 'step_result.json'))
+                          ['percent_error_vec'])
+    assert figures.write_trace_plots(out, 'fit_a', formats=('png',))
+
+
 @pytest.mark.integration
 def test_the_simulation_gives_the_features_drawn(finished):
     _, out = finished
