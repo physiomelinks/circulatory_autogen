@@ -284,6 +284,14 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- A calibration workflow's target takes nothing from a result whose model its step no longer runs:
+  another model, another place in the target, or an edited model file or library module it uses
+  (its config, CellML or module array, not the values its parameterisations set); nor from a step that took values from such a result. The run
+  warns, lists those steps in `workflow_result.json`'s `left_out` and is not `complete`, where it
+  stopped on parameters the target does not have. The steps are stale (`--stale-only` runs them),
+  `workflow_status` says `model_changed`, and a step's inputs gain `library_modules`, the files
+  defining the library modules its model uses. A change elsewhere in the module library is still only a warning (#852).
+
 - A trace plot's phase label no longer runs through a trace that is high under it: the y-axis
   is raised until every label sits above the data under it (T-1087).
 - A trace plot no longer lists an empty "(not fitted)" legend entry for a helper item (a std

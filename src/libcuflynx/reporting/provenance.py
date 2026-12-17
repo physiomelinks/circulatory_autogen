@@ -279,11 +279,11 @@ def _mark(counts):
     return present[0] if len(present) == 1 else MIXED
 
 
-def _settings_status(step_id, path, recorded, workflows):
+def _settings_status(step_id, path, recorded, workflows, result=None):
     '''Whether a step's settings in the workflow file at ``path`` still have the digest its
-    result recorded, computed as the runner computes it (so a re-formatted file, or a change to
+    result recorded (and, with ``result``, the step its model), computed as the runner computes it (so a re-formatted file, or a change to
     another step's settings, leaves it current). ``workflows`` caches each file's parse.'''
-    from libcuflynx.calibration_workflow.runner import step_settings_digest
+    from libcuflynx.calibration_workflow.runner import model_identity, step_settings_digest
     from libcuflynx.calibration_workflow.spec import WorkflowError, load_workflow
     if not path or not os.path.isfile(path):
         return MISSING
@@ -297,11 +297,15 @@ def _settings_status(step_id, path, recorded, workflows):
         else None
     if step is None:
         return STALE
+    if result is not None and 'model' in result and model_identity(result['model']) != \
+            model_identity(step.model.as_dict() if step.model is not None else None):
+        return STALE
     return CURRENT if step_settings_digest(workflow, step) == recorded else STALE
 
 
 def _input_entries(step_id, result, workflows):
-    from libcuflynx.calibration_workflow.runner import (LIBRARY_INPUT, SETTINGS_INPUT,
+    from libcuflynx.calibration_workflow.runner import (LIBRARY_INPUT, MODULES_INPUT,
+                                                        SETTINGS_INPUT, files_digest,
                                                         input_digest)
     from libcuflynx.calibration_workflow.spec import PART_SEP
     entries = []
@@ -311,7 +315,9 @@ def _input_entries(step_id, result, workflows):
         part, _, own_key = key.rpartition(PART_SEP)
         if own_key == SETTINGS_INPUT:
             status = _settings_status(f'{step_id}{PART_SEP}{part}' if part else step_id, path,
-                                      recorded, workflows)
+                                      recorded, workflows, None if part else result)
+        elif own_key == MODULES_INPUT:
+            status = CURRENT if files_digest(info['files']) == recorded else STALE
         elif own_key != LIBRARY_INPUT and (not path or not os.path.exists(path)):
             status = MISSING
         else:
@@ -339,7 +345,8 @@ def _workflow_file_status(result):
 def _stale_steps(steps, inputs, results):
     '''``{step id: whether its result is out of date}``: an input changed, or a step it took
     something from is stale, has no result, or ran again after it. A changed module library is
-    shown on the step's input and does not make it stale, as in ``workflow_status``.'''
+    shown on the step's input and does not make it stale unless a module the step uses changed,
+    as in ``workflow_status``.'''
     from libcuflynx.calibration_workflow.runner import LIBRARY_INPUT
     depends = {s['id']: s['depends_on'] for s in steps}
     stale = {}

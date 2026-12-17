@@ -817,6 +817,62 @@ def test_fixed_values_flow_into_the_supermodule_and_editing_obs_data_redoes_it(l
 
 
 @pytest.mark.integration
+def test_a_result_from_a_model_the_step_no_longer_runs_never_reaches_the_target(library, tmp_path):
+    """#852: after a step's model changes, its old result's parameters stayed in the target."""
+    from libcuflynx.calibration_workflow import workflow_status
+    from libcuflynx.calibration_workflow.runner import workflow_model
+    out = str(tmp_path / 'run')
+    path, raw = library['twin_split'], _raw(library, 'twin_split')
+    assert run_calibration_workflow(path, output_dir=out)['left_out'] == []
+
+    # fit_a becomes another parameterisation, with the same files otherwise
+    raw['steps'][0]['model']['parameterisation'] = 'default'
+    _write_json(path, raw)
+    status = workflow_status(path, out)
+    assert {s: (v['stale'], v['model_changed']) for s, v in status['steps'].items()} == {
+        'fit_a': (True, True), 'fit_b': (False, False)}
+    with pytest.warns(UserWarning, match=r"takes nothing from \['fit_a'\]"):
+        result = run_calibration_workflow(path, output_dir=out, only='fit_b')
+    assert set(_merged(result)) == {'B/p'}
+    assert result['left_out'] == ['fit_a'] and not result['complete']
+    view = workflow_model(path, 'target', output_dir=out, work_dir=str(tmp_path / 'view'))
+    assert view['stale'] == ['fit_a'] and [c['from_step'] for c in view['calibrated']] == ['fit_b']
+    with pytest.raises(WorkflowError, match='a model they no longer run'):
+        with pytest.warns(UserWarning, match='takes nothing from'):
+            run_calibration_workflow(path, output_dir=out, only='fit_b', write_calibrated=True)
+
+    # a run of the stale steps runs it again, and only it
+    events = []
+    result = run_calibration_workflow(path, output_dir=out, stale_only=True,
+                                      progress=events.append)
+    assert [e['step'] for e in events if e['event'] == 'step_started'] == ['fit_a']
+    assert set(_merged(result)) == {'A/p', 'B/p'} and result['complete']
+
+    # a result recorded before library_modules was an input is judged by its model alone
+    result_path = os.path.join(out, 'fit_a', 'step_result.json')
+    old = _read_json(result_path)
+    del old['inputs']['library_modules']
+    _write_json(result_path, old)
+    assert workflow_status(path, out)['complete']
+    raw['steps'][0]['model']['parameterisation'] = 'fit_a'
+    _write_json(path, raw)
+    assert workflow_status(path, out)['steps']['fit_a']['model_changed']
+
+
+@pytest.mark.integration
+def test_a_step_that_took_values_from_a_changed_model_gives_the_target_nothing(library, tmp_path):
+    """A combine step's inputs do not change with the model of the step it takes from."""
+    out = str(tmp_path / 'run')
+    run_calibration_workflow(library['chain_rest'], output_dir=out)
+    raw = _raw(library, 'chain_rest')
+    raw['steps'][0]['model']['parameterisation'] = 'default'
+    _write_json(library['chain_rest'], raw)
+    from libcuflynx.calibration_workflow import workflow_status
+    steps = workflow_status(library['chain_rest'], out)['steps']
+    assert steps['fit_a']['model_changed'] and steps['rest']['model_changed']
+
+
+@pytest.mark.integration
 def test_a_failing_step_is_reported_and_stops_the_workflow(library, tmp_path):
     write_params_for_id(os.path.join(library['lin_a/fit_a'], 'fit_a_params_for_id.json'),
                         [{'targets': ['mod/not_a_param'], 'min': 0.1, 'max': 5,
@@ -1190,7 +1246,7 @@ def test_a_workflow_of_module_arrays_runs_and_writes_beside_the_target(library, 
     chain = _read_json(str(tmp_path / 'run' / 'chain' / 'step_result.json'))
     assert [(f['model_name'], f['from_step']) for f in chain['fixed']] == [('p_A', 'a-alone')]
     assert set(chain['inputs']) == {'obs_data', 'params_for_id', 'parameters', 'module_array',
-                                    'settings', 'module_library'}
+                                    'settings', 'module_library', 'library_modules'}
     assert result['calibrated_parameters_file'] == os.path.join(
         library['arrays'], 'chain_calibrated_parameters.json')
     written = {r['variable_name']: r for r in read_parameters(result['calibrated_parameters_file'])}
