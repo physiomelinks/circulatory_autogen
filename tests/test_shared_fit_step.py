@@ -481,10 +481,14 @@ def test_a_uq_step_with_no_model_is_refused_unless_on_a_shared_fit_step(library,
 def test_a_uq_step_samples_a_shared_fit_steps_posterior(library, tmp_path):
     '''A uq step whose result_from is the shared fit step samples the joint posterior of its parts
     from the shared fit (MCMC) and stores it under the tied target value: centred on the tied p,
-    with the shared fit step's names and bounds.'''
+    with the shared fit step's names and bounds, and as wide as the Gaussian posterior of the
+    summed likelihoods, 1/sqrt(sum over parts of (dy/dp / std)^2): averaging the parts'
+    likelihoods would make it sqrt(2) wider, counting each twice sqrt(2) narrower.'''
     pytest.importorskip('emcee')
     from libcuflynx.calibration_workflow.distributions import StoredDistribution
-    path = _write(library, _raw(library, _shared_fit(library), _shared_fit_uq()))
+    uq = _shared_fit_uq()
+    uq['settings']['UQ_options'].update(num_steps=1000, num_walkers=8)
+    path = _write(library, _raw(library, _shared_fit(library), uq))
     out = str(tmp_path / 'out')
     np.random.seed(0)
     run_calibration_workflow(path, output_dir=out)
@@ -498,7 +502,9 @@ def test_a_uq_step_samples_a_shared_fit_steps_posterior(library, tmp_path):
     assert len(stored.parameters) == 1
     samples = stored.samples[:, 0]
     assert samples.mean() == pytest.approx(_tied_p(), abs=3 * samples.std())
-    assert samples.std() < 0.01 * _tied_p()
+    p = _tied_p()
+    width = ((2 * 2 * p / STD_A) ** 2 + (3 * 2 * p / STD_B) ** 2) ** -0.5   # y = 2p^2, 3p^2
+    assert samples.std() == pytest.approx(width, rel=0.12)
     assert os.path.isfile(os.path.join(result['uq_output_dir'], 'mcmc_chain.npy'))
 
 
