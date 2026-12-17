@@ -109,3 +109,10 @@ def test_plot_type_list_and_off_trace():
     assert draws_only_off_trace(["pooled", "pooled_vs_exp_name"])
     assert not draws_only_off_trace(["pooled", "horizontal"])
     assert not draws_only_off_trace(None)
+
+
+@pytest.mark.parametrize("plot_type", ["horizontl", ["horizontal", "horizontl"]])
+def test_an_unknown_plot_type_is_refused_when_read(tmp_path, plot_type):
+    with pytest.raises(CAInputError, match="data_item 'a' has plot_type 'horizontl', which is "
+                                           "not one of horizontal, "):
+        _obs_info([_constant("a", plot_type=plot_type)], tmp_path)

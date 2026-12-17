@@ -202,6 +202,46 @@ def test_an_obs_data_item_with_dt_and_obs_dt_keeps_dt(tmp_path):
     assert json.load(open(path)) == doc
 
 
+@pytest.mark.parametrize('old, new', [
+    ('separate_vs_subexp', 'pooled'),
+    ('separate_vs_params_to_change', 'pooled'),
+    (['horizontal', 'separate_vs_subexp'], ['horizontal', 'pooled']),
+    (['separate_vs_subexp', 'vertical', 'separate_vs_params_to_change'], ['pooled', 'vertical']),
+    (['separate_vs_params_to_change', 'pooled'], ['pooled']),
+    (['pooled_vs_exp_name', 'separate_vs_subexp'], ['pooled_vs_exp_name', 'pooled']),
+])
+def test_an_obs_data_with_an_older_plot_type_is_refused_and_converted(tmp_path, old, new):
+    """The separate_vs_* types are refused when the file is read, not when the figures are saved
+    after the fit; the command makes them one pooled and keeps a list's other types."""
+    item = {'data_item_name': 'x', 'data_type': 'constant', 'operation': 'max', 'unit': 'm',
+            'operands': ['a/x'], 'value': 1.0, 'std': 0.1, 'comment': 'µ'}
+    doc = {'protocol_info': {'pre_times': [1.0], 'sim_times': [[1.0]], 'params_to_change': {}},
+           'data_items': [{**item, 'plot_type': old},
+                          {**item, 'data_item_name': 'y', 'plot_type': 'vertical_from_subexp_start'}]}
+    path = _write(tmp_path / 'm_obs_data.json', doc)
+    with pytest.raises(ValueError, match=r'older plot_type separate_vs_.*'
+                                         r'cuflynx-upgrade obs-data \S+m_obs_data.json$'):
+        ObsAndParamDataParser().parse_obs_data_json(param_id_obs_path=path)
+    assert upgrade(['obs-data', path, '--dry-run']) == 0
+    assert json.load(open(path)) == doc
+    assert upgrade(['obs-data', path]) == 0
+    doc['data_items'][0]['plot_type'] = new
+    assert json.load(open(path)) == doc
+    parsed = ObsAndParamDataParser().parse_obs_data_json(param_id_obs_path=path)
+    assert parsed['gt_df']['plot_type'].tolist() == [
+        new if isinstance(new, list) else [new], ['vertical_from_subexp_start']]
+
+
+def test_converting_a_plot_type_keeps_the_files_formatting(tmp_path):
+    text = ('{"protocol_info": {"pre_times": [1.0], "sim_times": [[1.0]]},\n'
+            ' "data_items": [{"data_item_name": "x", "comment": "µ",\n'
+            '                 "plot_type": ["separate_vs_subexp", "horizontal"]}]}\n')
+    path = tmp_path / 'm_obs_data.json'
+    path.write_text(text, encoding='utf-8')
+    assert upgrade(['obs-data', str(path)]) == 0
+    assert path.read_text(encoding='utf-8') == text.replace('separate_vs_subexp', 'pooled')
+
+
 def test_obs_data_needs_the_times(tmp_path):
     path = _write(tmp_path / 'm_obs_data.json', [])
     with pytest.raises(SystemExit, match='needs pre_time and sim_time'):

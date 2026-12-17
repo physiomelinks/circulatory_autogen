@@ -4006,8 +4006,8 @@ class ObsAndParamDataParser(object):
         Loads the ground truth observation data from the JSON file and returns
         the core data structures: gt_df, protocol_info, and prediction_info.
         An obs_data written without a protocol_info (a bare list of data items, timed by
-        user_inputs.yaml), or with items' older keys (``variable``, ``name_for_plotting``), is
-        refused, naming ``cuflynx-upgrade obs-data``.
+        user_inputs.yaml), or with items' older keys (``variable``, ``name_for_plotting``) or
+        plot types (``OLDER_PLOT_TYPES``), is refused, naming ``cuflynx-upgrade obs-data``.
         """
         
         if param_id_obs_path is not None:
