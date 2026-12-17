@@ -496,14 +496,60 @@ SOLVER_INFO_FIELDS = {
                         "within 15 steps, while the same lag at max_step=0.001 (10 sub-steps) "
                         "stays within 2% of CVODE_myokit. Set to 1 to recompute every sub-step."},
         {'name': 'gradient_strategy', 'type': 'enum', 'default': 'tape', 'required': False,
-         'choices': ['tape', 'kernel'],
+         'choices': ['tape', 'kernel', 'vbdf'],
          'description': "How method 'semi_implicit_signed' evaluates its gradient: 'tape' "
                         "records the whole integration on one AADC tape and replays it; "
                         "'kernel' replays compute_rates recorded once as an aadc-ode kernel "
                         "(faster; needs the [aadc] extra, and falls back to 'tape' with a "
-                        "warning when aadc-ode is not installed). Same integration "
-                        "either way -- this chooses where the loop runs, not what it solves. "
-                        "Ignored by every other method."},
+                        "warning when aadc-ode is not installed); 'vbdf' drives the "
+                        "integration with aadc-ode's adaptive variable-order BDF "
+                        "(VbdfIntegrator) -- the cost converges with vbdf_rtol instead of "
+                        "sitting at a fixed-step offset, and the gradient is the discrete "
+                        "adjoint of the computed solution (on a switching model it omits the "
+                        "switch-time term; aadc-ode warns, see docs/aadc-ode-0.15-vbdf-driver.md). "
+                        "'vbdf' needs aadc-ode >= 0.15; on an older aadc-ode it warns and falls "
+                        "back to 'kernel'. Same integration either "
+                        "way -- this chooses how the loop runs, not what it solves. Ignored by "
+                        "every other method."},
+        # The vbdf_* fields below are read only when gradient_strategy=='vbdf'
+        # (aadc_backend._cost_and_grad_vbdf / _resolve_vbdf_controller). Registered here per the
+        # repo rule that every user-configurable solver_info setting is discoverable, so CUFLynx
+        # can expose vbdf and its knobs (review finding I2).
+        {'name': 'vbdf_controller', 'type': 'enum', 'default': 'cvode', 'required': False,
+         'choices': ['cvode', 'auto', 'classic'],
+         'description': "vbdf step/order controller. 'cvode' (default): the CVODES-style "
+                        "controller with a Newton convergence test, for every model. 'auto': "
+                        "'cvode' for a switching rhs (valves, a heart clock -- at least one "
+                        "branch in the recorded Jacobian), 'classic' for a smooth one. "
+                        "'classic' was no faster on a smooth model and much slower on the "
+                        "switching ones. Only read when gradient_strategy=='vbdf'."},
+        {'name': 'vbdf_switch_stops', 'type': 'enum', 'default': 'off', 'required': False,
+         'choices': ['auto', 'off'],
+         'description': "Whether the vbdf solve steps through switch crossings ('off', the "
+                        "default) or lands its steps on located crossings ('auto'). With "
+                        "'auto' the located times are frozen in the adjoint, which then omits "
+                        "the switch-time (saltation) term (aadc-ode warns); measured on the "
+                        "circulation models that costs gradient accuracy and gains no speed. "
+                        "Only read when gradient_strategy=='vbdf'."},
+        {'name': 'vbdf_scale_floor', 'type': 'float', 'default': 1e-9, 'required': False,
+         'description': "Floor of the vbdf per-state error scale, relative to the largest state "
+                        "magnitude (aadc-ode vbdf.nominal_scale floor_rel). Too small (aadc-ode's "
+                        "own 1e-12) holds tiny states to an absolute tolerance below the Newton "
+                        "round-off and the step collapses (control_parasymp: ~100x slower); too "
+                        "large loosens them. Only read when gradient_strategy=='vbdf'."},
+        {'name': 'vbdf_rtol', 'type': 'float', 'default': 1e-8, 'required': False,
+         'description': "Error-control tolerance for the vbdf adaptive step/order. Tightening it "
+                        "converges cost and gradient toward a converged reference: at the "
+                        "default 1e-8 every gradient component of the four benchmark models is "
+                        "within 1e-4 of converged CVODES (1e-6 is ~1.5x faster on 3compartment "
+                        "but up to 3e-3 off). Only read when gradient_strategy=='vbdf'."},
+        {'name': 'vbdf_gradient', 'type': 'enum', 'default': 'adjoint', 'required': False,
+         'choices': ['adjoint', 'tangent'],
+         'description': "How the vbdf driver differentiates the computed solution: 'adjoint' "
+                        "(one reverse pass; its cost does not grow with the number of "
+                        "calibrated parameters) or 'tangent' (forward sensitivities, one "
+                        "direction per calibrated parameter). Both give the same gradient to "
+                        "round-off. Only read when gradient_strategy=='vbdf'."},
         # No 'gradient_method' here: nothing reads it. AD vs FD is chosen by the `do_ad` flag
         # (see SciPyMinimizeOptimiser.run, which falls back to finite differences when it is off),
         # and which AD backend runs follows from model_type/solver in

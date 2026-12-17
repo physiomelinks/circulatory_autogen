@@ -176,9 +176,12 @@ def test_solver_integrator_keys_derived_from_schema():
         'reltol', 'abstol', 'rtol', 'atol', 'max_num_steps', 'max_step_size', 'max_step',
         'options', 'jit', 'compiler', 'jit_options'}
     # 'max_step' comes with the stiff BDF methods (bdf_newton / semi_implicit_signed).
-    # 'gradient_strategy' selects tape vs kernel for semi_implicit_signed (issue #346).
+    # 'gradient_strategy' selects tape vs kernel vs vbdf for semi_implicit_signed (issue #346).
+    # The vbdf_* keys are read only by the vbdf strategy (aadc-ode >= 0.15); added with it.
     assert _SOLVER_INTEGRATOR_KEYS['aadc_semi_implicit'] == {
-        'tol', 'threads', 'max_step', 'gradient_strategy', 'jac_lag'}
+        'tol', 'threads', 'max_step', 'gradient_strategy', 'jac_lag',
+        'vbdf_controller', 'vbdf_switch_stops', 'vbdf_rtol', 'vbdf_scale_floor',
+        'vbdf_gradient'}
 
 
 def test_schema_settings_are_actually_read_by_the_code():
@@ -1483,7 +1486,9 @@ def test_semi_implicit_signed_replaces_the_two_bdf_gradient_names():
 
     strategy = [f for f in SOLVER_INFO_FIELDS['aadc_semi_implicit']
                 if f['name'] == 'gradient_strategy']
-    assert strategy and strategy[0]['choices'] == ['tape', 'kernel']
+    # 'vbdf' (aadc-ode >= 0.15 adaptive variable-order BDF) is the third strategy of the
+    # same scheme -- still a strategy, not a method (bdf_tape/bdf_kernel stay out of methods).
+    assert strategy and strategy[0]['choices'] == ['tape', 'kernel', 'vbdf']
 
 
 @pytest.mark.unit

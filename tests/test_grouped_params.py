@@ -118,3 +118,70 @@ def test_the_casadi_backend_now_supports_groups_by_folding_per_member_derivative
     assert list(folded) == [10.0, 11.0]
     # ... and the first-member-only answer is distinguishable, or this proves nothing
     assert folded[0] != 3.0
+
+
+# --------------------------------------------------------------------------------------------- #
+# The helpers' own set_param_vals. The pairing above is only half the fix: a helper that still
+# zips the group's names against a one-element value list sets the first member alone, so the
+# forward solve calibrates one vessel while the optimiser believes it moves the whole group.
+# --------------------------------------------------------------------------------------------- #
+
+_GROUP_CELLML = """<?xml version="1.0" encoding="UTF-8"?>
+<model xmlns="http://www.cellml.org/cellml/2.0#" name="twodecay">
+  <units name="per_second"><unit units="second" exponent="-1"/></units>
+  <component name="m">
+    <variable name="t" units="second"/>
+    <variable name="x" units="dimensionless" initial_value="1"/>
+    <variable name="k1" units="per_second" initial_value="0.5"/>
+    <variable name="k2" units="per_second" initial_value="0.25"/>
+    <math xmlns="http://www.w3.org/1998/Math/MathML">
+      <apply><eq/>
+        <apply><diff/><bvar><ci>t</ci></bvar><ci>x</ci></apply>
+        <apply><minus/><apply><times/><apply><plus/><ci>k1</ci><ci>k2</ci></apply><ci>x</ci></apply></apply>
+      </apply>
+    </math>
+  </component>
+</model>
+"""
+
+
+def _group_helper(tmp_path, backend):
+    from libcuflynx.generators.PythonGenerator import PythonGenerator
+    from libcuflynx.solver_wrappers import get_simulation_helper
+    cellml = tmp_path / "twodecay.cellml"
+    cellml.write_text(_GROUP_CELLML)
+    if backend == "aadc_python":
+        pytest.importorskip("aadc")
+        path = PythonGenerator(str(cellml), output_dir=str(tmp_path), module_name="twodecay_aadc",
+                               aadc_compat=True).generate()
+        return get_simulation_helper(model_path=path, solver="aadc_semi_implicit",
+                                     model_type="aadc_python", dt=0.01, sim_time=0.1,
+                                     pre_time=0.0, solver_info={"method": "rk4"})
+    pytest.importorskip("casadi")
+    path = PythonGenerator(str(cellml), output_dir=str(tmp_path), module_name="twodecay_casadi",
+                           casadi_compat=True).generate()
+    return get_simulation_helper(model_path=path, solver="casadi_integrator",
+                                 model_type="casadi_python", dt=0.01, sim_time=0.1,
+                                 pre_time=0.0, solver_info={"method": "rk", "jit": False})
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("backend", ["aadc_python", "casadi_python"])
+def test_helper_sets_every_member_of_a_group_from_one_shared_value(tmp_path, backend):
+    """One calibrated value on a two-member group reaches both members."""
+    helper = _group_helper(tmp_path, backend)
+    assert helper.get_init_param_vals([["m/k1", "m/k2"]]) == [[0.5, 0.25]]
+    helper.set_param_vals([["m/k1", "m/k2"]], [0.7])
+    assert [float(v) for v in helper.get_init_param_vals([["m/k1", "m/k2"]])[0]] == [0.7, 0.7]
+    # per-member values still pair positionally
+    helper.set_param_vals([["m/k1", "m/k2"]], [[0.1, 0.2]])
+    assert [float(v) for v in helper.get_init_param_vals([["m/k1", "m/k2"]])[0]] == [0.1, 0.2]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("backend", ["aadc_python", "casadi_python"])
+def test_helper_refuses_a_group_value_count_mismatch(tmp_path, backend):
+    """Two values for a three-name group used to be truncated by zip without a word."""
+    helper = _group_helper(tmp_path, backend)
+    with pytest.raises(ValueError, match="2 name"):
+        helper.set_param_vals([["m/k1", "m/k2"]], [[0.1, 0.2, 0.3]])
