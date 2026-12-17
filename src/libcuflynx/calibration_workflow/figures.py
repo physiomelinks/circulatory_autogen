@@ -224,16 +224,19 @@ def _skips_all_outputs(result):
             'times), value, std, data_reference, t and model (its first operand over its '
             'subexperiment, in the item\'s unit; None when the solver did not log it), obs_t (a series: '
             'the times of its values) and fit (a constant: the calibrated model\'s value, '
-            'from the best fit\'s std_error; None without one), weight, and experiment_t and '
+            'from the best fit\'s std_error; None without one), weight, cost_type (the '
+            'default when unset), cost_kwargs, prob_dist_params, and experiment_t and '
             'experiment_model (its first operand over the whole experiment; None as model); '
             '"experiment_labels"; "params_to_change" (protocol_info\'s, which '
             'separate_vs_params_to_change reads); "protocol_info" (the obs_data\'s, for phases '
-            'and their labels); "input_units" (each params_to_change entry\'s unit in the '
+            'and their labels); "cost_funcs_path" (the step\'s cost_funcs_external_path, '
+            'or None); "input_units" (each params_to_change entry\'s unit in the '
             'model)')
 def _load_best_fit(run_dir, step_id, result):
     from libcuflynx.param_id.plot_outputs import ERROR_VEC_FILES, UNIT_FACTORS_FILE
     from libcuflynx.parsers.PrimitiveParsers import default_item_name_for_plotting
     from libcuflynx.solver_wrappers.name_resolver import output_key
+    from libcuflynx.utilities.obs_data_helpers import get_default_cost_type
     obs = _load_obs_data(run_dir, step_id, result)
     protocol = obs.get('protocol_info') or {}
     sim_times = protocol.get('sim_times') or []
@@ -314,12 +317,16 @@ def _load_best_fit(run_dir, step_id, result):
             'value': value, 'std': std,
             'data_reference': entry.get('data_reference'), 't': t, 'model': model,
             'obs_t': obs_t, 'fit': fit, 'weight': entry.get('weight'),
+            'cost_type': entry.get('cost_type') or get_default_cost_type(),
+            'cost_kwargs': entry.get('cost_kwargs') or {},
+            'prob_dist_params': entry.get('prob_dist_params'),
             'experiment_t': whole_t, 'experiment_model': whole})
     if not items:
         raise WorkflowError(f'step "{step_id}" fitted no data_item: its obs_data has none.')
     return {'items': items, 'experiment_labels': list(protocol.get('experiment_labels') or []),
             'params_to_change': dict(protocol.get('params_to_change') or {}),
             'protocol_info': protocol,
+            'cost_funcs_path': (result.get('inputs', {}).get('cost_funcs') or {}).get('path'),
             'input_units': _input_units(protocol.get('params_to_change'),
                                         result.get('model_path'))}
 
