@@ -3,6 +3,8 @@ a one-item list, an explicit null or "None" as [] (no marker), and a missing one
 (resolved_plot_types): series / frequency for those items; for a constant in its trace's unit,
 horizontal, plus pooled when another constant shares its label; in another unit, pooled only.
 plot_vs names a params_to_change key, the same one across a label."""
+import json
+
 import pytest
 
 from libcuflynx.errors import CAInputError
@@ -116,3 +118,21 @@ def test_an_unknown_plot_type_is_refused_when_read(tmp_path, plot_type):
     with pytest.raises(CAInputError, match="data_item 'a' has plot_type 'horizontl', which is "
                                            "not one of horizontal, "):
         _obs_info([_constant("a", plot_type=plot_type)], tmp_path)
+
+
+@pytest.mark.parametrize("plot_types, named", [
+    (["separate_vs_subexp"], "separate_vs_subexp"),
+    ([["horizontal", "separate_vs_subexp"], "separate_vs_params_to_change"],
+     "separate_vs_params_to_change, separate_vs_subexp"),
+])
+def test_an_older_plot_type_is_refused_naming_the_file_and_the_new_type(tmp_path, plot_types,
+                                                                        named):
+    path = tmp_path / "m_obs_data.json"
+    path.write_text(json.dumps({
+        "protocol_info": {"pre_times": [0.0], "sim_times": [[2.0]]},
+        "data_items": [_constant(f"a{i}", plot_type=t) for i, t in enumerate(plot_types)]}))
+    with pytest.raises(CAInputError) as refused:
+        ObsAndParamDataParser().parse_obs_data_json(param_id_obs_path=str(path))
+    assert str(refused.value) == (
+        f'{path} has items with the older plot_type {named}, which libcuflynx no longer reads. '
+        f'Change to the new name "pooled".')

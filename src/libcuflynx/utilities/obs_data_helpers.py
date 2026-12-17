@@ -48,8 +48,7 @@ VALID_PLOT_TYPES = (
 )
 
 
-# Older plot_types, refused when an obs_data is read; ``cuflynx-upgrade obs-data`` makes them
-# ``pooled``.
+# Older names of ``pooled``, refused when an obs_data is read (``check_older_plot_types``).
 OLDER_PLOT_TYPES = ("separate_vs_subexp", "separate_vs_params_to_change")
 
 # A plot_type that draws no marker.
@@ -155,6 +154,17 @@ def resolved_plot_types(data_items, protocol_info=None):
             item.get("data_type", "constant"), label_counts.get(item_plot_label(item), 0) > 1,
             same_unit))
     return resolved
+
+
+def check_older_plot_types(data_items, where):
+    """Raise ``CAInputError`` when a data_item's plot_type holds one of OLDER_PLOT_TYPES, naming
+    the file (``where``) and the type to write instead."""
+    from libcuflynx.errors import CAInputError
+    old = sorted({t for item in data_items for t in plot_type_list(item.get("plot_type"))
+                  if t in OLDER_PLOT_TYPES})
+    if old:
+        raise CAInputError(f'{where} has items with the older plot_type {", ".join(old)}, which '
+                           f'libcuflynx no longer reads. Change to the new name "{POOLED}".')
 
 
 def check_plot_types(data_items):

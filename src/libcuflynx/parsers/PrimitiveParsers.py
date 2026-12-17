@@ -27,7 +27,8 @@ from libcuflynx.utilities.protocol_shapes import materialise_shapes, validate_tr
 from libcuflynx.parsers.solver_names import canonical_solver_name
 from libcuflynx.schemas import OBS_DATA_SCHEMA, PARAMS_FOR_ID_SCHEMA
 from libcuflynx.schemas.validation import validate as validate_schema
-from libcuflynx.utilities.obs_data_helpers import (check_obs_data_name, DATA_REFERENCE_KEY,
+from libcuflynx.utilities.obs_data_helpers import (check_obs_data_name, check_older_plot_types,
+                                        DATA_REFERENCE_KEY,
                                         DEFAULT_COST_TYPE, PREVIOUS_DEFAULT_COST_TYPE,
                                         VALID_DATA_TYPES, default_plot_types,
                                         parse_input_items, plot_type_list,
@@ -4006,8 +4007,9 @@ class ObsAndParamDataParser(object):
         Loads the ground truth observation data from the JSON file and returns
         the core data structures: gt_df, protocol_info, and prediction_info.
         An obs_data written without a protocol_info (a bare list of data items, timed by
-        user_inputs.yaml), or with items' older keys (``variable``, ``name_for_plotting``) or
-        plot types (``OLDER_PLOT_TYPES``), is refused, naming ``cuflynx-upgrade obs-data``.
+        user_inputs.yaml), or with items' older keys (``variable``, ``name_for_plotting``), is
+        refused, naming ``cuflynx-upgrade obs-data``; one with ``OLDER_PLOT_TYPES``, naming the
+        type to write instead.
         """
         
         if param_id_obs_path is not None:
@@ -4033,6 +4035,7 @@ class ObsAndParamDataParser(object):
         # fills defaults, and checks what needs the protocol.
         validate_schema(OBS_DATA_SCHEMA, json_obj, source=param_id_obs_path or 'obs_data',
                         what='obs_data file')
+        check_older_plot_types(json_obj.get('data_items') or [], param_id_obs_path or 'obs_data')
 
         # Optional top-level "obs_data_name" (the parameterisation/data set the file belongs
         # to); warns when a file filed under parameterisations/<name>/ names another

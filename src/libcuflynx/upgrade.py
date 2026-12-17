@@ -40,11 +40,9 @@ What each converts:
 * ``obs-data``: its items' older keys ``variable``/``name_for_plotting``/``dt`` become
   ``data_item_name``/``trace_name_for_plotting``/``obs_dt`` (a ``variable`` that names more than
   one item gets the item's ``sub<k>``, then ``exp<e> sub<k>``, so that names are unique; a
-  prediction item's ``variable`` is also its ``operands``). The plot types
-  ``separate_vs_subexp`` and ``separate_vs_params_to_change`` become ``pooled``. A bare list of
-  data items, or an obs_data with no ``protocol_info``, gets the one-experiment
-  ``protocol_info`` of ``pre_time`` and ``sim_time`` from user_inputs.yaml (``--user-inputs``,
-  needed only then).
+  prediction item's ``variable`` is also its ``operands``). A bare list of data items, or an
+  obs_data with no ``protocol_info``, gets the one-experiment ``protocol_info`` of ``pre_time``
+  and ``sim_time`` from user_inputs.yaml (``--user-inputs``, needed only then).
 * ``parameters``: a parameters CSV to nested JSON (``utilities/parameters_file.py``), the
   ``.json`` beside it, which replaces it:
 
@@ -105,7 +103,6 @@ import shutil
 import sys
 
 from libcuflynx.errors import CAInputError
-from libcuflynx.utilities.obs_data_helpers import OLDER_PLOT_TYPES, POOLED, plot_type_list
 
 COMMAND = 'cuflynx-upgrade'
 
@@ -509,13 +506,9 @@ def older_obs_data(doc):
         return 'a bare list of data items, with no protocol_info'
     if 'protocol_info' not in doc:
         return 'no protocol_info (it times its experiment from user_inputs.yaml)'
-    items = [item for _, its in _obs_item_lists(doc) for item in its if isinstance(item, dict)]
-    old = sorted({key for item in items for key in OLDER_OBS_ITEM_KEYS if key in item})
-    if old:
-        return f'items with the older keys {", ".join(old)}'
-    old = sorted({t for item in items for t in plot_type_list(item.get('plot_type'))
-                  if t in OLDER_PLOT_TYPES})
-    return f'items with the older plot_type {", ".join(old)}' if old else None
+    old = sorted({key for _, items in _obs_item_lists(doc) for item in items
+                  if isinstance(item, dict) for key in OLDER_OBS_ITEM_KEYS if key in item})
+    return f'items with the older keys {", ".join(old)}' if old else None
 
 
 def _unique_name(name, item, taken):
@@ -563,34 +556,15 @@ def _rename_obs_items(doc, where):
     return changes
 
 
-def _pool_plot_types(doc):
-    '''Make each older plot_type of ``doc``'s items ``pooled``, in place and once per item; the
-    other types of a list are kept. Returns the changes.'''
-    changes = []
-    for key, items in _obs_item_lists(doc):
-        for i, item in enumerate(items):
-            types = item.get('plot_type') if isinstance(item, dict) else None
-            listed = types if isinstance(types, list) else [types]
-            old = [t for t in listed if t in OLDER_PLOT_TYPES]
-            if old:
-                new = list(dict.fromkeys(POOLED if t in old else t for t in listed))
-                item['plot_type'] = new if isinstance(types, list) else POOLED
-                changes.append(f'{key}[{i}]: plot_type {", ".join(old)} -> {POOLED}')
-    return changes
-
-
 def upgrade_obs_data(path, pre_time=None, sim_time=None, dry_run=False):
-    '''Convert the obs_data at ``path``: its items' older keys are renamed
-    (``_rename_obs_items``), their older plot types made pooled (``_pool_plot_types``) and, when
-    it has no protocol_info, it gets one experiment of ``pre_time`` then ``sim_time``. Returns
-    the changes made.'''
+    '''Convert the obs_data at ``path``: its items' older keys are renamed (``_rename_obs_items``)
+    and, when it has no protocol_info, it gets one experiment of ``pre_time`` then ``sim_time``.
+    Returns the changes made.'''
     text = open(path, encoding='utf-8-sig').read()
     doc = json.loads(text)
-    changes = _rename_obs_items(doc, path) + _pool_plot_types(doc)
+    changes = _rename_obs_items(doc, path)
     if isinstance(doc, dict) and 'protocol_info' in doc:
         if changes:
-            # in the text too, so a file whose types are not listed twice keeps its formatting
-            text = re.sub(f'"({"|".join(OLDER_PLOT_TYPES)})"', f'"{POOLED}"', text)
             _rewrite_json(path, text, doc, OBS_ITEM_RENAMES, changes, dry_run)
         return changes
     if pre_time is None or sim_time is None:

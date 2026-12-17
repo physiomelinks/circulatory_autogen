@@ -114,10 +114,9 @@ next release; add to that section as you land a change.
   when another constant shares its label, and only `pooled` when its unit is not its trace's;
   such a constant is no longer drawn on its trace's page.
 - An obs_data whose `plot_type` holds `separate_vs_subexp` or `separate_vs_params_to_change`
-  (written by CUFLynx from 10 December 2026) is refused when it is read, and
-  `cuflynx-upgrade obs-data <file>` turns them into `pooled`. Any other unknown `plot_type` is
-  refused then too, not when the figures are saved after the fit. `vertical_from_subexp_start`
-  is listed among the valid types.
+  (written by CUFLynx from 10 December 2026) is refused when it is read: change them to
+  `pooled`. Any other unknown `plot_type` is refused then too, not when the figures are saved
+  after the fit. `vertical_from_subexp_start` is listed among the valid types.
 - Module libraries as downloaded releases: a `module_library_dirs` entry can be
   `{url, sha256}`, a library archive downloaded on first use, sha256-checked and kept in the
   user cache (`$CUFLYNX_CACHE_DIR`, else the platform's). libcuflynx pins one physiome-modules
