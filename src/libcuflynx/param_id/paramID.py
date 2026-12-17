@@ -2790,18 +2790,7 @@ class ParamID():
         # ________ Do parameter identification ________
 
         # Don't remove the get_init_param_vals, this also checks the parameters names are correct.
-        raw_init = self.sim_helper.get_init_param_vals(self.param_id_info["param_names"])
-        # One x0 slot per calibrated variable (theta), flat. get_init_param_vals returns a
-        # *list* of member values for a multi-name entry, and np.asarray over that ragged
-        # structure is a crash in every optimiser's x0 handling -- a grouped row starts at its
-        # first member's default (the shared value). A modifier's slot is theta, not a model
-        # value, so it starts at the operation's identity (scale -> 1.0), where every target
-        # sits at its baseline; a member's raw default there (~1e-8 for a compliance) would be
-        # taken as a scale factor.
-        self.param_init = apply_modifier_identity_nominals(
-            self.param_id_info,
-            self._derived_start(np.array([v[0] if isinstance(v, (list, tuple)) else v
-                                          for v in raw_init], dtype=float)))
+        self.param_init = self.initial_param_vals()
 
         # The param_modifiers.json written at parse time has baselines: None -- no simulation
         # helper existed yet. Re-save now they are resolved; without baselines the recorded
@@ -4110,6 +4099,22 @@ A caller that steps through the segments in order does so inside
         An entry a python derivation reads takes finite differences instead
         (``_python_derivation_gradient``)."""
         return self._python_derivation_gradient(param_vals, self._backend_gradient(param_vals))
+
+    def initial_param_vals(self):
+        """Where the calibration starts: one value per entry of its params_for_id, each the
+        model's value of its parameter."""
+        raw_init = self.sim_helper.get_init_param_vals(self.param_id_info["param_names"])
+        # One x0 slot per calibrated variable (theta), flat. get_init_param_vals returns a
+        # *list* of member values for a multi-name entry, and np.asarray over that ragged
+        # structure is a crash in every optimiser's x0 handling -- a grouped row starts at its
+        # first member's default (the shared value). A modifier's slot is theta, not a model
+        # value, so it starts at the operation's identity (scale -> 1.0), where every target
+        # sits at its baseline; a member's raw default there (~1e-8 for a compliance) would be
+        # taken as a scale factor.
+        return apply_modifier_identity_nominals(
+            self.param_id_info,
+            self._derived_start(np.array([v[0] if isinstance(v, (list, tuple)) else v
+                                          for v in raw_init], dtype=float)))
 
     def _derived_start(self, init):
         """``init`` (one start value per entry) with each entry whose parameter a python

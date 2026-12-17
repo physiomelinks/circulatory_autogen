@@ -384,7 +384,7 @@ def resolve_workflow(workflow, target_overlap='warn'):
                             f'workflow "{workflow.name}" target')
     resolved = {}
     claimed = {}
-    for step in workflow.steps:
+    for step in workflow.with_parts():
         where = f'step "{step.id}"'
         if step.kind == 'reduction':
             # reads a sensitivity step's results, or keeps the entries named of its own
@@ -481,8 +481,9 @@ def resolve_workflow(workflow, target_overlap='warn'):
                     f'"{landing}" of the target {workflow.target.label()}, which has no such '
                     f'module (its modules: {sorted(target.vessels)}). Map it with '
                     f'"module_map" (a module array) or "module"/"submodule" (a library module).')
-            if not workflow.chosen_at_run(step):
-                # a reduction's candidates are not what it calibrates: the run checks those
+            if not workflow.chosen_at_run(step) and not step.part_of:
+                # a reduction's candidates are not what it calibrates: the run checks those.
+                # A shared fit's part gives its values through the shared fit step.
                 claimed.setdefault(name, []).append(step.id)
         resolved[step.id] = resolved_step
     for step in workflow.topological_order():
@@ -490,7 +491,7 @@ def resolve_workflow(workflow, target_overlap='warn'):
             resolved[step.id] = _resolve_combine_step(workflow, step, resolved, target, claimed)
         if step.kind == 'shared_fit':
             resolved[step.id] = _resolve_shared_fit_step(workflow, step, resolved, target, claimed)
-    resolved = {step.id: resolved[step.id] for step in workflow.steps}
+    resolved = {step.id: resolved[step.id] for step in workflow.with_parts()}
     overlap = check_given_once(workflow, claimed, f'the target {workflow.target.label()}',
                                on_clash=target_overlap)
 
@@ -498,9 +499,10 @@ def resolve_workflow(workflow, target_overlap='warn'):
                               config_files=sources.config_files, library_inputs=inputs,
                               components=components, supermodules=supermodules,
                               target_overlap=overlap)
-    for step in workflow.steps:
+    for step in workflow.with_parts():
         if step.model is None:
-            continue      # a uq step on a shared fit step takes its parts' models as they ran
+            # a shared fit step's parts are checked themselves; a uq step on one runs them
+            continue
         flows = step.fixed_from + [p.step for p in step.priors_from] + \
             [s for s in (step.result_from, step.start_from) if s]
         for source in flows:
@@ -729,27 +731,25 @@ def shared_fit_names(rs, parameter):
 
 
 def _resolve_shared_fit_step(workflow, step, resolved, target, claimed):
-    '''A shared fit step's parameters: every parameter its parts calibrate, named as the target names
-    them. Its map is the target's own. Each name a tie gives is one a part calibrates (checked
-    when it has run for a part fitting a reduction's choice).'''
+    '''A shared fit step's parameters: every parameter its parts calibrate, named as the target
+    names them. Its map is the target's own. Each name a tie gives is one a part calibrates.'''
     out = ResolvedStep(step=step, model=None, parameters=[], target=target,
                        vessel_map=naming.Renamed({}, target.vessels))
     named = set()
-    for source in step.parts:
-        rs = resolved[source]
+    for part in step.parts:
+        rs = resolved[part.id]
         for parameter in rs.parameters:
             in_target = CalibratedParameter(rs.to_target(parameter.vessel), parameter.param)
             named |= shared_fit_names(rs, parameter)
             if in_target not in out.parameters:
                 out.parameters.append(in_target)
-                if not workflow.chosen_at_run(workflow.step(source)):
-                    claimed.setdefault(in_target.model_name, []).append(step.id)
-    if not any(workflow.chosen_at_run(workflow.step(s)) for s in step.parts):
-        unknown = sorted({n for group in step.tie for n in group} - named)
-        if unknown:
-            raise WorkflowError(
-                f'shared fit step "{step.id}" ties {unknown}, which none of {step.parts} '
-                f'calibrates; name each as the target names it ("vessel/param").')
+                claimed.setdefault(in_target.model_name, []).append(step.id)
+    unknown = sorted({n for group in step.tie for n in group} - named)
+    if unknown:
+        raise WorkflowError(
+            f'shared fit step "{step.id}" ties {unknown}, which none of its parts '
+            f'{[part.part_id for part in step.parts]} calibrates; name each as the target '
+            f'names it ("vessel/param").')
     return out
 
 
@@ -872,9 +872,9 @@ def check_merged_once(workflow, claimed, on_clash='error'):
     its inputs gave. ``on_clash`` as for :func:`check_given_once`.'''
     claimed = {name: list(ids) for name, ids in claimed.items()}
     for step in workflow.topological_order():
-        if step.kind in ('combine', 'shared_fit'):
+        if step.kind == 'combine':
             for ids in claimed.values():
-                if step.id not in ids and set(ids) & set(step.combine_from + step.parts):
+                if step.id not in ids and set(ids) & set(step.combine_from):
                     ids.append(step.id)
     check_given_once(workflow, {
         name: ids for name, ids in claimed.items()
