@@ -5,8 +5,9 @@ value. ``pooled`` draws them against the params_to_change value that varies acro
 
 A point is a dict with ``exp``, ``sub`` (its experiment and subexperiment), ``value``, ``std``
 and ``model`` (its data and the model's value; any may be None), and optionally ``bars``
-(``(below, above)``, the data's bar; None for none), else the bar is +-1 std. ``pooled_groups`` groups a
-calibration's items, ``pooled_layout`` places a group's points and ``draw_pooled`` draws them;
+(``(below, above)``, the data's bar; None for none), else the bar is +-1 std.
+``pooled_groups`` groups a calibration's items, ``pooled_layout`` places a group's points and
+``draw_pooled`` draws them;
 ``param_id.plot_outputs`` and ``calibration_workflow.standard_figures`` both use them.
 """
 
@@ -69,7 +70,8 @@ def _exp_name_layout(points, experiment_labels):
     xs = [position[(p['exp'], p['sub'] if per_exp[p['exp']] > 1 else None)] for p in points]
     tick_labels = [name(e) if s is None else f'{name(e)} / sub {s}' for e, s in ticks]
     return {'xs': xs, 'xlabel': 'experiment', 'ticks': (list(position.values()), tick_labels),
-            'series': None, 'from_model': [False] * len(points), 'step': 1.0}
+            'series': None, 'series_order': None, 'from_model': [False] * len(points),
+            'step': 1.0}
 
 
 def pooled_layout(kind, points, params_to_change, model_value, experiment_labels=None,
@@ -77,6 +79,7 @@ def pooled_layout(kind, points, params_to_change, model_value, experiment_labels
     """Where each of ``points`` goes: ``{'xs', 'xlabel', 'ticks', 'series', 'from_model',
     'step'}``. ``xs`` holds each point's x (None: left out), ``ticks`` (positions, labels)
     for a categorical axis or None, ``series`` each point's series label or None,
+    ``series_order`` the series labels in order of their values (None without series),
     ``from_model`` whether its x is the model's value, ``step`` the spacing of the xs.
 
     ``pooled_vs_exp_name``: x is the experiment (``_exp_name_layout``). ``pooled``: the
@@ -134,13 +137,36 @@ def pooled_layout(kind, points, params_to_change, model_value, experiment_labels
 
     series_keys = [key for key in candidates
                    if key != x_key and varies(key) and not fixed_by_x(key)]
-    series = None
+    series = series_order = None
     if series_keys:
-        series = [', '.join(f'{key} = ' + ('?' if candidates[key][0][n] is None
-                                           else f'{candidates[key][0][n]:g}')
-                            for key in series_keys) for n in range(len(points))]
+        values = [tuple(candidates[key][0][n] for key in series_keys)
+                  for n in range(len(points))]
+        labels = {v: ', '.join(f'{key} = ' + ('?' if x is None else f'{x:g}')
+                               for key, x in zip(series_keys, v)) for v in values}
+        series = [labels[v] for v in values]
+        # in order of value, an unknown value last
+        series_order = [labels[v] for v in sorted(
+            labels, key=lambda v: tuple((x is None, x or 0.0) for x in v))]
     return {'xs': xs, 'xlabel': x_key, 'ticks': None, 'series': series,
-            'from_model': list(from_model), 'step': _step(xs)}
+            'series_order': series_order, 'from_model': list(from_model), 'step': _step(xs)}
+
+
+def _slots(xs, series, names):
+    """Each point's offset from its x, as a fraction of the step: the points sharing an x
+    side by side, ordered by series then by point, within 0.6 of the step."""
+    rank = {name: n for n, name in enumerate(names)}
+    at = {}
+    for i, x in enumerate(xs):
+        if x is not None:
+            at.setdefault(x, []).append(i)
+    offsets, widths = [0.0] * len(xs), [0.4] * len(xs)
+    for idxs in at.values():
+        idxs.sort(key=lambda i: (rank[series[i]] if series else 0, i))
+        width = min(0.4, 0.6 / len(idxs))
+        for k, i in enumerate(idxs):
+            offsets[i] = (k + 0.5 - len(idxs) / 2) * width
+            widths[i] = width
+    return offsets, widths
 
 
 def _bars(point):
@@ -151,15 +177,19 @@ def _bars(point):
     return None if std is None or not np.isfinite(std) else (abs(std), abs(std))
 
 
-def draw_pooled(ax, points, layout, colour, fontsize=8):
-    """Draw ``points`` placed by ``layout`` on ``ax``: data as filled squares with their bars, offset left by a tenth of the step, the model as hollow circles offset right; no
-    lines. With series, both in the series' colour, and a legend of the series and grey data /
-    model markers; without, data black and the model in ``colour``. A point whose x is the
+def draw_pooled(ax, points, layout, colour, fontsize=8, bar_label=None):
+    """Draw ``points`` placed by ``layout`` on ``ax``: data as filled squares with their
+    bars (``bars``, else +-1 std), offset left, the model as hollow circles offset right; no
+    lines. Points that share an x (other series, or repeated experiments) are drawn side by
+    side. With series, both in the series' colour, and a legend of the series in order of
+    value and grey data / model markers; without, data black and the model in ``colour``. The
+    legend names the bars ``bar_label`` when given and any is drawn. A point whose x is the
     model's value is marked "model value". Returns whether anything was drawn."""
     from matplotlib.lines import Line2D
     xs, step, series = layout['xs'], layout['step'], layout['series']
-    names = list(dict.fromkeys(series)) if series else [None]
-    drawn = False
+    names = layout['series_order'] if series else [None]
+    offsets, widths = _slots(xs, series, names)
+    drawn = barred = False
     for n, name in enumerate(names):
         c_data, c_model = (f'C{n}', f'C{n}') if series else ('k', colour)
         for i, (p, x) in enumerate(zip(points, xs)):
@@ -167,12 +197,16 @@ def draw_pooled(ax, points, layout, colour, fontsize=8):
                 continue
             value, model = p.get('value'), p.get('model')
             bars = _bars(p)
+            x = x + offsets[i] * step
             if value is not None and np.isfinite(value):
-                ax.errorbar(x - 0.1 * step, value, fmt='s', color=c_data, markersize=5,
-                            capsize=3, yerr=None if bars is None else [[bars[0]], [bars[1]]])
+                ax.errorbar(x - widths[i] / 4 * step, value, fmt='s', color=c_data,
+                            markersize=5, capsize=3,
+                            yerr=None if bars is None else [[bars[0]], [bars[1]]])
                 drawn = True
+                barred = barred or bars is not None
             if model is not None and np.isfinite(model):
-                ax.plot(x + 0.1 * step, model, 'o', color=c_model, markerfacecolor='none')
+                ax.plot(x + widths[i] / 4 * step, model, 'o', color=c_model,
+                        markerfacecolor='none')
                 drawn = True
             if layout['from_model'][i]:
                 y = model  # above the data's bar, else at the model
@@ -189,7 +223,8 @@ def draw_pooled(ax, points, layout, colour, fontsize=8):
     handles = [Line2D([], [], color=f'C{n}', marker='s', linestyle='', label=name)
                for n, name in enumerate(names)] if series else []
     grey = '0.5' if series else None
-    handles += [Line2D([], [], color=grey or 'k', marker='s', linestyle='', label='data'),
+    data_label = f'data ({bar_label})' if bar_label and barred else 'data'
+    handles += [Line2D([], [], color=grey or 'k', marker='s', linestyle='', label=data_label),
                 Line2D([], [], color=grey or colour, marker='o', markerfacecolor='none',
                        linestyle='', label='model')]
     ax.legend(handles=handles, fontsize=0.8 * fontsize)

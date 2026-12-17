@@ -1175,7 +1175,7 @@ def _pooled(items, fit, out_dir, formats=('png',), cost_funcs=None):
             next((item.get('plot_vs') for item in group if item.get('plot_vs')), None),
             where=f'pooled figure of {name}')
         figure, ax = plt.subplots(figsize=(6.4, 3.8))
-        if not draw_pooled(ax, points, layout, PALETTE[0], 8):
+        if not draw_pooled(ax, points, layout, PALETTE[0], 8, f'{INTERVAL_LABEL} interval'):
             plt.close(figure)
             continue
         unit = group[0]['unit']
