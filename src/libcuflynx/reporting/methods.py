@@ -768,7 +768,8 @@ def workflow_methods_latex(workflow_path, run_dir=None, mapping=None, module_lib
             'set': step.set_values + step.set_thetas, 'sweep': step.sweep,
             'on_target': step.on_target,
             'combine': step.combine, 'combine_from': list(step.combine_from),
-            'parts': [{'id': part.part_id, 'model': part.model.as_dict()}
+            'parts': [{'id': part.part_id, 'model': part.model.as_dict(),
+                       'n_params': len(read_params_for_id(part.params_for_id))}
                       for part in step.parts], 'tie': [list(g) for g in step.tie],
             'figure': _figure_declaration(step),
             'hand_sources': [s for s in step.fixed_from if workflow.step(s).kind == 'set'],
@@ -796,9 +797,12 @@ def workflow_methods_latex(workflow_path, run_dir=None, mapping=None, module_lib
     graph_steps = [dict(s, n_parameters=len(s['params']),
                         n_data_items=len(s['obs'].get('data_items') or []),
                         priors_from=[p['step'] for p in s['priors_from']]) for s in steps]
-    calibrations = [s for s in steps if s['kind'] == 'calibration']
+    # a shared fit step calibrates its parts' params_for_id
+    calibrations = [s for s in steps if s['kind'] in ('calibration', 'shared_fit')]
     n_merged = sum(len(results[s['id']]['calibrated']) for s in calibrations
-                   if results[s['id']]) or sum(len(s['params']) for s in calibrations)
+                   if results[s['id']]) or sum(
+        len(s['params']) + sum(part['n_params'] for part in s['parts'])
+        for s in calibrations)
     # a combine step's records are calibrated values too, and it runs after its inputs
     latest = {record['target_model_name']: s['id'] for s in steps
               if s['kind'] in ('calibration', 'combine', 'shared_fit')

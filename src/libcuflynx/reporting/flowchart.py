@@ -310,7 +310,8 @@ def workflow_graph(steps):
             parts = s.get('parts') or []
             lines = [f'fits {", ".join(part["id"] for part in parts)} in one fit'] + [
                 f'{part["id"]}: {model_line(part["model"])}' for part in parts] + [
-                'tied: ' + ', '.join(f'`{n}`' for n in group) for group in s.get('tie') or []]
+                'tied: ' + ', '.join(f'`{n}`' for n in group) for group in s.get('tie') or []] + [
+                _method_label(s.get('settings') or {})]
         elif kind == 'figure':
             figure = s.get('figure') or {}
             lines = [f'`{figure.get("function", "")}`'] + [

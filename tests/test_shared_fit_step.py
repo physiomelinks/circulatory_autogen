@@ -264,6 +264,17 @@ def test_the_joint_posterior_sums_the_likelihoods_and_counts_a_tied_prior_once()
 # a run
 # --------------------------------------------------------------------------------------------
 
+@pytest.mark.unit
+def test_the_methods_flowchart_draws_a_shared_fit_step_with_its_method_and_target_values(library):
+    '''Before it runs, the target counts the values its parts calibrate, and the step's box names
+    its optimiser.'''
+    path = _write(library, _raw(library, _shared_fit(library)))
+    tex = workflow_methods_latex(path)
+    picture = tex[tex.index(r'\begin{tikzpicture}'):tex.index(r'\end{tikzpicture}')]
+    assert '2 calibrated values' in picture
+    assert 'CMA-ES' in picture
+
+
 @pytest.mark.integration
 def test_a_tied_value_is_fitted_to_both_parts_data_in_one_fit_and_reaches_the_target(library,
                                                                                       tmp_path):
