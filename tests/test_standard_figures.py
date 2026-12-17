@@ -901,10 +901,55 @@ def test_a_trace_plot_draws_changing_inputs_above_and_derived_items_on_their_own
     assert inputs.get_title(loc='left') == 'v_Glc 0 → 1.5e4 → 0 mM_per_s at t = 200, 201'
     assert page._suptitle.get_text() == ('whole cell against Smith 2020\n'
                                          'held: c_K_init 127 mM')
+    # c_Na_sugar has a placeholder std and no model value: nothing drawn, nothing in the legend
     assert [t.get_text() for t in trace.get_legend().get_texts()] == [
-        'Model', 'c_Na_rest (Smith 2020, fitted)', 'c_Na_sugar (Smith 2020, not fitted)']
+        'Model', 'c_Na_rest (Smith 2020, fitted)']
     # the 1 s pulse is too narrow for a label; the two rests are labelled
     assert [t.get_text() for t in trace.texts] == ['rest', 'rest']
+
+
+@pytest.mark.unit
+def test_a_helper_item_draws_the_models_value_and_names_the_item_it_feeds(tmp_path, monkeypatch):
+    """u_e_with_sugar (weight 0, std 1e15) only feeds the fitted derived item
+    u_e_depolarisation = u_e_with_sugar - u_e_rest: its model value is drawn dotted over its
+    window, labelled with the item it feeds, never as an empty 'not fitted' entry; one legend
+    key says the dotted lines are the calibrated model's values."""
+    import matplotlib.pyplot as plt
+    from libcuflynx.calibration_workflow import standard_figures
+
+    def item(name, trace, k, value, std, fit, weight=1.0, kwargs=None):
+        return {'data_item_name': name, 'trace_name': trace, 'item_name': f'{trace} (mean)',
+                'data_type': 'constant', 'operation': 'mean', 'operation_kwargs': kwargs or {},
+                'plot_type': 'horizontal', 'unit': 'mV', 'experiment_idx': 0,
+                'subexperiment_idx': k, 'window': [(0, 200), (200, 1100)][k],
+                'value': value, 'std': std, 'weight': weight,
+                'data_reference': 'Smith 2020; fig 2', 't': None, 'model': None,
+                'obs_t': None, 'fit': fit, 'experiment_t': np.array([0.0, 1100.0]),
+                'experiment_model': np.array([-38.0, -32.0])}
+
+    fit = {'items': [item('u_e_rest', 'Membrane/u_e', 0, -38.0, 2.0, -37.5),
+                     item('u_e_with_sugar', 'Membrane/u_e', 1, 0.0, 1e15, -32.0, weight=0.0),
+                     item('u_e_depolarisation', '', 1, 6.0, 1.5, 5.5,
+                          kwargs={'subtrahend': 'u_e_rest', 'minuend': 'u_e_with_sugar'})],
+           'experiment_labels': ['whole cell'],
+           'protocol_info': {'sim_times': [[200.0, 900.0]],
+                             'params_to_change': {'lumen/glucose': [[0.0, 15.0]]}},
+           'input_units': {'lumen/glucose': 'mM'}}
+    kept = []
+    monkeypatch.setattr(plt, 'close', kept.append)
+    standard_figures.draw_best_fit(fit, str(tmp_path))
+    trace = kept[0].axes[-1]
+    assert [t.get_text() for t in trace.get_legend().get_texts()] == [
+        'Model', 'u_e_rest (Smith 2020, fitted)',
+        'u_e_with_sugar (model, feeds u_e_depolarisation)', "dotted: calibrated model's value"]
+    (helper,) = [line for line in trace.get_lines()
+                 if line.get_label().startswith('u_e_with_sugar')]
+    assert helper.get_linestyle() == ':'
+    # above the model's trace, which is flat under it
+    (model,) = [line for line in trace.get_lines() if line.get_label() == 'Model']
+    assert helper.get_zorder() > model.get_zorder()
+    np.testing.assert_allclose(helper.get_xdata(), [200.0, 1100.0])
+    np.testing.assert_allclose(helper.get_ydata(), [-32.0, -32.0])
 
 
 @pytest.mark.unit

@@ -835,14 +835,17 @@ def draw_best_fit(fit, out_dir, formats=('png',)):
     reads) with a line at its value, and the calibrated model's value dotted; one measured
     from the trace's minimum (horizontal_from_min) is drawn from that minimum; vertical is a
     time. A series is its values with +-1 std bars. An item that is not fitted (weight 0, or
-    a placeholder std) says so in the legend and is drawn hatched, or not at all with a
-    placeholder std. The legend names each item's source; the title the experiment and the
+    a placeholder std) says so in the legend and is drawn hatched; with a placeholder std (a
+    helper item, read by a later item's operation_kwargs) only the model's value is drawn,
+    dotted, its legend naming the items it feeds. A legend key says the dotted lines are the
+    calibrated model's values. The legend names each item's source; the title the experiment and the
     sources. Constants whose ``plot_type`` is separate_vs_subexp or
     separate_vs_params_to_change, or measured on no trace of their own (OFF_TRACE), are drawn
     by ``_subexp_features`` instead. Returns every file written.'''
     from libcuflynx.param_id import trace_plot_rules as rules
     from libcuflynx.utilities.obs_data_helpers import SEPARATE_PLOT_TYPES
     items = [item for item in fit['items'] if item['data_type'] in ('constant', 'series')]
+    feeds = _feeds(fit['items'])
     pages, separate = {}, {}
     for item in items:
         if item['plot_type'] in SEPARATE_PLOT_TYPES:
@@ -881,7 +884,7 @@ def draw_best_fit(fit, out_dir, formats=('png',)):
             _draw_phases(axis, phases)
         for axis, (name, values) in zip(axes, inputs.items()):
             _draw_input(axis, name, values, windows, durations, units.get(name) or '')
-        drawn = _draw_page(ax, page, factor, rules)
+        drawn = _draw_page(ax, page, factor, rules, feeds)
         if not drawn:
             plt.close(figure)
             continue
@@ -992,9 +995,25 @@ def _draw_input(ax, name, values, windows, durations, unit=''):
     ax.tick_params(labelsize=6)
 
 
-def _draw_page(ax, page, factor, rules):
+#: the model's values are dotted above its trace (zorder 3), which is often flat under them
+DOTTED_Z = 4
+
+
+def _feeds(items):
+    '''{data_item_name: the legend names of the items whose operation_kwargs read it}.'''
+    names = {item['data_item_name'] for item in items}
+    feeds = {}
+    for item in items:
+        for value in (item.get('operation_kwargs') or {}).values():
+            if isinstance(value, str) and value in names:
+                feeds.setdefault(value, []).append(item.get('legend_name') or
+                                                   item['data_item_name'])
+    return feeds
+
+
+def _draw_page(ax, page, factor, rules, feeds=None):
     '''The model's trace and each item of one trace plot; whether anything was drawn.'''
-    drawn = False
+    drawn = dotted = False
     whole = next((item for item in page if item.get('experiment_model') is not None), None)
     if whole is not None:
         ax.plot(whole['experiment_t'], factor * whole['experiment_model'], color=MODEL_COLOUR,
@@ -1031,7 +1050,8 @@ def _draw_page(ax, page, factor, rules):
         if plot_type == 'vertical':
             ax.axvline(value, color=colour, linestyle='--', label=label)
             if item['fit'] is not None:
-                ax.axvline(item['fit'], color=colour, linestyle=':')
+                ax.axvline(item['fit'], color=colour, linestyle=':', zorder=DOTTED_Z)
+                dotted = True
             drawn = True
             continue
         if plot_type == 'horizontal':
@@ -1040,10 +1060,16 @@ def _draw_page(ax, page, factor, rules):
             base = float(np.min(item['model']))
         else:
             continue
-        if placeholder:
-            ax.plot([], [], color=colour, label=label)
-            continue
         span = _constant_span(item['window'], item['operation_kwargs'])
+        if placeholder:
+            if item['fit'] is not None:
+                fed = (feeds or {}).get(item['data_item_name'])
+                name = item.get('legend_name') or item['data_item_name']
+                ax.plot(span, factor * np.full(2, base + item['fit']), color=colour,
+                        linestyle=':', linewidth=1.0, zorder=DOTTED_Z,
+                        label=f"{name} (model{', feeds ' + ', '.join(fed) if fed else ''})")
+                drawn = dotted = True
+            continue
         if std is not None and np.isfinite(std):
             ax.fill_between(span, factor * (base + value - std), factor * (base + value + std),
                             color=colour, alpha=0.25 if fitted else 0.1,
@@ -1053,8 +1079,12 @@ def _draw_page(ax, page, factor, rules):
                 label=label)
         if item['fit'] is not None:
             ax.plot(span, factor * np.full(2, base + item['fit']), color=colour,
-                    linestyle=':', linewidth=1.0)
+                    linestyle=':', linewidth=1.0, zorder=DOTTED_Z)
+            dotted = True
         drawn = True
+    if dotted:
+        ax.plot([], [], color='0.4', linestyle=':', linewidth=1.0,
+                label="dotted: calibrated model's value")
     return drawn
 
 
