@@ -64,10 +64,11 @@ def coupled_variables_1d0d(vessels_df, vessel_tup, side, vessel_1d):
         error(f"the module has no vessel_port in its {side}_ports.")
 
     if vessel_tup.name == 'heart':
-        # the vessel_port is found from the name of the 1d vessel
+        # the vessel_port is found from the name of the 1d vessel ('aort': e.g. aorta_ascending, aortic_root,
+        # aortic_arch_I)
         if side == 'exit':
             def matches(port):
-                return ((('aorta' in vessel_1d or 'aortic_root' in vessel_1d) and port["variables"][1] == 'u_root')
+                return (('aort' in vessel_1d and port["variables"][1] == 'u_root')
                         or ('par' in vessel_1d and port["variables"][1] == 'u_par'))
         else:
             def matches(port):
@@ -77,7 +78,8 @@ def coupled_variables_1d0d(vessels_df, vessel_tup, side, vessel_1d):
         found = [k for k, port in enumerate(vessel_ports) if matches(port)]
         if len(found) != 1:
             error(f"{len(found)} vessel_ports of the heart match the name of the 1d vessel, instead of one "
-                  "(exit: 'aorta' or 'aortic_root' -> u_root, 'par' -> u_par; entrance: 'ivc', 'svc', 'pvn').")
+                  "(exit: 'aort' (e.g. aorta, aortic_root, aortic_arch_I) -> u_root, 'par' -> u_par; "
+                  "entrance: 'ivc', 'svc', 'pvn').")
         k = found[0]
     elif any(is_multi_port(port) for port in vessel_ports):
         #XXX TODO Extend: For now, coupling generator refuses to couple a 1D vessel to a multi-port side
