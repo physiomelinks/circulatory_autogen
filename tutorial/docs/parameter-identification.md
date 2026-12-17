@@ -1781,9 +1781,10 @@ step's `model` (an external Python model).
 | `reduction` | keeps the parameters a Sobol step found most influential, or those chosen by hand (`"method": "manual"`) | `sensitivity_from`, `param_reduction_options` in its settings; no model or files (chosen by hand: `params_for_id`, and no `sensitivity_from`) | |
 | `emulation` | trains an emulator of the observables | `emulator_settings` (optional) | `fixed_from`, `params_for_id_from` |
 | `identifiability` | Identifiability analysis (Laplace or a profile likelihood) at a step's values, or at the model's own | `ia_options` | `fixed_from`, `result_from` |
-| `uq` | MCMC or a Laplace approximation at a step's values, or at the model's own, with no fit of its own; stores the distribution | `UQ_options` with `method` `mcmc` (default) or `laplace` | `fixed_from`, `result_from`, `emulator_from` |
+| `uq` | MCMC or a Laplace approximation at a step's values, or at the model's own, with no fit of its own; stores the distribution. With no model, MCMC of a shared fit step's parts ([below](#values-several-calibrations-share)) | `UQ_options` with `method` `mcmc` (default) or `laplace` | `fixed_from`, `result_from`, `emulator_from` |
 | `set` | declares values or scales by hand, each with a reason; with `"point": true` they are only a point for other steps and never reach the target | `set`; no model or files | the calibration or set steps it scales |
 | `combine` | gives one value per parameter from several steps: the values of the calibration with the lowest cost (`best_fit`), or each parameter's mean (`mean`). Its values are used in place of theirs, in later steps and in the target ([below](#one-value-per-parameter)) | `combine_from`, `combine`; no model or files | the calibration, set or combine steps it combines |
+| `shared_fit` | fits two or more parts together in one fit, each a model with its own obs_data and params_for_id, with values tied to one parameter. Its values pass on as a calibration's ([below](#values-several-calibrations-share)) | `parts` (each with its own `model`, `obs_data`, `params_for_id`), optionally `tie` and `settings`; no model or files of its own | `fixed_from` |
 | `sweep` | runs a model across chosen parameter values and keeps every run | `model` (or `"on_target": true`), `sweep`, `dt`, and `sim_time` or an `obs_data`; no `params_for_id` | `fixed_from`, `result_from` |
 | `simulate` | runs a model once through its protocol; a sweep of no parameters | `model` (or `"on_target": true`), `dt`, and `sim_time` or an `obs_data`; `simulate.outputs` or prediction items | `fixed_from`, `result_from` |
 | `figure` | calls a Python function that draws figures from other steps' results | `function`, `inputs`; no model or files of data | the steps its `inputs` name |
@@ -2179,6 +2180,62 @@ run, against what it kept, not against every candidate: the error then comes at 
 with every step's result kept, so a run with `--stale-only` after adding the combine step
 runs only that step. A choice made by hand (`"method": "manual"`) is known from the file, so
 a step fitting it is checked before anything runs, like any other calibration. The builder's `add_combine(id, combine_from, method=)`.
+
+#### Values several calibrations share
+
+Models of separate modules each have their own copy of a value that is one quantity in the
+target: a transporter's and a pump's constant for the same ion in the same compartment. A
+`shared_fit` step fits them together, in one fit, with those values tied. Its `parts` are the
+models, each with its own obs_data and params_for_id:
+
+```json
+{"id": "na_constants", "kind": "shared_fit",
+ "parts": [
+   {"id": "sglt1", "model": "modules/SGLT1.json", "obs_data": "sglt1_obs.json",
+    "params_for_id": "sglt1_params_for_id.json"},
+   {"id": "nka", "model": "modules/NKA.json", "obs_data": "nka_obs.json",
+    "params_for_id": "nka_params_for_id.json"}],
+ "tie": [["SGLT1/K_Na_i", "NKA/K_Nai"]]}
+```
+
+A part takes the keys a calibration step uses for its model and data (`model`, `obs_data`,
+`params_for_id`, and optionally `submodule`, `module`, `module_map`, `settings`, `description`,
+`comment`); its `id` is unique in the step. A part is not a step: it is not fitted on its own
+first, runs only inside the shared fit, and the step is one box in the workflow. Each part takes
+the step's `fixed_from`, and its own `settings` over the step's. One optimiser fits one vector
+over the mean cost of every part's observables, as one calibration's cost is the mean over its
+own:
+
+- Each group of `tie` names target values, as the target names them (`vessel/param`, or a
+  library target's parameterisation name). The entries that set them are one parameter,
+  bounded by the intersection of their bounds; bounds that do not overlap are refused.
+- A target value two parts both calibrate is one parameter without a tie.
+- Every other entry stays its part's own.
+- The fit starts from each part's model values (a tied parameter at their mean, within its bounds).
+
+The step's `settings` give its fit's `param_id_method` and `optimiser_options` (else the
+workflow's). Its parts run on their models, not on an emulator, with no priors and no modifier
+entries. Part `p` of step `s` is generated and writes its outputs at the shared fit in
+`s/parts/p`; its view is `"s/p"`. The step's `step_result.json` lists the values under
+`calibrated`, each with `joined_from` (the part it came from); `tied` lists the entries tied,
+and `parts` each part's cost at the start and at the fit, and its run directory. The target and
+later steps take its values as a calibration's. The builder's
+`add_shared_fit(id, parts, tie=, fixed_from=, settings=)`, each part a dict of the keys above.
+
+A `uq` step with no `model`, `obs_data` or `params_for_id`, whose `result_from` is a shared fit step,
+samples the joint posterior of its parts with MCMC, starting from the shared fit:
+
+```json
+{"id": "both_uq", "kind": "uq", "result_from": "both",
+ "settings": {"UQ_options": {"num_steps": 2000, "num_walkers": 8}}}
+```
+
+The log posterior is the sum of the parts' log likelihoods (each part's data are independent)
+plus one prior per shared fit value, so a tied value's prior counts once; tied entries must have the
+same prior. Each part runs on its own model, obs_data and params_for_id (in `<uq step>/uq/parts/<part>`),
+and the chain is stored as the step's distribution, one parameter per shared fit value, named by the
+target values it sets. Only `mcmc` is supported here, and there is no posterior predictive check
+yet. The builder's `add_uq(id, result_from=<shared fit step>, uq_options=...)`.
 
 #### Overwritten values and different values on one path
 

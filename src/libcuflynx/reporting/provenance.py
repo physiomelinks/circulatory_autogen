@@ -186,6 +186,7 @@ def _graph_steps(run):
             'reduction': (raw.get('settings') or {}).get('param_reduction_options'),
             'by_hand': _chosen_by_hand(raw),
             'set': raw.get('set'), 'sweep': raw_sweep(raw), 'combine': raw.get('combine'),
+            'parts': raw.get('parts'), 'tie': raw.get('tie'),
             'figure': _figure(raw) if raw.get('kind') == 'figure' else None,
             'on_target': bool(raw.get('on_target')), 'point': bool(raw.get('point')),
             'protocol_factors': (result or {}).get('protocol_factors') or []})
@@ -292,7 +293,8 @@ def _settings_status(step_id, path, recorded, workflows):
         except (WorkflowError, OSError):
             workflows[path] = None
     workflow = workflows[path]
-    step = next((s for s in workflow.steps if s.id == step_id), None) if workflow else None
+    step = next((s for s in workflow.with_parts() if s.id == step_id), None) if workflow \
+        else None
     if step is None:
         return STALE
     return CURRENT if step_settings_digest(workflow, step) == recorded else STALE
@@ -301,12 +303,16 @@ def _settings_status(step_id, path, recorded, workflows):
 def _input_entries(step_id, result, workflows):
     from libcuflynx.calibration_workflow.runner import (LIBRARY_INPUT, SETTINGS_INPUT,
                                                         input_digest)
+    from libcuflynx.calibration_workflow.spec import PART_SEP
     entries = []
     for key, info in (result or {}).get('inputs', {}).items():
         path, recorded = info.get('path'), info.get('sha256')
-        if key == SETTINGS_INPUT:
-            status = _settings_status(step_id, path, recorded, workflows)
-        elif key != LIBRARY_INPUT and (not path or not os.path.exists(path)):
+        # a shared fit step's part's inputs are "<part>/<key>"
+        part, _, own_key = key.rpartition(PART_SEP)
+        if own_key == SETTINGS_INPUT:
+            status = _settings_status(f'{step_id}{PART_SEP}{part}' if part else step_id, path,
+                                      recorded, workflows)
+        elif own_key != LIBRARY_INPUT and (not path or not os.path.exists(path)):
             status = MISSING
         else:
             status = CURRENT if input_digest(key, path) == recorded else STALE
