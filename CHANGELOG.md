@@ -26,6 +26,14 @@ next release; add to that section as you land a change.
 - A `uq` workflow step with no model, whose `result_from` is a shared fit step, samples the joint
   posterior of its parts with MCMC from the shared fit, and stores it as its distribution, one
   parameter per shared fit value (`shared_fit_cost.shared_fit_mcmc`; builder `add_uq(id, result_from=...)`).
+- `cuflynx_study.working_dir_runs` lists a working dir's runs (manifest `runs` and
+  `sensitivity` entries, and each calibration workflow's run folder) with their time, size and
+  status, locking a workflow step's run while a later step or the target takes from it, and
+  `cuflynx_study.prune_working_dir` deletes the runs not kept, the input versions only they
+  used and their manifest entries (`dry_run` says what it would delete), for preparing a
+  working dir for export (#878). A packed calibration workflow that a later pack replaced and
+  no manifest names goes too. `export_working_dir(..., leave_out=)` can keep the traces of
+  sweep and simulate steps (`'traces'`) or every run (`'results'`) out of the zip.
 
 - `optimiser_options` `save_all_outputs` (default true) turns off the best fit's
   `all_outputs_with_best_param_vals_exp_<e>.npz` (and its `_plot` copy), and
