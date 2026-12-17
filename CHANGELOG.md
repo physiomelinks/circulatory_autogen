@@ -7,6 +7,10 @@ next release; add to that section as you land a change.
 
 ### Added
 
+- A module-array connection may name the port types it couples:
+  `{"name": "aorta", "port_types": ["vessel_port"]}` in `inp_instances`/`out_instances`
+  (physiome_schemas module_array). Without them a connection couples every shared port type, as
+  before. The two sides must agree, and each type must be on both modules' facing ports.
 - A `shared_fit` calibration workflow step fits two or more `parts` together in one fit, each
   a model with its own obs_data and params_for_id given inline in the step, over the mean cost
   of all their observables. The parts are not steps and are not fitted on their own first: the
@@ -238,9 +242,10 @@ next release; add to that section as you land a change.
 - `CVODE_myokit` returns a constant output (one Myokit cannot log) at every output time, not as
   a single value, so it lines up with the time series.
 - The module config, module array and parameters schemas are now
-  [physiome_schemas](https://github.com/physiomelinks/physiome_schemas) v0.1.0, shared with
-  PhLynx, CUFLynx and physiome-modules. Their rules are unchanged; their `$id` names
-  physiome_schemas. They ship in `libcuflynx/schemas/physiome_schemas/`, and
+  [physiome_schemas](https://github.com/physiomelinks/physiome_schemas) v0.2.0, shared with
+  PhLynx, CUFLynx and physiome-modules. Apart from port types in module arrays (above), their
+  rules are unchanged; their `$id` names physiome_schemas. They ship in
+  `libcuflynx/schemas/physiome_schemas/`, and
   `libcuflynx.schemas.PHYSIOME_SCHEMAS` gives the pinned tag and commit. Format changes to these
   files are physiome_schemas PRs; `python -m libcuflynx.schemas.pin_physiome_schemas` re-pins.
 - The module library is now [physiome-modules](https://github.com/physiomelinks/physiome-modules)
