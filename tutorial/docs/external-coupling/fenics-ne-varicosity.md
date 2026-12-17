@@ -84,4 +84,4 @@ else is configured.
 ## Running it
 
 As for the [tissue O2 example](fenics-tissue-o2.md#running-it), with `file_prefix: SN_NE_FEniCS`,
-`sim_time: 0.2`, `dt: 1.0e-4` and `solver_info: {solver: CVODE, dt_solver: 1.0e-4, rtol: 1.0e-8, atol: 1.0e-12}`.
+an obs_data whose protocol_info has `sim_times: [[0.2]]`, `dt: 1.0e-4` and `solver_info: {solver: CVODE, dt_solver: 1.0e-4, rtol: 1.0e-8, atol: 1.0e-12}`.

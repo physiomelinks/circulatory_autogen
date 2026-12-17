@@ -29,7 +29,9 @@ from libcuflynx.schemas import OBS_DATA_SCHEMA, PARAMS_FOR_ID_SCHEMA
 from libcuflynx.schemas.validation import validate as validate_schema
 from libcuflynx.utilities.obs_data_helpers import (check_obs_data_name, DATA_REFERENCE_KEY,
                                         DEFAULT_COST_TYPE, PREVIOUS_DEFAULT_COST_TYPE,
-                                        VALID_DATA_TYPES, parse_input_items)
+                                        VALID_DATA_TYPES, default_plot_types,
+                                        parse_input_items, plot_type_list,
+                                        resolved_plot_types)
 from libcuflynx.param_id.prediction_plots import check_prediction_plots
 from libcuflynx.param_id.modifier_funcs import (BUILTIN_MODIFIER_FUNCS, get_modifier_funcs,
                                      probe_affine)
@@ -242,9 +244,17 @@ SOLVER_SCHEMA['fsa_suitable_methods'] = {
 #   adaptive_rk45        no return; killed at 180 s for a 0.01 s horizon
 #   semi_implicit        OK, +6.7%
 #   implicit_newton      OK, -1.9%
-#   implicit_euler_ift   OK but -84%  <- the dangerous one: it completes and looks plausible
+#   implicit_euler_ift   OK but -84%  <- the dangerous one: it completed and looked plausible
 #   bdf_newton           fails on floor() over an active idouble
 #   semi_implicit_signed OK, +2%  (at its defaults: max_step 0.001, jac_lag 10)
+#
+# Re-measured for #348 at dt 1e-3 against Radau (rtol 1e-9), same setup, u_lv mean / max:
+#   semi_implicit +0.6% / +0.7%, implicit_newton -0.2% / -0.2%, semi_implicit_signed +0.5% /
+#   +0.6%, bdf_newton -0.0% / +0.0% (max error 9.3e-6 of the peak; the floor() failure is gone,
+#   but it is slow: 3.4 s for these 0.2 s, 46 s for 2 s -- #788), and implicit_euler_ift -42% /
+#   -57%. implicit_euler_ift now raises instead: its Levenberg-Marquardt solve stops on xtol,
+#   which the largest state dominates, with the valve states unsolved (see
+#   aadc_python_solver_helper._check_implicit_euler_step).
 #
 # semi_implicit_signed was previously withheld from this list after measuring ~4.4x high while
 # its forward integrator was being written. That measurement was taken from the model's own cold
@@ -255,10 +265,9 @@ SOLVER_SCHEMA['fsa_suitable_methods'] = {
 # clamp) land it within 2% of CVODE_myokit, which is better than semi_implicit's +16% at dt=0.01.
 # Its stability depends on max_step and jac_lag together, so both are documented above.
 #
-# implicit_euler_ift is deliberately excluded despite completing. It is still in
-# ad_suitable_methods, so a gradient-based calibration will use it without complaint -- being
-# wrong by a factor of six while returning a smooth trace is worse than raising. Why it is wrong
-# is not yet established (issue #346).
+# implicit_euler_ift is deliberately excluded. It is still in ad_suitable_methods (on a non-stiff
+# model it converges and its IFT gradient is exact); on a stiff one its step solve stops short,
+# and it now raises rather than returning a smooth, wrong trace (#348).
 #
 # The others follow from the integrators themselves: CVODE is BDF-based; solve_ivp's stiff
 # solvers are Radau/BDF/LSODA; CasADi's implicit methods (cvodes/idas/bdf/semi_implicit_euler)
@@ -489,14 +498,60 @@ SOLVER_INFO_FIELDS = {
                         "within 15 steps, while the same lag at max_step=0.001 (10 sub-steps) "
                         "stays within 2% of CVODE_myokit. Set to 1 to recompute every sub-step."},
         {'name': 'gradient_strategy', 'type': 'enum', 'default': 'tape', 'required': False,
-         'choices': ['tape', 'kernel'],
+         'choices': ['tape', 'kernel', 'vbdf'],
          'description': "How method 'semi_implicit_signed' evaluates its gradient: 'tape' "
                         "records the whole integration on one AADC tape and replays it; "
                         "'kernel' replays compute_rates recorded once as an aadc-ode kernel "
                         "(faster; needs the [aadc] extra, and falls back to 'tape' with a "
-                        "warning when aadc-ode is not installed). Same integration "
-                        "either way -- this chooses where the loop runs, not what it solves. "
-                        "Ignored by every other method."},
+                        "warning when aadc-ode is not installed); 'vbdf' drives the "
+                        "integration with aadc-ode's adaptive variable-order BDF "
+                        "(VbdfIntegrator) -- the cost converges with vbdf_rtol instead of "
+                        "sitting at a fixed-step offset, and the gradient is the discrete "
+                        "adjoint of the computed solution (on a switching model it omits the "
+                        "switch-time term; aadc-ode warns, see docs/aadc-ode-0.15-vbdf-driver.md). "
+                        "'vbdf' needs aadc-ode >= 0.15; on an older aadc-ode it warns and falls "
+                        "back to 'kernel'. Same integration either "
+                        "way -- this chooses how the loop runs, not what it solves. Ignored by "
+                        "every other method."},
+        # The vbdf_* fields below are read only when gradient_strategy=='vbdf'
+        # (aadc_backend._cost_and_grad_vbdf / _resolve_vbdf_controller). Registered here per the
+        # repo rule that every user-configurable solver_info setting is discoverable, so CUFLynx
+        # can expose vbdf and its knobs (review finding I2).
+        {'name': 'vbdf_controller', 'type': 'enum', 'default': 'cvode', 'required': False,
+         'choices': ['cvode', 'auto', 'classic'],
+         'description': "vbdf step/order controller. 'cvode' (default): the CVODES-style "
+                        "controller with a Newton convergence test, for every model. 'auto': "
+                        "'cvode' for a switching rhs (valves, a heart clock -- at least one "
+                        "branch in the recorded Jacobian), 'classic' for a smooth one. "
+                        "'classic' was no faster on a smooth model and much slower on the "
+                        "switching ones. Only read when gradient_strategy=='vbdf'."},
+        {'name': 'vbdf_switch_stops', 'type': 'enum', 'default': 'off', 'required': False,
+         'choices': ['auto', 'off'],
+         'description': "Whether the vbdf solve steps through switch crossings ('off', the "
+                        "default) or lands its steps on located crossings ('auto'). With "
+                        "'auto' the located times are frozen in the adjoint, which then omits "
+                        "the switch-time (saltation) term (aadc-ode warns); measured on the "
+                        "circulation models that costs gradient accuracy and gains no speed. "
+                        "Only read when gradient_strategy=='vbdf'."},
+        {'name': 'vbdf_scale_floor', 'type': 'float', 'default': 1e-9, 'required': False,
+         'description': "Floor of the vbdf per-state error scale, relative to the largest state "
+                        "magnitude (aadc-ode vbdf.nominal_scale floor_rel). Too small (aadc-ode's "
+                        "own 1e-12) holds tiny states to an absolute tolerance below the Newton "
+                        "round-off and the step collapses (control_parasymp: ~100x slower); too "
+                        "large loosens them. Only read when gradient_strategy=='vbdf'."},
+        {'name': 'vbdf_rtol', 'type': 'float', 'default': 1e-8, 'required': False,
+         'description': "Error-control tolerance for the vbdf adaptive step/order. Tightening it "
+                        "converges cost and gradient toward a converged reference: at the "
+                        "default 1e-8 every gradient component of the four benchmark models is "
+                        "within 1e-4 of converged CVODES (1e-6 is ~1.5x faster on 3compartment "
+                        "but up to 3e-3 off). Only read when gradient_strategy=='vbdf'."},
+        {'name': 'vbdf_gradient', 'type': 'enum', 'default': 'adjoint', 'required': False,
+         'choices': ['adjoint', 'tangent'],
+         'description': "How the vbdf driver differentiates the computed solution: 'adjoint' "
+                        "(one reverse pass; its cost does not grow with the number of "
+                        "calibrated parameters) or 'tangent' (forward sensitivities, one "
+                        "direction per calibrated parameter). Both give the same gradient to "
+                        "round-off. Only read when gradient_strategy=='vbdf'."},
         # No 'gradient_method' here: nothing reads it. AD vs FD is chosen by the `do_ad` flag
         # (see SciPyMinimizeOptimiser.run, which falls back to finite differences when it is off),
         # and which AD backend runs follows from model_type/solver in
@@ -1687,6 +1742,24 @@ PARAM_ID_METHODS = {
     },
 }
 
+#: What a calibration saves of its best fit, read by every method: the best fit's every model
+#: variable per experiment it fits (all_outputs_with_best_param_vals_exp_<e>.npz), which a long
+#: protocol makes hundreds of MB (#858).
+OUTPUT_OPTIONS = [
+    {'name': 'save_all_outputs', 'type': 'bool', 'default': True, 'required': False,
+     'description': ('Save the best fit\'s model variables per experiment '
+                     '(all_outputs_with_best_param_vals_exp_<e>.npz, and its _plot copy when '
+                     'the results are plotted). false saves neither; the calibration\'s plots '
+                     'do not need them, but a workflow figure of the best fit does.')},
+    {'name': 'all_outputs_variables', 'type': 'list', 'default': None, 'required': False,
+     'description': ('The model variables that file keeps ("<vessel>/<variable>" or '
+                     '"<component>/<variable>"), besides time and the obs_data operands, which '
+                     'it always keeps so the best-fit figures can be drawn. Omitted, it keeps '
+                     'every variable.')},
+]
+for _meta in PARAM_ID_METHODS.values():
+    _meta['options'] = _meta['options'] + OUTPUT_OPTIONS
+
 
 def valid_param_id_methods():
     """All accepted `param_id_method` strings: canonical names plus their aliases."""
@@ -2479,7 +2552,8 @@ def unknown_user_inputs_keys(inp_data_dict):
     """``{key: closest key a user sets, or None}`` for the top-level keys libcuflynx does not
     read. An optimiser option at the top level maps to ``'optimiser_options'``."""
     import difflib
-    candidates = sorted(KNOWN_USER_INPUTS_KEYS - DERIVED_USER_INPUTS_KEYS)
+    candidates = sorted(KNOWN_USER_INPUTS_KEYS - DERIVED_USER_INPUTS_KEYS
+                        - set(PROTOCOL_TIME_KEYS))
     unknown = {}
     for key in inp_data_dict:
         if key in KNOWN_USER_INPUTS_KEYS or key in REMOVED_USER_INPUTS_KEYS:
@@ -2492,11 +2566,53 @@ def unknown_user_inputs_keys(inp_data_dict):
     return unknown
 
 
+# Times a run takes from its obs_data's protocol_info. A user_inputs file may not set them; a
+# dict built in code may, and then they win over the protocol (protocol_times).
+PROTOCOL_TIME_KEYS = ('pre_time', 'sim_time')
+
+
+def refuse_protocol_time_keys(inp_data_dict, source):
+    """Raise UserInputsError when a user_inputs file sets pre_time or sim_time."""
+    found = [key for key in PROTOCOL_TIME_KEYS if key in inp_data_dict]
+    if found:
+        raise UserInputsError(
+            f'{source} sets {" and ".join(found)}, which user_inputs no longer holds: a run '
+            f'takes its times from the pre_times and sim_times of its obs_data\'s protocol_info '
+            f'(param_id_obs_path). Run `cuflynx-upgrade user-inputs {source}` to move them '
+            f'there.')
+
+
+def protocol_times(inp_data_dict):
+    """``(pre_time, sim_time)`` for a run: the dict's own values where it sets them, else the
+    first sub-experiment of experiment 0 of its obs_data's protocol_info (``obs_data_dict``,
+    or the file at ``param_id_obs_path``). ``(0.0, None)`` with no obs_data."""
+    pre, sim = inp_data_dict.get('pre_time'), inp_data_dict.get('sim_time')
+    if pre is not None and sim is not None:
+        return pre, sim
+    obs = inp_data_dict.get('obs_data_dict')
+    path = inp_data_dict.get('param_id_obs_path')
+    if obs is None and path and os.path.isfile(path):
+        # An unreadable file leaves the times unset: the obs_data reader names what is wrong.
+        try:
+            with open(path, encoding='utf-8-sig') as handle:
+                obs = json.load(handle)
+        except (OSError, ValueError):
+            obs = None
+    protocol = obs.get('protocol_info') if isinstance(obs, dict) else None
+    if protocol:
+        if pre is None:
+            pre = (protocol.get('pre_times') or [None])[0]
+        if sim is None:
+            sim = ((protocol.get('sim_times') or [[None]])[0] or [None])[0]
+    return (0.0 if pre is None else pre), sim
+
+
 def refuse_unknown_user_inputs_keys(inp_data_dict, source):
     """Raise UserInputsError naming each key of a user_inputs file that libcuflynx does not
     read, with the closest key it does read, so a mistyped key cannot silently leave its
     default in place. For a file a user wrote: a dict built in code may carry keys of its own.
     Every MPI rank raises, as every rank reads the same file."""
+    refuse_protocol_time_keys(inp_data_dict, source)
     from libcuflynx.utilities.module_library import refuse_use_builtin_modules
     refuse_use_builtin_modules(inp_data_dict, where=source)
     lines = []
@@ -2617,8 +2733,9 @@ def solver_alias_note(inp_data_dict):
 
 def user_inputs_as_written(inp_data_dict):
     """A copy of ``inp_data_dict`` with the solver the user wrote in place of the one a shorthand
-    was read as (resolve_solver_alias), for writing user_inputs back."""
-    out = dict(inp_data_dict)
+    was read as (resolve_solver_alias), for writing user_inputs back. It leaves out pre_time and
+    sim_time, which come from the obs_data."""
+    out = {key: value for key, value in inp_data_dict.items() if key not in PROTOCOL_TIME_KEYS}
     written = out.pop(SOLVER_AS_WRITTEN_KEY, None)
     if written:
         if 'solver' in out:
@@ -2932,16 +3049,7 @@ class YamlFileParser(object):
                 raise UserInputsError(f'dt must be a float (e.g. 0.01 or 1.0), but is '
                                       f'{inp_data_dict["dt"]!r} ({type(inp_data_dict["dt"]).__name__}).')
             
-        if 'pre_time' in inp_data_dict.keys():
-            inp_data_dict['pre_time'] = inp_data_dict['pre_time']
-        else:
-            inp_data_dict['pre_time'] = 0.0
-
-        if 'sim_time' in inp_data_dict.keys():
-            inp_data_dict['sim_time'] = inp_data_dict['sim_time']
-        else:
-            print(f'sim_time not found in inp_data_dict, setting to None so it can be set in protocol_info')
-            inp_data_dict['sim_time'] = None
+        inp_data_dict['pre_time'], inp_data_dict['sim_time'] = protocol_times(inp_data_dict)
 
         # Parse and validate the solver parameter
         # Supported solvers: SOLVER_SCHEMA['solvers_by_model_type']
@@ -4126,6 +4234,7 @@ class ObsAndParamDataParser(object):
         protocol_defaults = {
             "params_to_change": {},
             "offline_pre_time": None,
+            "subexperiment_labels": None,
             "experiment_labels": None,
             "experiment_ids": None,
             "experiment_colors": None,
@@ -4300,7 +4409,7 @@ class ObsAndParamDataParser(object):
                 "std": np.nan,
                 "experiment_idx": 0,
                 "subexperiment_idx": 0,
-                # Missing: the default is set from data_type in process_obs_info.
+                # Missing: the default is set below from the protocol (resolved_plot_types).
                 "plot_type": None,
                 "plot_color": None,
                 "comment": None,
@@ -4407,6 +4516,11 @@ class ObsAndParamDataParser(object):
                     f"data_items[{row_idx}] ('{row['data_item_name']}')", row["data_type"],
                     row["value"], row["std"], row["obs_dt"])
 
+            if len(gt_df):
+                gt_df["plot_type"] = pd.Series(
+                    resolved_plot_types(gt_df.to_dict("records"), protocol_info),
+                    index=gt_df.index, dtype=object)
+
         # Numbers parameter derivations read (libcuflynx.derivations): returned for them, and
         # read by nothing that scores, plots or validates.
         input_items = parse_input_items(json_obj)
@@ -4453,13 +4567,13 @@ class ObsAndParamDataParser(object):
         obs_info["plot_colors"] = [gt_df.iloc[II].get("plot_color", possible_colors[II % len(possible_colors)]) 
                                         for II in range(N)]
         
-        # --- Plot types: a missing one is the schema's default, horizontal for a constant
-        # and the data_type otherwise; "None" (an explicit null on read) draws no marker ---
+        # --- Plot types: each item's list of them (parse_obs_data_json fills a missing one
+        # from the protocol; a gt_df built without one gets the one-subexperiment default);
+        # [] draws no marker ---
         plot_types = gt_df["plot_type"] if "plot_type" in gt_df.columns else [None] * N
         obs_info["plot_type"] = [
-            ("horizontal" if data_type == "constant" else data_type)
-            if _is_missing_plot_type(plot_type)
-            else None if plot_type in ["None", "null", "Null", "none", "NONE"] else plot_type
+            default_plot_types(data_type, 1, None, 0, True)
+            if _is_missing_plot_type(plot_type) else plot_type_list(plot_type)
             for plot_type, data_type in zip(plot_types, gt_df["data_type"])]
 
         # --- Operations ---
@@ -4710,6 +4824,16 @@ class ObsAndParamDataParser(object):
             protocol["experiment_labels"] = [None] * N_exp
         elif len(protocol["experiment_labels"]) != N_exp:
             raise CAInputError('experiment_labels length does not match num_experiments')
+
+        sub_labels = protocol.get("subexperiment_labels")
+        if sub_labels is not None and (
+                len(sub_labels) != N_exp
+                or any(labels is not None and len(labels) != len(protocol["sim_times"][e])
+                       for e, labels in enumerate(sub_labels))):
+            raise CAInputError(
+                f'protocol_info subexperiment_labels needs one list per experiment ({N_exp}) of '
+                f'one label per sub-experiment (as many as its sim_times: '
+                f'{protocol["num_sub_per_exp"]}), not {sub_labels}')
         
         if "experiment_ids" not in protocol or protocol["experiment_ids"] is None:
             protocol["experiment_ids"] = [None] * N_exp

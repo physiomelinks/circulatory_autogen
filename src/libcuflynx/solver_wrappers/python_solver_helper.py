@@ -446,7 +446,7 @@ class SimulationHelper(ExperimentTimeMixin):
         """Reset the model state to initial conditions, caching the last results."""
         if self._has_run:
             self._last_results_dict = self._collect_all_results_dict()
-        self._init_state()
+        self._reset_keeping_offline_warm_state()
         self._has_run = False
 
     def reset_states(self):

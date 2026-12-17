@@ -166,6 +166,82 @@ def test_bdf_kernel_refuses_an_observable_it_cannot_tape(aadc_3compartment, kern
         aadc_backend.cost_and_grad(pid, [p0])
 
 
+def _kernel_param_id(base_user_inputs, resources_dir, out_dir, pre_time, sim_time, max_step,
+                     jac_lag=10):
+    """3compartment through the full param-id pipeline, with all of its obs_data observables
+    and calibration parameters, on semi_implicit_signed with gradient_strategy 'kernel'."""
+    from mpi4py import MPI
+    from _obs_data import retimed_obs_data
+    from libcuflynx.param_id.paramID import CVS0DParamID
+    from libcuflynx.parsers.PrimitiveParsers import YamlFileParser
+    from libcuflynx.scripts.script_generate_with_new_architecture import generate_with_new_architecture
+
+    config = base_user_inputs.copy()
+    config.update({
+        'file_prefix': '3compartment', 'input_param_file': '3compartment_parameters.json',
+        'params_for_id_file': '3compartment_params_for_id.json',
+        'model_type': 'aadc_python', 'solver': 'aadc_semi_implicit',
+        'param_id_method': 'sp_minimize', 'do_ad': True, 'pre_time': pre_time,
+        'sim_time': sim_time, 'dt': 0.01, 'DEBUG': False, 'do_uq': False,
+        'plot_predictions': False, 'do_ia': False,
+        'solver_info': {'method': 'semi_implicit_signed', 'gradient_strategy': 'kernel',
+                        'max_step': max_step, 'jac_lag': jac_lag},
+        'param_id_obs_path': retimed_obs_data(
+            os.path.join(resources_dir, '3compartment_obs_data.json'), pre_time, sim_time,
+            out_dir),
+        'param_id_output_dir': out_dir,
+        'generated_models_dir': os.path.join(out_dir, 'generated_models'),
+        'resources_dir': resources_dir,
+    })
+    if MPI.COMM_WORLD.Get_rank() == 0:
+        assert generate_with_new_architecture(False, config), 'AADC model generation failed'
+    MPI.COMM_WORLD.Barrier()
+    parsed = YamlFileParser().parse_user_inputs_file(
+        config, obs_path_needed=True, do_generation_with_fit_parameters=False)
+    parsed['one_rank'] = True
+    parsed['do_ad'] = True
+    inner = CVS0DParamID.init_from_dict(parsed).param_id
+    inner.param_init = inner.sim_helper.get_init_param_vals(inner.param_id_info['param_names'])
+    return inner
+
+
+def _assert_every_gradient_matches_fd(inner, fd_rel_tol):
+    """Every parameter's AD gradient is non-zero and matches a central FD of the same cost."""
+    p0 = np.asarray(inner.param_init, dtype=float)
+    grad = np.asarray(inner.get_gradient(p0), dtype=float).flatten()
+    assert grad.shape == p0.shape and np.all(np.isfinite(grad))
+    for j in range(len(p0)):
+        step = 1e-6 * abs(p0[j])
+        up, down = p0.copy(), p0.copy()
+        up[j] += step
+        down[j] -= step
+        fd = (float(inner.get_cost(up)) - float(inner.get_cost(down))) / (2 * step)
+        assert fd != 0.0 and grad[j] != 0.0, f'parameter {j}: AD {grad[j]}, FD {fd}'
+        assert grad[j] == pytest.approx(fd, rel=fd_rel_tol), (
+            f'kernel gradient[{j}] = {grad[j]} disagrees with the finite difference {fd}')
+
+
+@pytest.mark.integration
+@pytest.mark.slow
+def test_bdf_kernel_every_parameter_has_its_gradient(
+        aadc_licensed, kernel_only, base_user_inputs, resources_dir, temp_output_dir):
+    """Every 3compartment calibration parameter gets its gradient on the kernel path, with all
+    of the obs_data observables (state and algebraic-variable operands; mean, max and
+    max_minus_min). That includes global/q_lv_init, which sets the initial value of the state
+    q_lv: seeded from plain floats, it never reached the tape and its gradient was exactly 0.
+
+    The AD/FD tolerance is 2%, not 1e-3: bdf_solve treats the Jacobian diagonal as a constant
+    on the tape, so its parameter dependence is missing from the gradient. Measured here: AD/FD
+    0.997 (q_lv_init), 1.0015 (aortic_root/C), 1.0026 (E_lv_A), 1.015 (E_lv_B)."""
+    inner = _kernel_param_id(base_user_inputs, resources_dir, temp_output_dir,
+                             pre_time=0.1, sim_time=0.3, max_step=2.5e-4)
+    assert set(inner.obs_info['operations']) == {'mean', 'max', 'max_minus_min'}
+    assert len(inner.param_init) == 4
+    _assert_every_gradient_matches_fd(inner, fd_rel_tol=2e-2)
+
+
+
+
 def _stub_pid(**solver_info):
     """A param-id stand-in that reaches the kernel strategy without a model or AADC."""
     sim_helper = types.SimpleNamespace(

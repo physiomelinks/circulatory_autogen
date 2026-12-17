@@ -444,11 +444,22 @@
           "description": "Label of the item itself, used in sensitivity tables and error reports. Default: \"<trace_name_for_plotting> (<operation>)\", or trace_name_for_plotting when there is no operation."
         },
         "plot_type": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1
+            }
           ],
-          "description": "How the ground truth is drawn: \"horizontal\", \"vertical\", \"horizontal_from_min\", \"series\", \"frequency\", \"separate_vs_subexp\" (a constant drawn on a figure of its own against the subexperiment index, for a feature not in its trace's units) or \"separate_vs_params_to_change\" (the same figure against the value a params_to_change entry sets in each subexperiment: the first that is a number in every subexperiment of the experiment and not the same in all; against the index when none is; null or \"None\" draws no marker). Default: \"horizontal\" for a constant, \"series\" for a series, \"frequency\" for a frequency item."
+          "description": "How the ground truth is drawn: one plot type, or a list of them, each drawn (a list may hold one separate_vs_* type). The types: \"horizontal\", \"vertical\", \"horizontal_from_min\", \"series\", \"frequency\", \"separate_vs_subexp\" (a constant drawn on a figure of its own against the subexperiment index, for a feature not in its trace's units) or \"separate_vs_params_to_change\" (the same figure against the value a params_to_change entry sets in each subexperiment: the first that is a number in every subexperiment of the experiment and not the same in all; against the index when none is); null or \"None\" draws no marker. Default: \"series\" for a series, \"frequency\" for a frequency item; for a constant whose unit is its trace's, \"horizontal\" when its experiment has one subexperiment, else a separate_vs_* type (separate_vs_params_to_change when a params_to_change entry varies across the experiment's subexperiments, else separate_vs_subexp) followed by \"horizontal\"; for a constant in another unit, that separate_vs_* type only."
         },
         "plot_color": {
           "type": [
@@ -1188,7 +1199,7 @@
     },
     "protocolInfo": {
       "type": "object",
-      "description": "The simulation protocol: experiments, each a run of sub-experiments. Unknown keys are refused. pre_times and sim_times are required unless pre_time and sim_time are set in user_inputs.yaml (then one experiment of one sub-experiment). Checked by parse_obs_data_json, which also checks that params_to_change rows match sim_times and that every trace name it uses is defined.",
+      "description": "The simulation protocol: experiments, each a run of sub-experiments. Unknown keys are refused. pre_times and sim_times are required: they time every run, a plain simulation (experiment 0, its first sub-experiment) too. Checked by parse_obs_data_json, which also checks that params_to_change rows match sim_times and that every trace name it uses is defined.",
       "additionalProperties": false,
       "properties": {
         "pre_times": {
@@ -1199,7 +1210,7 @@
           "items": {
             "type": "number"
           },
-          "description": "One per experiment: the time (s) simulated before it to reach steady state, not recorded. Default: [pre_time] from user_inputs.yaml."
+          "description": "One per experiment: the time (s) simulated before it to reach steady state, not recorded."
         },
         "sim_times": {
           "type": [
@@ -1212,7 +1223,7 @@
               "type": "number"
             }
           },
-          "description": "One list per experiment of its sub-experiment durations (s). Default: [[sim_time]] from user_inputs.yaml."
+          "description": "One list per experiment of its sub-experiment durations (s)."
         },
         "params_to_change": {
           "type": [
@@ -1263,6 +1274,22 @@
             "null"
           ],
           "description": "One label per experiment, for plots. Default: none."
+        },
+        "subexperiment_labels": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "description": "One list per experiment of one label per sub-experiment (as many as its sim_times), for plots: the phase labels of its trace plots. Default: each sub-experiment names the params_to_change inputs that change across the experiment and are set in it, or \"rest\"."
         },
         "experiment_ids": {
           "type": [

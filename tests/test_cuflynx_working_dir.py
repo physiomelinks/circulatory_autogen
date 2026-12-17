@@ -61,7 +61,7 @@ def _generated_study(comm, workspace, base_user_inputs, resources_dir):
         'file_prefix': PREFIX, 'input_param_file': f'{PREFIX}_parameters.json',
         'model_type': 'cellml', 'solver': 'CVODE_myokit',
         'param_id_method': 'genetic_algorithm',
-        'pre_time': 2, 'sim_time': 1, 'dt': 0.01, 'DEBUG': True,
+        'dt': 0.01, 'DEBUG': True,
         'do_uq': False, 'do_ia': False, 'plot_predictions': False,
         'solver_info': {'MaximumStep': 0.001},
         'resources_dir': resources,
@@ -75,6 +75,14 @@ def _generated_study(comm, workspace, base_user_inputs, resources_dir):
     if comm.Get_rank() == 0:
         for name in MODEL_FILES:
             shutil.copy2(os.path.join(resources_dir, name), os.path.join(resources, name))
+        # a short run: the times are the obs_data's protocol_info, as a user_inputs file may not
+        # set them
+        obs_path = config['param_id_obs_path']
+        with open(obs_path) as handle:
+            obs = json.load(handle)
+        obs['protocol_info'].update(pre_times=[2.0], sim_times=[[1.0]])
+        with open(obs_path, 'w') as handle:
+            json.dump(obs, handle)
         os.makedirs(os.path.dirname(funcs))
         with open(funcs, 'w') as handle:
             handle.write('"""No operations of my own yet."""\n')

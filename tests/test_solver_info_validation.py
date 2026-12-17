@@ -77,8 +77,14 @@ def test_param_id_method_options_match_optimiser_reads():
     """The advertised options must be the ones the optimiser classes actually read from
     optimiser_options -- otherwise a tool would offer settings that do nothing (or omit real
     ones). Guards against PARAM_ID_METHODS drifting from optimisers.py."""
+    # Every method also reads OUTPUT_OPTIONS, through ParamID.save_all_outputs_per_experiment.
+    output = {'save_all_outputs', 'all_outputs_variables'}
+
     def names(method):
-        return {opt['name'] for opt in param_id_method_options(method)}
+        return {opt['name'] for opt in param_id_method_options(method)} - output
+
+    for method in PARAM_ID_METHODS:
+        assert output <= {opt['name'] for opt in param_id_method_options(method)}, method
 
     # Keys each optimiser reads from optimiser_options (see param_id/optimisers.py).
     # `seed` joined the two population methods with #344: unseeded, the number of evaluations a
@@ -176,9 +182,12 @@ def test_solver_integrator_keys_derived_from_schema():
         'reltol', 'abstol', 'rtol', 'atol', 'max_num_steps', 'max_step_size', 'max_step',
         'options', 'jit', 'compiler', 'jit_options'}
     # 'max_step' comes with the stiff BDF methods (bdf_newton / semi_implicit_signed).
-    # 'gradient_strategy' selects tape vs kernel for semi_implicit_signed (issue #346).
+    # 'gradient_strategy' selects tape vs kernel vs vbdf for semi_implicit_signed (issue #346).
+    # The vbdf_* keys are read only by the vbdf strategy (aadc-ode >= 0.15); added with it.
     assert _SOLVER_INTEGRATOR_KEYS['aadc_semi_implicit'] == {
-        'tol', 'threads', 'max_step', 'gradient_strategy', 'jac_lag'}
+        'tol', 'threads', 'max_step', 'gradient_strategy', 'jac_lag',
+        'vbdf_controller', 'vbdf_switch_stops', 'vbdf_rtol', 'vbdf_scale_floor',
+        'vbdf_gradient'}
 
 
 def test_schema_settings_are_actually_read_by_the_code():
@@ -1483,7 +1492,9 @@ def test_semi_implicit_signed_replaces_the_two_bdf_gradient_names():
 
     strategy = [f for f in SOLVER_INFO_FIELDS['aadc_semi_implicit']
                 if f['name'] == 'gradient_strategy']
-    assert strategy and strategy[0]['choices'] == ['tape', 'kernel']
+    # 'vbdf' (aadc-ode >= 0.15 adaptive variable-order BDF) is the third strategy of the
+    # same scheme -- still a strategy, not a method (bdf_tape/bdf_kernel stay out of methods).
+    assert strategy and strategy[0]['choices'] == ['tape', 'kernel', 'vbdf']
 
 
 @pytest.mark.unit

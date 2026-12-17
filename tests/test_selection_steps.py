@@ -396,3 +396,71 @@ def test_several_instances_are_calibrated_as_the_array_they_form(library, tmp_pa
     assert merged == pytest.approx({'A/p': np.sqrt(Y_A / 2), 'B/p': np.sqrt(Y_B / 3)}, rel=1e-4)
     calibrated = _parameters(os.path.join(library['arrays'], 'abc_calibrated_parameters.json'))
     assert calibrated['C/q'] == 1.0     # outside the selection: unchanged
+
+
+# --------------------------------------------------------------------------------------------
+# a selection that names a parameterisation (#848)
+# --------------------------------------------------------------------------------------------
+
+#: lin_c's gain in the experiment's own parameterisation
+GAIN = 1.44
+
+
+def _c_in_experiment(library):
+    '''C selected alone with the parameterisation ``experiment`` of lin_c, which sets the gain k
+    and the inflow x (the experiment's conditions; the step's protocol sets neither).'''
+    from libcuflynx.external_testing.workflow_library import _parameterisation
+    _parameterisation(library['modules'], 'lin_c', 'experiment',
+                      [('q', 1.0), ('k', GAIN), ('x', Y_A)])
+    step = _c_alone(library)
+    step['model']['parameterisation'] = 'experiment'
+    return step
+
+
+@pytest.mark.unit
+def test_a_selection_may_start_from_a_parameterisation_of_its_module(library):
+    workflow = parse_workflow(_workflow(library, [_c_in_experiment(library)]),
+                              path=os.path.join(library['arrays'], 'w.json'))
+    assert workflow.step('c-alone').model.as_dict() == {'select': ['C'],
+                                                       'parameterisation': 'experiment'}
+    step = resolve_workflow(workflow).steps['c-alone']
+    assert step.model.target == Target('lin_c', 'v1', 'experiment')
+    assert step.place == 'C' and step.renames_inputs
+    assert step.base_rows == []     # the parameterisation's values, not the target's
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize('edit, message', [
+    (lambda s: s['model'].update(parameterisation='nope'), 'parameterisation "nope"'),
+    (lambda s: s['model'].update(select=['A', 'C']), 'Name a parameterisation with one instance'),
+])
+def test_a_selection_s_parameterisation_must_be_its_module_s(library, edit, message):
+    step = _c_in_experiment(library)
+    edit(step)
+    with pytest.raises(WorkflowError, match=message):
+        resolve_workflow(parse_workflow(_workflow(library, [step]),
+                                        path=os.path.join(library['arrays'], 'w.json')))
+
+
+@pytest.mark.integration
+def test_a_selection_calibrated_in_its_parameterisation_lands_on_its_instance(library, tmp_path):
+    """q fits z = x + k q^2 with the experiment's x and k; only q reaches the target, whose k
+    stays its own."""
+    path = _write_workflow(library, [_c_in_experiment(library)])
+    result = run_calibration_workflow(path, output_dir=str(tmp_path / 'run'),
+                                      write_calibrated=True)
+    assert result['complete']
+    merged = {r['parameterisation_name']: r['value'] for r in result['merged_parameters']}
+    assert list(merged) == ['C/q']
+    assert merged['C/q'] == pytest.approx(np.sqrt((Z_C - Y_A) / GAIN), rel=1e-4)
+    calibrated = _parameters(os.path.join(library['arrays'], 'chain_calibrated_parameters.json'))
+    assert calibrated['C/q'] == pytest.approx(merged['C/q'])
+    assert calibrated['C/k'] == 1.0
+
+
+@pytest.mark.unit
+def test_the_builder_names_a_selection_s_parameterisation():
+    from libcuflynx.calibration_workflow.builder import selection
+    assert selection('C', parameterisation='experiment') == {'select': ['C'],
+                                                             'parameterisation': 'experiment'}
+    assert selection('A', 'C') == {'select': ['A', 'C']}
