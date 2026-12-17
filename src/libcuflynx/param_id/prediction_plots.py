@@ -47,6 +47,13 @@ items are recorded: they are the ``result_variables`` of a ``ProtocolExecutor.ru
 pass, so any variable the solver returns (a state, an algebraic variable or a constant) can be
 drawn. An output the model does not have is refused before anything runs.
 
+Units
+-----
+A data_item that reads a model variable directly is drawn in its own ``unit``: the ``gt_df``
+given is in the model's units (``obs_units.to_model_units``), and its data and the model's value
+are divided by the item's ``model_unit_factor``. A time course's output is drawn in the unit of
+the first data_item that has it as a series, and in the model's unit when none does.
+
 ``check_prediction_plots`` runs the structural rules when the obs_data is parsed.
 ``plot_prediction_plots`` checks that every item is a scalar feature (which needs the operation
 funcs) and draws the figures from the model's feature values and recorded time courses.
@@ -81,16 +88,19 @@ class PredictionPlotWarning(UserWarning):
 def item_groups(gt_df, prediction_info):
     """``{label: [item]}``, an item being a dict with ``source`` (``data_items`` /
     ``prediction_items``), ``index``, ``name``, ``experiment_idx``, ``value``, ``std``,
-    ``data_type`` and ``data_reference`` (None when the item has none)."""
+    ``data_type``, ``data_reference`` (None when the item has none) and ``factor`` (its
+    ``model_unit_factor``: value and std are in the model's units, the item's times the factor;
+    1 for a prediction_item)."""
+    from libcuflynx.utilities.obs_units import unit_factors
     groups = {}
     if gt_df is not None and len(gt_df):
-        for i, row in enumerate(gt_df.to_dict('records')):
+        for i, (row, factor) in enumerate(zip(gt_df.to_dict('records'), unit_factors(gt_df))):
             groups.setdefault(str(row['item_name_for_plotting']), []).append({
                 'source': 'data_items', 'index': i, 'name': str(row['data_item_name']),
                 'experiment_idx': int(row.get('experiment_idx', 0) or 0),
                 'value': row.get('value'), 'std': row.get('std'),
                 'data_type': row.get('data_type'),
-                'data_reference': _reference(row.get('data_reference'))})
+                'data_reference': _reference(row.get('data_reference')), 'factor': factor})
     info = prediction_info or {}
     names = info.get('data_item_names') or []
     for i, label in enumerate(info.get('item_names_for_plotting') or []):
@@ -101,7 +111,7 @@ def item_groups(gt_df, prediction_info):
             'std': (info.get('stds') or [None] * len(names))[i],
             'data_type': (info.get('data_types') or [None] * len(names))[i],
             'data_reference': _reference(
-                (info.get('data_references') or [None] * len(names))[i])})
+                (info.get('data_references') or [None] * len(names))[i]), 'factor': 1.0})
     return groups
 
 
@@ -339,7 +349,8 @@ def plot_points(plot, index, groups, protocol_info, model_values, prediction_inf
                 funcs=None):
     """``[{series, x, y, data_x, data, std, experiment_idx, data_references}]`` for one
     feature plot; ``data_references`` are the y item's and, for a feature x, the x item's.
-    ``model_values`` is ``{data_item_name: model feature value}``. A data_item without one (no
+    ``model_values`` is ``{data_item_name: model feature value}``, in the model's units; the
+    points are in each item's unit. A data_item without one (no
     calibration to evaluate it) gives a data-only point, ``y`` None; ``data``/``std`` are None
     for an item without a value. An experiment whose x or series input is a trace with no
     ``reduce`` is left out, with a PredictionPlotWarning."""
@@ -349,10 +360,14 @@ def plot_points(plot, index, groups, protocol_info, model_values, prediction_inf
     def model(item):
         _check_scalar(item, prediction_info, funcs, where)
         if item['name'] in model_values:
-            return float(model_values[item['name']])
+            return float(model_values[item['name']]) / item['factor']
         if item['source'] == 'data_items':
             return None
         raise PredictionPlotError(f'{where}: no model value for item {item["name"]!r}.')
+
+    def data(item, key):
+        value = _number(item[key])
+        return None if value is None else value / item['factor']
 
     points = []
     for exp, y_item in sorted(y_items.items()):
@@ -366,14 +381,14 @@ def plot_points(plot, index, groups, protocol_info, model_values, prediction_inf
         references = [y_item['data_reference']]
         if x_items:
             references.append(x_items[exp]['data_reference'])
-            x, data_x = model(x_items[exp]), _number(x_items[exp]['value'])
+            x, data_x = model(x_items[exp]), data(x_items[exp], 'value')
             x = data_x if x is None else x
             data_x = x if data_x is None else data_x
         else:
             x = data_x = x_inputs[exp]
         points.append({'series': series[exp] if series else None, 'x': x, 'y': y,
-                       'data_x': data_x, 'data': _number(y_item['value']),
-                       'std': _number(y_item['std']), 'experiment_idx': exp,
+                       'data_x': data_x, 'data': data(y_item, 'value'),
+                       'std': data(y_item, 'std'), 'experiment_idx': exp,
                        'data_references': references})
     return sorted(points, key=lambda p: (p['series'] is not None, p['series'] or 0, p['x']))
 
@@ -395,7 +410,7 @@ def file_stem(name):
 def _axis_label(plot, groups, which, unit_of):
     ref = plot[which]
     if isinstance(ref, str):
-        return f'{ref} [{unit_of(ref)}]' if unit_of(ref) else ref
+        return _with_unit(ref, unit_of(ref))
     label = f'{ref["params_to_change"]} (sub-experiment {ref["subexperiment_idx"]}'
     reduce = ref.get('reduce')
     if isinstance(reduce, dict):
@@ -514,20 +529,42 @@ def _has_operation(operation):
     return str(operation).strip() not in ('', 'None', 'nan')
 
 
-def series_data(gt_df, output, exp, protocol_info):
-    """``[(name, t, value, std_or_None)]``: the data_items of experiment ``exp`` that have
-    ``output`` as a series (its first operand, no operation), t since the end of the warm-up."""
+def _series_rows(gt_df, output):
+    """The data_items (rows, with their ``model_unit_factor``) that have ``output`` as a series:
+    its first operand, no operation, a value."""
+    from libcuflynx.utilities.obs_units import unit_factors
     from libcuflynx.utilities.parameter_names import output_model_name
     if gt_df is None or not len(gt_df):
         return []
+    found = []
+    for row, factor in zip(gt_df.to_dict('records'), unit_factors(gt_df)):
+        operands = row.get('operands')
+        if (row.get('data_type') == 'series' and isinstance(operands, (list, tuple)) and operands
+                and output_model_name(operands[0]) == output_model_name(output)
+                and not _has_operation(row.get('operation')) and row.get('value') is not None):
+            found.append((row, factor))
+    return found
+
+
+def output_unit(gt_df, output):
+    """``(unit, factor)`` a time course of ``output`` is drawn in: the first data_item that has
+    it as a series, its ``unit`` and ``model_unit_factor`` (model value = factor * value in the
+    unit); ``(None, 1.0)``, the model's unit, when none does."""
+    for row, factor in _series_rows(gt_df, output):
+        unit = row.get('unit')
+        named = isinstance(unit, str) and unit.strip() not in ('', 'None', 'none', 'nan')
+        return (unit if named else None), factor
+    return None, 1.0
+
+
+def series_data(gt_df, output, exp, protocol_info, factor=1.0):
+    """``[(name, t, value, std_or_None)]``: the data_items of experiment ``exp`` that have
+    ``output`` as a series (its first operand, no operation), t since the end of the warm-up,
+    value and std in the model's units divided by ``factor``."""
     starts, _ = _sub_starts(protocol_info, exp)
     found = []
-    for row in gt_df.to_dict('records'):
-        operands = row.get('operands')
-        if (row.get('data_type') != 'series' or int(row.get('experiment_idx', 0) or 0) != exp
-                or not isinstance(operands, (list, tuple)) or not operands
-                or output_model_name(operands[0]) != output_model_name(output)
-                or _has_operation(row.get('operation')) or row.get('value') is None):
+    for row, _ in _series_rows(gt_df, output):
+        if int(row.get('experiment_idx', 0) or 0) != exp:
             continue
         value = np.asarray(row['value'], dtype=float)
         t = (starts[int(row.get('subexperiment_idx', 0) or 0)]
@@ -535,7 +572,8 @@ def series_data(gt_df, output, exp, protocol_info):
         std = row.get('std')
         std = (None if std is None or np.all(np.isnan(np.asarray(std, dtype=float)))
                else np.broadcast_to(np.asarray(std, dtype=float), value.shape))
-        found.append((str(row['data_item_name']), t, value, std))
+        found.append((str(row['data_item_name']), t, value / factor,
+                      None if std is None else std / factor))
     return found
 
 
@@ -550,6 +588,7 @@ def _experiment_title(protocol_info, exp):
 def _draw_input_and_output(plot, index, protocol_info, time_courses, gt_df, out_dir, plt):
     """One figure per experiment, ``<out_dir>/<name>_exp_<idx>.png``; returns the paths."""
     key, output, experiments = resolve_time_course(plot, index, protocol_info)
+    unit, factor = output_unit(gt_df, output)
     paths = []
     for exp in experiments:
         t, y = time_courses[output][exp]
@@ -557,8 +596,8 @@ def _draw_input_and_output(plot, index, protocol_info, time_courses, gt_df, out_
         ax_out = ax_in.twinx()
         t_in, v_in = input_time_course(protocol_info, key, exp)
         ax_in.plot(t_in, v_in, color='C0', label=key)
-        ax_out.plot(t, y, color='C1', label=output)
-        for name, t_data, data, std in series_data(gt_df, output, exp, protocol_info):
+        ax_out.plot(t, np.asarray(y, dtype=float) / factor, color='C1', label=output)
+        for name, t_data, data, std in series_data(gt_df, output, exp, protocol_info, factor):
             ax_out.errorbar(t_data, data, yerr=std, fmt='s', ms=3, mfc='none', color='C1',
                             alpha=0.7, label=f'data ({name})')
         starts, _ = _sub_starts(protocol_info, exp)
@@ -566,7 +605,7 @@ def _draw_input_and_output(plot, index, protocol_info, time_courses, gt_df, out_
             ax_in.axvline(boundary, color='0.6', linestyle='--', linewidth=0.8)
         ax_in.set_xlabel('time since the end of the warm-up [s]')
         ax_in.set_ylabel(key, color='C0')
-        ax_out.set_ylabel(output, color='C1')
+        ax_out.set_ylabel(_with_unit(output, unit), color='C1')
         ax_in.set_title(f'{plot["name"]}: {_experiment_title(protocol_info, exp)}')
         handles = [h for ax in (ax_in, ax_out) for h in ax.get_legend_handles_labels()[0]]
         ax_in.legend(handles, [h.get_label() for h in handles], fontsize=8, loc='best')
@@ -578,18 +617,24 @@ def _draw_input_and_output(plot, index, protocol_info, time_courses, gt_df, out_
     return paths
 
 
-def _draw_output_vs_input(plot, index, protocol_info, time_courses, out_dir, plt):
+def _with_unit(name, unit):
+    return f'{name} [{unit}]' if unit else name
+
+
+def _draw_output_vs_input(plot, index, protocol_info, time_courses, gt_df, out_dir, plt):
     """``<out_dir>/<name>.png``: the output against the input, one line per experiment."""
     key, output, experiments = resolve_time_course(plot, index, protocol_info)
+    unit, factor = output_unit(gt_df, output)
     fig, ax = plt.subplots(figsize=(5, 4))
     colours = protocol_info.get('experiment_colors') or []
     for n, exp in enumerate(experiments):
         t, y = time_courses[output][exp]
         colour = colours[exp] if exp < len(colours) and colours[exp] else f'C{n % 10}'
-        ax.plot(input_at(protocol_info, key, exp, t), y, color=colour,
+        ax.plot(input_at(protocol_info, key, exp, t), np.asarray(y, dtype=float) / factor,
+                color=colour,
                 label=_experiment_title(protocol_info, exp))
     ax.set_xlabel(key)
-    ax.set_ylabel(output)
+    ax.set_ylabel(_with_unit(output, unit))
     ax.set_title(plot['name'])
     ax.legend(fontsize=8)
     fig.tight_layout()
@@ -604,8 +649,10 @@ def plot_prediction_plots(plots, gt_df, prediction_info, protocol_info, model_va
     """Draw every plot; returns the paths: ``<out_dir>/<name>.png``, and for input_and_output
     ``<out_dir>/<name>_exp_<idx>.png`` per experiment.
 
-    ``units`` is ``{group label: unit}`` for the axis labels (optional). ``time_courses`` is
-    ``record_time_courses``' result, which the time-course kinds are drawn from.
+    ``gt_df`` is in the model's units (``obs_units.to_model_units``; an unconverted one is drawn
+    as it is). ``units`` is ``{group label: unit}`` for the axis labels (optional).
+    ``time_courses`` is ``record_time_courses``' result, which the time-course kinds are drawn
+    from.
     """
     if not plots:
         return []
@@ -635,7 +682,7 @@ def plot_prediction_plots(plots, gt_df, prediction_info, protocol_info, model_va
                                                 gt_df, out_dir, plt)
             else:
                 paths.append(_draw_output_vs_input(plot, index, protocol_info, time_courses,
-                                                   out_dir, plt))
+                                                   gt_df, out_dir, plt))
     return paths
 
 

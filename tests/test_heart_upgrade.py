@@ -373,7 +373,7 @@ def _simulate(resources, library_dir, out_dir, names):
     config = {'file_prefix': 'flat_heart', 'input_param_file': 'flat_heart_parameters.json',
               'model_type': 'cellml', 'solver': 'CVODE_myokit', 'resources_dir': str(resources),
               'generated_models_dir': str(out_dir), 'DEBUG': False,
-              'module_library_dirs': [library_dir], 'use_builtin_modules': False}
+              'module_library_dirs': [library_dir]}
     assert generate_with_new_architecture(False, config)
     helper = get_simulation_helper(
         model_path=os.path.join(str(out_dir), 'flat_heart', 'flat_heart.cellml'),

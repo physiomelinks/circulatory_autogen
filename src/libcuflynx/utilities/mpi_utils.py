@@ -237,6 +237,43 @@ def require_mpi4py():
         raise ImportError(MPI4PY_MISSING_MESSAGE)
 
 
+#: Where a launcher says how many ranks it started: MPICH/Hydra (PMI1/2), Open MPI, PMIx, and
+#: Hydra's per-node count. Slurm's are read only under srun (see :func:`launched_size`).
+LAUNCHER_SIZE_ENV_VARS = ('PMI_SIZE', 'OMPI_COMM_WORLD_SIZE', 'PMIX_SIZE', 'MPI_LOCALNRANKS')
+#: SLURM_STEP_ID of a batch script's or extern step, which srun did not start
+_SLURM_NON_SRUN_STEPS = ('batch', 'extern', '4294967291', '4294967292')
+
+
+def launched_size(env=None):
+    """The most ranks the launcher says it started, or None when it says nothing.
+
+    Slurm's count is read only under srun (SLURM_STEP_ID set): sbatch sets SLURM_NTASKS for
+    the whole allocation, and a batch script may run a serial python in it."""
+    source = os.environ if env is None else env
+    sizes = [source[var] for var in LAUNCHER_SIZE_ENV_VARS if var in source]
+    if source.get('SLURM_STEP_ID', 'batch') not in _SLURM_NON_SRUN_STEPS:
+        sizes.append(source.get('SLURM_STEP_NUM_TASKS', source.get('SLURM_NTASKS')))
+    sizes = [int(s) for s in sizes if s is not None and s.strip().isdigit()]
+    return max(sizes) if sizes else None
+
+
+def refuse_lone_singleton(comm, env=None):
+    """Raise when a launcher started several ranks but ``comm`` holds only this one.
+
+    That is what an mpiexec from one MPI implementation does to an mpi4py built against
+    another: every process comes up as a singleton, rank 0 of 1, and N copies of the run work
+    as root at once in the same output directories."""
+    started = launched_size(env)
+    if started is None or started <= 1 or comm.Get_size() != 1:
+        return
+    raise RuntimeError(
+        'The MPI launcher started %d ranks, but this process sees MPI.COMM_WORLD of size 1: '
+        'mpiexec and mpi4py come from different MPI implementations, so every process came '
+        'up alone as rank 0 and would run the whole job. Use the mpiexec of the MPI mpi4py '
+        'uses (python -c "from mpi4py import MPI; print(MPI.Get_library_version())"; '
+        'mpi4py.get_config() is empty for a binary wheel), or run on one core.' % started)
+
+
 def run_on_root(comm, fn):
     """``fn()`` on rank 0; its result, or the exception it raised, on every rank.
 
@@ -433,13 +470,16 @@ def get_MPI(env=None):
     case raises :data:`MPI4PY_MISSING_MESSAGE`, which names the extra to install.
     This is the single place the three ``mpiexec`` runners (param id, sensitivity
     analysis, emulator training) reach MPI, so guarding it here covers all of
-    them without touching a shell script.
+    them without touching a shell script. For the same reason it refuses a launch whose ranks
+    each came up alone (:func:`refuse_lone_singleton`).
     """
     import sys
 
     if launched_by_mpiexec(env):
         require_mpi4py()
         from mpi4py import MPI
+        if mpi_is_live(MPI):
+            refuse_lone_singleton(MPI.COMM_WORLD, env)
         return MPI
     if 'mpi4py.MPI' in sys.modules and mpi_is_live(sys.modules['mpi4py.MPI']):
         return sys.modules['mpi4py.MPI']

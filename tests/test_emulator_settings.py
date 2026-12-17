@@ -12,22 +12,14 @@ import os
 import numpy as np
 import pytest
 
+from _emulator_stub import LinearStub
+
 from libcuflynx.emulators.emulator_bundle import (EmulatorBoundsError, EmulatorBundle,
                                        EmulatorQualityError, USE_TIME_SETTINGS, fingerprint)
 from libcuflynx.param_id.paramID import ParamID
 from libcuflynx.parsers.PrimitiveParsers import ANALYSIS_OPTIONS, YamlFileParser, gradient_sources
 
 pytestmark = pytest.mark.unit
-
-
-class LinearStub:
-    """A trivial emulator: y = x @ w. Enough to exercise every path except the fit."""
-
-    def __init__(self, weights):
-        self.weights = np.asarray(weights, dtype=float)
-
-    def predict(self, x):
-        return np.asarray(x, dtype=float) @ self.weights
 
 
 def make_bundle(tmp_path=None, feature_r2=(0.99, 0.98), mins=(0.0, 0.0), maxs=(1.0, 1.0),
@@ -166,6 +158,11 @@ def test_fingerprint_changes_with_bounds_observables_and_protocol():
     assert fingerprint(param_id_info, obs_info, relengthened) != base
     # ... and is stable for an unchanged setup, or every run would look stale
     assert fingerprint(param_id_info, obs_info, protocol_info) == base
+    # another subject's values and weights on the same features use the same emulator
+    # (a workflow step on "emulator_from" with its own obs_data)
+    other_subject = dict(obs_info, ground_truth_const=[7.0], std_const_vec=[0.5],
+                         weight_const_vec=[0.0])
+    assert fingerprint(param_id_info, other_subject, protocol_info) == base
 
 
 _FINGERPRINT_INPUTS = (

@@ -78,7 +78,7 @@ def build(tmp_path, tag, records, params):
     config = {'file_prefix': tag, 'input_param_file': f'{tag}_parameters.json', 'model_type': 'cellml',
               'solver': 'CVODE_myokit', 'resources_dir': str(resources),
               'generated_models_dir': str(tmp_path / 'generated'), 'DEBUG': False,
-              'use_builtin_modules': False, 'module_library_dirs': [str(modules_dir_or_skip())]}
+              'module_library_dirs': [str(modules_dir_or_skip())]}
     with contextlib.redirect_stdout(io.StringIO()):
         assert generate_with_new_architecture(False, config), f'generation of {tag} failed'
     return str(tmp_path / 'generated' / tag / f'{tag}.cellml')

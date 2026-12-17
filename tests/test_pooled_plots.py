@@ -175,3 +175,14 @@ def test_an_irregular_design_with_a_repeated_experiment():
     assert legend == [f"load/v = {v}" for v in range(5)] + ["data", "model"]
     names = pooled_layout("pooled_vs_exp_name", points, ptc, _no_model)
     assert names["xs"] == [0.0, 1.0, 2.0, 3.0, 4.0, 5.0]   # the twins keep a tick each
+
+
+def test_draw_pooled_draws_a_points_own_bars_in_place_of_its_std():
+    import matplotlib.pyplot as plt
+    points = [dict(_points((0, 0))[0], bars=(0.5, 2.0)), dict(_points((1, 0))[0], bars=None)]
+    layout = pooled_layout("pooled_vs_exp_name", points, None, _no_model, ["a", "b"])
+    fig, ax = plt.subplots()
+    assert draw_pooled(ax, points, layout, "b")
+    (bar,) = [c for c in ax.collections if len(c.get_segments())]
+    assert sorted(bar.get_segments()[0][:, 1]) == [pytest.approx(0.5), pytest.approx(3.0)]
+    plt.close(fig)
