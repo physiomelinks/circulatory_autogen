@@ -240,8 +240,8 @@ next release; add to that section as you land a change.
   is raised until every label sits above the data under it (T-1087).
 - A trace plot no longer lists an empty "(not fitted)" legend entry for a helper item (a std
   of 1e10 or more, read by a later item's `operation_kwargs`): it draws the calibrated model's
-  value over the item's window, dotted, labelled with the items it feeds
-  (`u_e_with_sugar (model, feeds u_e_depolarisation)`). A legend key says the dotted lines
+  value over the item's window, solid, labelled with the items it feeds
+  (`u_e_with_sugar (model, feeds u_e_depolarisation)`). A legend key says the solid lines
   are the calibrated model's values; they are drawn above the model's trace (T-1108).
 - A trace plot draws each target's data dashed with its 80% likelihood interval shaded, in
   place of a ±1 std band, so a target scored by any likelihood gets the right interval:
