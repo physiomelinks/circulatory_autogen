@@ -10,7 +10,7 @@ from libcuflynx.calibration_workflow.spec import WorkflowError
 @dataclass
 class Entry:
     '''One params_for_id entry of a part: the target names of the values it sets (every name
-    a tie may use for each), its bounds and where the part's fit ended.'''
+    a tie may use for each), its bounds and where it starts (its value in the part's model).'''
     part: str
     label: str
     names: list                     # [{names of one value}] per value it sets
@@ -37,7 +37,7 @@ def shared_fit_vector(parts, tie, where):
     '''The shared fit vector of ``parts`` (``[[Entry] per part]``, each part's entries in its
     params_for_id order): one slot per group of entries a group of ``tie`` (target names) joins,
     or that set the same target value. A slot is bounded by the intersection of its entries'
-    bounds and starts at the mean of where their fits ended, within those bounds.'''
+    bounds and starts at the mean of their starts, within those bounds.'''
     flat = [entry for entries in parts for entry in entries]
     parent = list(range(len(flat)))
 

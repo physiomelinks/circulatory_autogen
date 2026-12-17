@@ -331,6 +331,11 @@ class Step:
         return self.id[len(self.part_of) + len(PART_SEP):]
 
     @property
+    def file_name(self):
+        '''What its files are named after: its id, or a part's id within its shared fit.'''
+        return self.part_id if self.part_of else self.id
+
+    @property
     def chosen_by_hand(self):
         '''(reduction) its parameters are named in the workflow, not chosen from a
         sensitivity step's results.'''
