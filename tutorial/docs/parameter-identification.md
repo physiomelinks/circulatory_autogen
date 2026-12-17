@@ -1157,6 +1157,17 @@ Following a successful parameter id process, the model with updated parameters c
     - `all_outputs_with_best_param_vals_exp_{i}.npz` — written when calibration completes successfully.
     - `all_outputs_with_best_param_vals_exp_{i}_plot.npz` — written at the start of every `plot_outputs()` call. Use these to recover trajectories after an interrupted run as long as `best_param_vals.npy` exists in the same output folder.
 
+    A long protocol makes these files hundreds of MB. Two `optimiser_options`, read by every calibration method, control them:
+
+    ```yaml
+    optimiser_options:
+      save_all_outputs: false          # write neither file (default true)
+      # or keep only some variables, besides time and the obs_data operands (always kept):
+      all_outputs_variables: [heart/q_lv, aortic_root/u]
+    ```
+
+    The calibration's own plots do not read these files. A workflow figure of the best fit (`best_fit`) does: with `save_all_outputs: false` it stops with an error saying so.
+
 ### The study working dir
 
 `param_id_output_dir` is the study's **working dir**: every calibration, MCMC, sensitivity
@@ -2197,7 +2208,7 @@ with different values of a parameter:
     provenance.svg                    that graph as a diagram to place in a report
     <step_id>/step_result.json        its kind; calibrated values, the fixed values and priors it was given, input hashes; an analysis's outputs and the point it analysed (at or nominal; not in fixed)
     <step_id>/model/                  the generated step model
-    <step_id>/param_id/               the usual param_id outputs; plots_param_id/ also holds the step's trace plots (below)
+    <step_id>/param_id/               the calibration's data and error vectors; plots_param_id/ holds the step's trace plots (below)
     <step_id>/distribution/           with store_distribution
     <step_id>/sensitivity/            a sensitivity step's indices and plots
     <step_id>/emulator/               an emulation step's emulator
@@ -2322,11 +2333,18 @@ same rules (`libcuflynx.param_id.trace_plot_rules`):
   its time axis; those held through it in one line under the title;
 - its subexperiments as phases, alternate ones shaded, labelled from `subexperiment_labels`
   or else from the inputs set in them (`rest` when none); a label is drawn where it fits;
-- each target a band of ±1 std over the window it applies to, named in the legend by its
+- each target's data a dashed line over the window it applies to, with its 80% interval
+  shaded, and the calibrated model's value a solid line; named in the legend by its
   `item_name_for_plotting` (else its `data_item_name`), its source (its `data_reference` up
-  to any `;`) and `fitted` or `not fitted`. A target with weight 0, or a std of `1e10` or
-  more (a placeholder such as `1e15`), is not fitted: hatched, or with a placeholder std only
-  named in the legend;
+  to any `;`) and `fitted`, `weight=0` or `not fitted`. The interval is the central 80% of the
+  model output under the target's own likelihood (its `cost_type`): `gaussian_MLE` and `MSE`
+  give value ± 1.28 std, `AE` (a Laplace) value ± ln 5 std, and any other `@is_MLE` cost,
+  your own included, is evaluated on a grid of outputs and its 10th and 90th percentiles
+  taken. A cost that is not a likelihood draws the data alone, `no interval` in the legend.
+  A series has its interval as bars. A target with weight 0, or a std of `1e10` or more (a
+  placeholder such as `1e15`), is not fitted: hatched; a helper with a placeholder std (read
+  by a later item's `operation_kwargs`) draws only the model's value, solid, labelled with
+  the items it feeds;
 - a title naming the experiment and the fitted targets' sources.
 
 A constant measured on no trace of its own (a subtraction of two items, a `time_to_*`) gets a
@@ -2334,6 +2352,10 @@ figure of its own. A plot that cannot be drawn is a warning; the run still finis
 finished run's plots with
 `libcuflynx.calibration_workflow.figures.write_trace_plots(<run directory>, <step id>,
 formats=('png', 'pdf'), out_dir=None)`.
+
+`--no-trace-plots` (`run_calibration_workflow(..., trace_plots=False)`) leaves them out. They are
+the only figures a run draws for a calibration step: its reconstruction and error-bar pages
+(`plot_outputs`) are drawn when asked for, with `WorkflowBuilder.load(<workflow>).plot_step(<step id>)`.
 
 ### Figure steps
 
@@ -2472,7 +2494,7 @@ The input names are the function's parameters:
 | `local_sensitivity` | a heatmap of a local analysis's relative sensitivities, parameters by outputs (`local_sensitivity_heatmap.png`) | `sensitivity`: `sensitivity` |
 | `pca_modes` | per PCA mode its loading on each feature and the ST of each parameter (`pca_mode_<k>.png`), and ST per mode (`pca_mode_ST_heatmap.png`) | `reduction`: `reduction` |
 | `calibration_progress` | the best cost per generation on a log axis, with the band up to the worst recorded best cost (a genetic algorithm's top 10), or a line per start (`cost_history.png`); each parameter normalised by its bounds per generation (`param_history.png`) | `progress`: `progress` |
-| `best_fit` | per trace a data_item is measured on and experiment (`best_fit_<trace>_exp_<e>.png`), the trace plots every workflow run draws ([Trace plots](#trace-plots)): the model's trace over the whole experiment, its subexperiments as labelled phases and the inputs that change in it on strips above; a constant as a line at its data over a ±1 std band and a dotted line at the model's value (`horizontal`; `horizontal_from_min` from the trace's minimum; `vertical` a time), each type its `plot_type` lists; a series as its values with ±1 std bars. A constant with a pooled type is also drawn on a figure of its label (`best_fit_<item>_pooled.png`, `best_fit_<item>_pooled_vs_exp_name.png`): every constant of that `item_name_for_plotting`, in any experiment, its data (±1 std) beside the best fit, against the `params_to_change` value that varies across them (`plot_vs` names it; a second varying key colours the points; a null value is the model's, marked) or against the experiment's label; a constant measured on no trace of its own (a subtraction, a `time_to_*`) is drawn only there, as `pooled` without a pooled type. Units in m3, m3_per_s and J_per_m3 are drawn in cm^3, cm^3/s and kPa | `fit`: `best_fit` |
+| `best_fit` | per trace a data_item is measured on and experiment (`best_fit_<trace>_exp_<e>.png`), the trace plots every workflow run draws ([Trace plots](#trace-plots)): the model's trace over the whole experiment, its subexperiments as labelled phases and the inputs that change in it on strips above; a constant as a dashed line at its data over its 80% likelihood interval and a solid line at the model's value (`horizontal`; `horizontal_from_min` from the trace's minimum; `vertical` a time), each type its `plot_type` lists; a series as its values with 80% interval bars. A constant with a pooled type is also drawn on a figure of its label (`best_fit_<item>_pooled.png`, `best_fit_<item>_pooled_vs_exp_name.png`): every constant of that `item_name_for_plotting`, in any experiment, its data (with its 80% interval) beside the best fit, against the `params_to_change` value that varies across them (`plot_vs` names it; a second varying key colours the points; a null value is the model's, marked) or against the experiment's label; a constant measured on no trace of its own (a subtraction, a `time_to_*`) is drawn only there, as `pooled` without a pooled type. Units in m3, m3_per_s and J_per_m3 are drawn in cm^3, cm^3/s and kPa | `fit`: `best_fit` |
 | `mcmc_diagnostics` | per parameter each walker's trace (`mcmc_chain.png`), its running mean from step 0 and from the burn-in (`mcmc_cumulative_mean.png`), and its autocorrelation against lag with guides at ±0.1, titled "within" or "still correlated" over the last 20% of lags (`mcmc_autocorrelation.png`); at most 12 walkers and 400 steps drawn | `chain`: `mcmc_chain` |
 | `emulator_validation` | per feature the emulator against the simulator at the held-out points, with y = x, R2 and NRMSE (`emulator_parity.png`); per feature the normalised residual against each parameter (`emulator_residuals_<feature>.png`) | `emulator`: `emulator_validation` |
 | `posterior` | per parameter a histogram, its mean and 5-95% band (`posterior.png`) | `distribution`: `distribution` |

@@ -24,7 +24,9 @@ import copy
 import warnings
 import numpy as np
 
-from libcuflynx.solver_wrappers.computed_states import computed_initial_states
+from libcuflynx.solver_wrappers.computed_states import (computed_initial_states, initial_value_links,
+                                                       recompute_computed_constants)
+from libcuflynx.solver_wrappers.param_grouping import pair_names_with_values
 from libcuflynx.parsers.PrimitiveParsers import AADC_FORWARD_METHODS
 from libcuflynx.solver_wrappers.experiment_time import ExperimentTimeMixin
 
@@ -82,6 +84,56 @@ def recording_key(variables_all, ad_indices, *extra):
     baked = np.array(variables_all, dtype=float)
     baked[ad] = 0.0  # inputs, not constants: replay takes their values
     return content_hash([ad, baked, list(extra)])
+
+
+def rates_depend_on_time(model, states, variables):
+    """True if the model's rates depend on the variable of integration (#359).
+
+    Models CA generates drive time through a clock state, so their compute_rates never reads
+    ``voi``; a genuinely non-autonomous model (a forcing term in t) does. Two checks: the
+    generated source of compute_rates reading ``voi`` in its body, and -- for a model without
+    source -- the rates at the same state differing between three times. (compute_variables
+    is not checked: a model that only reports the time as a variable is still autonomous.)
+    """
+    import inspect
+    import re
+    try:
+        body = inspect.getsource(model.compute_rates).split('\n', 1)[1]
+        if re.search(r'\bvoi\b', body):
+            return True
+    except (OSError, TypeError, IndexError, AttributeError):
+        pass
+    n = len(states)
+    rates = []
+    for t in (0.0, 0.731, 17.3):
+        r = [0.0] * n
+        try:
+            model.compute_rates(t, [float(x) for x in states], r, list(variables))
+        except Exception:
+            return False
+        rates.append(np.array(r, dtype=float))
+    return not (np.array_equal(rates[0], rates[1], equal_nan=True)
+                and np.array_equal(rates[0], rates[2], equal_nan=True))
+
+
+def refuse_time_dependent_rates(helper, variables_all, what):
+    """Raise for a non-autonomous model on a path that records the rates at a fixed time.
+
+    bdf_newton's Jacobian kernel and the aadc-ode kernel of gradient_strategy 'kernel' record
+    compute_rates once, at t = 0, and have no time input, so on a model whose rates depend on t
+    they would integrate the system frozen at t = 0 (#359). Checked once per helper."""
+    cached = getattr(helper, '_rates_depend_on_time', None)
+    if cached is None:
+        cached = rates_depend_on_time(helper.model, list(helper.states[:helper.STATE_COUNT]),
+                                      [float(v) if v == v else 0.0 for v in variables_all])
+        helper._rates_depend_on_time = cached
+    if cached:
+        raise NotImplementedError(
+            f"{what} records the model's rates once at t = 0 and has no time input, but this "
+            f"model's rates depend on the variable of integration, so it would integrate the "
+            f"system frozen at t = 0. Use method 'semi_implicit_signed' with gradient_strategy "
+            f"'tape', or a tape-consistent method ('rk4', 'semi_implicit', 'implicit_newton'), "
+            f"which pass the time to the model.")
 
 
 class SimulationHelper(ExperimentTimeMixin):
@@ -280,13 +332,14 @@ class SimulationHelper(ExperimentTimeMixin):
                     "set_param_vals(change_states=False) cannot set states directly, but was "
                     f"given: {', '.join(offenders)}. change_states=False exists for mid-protocol "
                     "updates that must preserve the evolved state.")
+        set_states = set()  # states named directly: not refreshed from computed constants
+        set_vars = set()    # variables named directly: a computed constant named here is kept
         for idx, name_or_list in enumerate(param_names):
-            vals = param_vals[idx]
-            if not isinstance(name_or_list, (list, tuple)):
-                name_or_list = [name_or_list]
-            if not isinstance(vals, (list, tuple)):
-                vals = [vals]
-            for name, val in zip(name_or_list, vals):
+            # A grouped entry (N names) takes one shared value for all its names, or one value
+            # per name. zip(names, [val]) set the first name alone and silently left the rest
+            # of the group at their old values.
+            for name, val in pair_names_with_values(name_or_list, param_vals[idx],
+                                                    'set_param_vals'):
                 if isinstance(val, str):
                     # An unchecked string silently corrupts the parameter vector rather
                     # than failing where the mistake is.
@@ -302,18 +355,79 @@ class SimulationHelper(ExperimentTimeMixin):
                 kind, idx_res = self._resolve_name(name)
                 if kind == "state":
                     self.states[idx_res] = val
+                    set_states.add(idx_res)
                 elif kind == "var":
+                    set_vars.add(idx_res)
                     self.variables[self._var_idx_to_const_pos(idx_res)] = val
-                    var_name = self.var_idx_to_name.get(idx_res, "")
-                    var_part = var_name.split("/")[-1] if "/" in var_name else var_name
-                    if change_states and var_part.endswith("_init"):
-                        state_var = var_part[:-5]
-                        state_kind, state_idx = self._resolve_name(state_var)
-                        if state_kind == "state":
-                            self.states[state_idx] = val
-                            self.default_state_inits[state_idx] = val
+                    state_idx = self.init_state_index(idx_res) if change_states else None
+                    if state_idx is not None:
+                        self.states[state_idx] = val
+                        self.default_state_inits[state_idx] = val
+                        set_states.add(state_idx)
                 else:
                     raise ValueError(f"parameter name {name} not found")
+        self._refresh_computed_constants(keep_vars=set_vars,
+                                         keep_states=set_states if change_states else None)
+
+    def init_state_index(self, var_idx):
+        """The state a ``<state>_init`` constant initialises, or None.
+
+        The single rule for the link: set_param_vals moves the state with it, and the AADC vbdf
+        gradient driver differentiates through the same link, so the two cannot disagree on
+        which parameter seeds which initial state.
+        """
+        links = getattr(self, '_init_links', None)
+        if links is None:
+            links = self._init_links = self._discover_init_links()
+        return links.get(var_idx)
+
+    def _discover_init_links(self):
+        """{variable index: state index} of the states initialised to a constant. Read from
+        the model's initialise_variables (any name); the ``<state>_init`` name rule is kept as
+        a fallback for a model that cannot be probed."""
+        try:
+            return dict(initial_value_links(self.model))
+        except Exception:
+            pass
+        links = {}
+        for var_idx, var_name in self.var_idx_to_name.items():
+            var_part = var_name.split("/")[-1] if "/" in var_name else var_name
+            if var_part.endswith("_init"):
+                state_kind, state_idx = self._resolve_name(var_part[:-5])
+                if state_kind == "state":
+                    links[var_idx] = state_idx
+        return links
+
+    def _refresh_computed_constants(self, keep_vars=(), keep_states=None):
+        """Recompute the computed constants from the current constants.
+
+        libCellML evaluates a computed constant (3compartment's ``R_v = 0.01 / C``) once, in
+        ``compute_computed_constants``; run() reads the stored value. Without this refresh a
+        calibrated ``C`` moved ``C`` but integrated the stale ``R_v``. A computed constant named
+        directly in the same set_param_vals call (``keep_vars``) is an explicit override and is
+        kept. With ``keep_states`` (a set) the states libCellML computes from the constants are
+        refreshed as well, except those indices; ``None`` leaves every state alone (mid-protocol
+        updates, change_states=False).
+        """
+        computed = getattr(self, '_computed_constant_indices', None)
+        if computed is None:
+            computed = [i for i, info in enumerate(self.VARIABLE_INFO)
+                        if info["type"].name == "COMPUTED_CONSTANT"]
+            self._computed_constant_indices = computed
+        if not computed and keep_states is None:
+            return
+        full = [float(v) for v in self._numeric_variables_all]
+        for pos, idx in enumerate(self.constant_indices):
+            full[idx] = float(self.variables[pos])
+        state_vals = computed_initial_states(self.model, full)
+        for idx in computed:
+            if idx not in keep_vars:
+                self.variables[self._var_idx_to_const_pos(idx)] = full[idx]
+        if keep_states is not None:
+            for idx, val in state_vals.items():
+                if idx not in keep_states:
+                    self.states[idx] = val
+                    self.default_state_inits[idx] = val
 
     # ---- ODE integration ----
     def _integrate_implicit_euler_ift(self, states, variables_all, total_steps, dt):
@@ -647,6 +761,8 @@ class SimulationHelper(ExperimentTimeMixin):
         max_newton = 4
         newton_tol = 1e-10
 
+        refuse_time_dependent_rates(self, vars_all, "method 'bdf_newton'")
+
         # Build the VFJ kernel, or rebuild it when what it bakes in changed: every variable but
         # the AD parameters is a constant on it, so a kernel recorded at other parameter values
         # (an earlier forward run, a gradient-free calibration's previous point) would replay
@@ -666,6 +782,8 @@ class SimulationHelper(ExperimentTimeMixin):
                 for idx in self._ad_param_var_indices:
                     id_v[idx] = aadc.idouble(float(vars_all[idx]))
                     a_p_inner.append(id_v[idx].mark_as_input())
+                # computed constants as functions of the parameter inputs (R_v = 0.01 / C)
+                recompute_computed_constants(self.model, id_v)
             id_r = [aadc.idouble(0.0) for _ in range(n)]
             self.model.compute_rates(aadc.idouble(0.0), id_x, id_r, list(id_v))
             r_r = []
@@ -738,7 +856,10 @@ class SimulationHelper(ExperimentTimeMixin):
         st = [float(s) for s in states[:n]]
         vars_all = list(variables_all)
 
-        traj = [list(st)]
+        # Samples from the END of pre_time: x(pre_steps*dt), ..., matching tSim and every other
+        # integrator's traj[pre_steps:]. (x(0) used to be kept as the first sample whatever
+        # pre_time was.) The tape loop below records the same samples.
+        traj = [list(st)] if self.pre_steps == 0 else []
         for step in range(total_steps):
             t = step * dt
             k1 = [0.0] * n
@@ -754,7 +875,7 @@ class SimulationHelper(ExperimentTimeMixin):
             self.model.compute_rates(t + dt, st4, k4, vars_all)
             for i in range(n):
                 st[i] = st[i] + dt / 6.0 * (k1[i] + 2.0 * k2[i] + 2.0 * k3[i] + k4[i])
-            if step >= self.pre_steps:
+            if step + 1 >= self.pre_steps:      # st is now x((step + 1) * dt)
                 traj.append(list(st))
 
         self.states = np.array(st, dtype=float)
@@ -1279,15 +1400,6 @@ class SimulationHelper(ExperimentTimeMixin):
         self._rhs_r_rates = r_rates
         self._rhs_workers = aadc.ThreadPool(1)
 
-    def _state_set_by_init_param(self, var_idx):
-        """The state a ``<state>_init`` variable sets the initial value of, or None."""
-        var_name = self.var_idx_to_name.get(var_idx, "")
-        var_part = var_name.split("/")[-1]
-        if not var_part.endswith("_init"):
-            return None
-        kind, state_idx = self._resolve_name(var_part[:-5])
-        return state_idx if kind == "state" else None
-
     def _states_off_initial_values(self, variables_all):
         """Indices of the states whose current value is not the one initialise_variables
         gives for ``variables_all`` -- set by an offline warm-up or by a state override."""
@@ -1364,10 +1476,15 @@ class SimulationHelper(ExperimentTimeMixin):
                     for idx in self._ad_param_var_indices]
             a_p = [pi.mark_as_input() for pi in id_p]
 
-            # Build variables with idouble params
+            # Build variables with idouble params, and the computed constants recomputed ON the
+            # tape from them, so a parameter acting only through one (R_v = 0.01 / C) gets its
+            # derivative rather than a recorded number's zero.
             vars_rec = list(variables_all)
             for i, var_idx in enumerate(self._ad_param_var_indices):
                 vars_rec[var_idx] = id_p[i]
+            # computed constants as functions of the calibrated ones (R_v = 0.01 / C), so a
+            # parameter acting only through one gets its derivative
+            recompute_computed_constants(self.model, vars_rec)
 
             # Initial state seeded ON the tape via initialise_variables, so a parameter that
             # sets a state's initial value (e.g. an *_init constant) propagates to the
@@ -1386,15 +1503,16 @@ class SimulationHelper(ExperimentTimeMixin):
             # values while the forward cost started from the warmed state.
             for i, value in zip(*warm_seed):
                 st[i] = aadc.idouble(value)
-            # A calibrated <state>_init parameter seeds its state from the tape input itself.
+            # A calibrated initial-value parameter seeds its state from the tape input itself.
             # initialise_variables does not do it: the generated code assigns the parameter's
             # literal default to the variable before copying it into the state (3compartment:
             # q_lv_init = 0.001; q_lv = q_lv_init), so on the copy of vars_rec it reads its own
             # literal and the state did not depend on the input -- cost and gradient were both
             # blind to the parameter (dJ/dq_lv_init = 0 against a finite difference of the
-            # forward cost of 7.6e6). Same <state>_init convention as set_param_vals.
+            # forward cost of 7.6e6). The link is the one set_param_vals applies
+            # (init_state_index, read from the model), whatever the constant is called.
             for k, var_idx in enumerate(self._ad_param_var_indices):
-                state_idx = self._state_set_by_init_param(var_idx)
+                state_idx = self.init_state_index(var_idx)
                 if state_idx is not None:
                     st[state_idx] = id_p[k]
 
@@ -1573,9 +1691,10 @@ class SimulationHelper(ExperimentTimeMixin):
                 # RK4 on tape (for non-stiff models)
                 # Collect trajectory for trajectory-based cost functions (max, min, mean)
                 _needed_vars = getattr(self, '_needed_var_indices', [])
-                self._tape_trajectory = [list(st)]  # initial state
+                # Samples from the END of pre_time, as the rk4 forward (_integrate_rk4).
+                self._tape_trajectory = [list(st)] if self.pre_steps == 0 else []
                 self._tape_var_trajectory = []
-                if _needed_vars:
+                if _needed_vars and self.pre_steps == 0:
                     # Initial algebraic variables
                     rates_cv = [aadc.idouble(0.0) for _ in range(n)]
                     vars_cv = list(vars_rec)
@@ -1600,8 +1719,8 @@ class SimulationHelper(ExperimentTimeMixin):
                     self.model.compute_rates(t + dt, st4, k4, list(vars_rec))
                     for i in range(n):
                         st[i] = st[i] + dt / 6.0 * (k1[i] + 2.0 * k2[i] + 2.0 * k3[i] + k4[i])
-                    # Store post-pre_time trajectory on tape
-                    if step >= self.pre_steps:
+                    # Store post-pre_time trajectory on tape (st is now x((step + 1) * dt))
+                    if step + 1 >= self.pre_steps:
                         self._tape_trajectory.append(list(st))
                         if _needed_vars:
                             t_now = (step + 1) * dt

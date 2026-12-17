@@ -53,6 +53,8 @@ import re
 
 import numpy as np
 
+from libcuflynx.param_id import trace_plot_rules
+
 #: line and bar colours, in order
 PALETTE = ('#5b9bd5', '#ed7d31', '#70ad47', '#ffc000', '#a142f4', '#e84a5f')
 #: the most points of a sweep named in a legend
@@ -830,19 +832,25 @@ def draw_best_fit(fit, out_dir, formats=('png',)):
     model's trace over the whole experiment, its sub-experiments as phases (alternate ones
     shaded, labelled when wide enough), and the experiment's controlled inputs
     (``params_to_change``) that change in it on their own axes above it, those held in one
-    line under the title. Per item: a constant (``plot_type``
-    horizontal) is a band of +-1 std over its subexperiment (or the part of it the operation
-    reads) with a line at its value, and the calibrated model's value dotted; one measured
-    from the trace's minimum (horizontal_from_min) is drawn from that minimum; vertical is a
-    time; an item draws each type its ``plot_type`` lists. A series is its values with +-1 std
-    bars. An item that is not fitted (weight 0, or a placeholder std) says so in the legend and
-    is drawn hatched, or not at all with a placeholder std. The legend names each item's
-    source; the title the experiment and the sources. Constants whose ``plot_type`` holds a
-    pooled type are drawn by ``_pooled`` too; those whose types are all pooled, or measured on
-    no trace of their own (OFF_TRACE), only there. Returns every file written.'''
+    line under the title. Per item, the data are dashed with their 80% likelihood interval
+    (``trace_plot_rules.likelihood_interval``, from the item's cost_type) shaded, and the
+    calibrated model's value as a solid line: a constant (``plot_type`` horizontal) over its
+    subexperiment (or the part of it the operation reads); one measured from the trace's
+    minimum (horizontal_from_min) from that minimum; vertical is a time; an item draws each
+    type its ``plot_type`` lists. A series is its values with interval bars. A cost with no
+    interval draws the data alone and says "no interval" in the legend. An item that is not
+    fitted says so in the legend ("weight=0", or "not fitted" for a placeholder std) and is
+    drawn hatched; with a placeholder std (a helper item, read by a later item's
+    operation_kwargs) only the model's value is drawn, solid, its legend naming the items it
+    feeds. Legend keys say what the dashed, shaded and solid marks are. The legend names each
+    item's source; the title the experiment and the sources. Constants whose ``plot_type``
+    holds a pooled type are drawn by ``_pooled`` too; those whose types are all pooled, or
+    measured on no trace of their own (OFF_TRACE), only there. Returns every file written.'''
     from libcuflynx.param_id import trace_plot_rules as rules
     from libcuflynx.utilities.obs_data_helpers import draws_only_off_trace
     items = [item for item in fit['items'] if item['data_type'] in ('constant', 'series')]
+    feeds = _feeds(fit['items'])
+    cost_funcs = _cost_funcs(fit.get('cost_funcs_path'))
     pages = {}
     for item in items:
         if not draws_only_off_trace(item['plot_type']) and not _off_trace(item):
@@ -877,19 +885,21 @@ def draw_best_fit(fit, out_dir, formats=('png',)):
             _draw_phases(axis, phases)
         for axis, (name, values) in zip(axes, inputs.items()):
             _draw_input(axis, name, values, windows, durations, units.get(name) or '')
-        drawn = _draw_page(ax, page, factor, rules)
+        drawn = _draw_page(ax, page, factor, rules, feeds, cost_funcs)
         if not drawn:
             plt.close(figure)
             continue
         width = windows[-1][1] - windows[0][0] if windows else 0.0
         # points across the axis; a label is drawn where it fits its phase
         across = figure.get_figwidth() * ax.get_position().width * 72
+        phase_texts = []
         for start, end, label in phases:
             share = (end - start) / width if width else 0.0
             if (share >= rules.PHASE_LABEL_MIN_FRACTION
                     and len(label) * PHASE_LABEL_SIZE * 0.6 <= share * across):
-                ax.text((start + end) / 2, 0.98, label, transform=ax.get_xaxis_transform(),
-                        ha='center', va='top', fontsize=PHASE_LABEL_SIZE, color='#4a5560')
+                phase_texts.append(ax.text(
+                    (start + end) / 2, 0.98, label, transform=ax.get_xaxis_transform(),
+                    ha='center', va='top', fontsize=PHASE_LABEL_SIZE, color='#4a5560'))
         ax.set_xlabel('time [s]', fontsize=8)
         ax.set_ylabel(f'{trace} [{unit}]', fontsize=8)
         ax.tick_params(labelsize=7)
@@ -902,12 +912,59 @@ def draw_best_fit(fit, out_dir, formats=('png',)):
             title += '\nheld: ' + ', '.join(held)
         figure.suptitle(title, fontsize=9, x=0.01, ha='left')
         figure.tight_layout()
+        _raise_above(ax, phase_texts)
         paths += _save_formats(figure, out_dir, f'best_fit_{_stem(trace)}_exp_{e}', formats)
-    paths += _pooled(items, fit, out_dir, formats)
+    paths += _pooled(items, fit, out_dir, formats, cost_funcs)
     if not paths:
         raise ValueError('no data_item of the calibration has a model trace or a value to '
                          'draw.')
     return paths
+
+
+def _raise_above(ax, texts, gap=0.02):
+    '''Raise the top of ``ax``'s y-axis until nothing drawn in data coordinates (lines,
+    bands, error bars) reaches into any of ``texts`` (labels placed in axes-fraction height,
+    such as the phase labels), leaving ``gap`` (axes fraction) between them.'''
+    if not texts:
+        return
+    renderer = ax.figure.canvas.get_renderer()
+    to_axes = ax.transAxes.inverted()
+    to_data = ax.transData.inverted()
+    curves = [line.get_xydata() for line in ax.lines if line.get_transform() == ax.transData]
+    curves += [path.vertices for collection in ax.collections
+               if collection.get_transform() == ax.transData
+               for path in collection.get_paths()]
+    low, high = ax.get_ylim()
+    top = high
+    for text in texts:
+        box = text.get_window_extent(renderer)
+        (left, _), (right, _) = to_data.transform([[box.x0, box.y0], [box.x1, box.y0]])
+        floor = to_axes.transform([[box.x0, box.y0]])[0, 1] - gap
+        highest = max((_highest_between(xy, left, right) for xy in curves), default=-np.inf)
+        if highest > low and floor > 0:
+            top = max(top, low + (highest - low) / floor)
+    if top > high:
+        ax.set_ylim(low, top)
+
+
+def _highest_between(xy, left, right):
+    '''The highest y of the polyline ``xy`` (n x 2) between ``left`` and ``right``;
+    -inf if it has no point there.'''
+    xy = np.asarray(xy, dtype=float)
+    xy = xy[np.isfinite(xy).all(axis=1)]
+    if not len(xy):
+        return -np.inf
+    x, y = xy[:, 0], xy[:, 1]
+    inside = (x >= left) & (x <= right)
+    best = y[inside].max() if inside.any() else -np.inf
+    x0, x1, y0, y1 = x[:-1], x[1:], y[:-1], y[1:]
+    crosses = (np.minimum(x0, x1) <= right) & (np.maximum(x0, x1) >= left) & (x0 != x1)
+    for edge in (left, right):
+        at = crosses & (np.minimum(x0, x1) <= edge) & (np.maximum(x0, x1) >= edge)
+        if at.any():
+            share = (edge - x0[at]) / (x1[at] - x0[at])
+            best = max(best, (y0[at] + share * (y1[at] - y0[at])).max())
+    return best
 
 
 def _draw_phases(ax, phases):
@@ -938,10 +995,28 @@ def _draw_input(ax, name, values, windows, durations, unit=''):
     ax.tick_params(labelsize=6)
 
 
-def _draw_page(ax, page, factor, rules):
+#: the data's interval, as its legend names it
+INTERVAL_LABEL = f'{trace_plot_rules.INTERVAL_LEVEL:.0%}'
+#: the model's values are drawn above its trace (zorder 3), which is often flat under them
+VALUE_Z = 4
+
+
+def _feeds(items):
+    '''{data_item_name: the legend names of the items whose operation_kwargs read it}.'''
+    names = {item['data_item_name'] for item in items}
+    feeds = {}
+    for item in items:
+        for value in (item.get('operation_kwargs') or {}).values():
+            if isinstance(value, str) and value in names:
+                feeds.setdefault(value, []).append(item.get('legend_name') or
+                                                   item['data_item_name'])
+    return feeds
+
+
+def _draw_page(ax, page, factor, rules, feeds=None, cost_funcs=None):
     '''The model's trace and each item of one trace plot; whether anything was drawn.'''
     from libcuflynx.utilities.obs_data_helpers import plot_type_list
-    drawn = False
+    drawn = model_value = data = False
     whole = next((item for item in page if item.get('experiment_model') is not None), None)
     if whole is not None:
         ax.plot(whole['experiment_t'], factor * whole['experiment_model'], color=MODEL_COLOUR,
@@ -961,25 +1036,30 @@ def _draw_page(ax, page, factor, rules):
         if value is None:
             continue
         fitted = rules.is_fitted(item.get('weight'), std)
-        label = rules.legend_label(item.get('legend_name') or item['data_item_name'],
-                                   rules.data_source(item['data_reference']),
-                                   fitted)
         placeholder = std is not None and np.all(
             np.abs(np.asarray(std, dtype=float)) >= rules.NOT_FITTED_STD)
+        bars = None if placeholder else _interval_bars(item, cost_funcs)
+        label = rules.legend_label(item.get('legend_name') or item['data_item_name'],
+                                   rules.data_source(item['data_reference']), fitted,
+                                   item.get('weight'), placeholder or bars is not None)
         if item['data_type'] == 'series':
             ax.errorbar(item['obs_t'], factor * np.asarray(value, dtype=float),
-                        yerr=None if std is None or placeholder
-                        else factor * np.asarray(std, dtype=float),
+                        yerr=None if bars is None else factor * bars,
                         fmt='o', markersize=3, linewidth=0.8,
                         color='k' if fitted else '#9aa3ab', label=label)
-            drawn = True
+            drawn = data = True
             continue
         for plot_type in plot_type_list(item['plot_type']):
             if plot_type == 'vertical':
+                if bars is not None:
+                    ax.axvspan(value - bars[0][0], value + bars[1][0], color=colour,
+                               alpha=0.25 if fitted else 0.1, hatch=None if fitted else '//',
+                               linewidth=0)
                 ax.axvline(value, color=colour, linestyle='--', label=label)
                 if item['fit'] is not None:
-                    ax.axvline(item['fit'], color=colour, linestyle=':')
-                label, drawn = '_nolegend_', True
+                    ax.axvline(item['fit'], color=colour, linestyle='-', zorder=VALUE_Z)
+                    model_value = True
+                label, drawn, data = '_nolegend_', True, True
                 continue
             if plot_type == 'horizontal':
                 base = 0.0
@@ -987,24 +1067,54 @@ def _draw_page(ax, page, factor, rules):
                 base = float(np.min(item['model']))
             else:
                 continue
-            if placeholder:
-                ax.plot([], [], color=colour, label=label)
-                label = '_nolegend_'
-                continue
             span = _constant_span(item['window'], item['operation_kwargs'])
-            if std is not None and np.isfinite(std):
-                ax.fill_between(span, factor * (base + value - std),
-                                factor * (base + value + std), color=colour,
-                                alpha=0.25 if fitted else 0.1, hatch=None if fitted else '//',
-                                linewidth=0, label=label)
+            if placeholder:
+                if item['fit'] is not None:
+                    fed = (feeds or {}).get(item['data_item_name'])
+                    name = item.get('legend_name') or item['data_item_name']
+                    ax.plot(span, factor * np.full(2, base + item['fit']), color=colour,
+                            linestyle='-', linewidth=1.0, zorder=VALUE_Z,
+                            label=f"{name} (model{', feeds ' + ', '.join(fed) if fed else ''})")
+                    drawn = model_value = True
+                continue
+            if bars is not None:
+                ax.fill_between(span, factor * (base + value - bars[0][0]),
+                                factor * (base + value + bars[1][0]),
+                                color=colour, alpha=0.25 if fitted else 0.1,
+                                hatch=None if fitted else '//', linewidth=0, label=label)
                 label = '_nolegend_'
             ax.plot(span, factor * np.full(2, base + value), color=colour, linewidth=1.0,
-                    label=label)
+                    linestyle='--', label=label)
             if item['fit'] is not None:
                 ax.plot(span, factor * np.full(2, base + item['fit']), color=colour,
-                        linestyle=':', linewidth=1.0)
-            label, drawn = '_nolegend_', True
+                        linestyle='-', linewidth=1.0, zorder=VALUE_Z)
+                model_value = True
+            label, drawn, data = '_nolegend_', True, True
+    if data:
+        ax.plot([], [], color='0.4', linestyle='--', linewidth=1.0,
+                label=f'dashed: data, shaded: {INTERVAL_LABEL} interval')
+    if model_value:
+        ax.plot([], [], color='0.4', linestyle='-', linewidth=1.0,
+                label="solid: calibrated model's value")
     return drawn
+
+
+def _interval_bars(item, cost_funcs=None):
+    '''``[[below], [above]]`` of a data item's value (one column per value of a series) to the
+    ends of its likelihood interval (``trace_plot_rules.likelihood_interval``); None when its
+    cost has none.'''
+    from libcuflynx.param_id import trace_plot_rules as rules
+    values = np.atleast_1d(np.asarray(item['value'], dtype=float))
+    stds = np.broadcast_to(np.asarray(
+        np.nan if item['std'] is None else item['std'], dtype=float), values.shape)
+    bars = []
+    for value, std in zip(values, stds):
+        interval = rules.likelihood_interval({**item, 'value': value, 'std': std},
+                                             rules.INTERVAL_LEVEL, cost_funcs)
+        if interval is None:
+            return None
+        bars.append((value - interval[0], interval[1] - value))
+    return np.array(bars, dtype=float).T
 
 
 def _save_formats(figure, out_dir, stem, formats):
@@ -1016,15 +1126,30 @@ def _save_formats(figure, out_dir, stem, formats):
     return paths
 
 
+def _cost_funcs(external_path=None):
+    '''The cost functions a calibration scored with: the built-in ones and, given its
+    cost_funcs_external_path, the user's.'''
+    from libcuflynx.funcs.cost_funcs_user import get_cost_funcs_dict_for_mode
+    return get_cost_funcs_dict_for_mode('numpy', external_path)
+
+
+
+def _bar(item, cost_funcs):
+    '''``(below, above)`` of a constant's likelihood interval, or None.'''
+    bars = _interval_bars(item, cost_funcs)
+    return None if bars is None else (bars[0][0], bars[1][0])
+
+
 def _off_trace(item):
     '''Whether ``item`` is a constant measured on no trace of its own (OFF_TRACE).'''
     return item['data_type'] == 'constant' and item['trace_name'] in OFF_TRACE
 
 
-def _pooled(items, fit, out_dir, formats=('png',)):
+def _pooled(items, fit, out_dir, formats=('png',), cost_funcs=None):
     '''``best_fit_<item>_pooled.png`` (``_pooled_vs_exp_name.png``) per label of ``best_fit``'s
-    constants with a pooled plot type (``utilities.pooled_plots``): each item's data with a
-    +-1 std bar and the calibrated model's value beside it, against the params_to_change value
+    constants with a pooled plot type (``utilities.pooled_plots``): each item's data with its
+    80% likelihood interval as a bar (``_interval_bars``; none for a cost with none) and the
+    calibrated model's value beside it, against the params_to_change value
     that varies across them or the experiment. A constant measured on no trace of its own
     (OFF_TRACE) with no pooled type is drawn as ``pooled``.'''
     from libcuflynx.utilities.obs_data_helpers import (POOLED, POOLED_VS_EXP_NAME,
@@ -1041,8 +1166,8 @@ def _pooled(items, fit, out_dir, formats=('png',)):
     for (name, kind), idxs in groups.items():
         group = [constants[i] for i in idxs]
         points = [{'exp': item['experiment_idx'], 'sub': item['subexperiment_idx'],
-                   'value': item['value'], 'std': item['std'], 'model': item['fit']}
-                  for item in group]
+                   'value': item['value'], 'std': item['std'], 'model': item['fit'],
+                   'bars': _bar(item, cost_funcs)} for item in group]
         layout = pooled_layout(
             kind, points, fit.get('params_to_change'),
             lambda key, e: (model_params.get(e) or {}).get(key),

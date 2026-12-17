@@ -1,10 +1,11 @@
 """Pooled figures of constants: every constant of one label (item_name_for_plotting), in any
-experiment or subexperiment, on one figure, its data with a +-1 std bar beside the model's
+experiment or subexperiment, on one figure, its data with a bar beside the model's
 value. ``pooled`` draws them against the params_to_change value that varies across them,
 ``pooled_vs_exp_name`` against each item's experiment label.
 
 A point is a dict with ``exp``, ``sub`` (its experiment and subexperiment), ``value``, ``std``
-and ``model`` (its data and the model's value; any may be None). ``pooled_groups`` groups a
+and ``model`` (its data and the model's value; any may be None), and optionally ``bars``
+(``(below, above)``, the data's bar; None for none), else the bar is +-1 std. ``pooled_groups`` groups a
 calibration's items, ``pooled_layout`` places a group's points and ``draw_pooled`` draws them;
 ``param_id.plot_outputs`` and ``calibration_workflow.standard_figures`` both use them.
 """
@@ -142,9 +143,16 @@ def pooled_layout(kind, points, params_to_change, model_value, experiment_labels
             'from_model': list(from_model), 'step': _step(xs)}
 
 
+def _bars(point):
+    """``(below, above)`` of a point's data bar: its ``bars``, else +-1 std; None for none."""
+    if 'bars' in point:
+        return None if point['bars'] is None else tuple(float(b) for b in point['bars'])
+    std = point.get('std')
+    return None if std is None or not np.isfinite(std) else (abs(std), abs(std))
+
+
 def draw_pooled(ax, points, layout, colour, fontsize=8):
-    """Draw ``points`` placed by ``layout`` on ``ax``: data as filled squares with +-1 std
-    bars, offset left by a tenth of the step, the model as hollow circles offset right; no
+    """Draw ``points`` placed by ``layout`` on ``ax``: data as filled squares with their bars, offset left by a tenth of the step, the model as hollow circles offset right; no
     lines. With series, both in the series' colour, and a legend of the series and grey data /
     model markers; without, data black and the model in ``colour``. A point whose x is the
     model's value is marked "model value". Returns whether anything was drawn."""
@@ -157,11 +165,11 @@ def draw_pooled(ax, points, layout, colour, fontsize=8):
         for i, (p, x) in enumerate(zip(points, xs)):
             if x is None or (series and series[i] != name):
                 continue
-            value, std, model = p.get('value'), p.get('std'), p.get('model')
+            value, model = p.get('value'), p.get('model')
+            bars = _bars(p)
             if value is not None and np.isfinite(value):
                 ax.errorbar(x - 0.1 * step, value, fmt='s', color=c_data, markersize=5,
-                            capsize=3, yerr=None if std is None or not np.isfinite(std)
-                            else abs(std))
+                            capsize=3, yerr=None if bars is None else [[bars[0]], [bars[1]]])
                 drawn = True
             if model is not None and np.isfinite(model):
                 ax.plot(x + 0.1 * step, model, 'o', color=c_model, markerfacecolor='none')
@@ -169,7 +177,7 @@ def draw_pooled(ax, points, layout, colour, fontsize=8):
             if layout['from_model'][i]:
                 y = model  # above the data's bar, else at the model
                 if value is not None and np.isfinite(value):
-                    y = value + (abs(std) if std is not None and np.isfinite(std) else 0.0)
+                    y = value + (0.0 if bars is None else bars[1])
                 if y is not None and np.isfinite(y):
                     ax.annotate('model value', (x, y), textcoords='offset points',
                                 xytext=(0, 8), ha='center', fontsize=0.8 * fontsize,

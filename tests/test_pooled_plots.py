@@ -120,3 +120,14 @@ def test_draw_pooled_with_series_has_a_legend_entry_per_series():
     assert [t.get_text() for t in ax.get_legend().get_texts()] == [
         "s = 0", "s = 1", "data", "model"]
     plt.close(fig)
+
+
+def test_draw_pooled_draws_a_points_own_bars_in_place_of_its_std():
+    import matplotlib.pyplot as plt
+    points = [dict(_points((0, 0))[0], bars=(0.5, 2.0)), dict(_points((1, 0))[0], bars=None)]
+    layout = pooled_layout("pooled_vs_exp_name", points, None, _no_model, ["a", "b"])
+    fig, ax = plt.subplots()
+    assert draw_pooled(ax, points, layout, "b")
+    (bar,) = [c for c in ax.collections if len(c.get_segments())]
+    assert sorted(bar.get_segments()[0][:, 1]) == [pytest.approx(0.5), pytest.approx(3.0)]
+    plt.close(fig)

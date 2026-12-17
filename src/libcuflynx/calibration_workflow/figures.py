@@ -204,15 +204,14 @@ def _load_fit_errors(run_dir, step_id, result):
 BEST_FIT_OUTPUTS = 'all_outputs_with_best_param_vals_exp_{}.npz'
 
 
-def _resolve_output(name, outputs):
-    '''The key of ``outputs`` (a backend's all-outputs dict: Myokit qnames or
-    ``component/variable``) that ``name``, as an obs_data operand, names; None if none does.'''
-    from libcuflynx.solver_wrappers.name_resolver import VariableNameResolver
-    for separator in ('.', '/'):
-        _, key = VariableNameResolver.resolve_key(name, [('output', outputs)], separator)
-        if key is not None:
-            return key
-    return None
+def _skips_all_outputs(result):
+    '''Whether a calibration step ran with optimiser_options save_all_outputs false (under
+    DEBUG, as debug_optimiser_options overrides it), so saved no all-outputs npz.'''
+    settings = result.get('settings') or {}
+    options = dict(settings.get('optimiser_options') or {})
+    if settings.get('DEBUG'):
+        options.update(settings.get('debug_optimiser_options') or {})
+    return options.get('save_all_outputs', True) is False
 
 
 @input_kind('best_fit', ('calibration',),
@@ -225,17 +224,20 @@ def _resolve_output(name, outputs):
             'times), value, std, data_reference, t and model (its first operand over its '
             'subexperiment, in the item\'s unit; None when the solver did not log it), obs_t (a series: '
             'the times of its values) and fit (a constant: the calibrated model\'s value, '
-            'from the best fit\'s std_error; None without one), plot_vs, weight, and '
+            'from the best fit\'s std_error; None without one), plot_vs, weight, cost_type '
+            '(the default when unset), cost_kwargs, prob_dist_params, and '
             'experiment_t and experiment_model (its first operand over the whole experiment; '
             'None as model); "experiment_labels"; "params_to_change" (protocol_info\'s, which '
             'pooled figures read); "model_params", per experiment fitted, each '
             'params_to_change key\'s value in its best-fit outputs (pooled figures place a null '
             'entry there); "protocol_info" (the obs_data\'s, for phases and their labels); '
+            '"cost_funcs_path" (the step\'s cost_funcs_external_path, or None); '
             '"input_units" (each params_to_change entry\'s unit in the model)')
 def _load_best_fit(run_dir, step_id, result):
     from libcuflynx.param_id.plot_outputs import ERROR_VEC_FILES, UNIT_FACTORS_FILE
     from libcuflynx.parsers.PrimitiveParsers import default_item_name_for_plotting
-    from libcuflynx.utilities.obs_data_helpers import resolved_plot_types
+    from libcuflynx.utilities.obs_data_helpers import get_default_cost_type, resolved_plot_types
+    from libcuflynx.solver_wrappers.name_resolver import output_key
     obs = _load_obs_data(run_dir, step_id, result)
     protocol = obs.get('protocol_info') or {}
     sim_times = protocol.get('sim_times') or []
@@ -261,15 +263,20 @@ def _load_best_fit(run_dir, step_id, result):
         e = int(entry.get('experiment_idx', 0))
         k = int(entry.get('subexperiment_idx', 0))
         if e not in outputs:
-            path = _existing(os.path.join(output_dir, BEST_FIT_OUTPUTS.format(e)),
-                             f'best-fit outputs of experiment {e}', step_id)
+            path = os.path.join(output_dir, BEST_FIT_OUTPUTS.format(e))
+            if not os.path.isfile(path) and _skips_all_outputs(result):
+                raise WorkflowError(
+                    f'step "{step_id}" saved no best-fit outputs ({os.path.basename(path)}): '
+                    f'its optimiser_options save_all_outputs is false. Set it true (or leave '
+                    f'it out) and run the step again to draw this figure.')
+            path = _existing(path, f'best-fit outputs of experiment {e}', step_id)
             with np.load(path) as arrays:
                 outputs[e] = {name: np.asarray(arrays[name], dtype=float)
                               for name in arrays.files}
         durations = [float(d) for d in sim_times[e]]
         start, end = sum(durations[:k]), sum(durations[:k + 1])
         operands = list(entry.get('operands') or [])
-        key = _resolve_output(operands[0], outputs[e]) if operands else None
+        key = output_key(operands[0], outputs[e]) if operands else None
         t = model = whole_t = whole = None
         if key is not None:
             trace = outputs[e][key]
@@ -312,7 +319,11 @@ def _load_best_fit(run_dir, step_id, result):
             'value': value, 'std': std,
             'data_reference': entry.get('data_reference'), 't': t, 'model': model,
             'obs_t': obs_t, 'fit': fit, 'plot_vs': entry.get('plot_vs'),
-            'weight': entry.get('weight'), 'experiment_t': whole_t, 'experiment_model': whole})
+            'weight': entry.get('weight'),
+            'cost_type': entry.get('cost_type') or get_default_cost_type(),
+            'cost_kwargs': entry.get('cost_kwargs') or {},
+            'prob_dist_params': entry.get('prob_dist_params'),
+            'experiment_t': whole_t, 'experiment_model': whole})
     if not items:
         raise WorkflowError(f'step "{step_id}" fitted no data_item: its obs_data has none.')
     params_to_change = dict(protocol.get('params_to_change') or {})
@@ -320,12 +331,13 @@ def _load_best_fit(run_dir, step_id, result):
     for e, arrays in outputs.items():
         model_params[e] = {}
         for name in params_to_change:
-            key = _resolve_output(name, arrays)
+            key = output_key(name, arrays)
             if key is not None and arrays[key].size:
                 model_params[e][name] = float(arrays[key].ravel()[0])
     return {'items': items, 'experiment_labels': list(protocol.get('experiment_labels') or []),
             'params_to_change': params_to_change, 'model_params': model_params,
             'protocol_info': protocol,
+            'cost_funcs_path': (result.get('inputs', {}).get('cost_funcs') or {}).get('path'),
             'input_units': _input_units(protocol.get('params_to_change'),
                                         result.get('model_path'))}
 

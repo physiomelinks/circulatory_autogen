@@ -7,6 +7,12 @@ next release; add to that section as you land a change.
 
 ### Added
 
+- `optimiser_options` `save_all_outputs` (default true) turns off the best fit's
+  `all_outputs_with_best_param_vals_exp_<e>.npz` (and its `_plot` copy), and
+  `all_outputs_variables` keeps only the variables it names besides time and the obs_data
+  operands. Every `param_id_method` reads both, and `PARAM_ID_METHODS` lists them. A `best_fit`
+  workflow figure of a step that saved no npz says why (#858).
+
 - A calibration workflow run ends by drawing the trace plots of every calibration step it ran
   into the step's `plots_param_id/` (png and pdf), with no figure step; a plot that cannot be
   drawn is a warning. Each is the model's trace over the whole experiment with the inputs that
@@ -136,6 +142,14 @@ next release; add to that section as you land a change.
 
 ### Changed
 
+- A calibration workflow's calibration step saves no reconstruction or error-bar figure: each page
+  was three files (eps, pdf and png) per observable and experiment, which filled a study of many
+  runs with thousands of files. The step keeps its data and error vectors, and the run still draws its
+  trace plots; `WorkflowBuilder.plot_step(id)` draws the other figures of a finished step.
+  `cuflynx-calibration-workflow --no-trace-plots` (`run_calibration_workflow(...,
+  trace_plots=False)`) leaves out the trace plots too, for an app that draws its own. The
+  `all_outputs_with_best_param_vals_exp_<e>_plot.npz` copies are no longer written in a step. A
+  step's result names its error vectors also when an item's label could not be drawn.
 - `ModuleShadowWarning` is one line: how many module types more than one source defines
   differently, and how many are taken from each source (the types named when five or fewer).
   It was one line per type with both config paths, about 490 KB for a physiome-modules
@@ -224,6 +238,26 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- A trace plot's phase label no longer runs through a trace that is high under it: the y-axis
+  is raised until every label sits above the data under it (T-1087).
+- A trace plot no longer lists an empty "(not fitted)" legend entry for a helper item (a std
+  of 1e10 or more, read by a later item's `operation_kwargs`): it draws the calibrated model's
+  value over the item's window, solid, labelled with the items it feeds
+  (`u_e_with_sugar (model, feeds u_e_depolarisation)`). A legend key says the solid lines
+  are the calibrated model's values; they are drawn above the model's trace (T-1108).
+- A trace plot draws each target's data dashed with its 80% likelihood interval shaded, in
+  place of a ±1 std band, so a target scored by any likelihood gets the right interval:
+  `trace_plot_rules.likelihood_interval` gives value ± 1.28 std for `gaussian_MLE` and `MSE`,
+  ± ln 5 std for `AE`, and for any other `@is_MLE` cost the 10th and 90th percentiles of its
+  likelihood on a grid. A cost that is not a likelihood says `no interval`; an item with
+  weight 0 says `weight=0` in the legend (T-1108).
+
+- AADC's `semi_implicit_signed` tape strategy computes the rates at each sub-step's time, as
+  the forward run does. It computed them at t = 0, so for a model whose rates depend on the
+  time its cost and gradient were those of another model. `bdf_newton` and
+  `gradient_strategy: kernel`, which record the rates once with no time input, raise
+  `NotImplementedError` for such a model. Generated models drive time through a clock state and
+  are unaffected (#359).
 - `all_outputs_with_best_param_vals_exp_<e>.npz` (and its `_plot` copy) holds the whole
   experiment: every sub-experiment's outputs joined, with `environment.time` the experiment's
   time after its warm-up. It held only the last sub-experiment, so the trace plots stretched
