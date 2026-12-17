@@ -245,3 +245,13 @@ class VariableNameResolver:
             *hoisted_names(comp, var, sep),
             var,                            # bare variable name
         ]
+
+
+def output_key(name, outputs):
+    """The key of ``outputs`` (a backend's all-outputs dict: Myokit qnames or
+    ``component/variable``) that ``name``, as an obs_data operand, names; None if none does."""
+    for separator in ('.', '/'):
+        _, key = VariableNameResolver.resolve_key(name, [('output', outputs)], separator)
+        if key is not None:
+            return key
+    return None

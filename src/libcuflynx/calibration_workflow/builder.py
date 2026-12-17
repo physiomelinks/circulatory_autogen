@@ -181,19 +181,24 @@ def cellml_model(path, parameters=None):
     return model
 
 
-def selection(*instances):
+def selection(*instances, parameterisation=None):
     '''A step model that is a selection of the target's instances.
 
     Args:
         *instances: record names of the target's module array, or paths into a super
             instance such as ``heart/lv`` (or one list of them).
+        parameterisation: (one instance) a parameterisation of its module, which the step
+            starts from in place of the target's values for it (an experiment's conditions).
 
     Returns:
-        ``{'select': [...]}``, the schema's form.
+        ``{'select': [...]}`` (with ``parameterisation``), the schema's form.
     '''
     if len(instances) == 1 and isinstance(instances[0], (list, tuple)):
         instances = instances[0]
-    return {'select': list(instances)}
+    out = {'select': list(instances)}
+    if parameterisation is not None:
+        out['parameterisation'] = parameterisation
+    return out
 
 
 def prior(step, kind=None, inflate=None, parameters=None):

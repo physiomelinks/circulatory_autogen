@@ -9,6 +9,7 @@ inside the component so the generated model shows whose CellML it got.
 """
 import glob
 import json
+import logging
 import os
 import shutil
 import warnings
@@ -253,3 +254,39 @@ def test_a_component_name_two_sources_use_for_different_modules_comes_from_the_m
         modules = f.read()
     assert modules.count('<component name="Lotka_Volterra">') == 1
     assert 'from the library' in modules
+
+
+@pytest.mark.unit
+def test_an_identical_copy_of_a_pinned_module_is_used_without_a_warning(tmp_path, caplog):
+    library = str(tmp_path / 'library')
+    shutil.copytree(os.path.dirname(_pinned_config()), library)
+    config = os.path.join(library, os.path.basename(_pinned_config()))
+    with caplog.at_level(logging.DEBUG, logger='libcuflynx.utilities.module_library'):
+        sources, shadows = _sources(module_library_dirs=[library])
+    assert not shadows
+    assert sources.component_registry()[KEY]['config_path'] == config
+    assert (_pinned_config(), KEY) in sources.excluded_entries
+    assert 'Lotka_Volterra/Lotka1925_v01' in caplog.text
+
+
+@pytest.mark.unit
+def test_many_shadowed_types_give_a_one_line_warning(tmp_path, caplog):
+    """A library shadowing many types (a physiome-modules checkout over the pinned release)
+    gives one short line, counted by winning source; the debug log and ``shadowed`` keep all."""
+    first, second = str(tmp_path / 'first'), str(tmp_path / 'second')
+    _copy(first, 'first')
+    _copy(second, 'second')
+    subtypes = [f'v{i:02d}' for i in range(40)]
+    for directory in (first, second):
+        config = os.path.join(directory, 'Lotka_Volterra_modules_config.json')
+        with open(config) as f:
+            (entry,) = json.load(f)
+        with open(config, 'w') as f:
+            json.dump([dict(entry, module_subtype=s) for s in subtypes], f)
+    with caplog.at_level(logging.DEBUG, logger='libcuflynx.utilities.module_library'):
+        _, (shadow,) = _sources(only=True, module_library_dirs=[first, second])
+    message = str(shadow)
+    assert '\n' not in message and len(message) < 400, message
+    assert '40 module type(s)' in message and '40 from module_library_dirs[0]' in message
+    assert len(shadow.shadowed) == 40
+    assert caplog.text.count('Lotka_Volterra/v') == 40

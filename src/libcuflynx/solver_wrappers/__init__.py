@@ -304,6 +304,11 @@ def get_simulation_helper_from_inp_data_dict(inp_data_dict):
     Returns:
         SimulationHelper: The backend instance for the configured solver.
     """
+    if inp_data_dict.get("sim_time") is None:
+        from libcuflynx.errors import CAInputError
+        raise CAInputError(
+            "No simulation time: name an obs_data (param_id_obs_path) whose protocol_info gives "
+            "pre_times and sim_times, or set sim_time (and pre_time) in the dict built in code.")
     emulator_settings = inp_data_dict.get("emulator_settings") or {}
     use_emulator = bool(inp_data_dict.get("use_emulator", False))
     emulator_dir = None

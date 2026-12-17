@@ -8,7 +8,11 @@ from libcuflynx.param_id import aadc_backend
 
 
 class _UntouchedHelper:
-    """A sim helper that fails the test if the gradient gets as far as setting values."""
+    """A sim helper that fails the test if the gradient gets as far as setting values. Its
+    solver_info (a non-vbdf method) is the one thing it may be asked: gradient_strategy 'vbdf'
+    differentiates grouped rows, so a group is refused only for the other paths."""
+
+    solver_info = {"method": "rk4"}
 
     def __getattr__(self, name):
         raise AssertionError(f"the AADC gradient reached sim_helper.{name} before refusing")
