@@ -2322,11 +2322,18 @@ same rules (`libcuflynx.param_id.trace_plot_rules`):
   its time axis; those held through it in one line under the title;
 - its subexperiments as phases, alternate ones shaded, labelled from `subexperiment_labels`
   or else from the inputs set in them (`rest` when none); a label is drawn where it fits;
-- each target a band of ±1 std over the window it applies to, named in the legend by its
+- each target's data a dashed line over the window it applies to, with its 80% interval
+  shaded, and the calibrated model's value dotted; named in the legend by its
   `item_name_for_plotting` (else its `data_item_name`), its source (its `data_reference` up
-  to any `;`) and `fitted` or `not fitted`. A target with weight 0, or a std of `1e10` or
-  more (a placeholder such as `1e15`), is not fitted: hatched, or with a placeholder std only
-  named in the legend;
+  to any `;`) and `fitted`, `weight=0` or `not fitted`. The interval is the central 80% of the
+  model output under the target's own likelihood (its `cost_type`): `gaussian_MLE` and `MSE`
+  give value ± 1.28 std, `AE` (a Laplace) value ± ln 5 std, and any other `@is_MLE` cost,
+  your own included, is evaluated on a grid of outputs and its 10th and 90th percentiles
+  taken. A cost that is not a likelihood draws the data alone, `no interval` in the legend.
+  A series has its interval as bars. A target with weight 0, or a std of `1e10` or more (a
+  placeholder such as `1e15`), is not fitted: hatched; a helper with a placeholder std (read
+  by a later item's `operation_kwargs`) draws only the model's value, dotted, labelled with
+  the items it feeds;
 - a title naming the experiment and the fitted targets' sources.
 
 A constant measured on no trace of its own (a subtraction of two items, a `time_to_*`) gets a
@@ -2476,7 +2483,7 @@ The input names are the function's parameters:
 | `local_sensitivity` | a heatmap of a local analysis's relative sensitivities, parameters by outputs (`local_sensitivity_heatmap.png`) | `sensitivity`: `sensitivity` |
 | `pca_modes` | per PCA mode its loading on each feature and the ST of each parameter (`pca_mode_<k>.png`), and ST per mode (`pca_mode_ST_heatmap.png`) | `reduction`: `reduction` |
 | `calibration_progress` | the best cost per generation on a log axis, with the band up to the worst recorded best cost (a genetic algorithm's top 10), or a line per start (`cost_history.png`); each parameter normalised by its bounds per generation (`param_history.png`) | `progress`: `progress` |
-| `best_fit` | per trace a data_item is measured on and experiment (`best_fit_<trace>_exp_<e>.png`), the trace plots every workflow run draws ([Trace plots](#trace-plots)): the model's trace over the whole experiment, its subexperiments as labelled phases and the inputs that change in it on strips above; a constant as a line at its data over a ±1 std band and a dotted line at the model's value (`horizontal`; `horizontal_from_min` from the trace's minimum; `vertical` a time); a series as its values with ±1 std bars; a constant measured on no trace of its own (a subtraction, a `time_to_*`) on a figure of its own. Units in m3, m3_per_s and J_per_m3 are drawn in cm^3, cm^3/s and kPa | `fit`: `best_fit` |
+| `best_fit` | per trace a data_item is measured on and experiment (`best_fit_<trace>_exp_<e>.png`), the trace plots every workflow run draws ([Trace plots](#trace-plots)): the model's trace over the whole experiment, its subexperiments as labelled phases and the inputs that change in it on strips above; a constant as a dashed line at its data over its 80% likelihood interval and a dotted line at the model's value (`horizontal`; `horizontal_from_min` from the trace's minimum; `vertical` a time); a series as its values with 80% interval bars; a constant measured on no trace of its own (a subtraction, a `time_to_*`) on a figure of its own. Units in m3, m3_per_s and J_per_m3 are drawn in cm^3, cm^3/s and kPa | `fit`: `best_fit` |
 | `mcmc_diagnostics` | per parameter each walker's trace (`mcmc_chain.png`), its running mean from step 0 and from the burn-in (`mcmc_cumulative_mean.png`), and its autocorrelation against lag with guides at ±0.1, titled "within" or "still correlated" over the last 20% of lags (`mcmc_autocorrelation.png`); at most 12 walkers and 400 steps drawn | `chain`: `mcmc_chain` |
 | `emulator_validation` | per feature the emulator against the simulator at the held-out points, with y = x, R2 and NRMSE (`emulator_parity.png`); per feature the normalised residual against each parameter (`emulator_residuals_<feature>.png`) | `emulator`: `emulator_validation` |
 | `posterior` | per parameter a histogram, its mean and 5-95% band (`posterior.png`) | `distribution`: `distribution` |

@@ -1,5 +1,6 @@
 """The trace-plot rules CA's best_fit plots share with CUFLynx's trace view
 (libcuflynx.param_id.trace_plot_rules), and the obs_data's subexperiment_labels."""
+import numpy as np
 import pytest
 
 from libcuflynx.errors import CAInputError
@@ -97,3 +98,43 @@ def test_subexperiment_labels_are_kept_when_one_per_sub_experiment():
 def test_subexperiment_labels_of_the_wrong_shape_are_refused(labels):
     with pytest.raises(CAInputError, match='subexperiment_labels'):
         _processed(labels)
+
+
+def test_a_gaussian_or_mse_items_interval_is_its_value_plus_minus_1_28_std():
+    from scipy.stats import norm
+    for cost in ('gaussian_MLE', 'MSE', None):
+        low, high = rules.likelihood_interval({'value': 10.0, 'std': 2.0, 'cost_type': cost})
+        np.testing.assert_allclose([low, high], norm(10.0, 2.0).ppf([0.1, 0.9]))
+    assert rules.likelihood_interval({'value': 10.0, 'std': 2.0}, level=0.95)[1] == \
+        pytest.approx(10.0 + 1.96 * 2.0, abs=1e-3)
+
+
+def test_the_grid_interval_of_an_mle_cost_matches_its_closed_form():
+    """Any @is_MLE cost's interval comes from its own likelihood, on a grid: the gaussian
+    cost under another name gives the closed form; poisson_MLE, whose likelihood in the rate
+    for k counts is a Gamma(k + 1), its quantiles."""
+    from scipy.stats import gamma, norm
+    from libcuflynx.funcs.cost_funcs_user import gaussian_MLE, get_cost_funcs_dict_for_mode
+    low, high = rules.likelihood_interval({'value': 10.0, 'std': 2.0, 'cost_type': 'mine'},
+                                          cost_funcs={'mine': gaussian_MLE})
+    np.testing.assert_allclose([low, high], norm(10.0, 2.0).ppf([0.1, 0.9]), atol=2e-3)
+    low, high = rules.likelihood_interval(
+        {'value': None, 'std': None, 'cost_type': 'poisson_MLE', 'prob_dist_params': {'k': 5}},
+        cost_funcs=get_cost_funcs_dict_for_mode('numpy'))
+    np.testing.assert_allclose([low, high], gamma(6).ppf([0.1, 0.9]), atol=5e-3)
+
+
+def test_an_ae_items_interval_is_a_laplace_and_a_cost_without_likelihood_has_none():
+    from scipy.stats import laplace
+    low, high = rules.likelihood_interval({'value': 10.0, 'std': 2.0, 'cost_type': 'AE'})
+    np.testing.assert_allclose([low, high], laplace(10.0, 2.0).ppf([0.1, 0.9]))
+    assert rules.likelihood_interval({'value': 1.0, 'std': 1.0, 'cost_type': 'barrier'},
+                                     cost_funcs={'barrier': lambda output, desired_mean: 0.0}) \
+        is None
+
+
+def test_the_legend_says_weight_0_and_no_interval():
+    assert rules.legend_label('u', 'Smith 2020', False, weight=0.0) == 'u (Smith 2020, weight=0)'
+    assert rules.legend_label('u', None, False, weight=[0.0, 0.0]) == 'u (weight=0)'
+    assert rules.legend_label('u', None, False, weight=1.0) == 'u (not fitted)'
+    assert rules.legend_label('u', None, True, interval=False) == 'u (fitted, no interval)'
