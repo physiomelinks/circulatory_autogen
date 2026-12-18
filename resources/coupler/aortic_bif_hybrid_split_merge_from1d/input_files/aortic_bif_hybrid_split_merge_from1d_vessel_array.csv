@@ -1,0 +1,10 @@
+name,BC_type,vessel_type,inp_vessels,out_vessels
+input_flow_aorticroot,nn_aorticbif,inlet_flow, ,A_in
+A_in,nn,FV1D_vessel,input_flow_aorticroot,split tot_blood_volume
+split,vp,split_to1d,A_in,A_d_1 A_d_2 tot_blood_volume
+A_d_1,nn,FV1D_vessel,split,merge tot_blood_volume
+A_d_2,nn,FV1D_vessel,split,merge tot_blood_volume
+merge,pv,merge_from1d,A_d_1 A_d_2,A_out tot_blood_volume
+A_out,nn,FV1D_vessel,merge,terminal tot_blood_volume
+terminal,pp,arterial_simple_novisco,A_out,tot_blood_volume
+tot_blood_volume,nn,sum_blood_vol_2,A_in split A_d_1 A_d_2 merge A_out terminal,

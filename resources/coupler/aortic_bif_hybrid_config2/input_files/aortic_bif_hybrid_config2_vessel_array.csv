@@ -1,0 +1,8 @@
+name,BC_type,vessel_type,inp_vessels,out_vessels
+input_flow_aorticroot,nn_aorticbif,inlet_flow, ,parent
+parent,nn,FV1D_vessel,input_flow_aorticroot,daughter_1 daughter_2 tot_blood_volume
+daughter_1,nn,FV1D_vessel,parent,terminal_1 tot_blood_volume
+daughter_2,pv,arterial,parent,terminal_2 tot_blood_volume
+terminal_1,pp,arterial_simple_novisco,daughter_1,tot_blood_volume
+terminal_2,pp,arterial_simple_novisco,daughter_2,tot_blood_volume
+tot_blood_volume,nn,sum_blood_vol_2,parent daughter_1 daughter_2 terminal_1 terminal_2,

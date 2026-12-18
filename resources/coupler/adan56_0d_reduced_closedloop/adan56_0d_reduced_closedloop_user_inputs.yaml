@@ -1,0 +1,97 @@
+#_______ general inputs ________
+DEBUG: false
+file_prefix: adan56_0d_reduced_closedloop
+# input_param_file must be stored in resources. If first creating a parameters file 
+# set this to parameters_orig.csv and a 
+# parameters file will be generated with spaces for the required parameters
+input_param_file: adan56_0d_reduced_closedloop_parameters.csv
+
+# cpp generation inputs
+# model_type can be cellml_only or cpp atm 
+model_type: cpp
+# model_type: cellml_only
+
+#__________ parameter identification inputs __________
+# param_id_method can be any of [genetic_algorithm]
+param_id_method: genetic_algorithm
+
+# pre_time is the amount of time simulated to get to steady state
+pre_time: 28.0
+# sim_time is the amount of simulation time where the outputs are compared to ground truth
+# NOTE: If doing freq domain fitting make sure the simulation is periodic and the sim time is the period.
+sim_time: 2.0
+
+# specifying number of heart periods has been made obsolete. If you want to do this, do it when preprocessing
+# and set the pre_time and sim_time accordingly.
+
+# it is recommended that users create their own CA_user directory to store input resources and output generated model files. e.g.
+# resources_dir: ./resources
+resources_dir: ./input_files
+generated_models_dir: ./generated_models
+param_id_output_dir: ./param_id_output
+# param_id_obs_path needs to be an absolute path.
+param_id_obs_path: ./input_files/adan56_0d_reduced_closedloop_obs_data.json
+
+# This is for cpp generation
+cpp_generated_models_dir: ./generated_models/adan56_0d_reduced_closedloop_cpp # CHECK/CHANGE for 1d-0d coupling
+create_main_0d: false
+# create_main_0d: true
+# This is for cpp_coupling
+# couple_to_1d: true # CHANGE for 1d-0d coupling
+couple_to_1d: false
+solver_1d_type: py
+# generate_1d: true
+generate_1d: false
+# CHANGE for 1d-0d coupling, to specify the folder with the 1d input files
+model_1d_config_path: ./files_1d/run000/input.ini
+
+# Output time step (sampling) 
+dt: 0.001
+
+# OLD: solver options are: RK4, forward_euler, CVODE
+# ?solver options are: CVODE_myokit (uses Myokit), CVODE (uses OpenCOR, default), RK4_cpp (RK4 in cpp), or for Python models: solve_ivp
+# TODO make this also change the solver in the opencor sims when not generating cpp.
+# solver: RK4_cpp
+solver: CVODE
+# solver: PETSC
+
+# These are inputs to solver_properties of the solver
+solver_info:
+  # Maximum time step for solver
+  MaximumStep: 0.0001
+  MaximumNumberOfSteps: 5000
+  petsc_solver: BDF2
+
+#_______ sensitivity analysis inputs __________
+do_sensitivity: false
+
+#______ genetic algorithm inputs ___________
+ga_options:
+  cost_type: MSE # This should be defined for each entry in the
+                 # obs_data.json file instead. Currently if there is no cost_type entry in the
+                 # obs_data.json entry, it will be set to this entry
+  # maximum number of calls to the forward function during one run of the param_id_method
+  num_calls_to_function: 50000
+  cost_convergence: 0.001
+
+debug_ga_options:
+  cost_type: MSE
+  num_calls_to_function: 30 # TODO change back to 30 for tests
+  cost_convergence: 0.001
+
+#______ mcmc inputs ___________
+do_mcmc: false
+mcmc_options:
+  num_steps: 1000
+  num_walkers: 64
+  # TODO As above for cost_type
+  cost_type: MSE
+  cost_convergence: 0.001
+
+debug_mcmc_options:
+  num_steps: 5
+  num_walkers: 40
+  cost_type: MSE
+  cost_convergence: 0.001
+
+plot_predictions: True
