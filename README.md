@@ -309,20 +309,17 @@ The balance of the 1D network (check 2) is exact apart from the 1D junctions of 
 
 The folder [`resources/coupler`](resources/coupler) contains test models for the generation and the simulation of coupled 1D–0D models, and for their comparison with their fully 0D and fully 1D counterparts. Each test is a folder named after its file prefix, and contains only input files:
 
-- **Fully 0D and hybrid models:** the user inputs file `[file_prefix]_user_inputs.yaml`, and the vessel array and the parameters file in `input_files/`. `aortic_bif_0d`, `aortic_bif_0d_nonlinear` and `cvs_model_0d` have two user inputs files: `[file_prefix]_cpp_user_inputs.yaml` for the C++ model, and `[file_prefix]_user_inputs.yaml` for the CellML model (`model_type: cellml_only`). `aortic_bif_0d_nonlinear_elastic` has only `[file_prefix]_cpp_user_inputs.yaml`.
+- **Fully 0D and hybrid models:** the user inputs file `[file_prefix]_user_inputs.yaml`, and the vessel array and the parameters file in `input_files/`. `aortic_bif_0d`, `aortic_bif_0d_nonlinear` and `cvs_model_0d` have two user inputs files: `[file_prefix]_cpp_user_inputs.yaml` for the C++ model, and `[file_prefix]_user_inputs.yaml` for the CellML model (`model_type: cellml_only`). A single `[file_prefix]_user_inputs.yaml` can be modified in place for generating a CellML or C++ model.
 - **Fully 1D models:** the configuration file of the 1D solver, `run000/input.ini`, and the 1D input files in `run000/input_files/`.
 
 **Important notes:**
 
-- **These are tests of the coupling.** They check the generation of coupled models, the coupled runs, the mass conservation at the 1D–0D connections, and the agreement with the fully 0D and fully 1D counterparts. They are simplified models, not always fully physiological. For example:
-  - the open-loop networks have a prescribed inflow;
-  - the arterial network of `cvs_model` ends in 7 lumped terminals only, which gives a weakly damped oscillation of the lower body: a wide notch after the systolic peak, and a second pressure peak before diastole;
-  - the 1D vessels have elastic walls (see below).
+- **These are tests of the coupling.** They check the generation of coupled models, the coupled runs, the mass conservation at the 1D–0D connections, and the agreement with the fully 0D and fully 1D counterparts. They are simplified models, not always fully physiological.
 - **Set `solver_1d_path` in every hybrid model.** In the user inputs files of the hybrid models, `solver_1d_path` is a placeholder: `<path_to_py-heterodim-hemo-solver>/codes-1d-0d-varyng-params-tube-laws-CAcoupler/run1DBFmodel.py`. Replace it with the path of `run1DBFmodel.py` in your clone of the 1D solver, absolute or relative to the user inputs file. Otherwise, the generation stops with an error.
 - **Each test has its own user inputs file**, which replaces `user_run_files/user_inputs.yaml`. Set `user_inputs_path_override` in `user_run_files/user_inputs.yaml` to the absolute path of the user inputs file of the test. All the inputs then come from that file, and its relative paths are relative to its folder.
 - **A comparison needs the same parameters.** Compare a fully 0D, a hybrid and a fully 1D model of the same network only if they have the same parameters (geometry, wall and blood properties, terminals, inflow), and compare periodic cycles of the runs (`plot_simulation_results.py` plots the last cycles of each run by default). The table [Counterparts](#counterparts) lists the counterparts in `resources/coupler`, and what differs between them. After you change a parameter of a model, change it in its counterparts too, and generate them again. In a fully 1D model, also check the values of `input.ini` that are not parameters of the 0D model. For example, the outlet pressure `Pout` of its RCR terminals must equal the outlet pressure `u_out` of the 0D terminals: a difference shifts all the pressures.
 - **The 1D vessels are elastic.** The 1D solver has no wall viscosity: the only dissipation in the 1D vessels is the friction of the blood. The 0D vessels with a `material_prop_visco_const` module are viscoelastic. So a hybrid model differs from a viscoelastic fully 0D counterpart in the walls of the vessels that are 1D in the hybrid model. In the 1D vessels, expect high-frequency oscillations and steeper wave fronts, which the viscoelastic walls of the 0D vessels damp. For a comparison with the same wall model, use the elastic fully 0D models (`adan56_0d_elastic`, `aortic_bif_0d_nonlinear_elastic`).
-- **More fully 1D tests** are in the folder [`resources/runs`](https://github.com/beatriceghitti/py-heterodim-hemo-solver/tree/devel_coupler_mpi/resources/runs) of the 1D solver (see its section [Test cases](https://github.com/beatriceghitti/py-heterodim-hemo-solver/tree/devel_coupler_mpi#test-cases)). They run the 1D solver alone.
+- **More fully 1D tests** are in the folder [`resources/runs`](https://github.com/beatriceghitti/py-heterodim-hemo-solver/tree/devel_coupler_mpi/resources/runs) [TO CHANGE] of the 1D solver (see its section [Test cases](https://github.com/beatriceghitti/py-heterodim-hemo-solver/tree/devel_coupler_mpi#test-cases)). They run the 1D solver alone.
 
 ### Running a test
 
@@ -339,7 +336,7 @@ The folder [`resources/coupler`](resources/coupler) contains test models for the
           --initFile resources/coupler/aortic_bif_1d/run000/input.ini
       ```
 
-   **Run the fully 0D counterpart first** for the hybrid models `cvs_model_hybrid` and `adan56_hybrid*`. Their `init_state_path` is the results folder of their fully 0D counterpart, e.g., `../cvs_model_0d/simulation_outputs_cpp/cvs_model_0d/`, and they start from its last output row. The `aortic_bif_hybrid*` models start from the initial values of their parameters files (`init_state_path: None`).
+   **Run the fully 0D counterpart first** for the hybrid models `cvs_model_hybrid` and `adan56_hybrid*`. Their `init_state_path` is the results folder of their fully 0D counterpart, e.g., `../cvs_model_0d/simulation_outputs_cpp/cvs_model_0d/`, and they start from its last output row. By default, the `aortic_bif_hybrid*` models start from the initial values of their parameters files (`init_state_path: None`), as they are simple bifurcation models converging in a few cardiac cycles, but an `init_state_path` can be provided for these models too.
 5. **Plots**, from the CA folder:
 
     ```bash
@@ -370,7 +367,7 @@ They are not part of the tests: do not commit them.
 
 ### Test models
 
-**Aortic bifurcation** (`aortic_bif_*`). A parent vessel and two daughter vessels: the aortic bifurcation of Xiao et al. (2014) and Boileau et al. (2015). Open loop, with the inflow `inflow_aorticbif` prescribed at the inlet of the parent vessel. In the hybrid models, a volume sum includes the 1D vessels (global connection). The 1D vessels `parent`, `daughter_1` and `daughter_2` have no artery or vein type in their names: the generator warns, and the 1D solver takes them as arteries.
+**Aortic bifurcation** (`aortic_bif_*`). A parent vessel and two daughter vessels: the aortic bifurcation of Xiao et al. (2014) and Boileau et al. (2015). Open loop, with the inflow `inflow_aorticbif` prescribed at the inlet of the parent vessel. In the hybrid models, a volume sum includes the 1D vessels (global connection). Note: the 1D vessels `parent`, `daughter_1` and `daughter_2` have no artery or vein type in their names; the generator warns, and the 1D solver takes them as arteries.
 
 | Test | Model | Contents |
 |---|---|---|
@@ -402,10 +399,12 @@ They are not part of the tests: do not commit them.
 | `adan56_1d` | fully 1D | All the vessels 1D, with RCR terminals of the 1D solver (`R_T_frac: 0.2`). |
 | `adan56_0d` | fully 0D | All the vessels are nonlinear viscoelastic 0D vessels, with `pp_R1ICR2I` terminals. |
 | `adan56_hybrid` | hybrid | 38 vessels 1D: the aorta, the aortic arch and its branches up to the subclavian arteries (with the carotid and vertebral arteries), the renal and mesenteric arteries, and the iliac arteries. The other 39 vessels (the axillary, femoral, celiac and four posterior intercostal arteries, and the vessels downstream of them) are 0D, as in `adan56_0d`. Starts from the results of `adan56_0d`. |
-| `adan56_0d_reduced` | fully 0D | `adan56_0d`, with each of the nine 0D regions of `adan56_hybrid` replaced by one `pp_R1ICR2I` module: same total resistance and compliance, with the proximal resistance and inertance fitted to the input impedance of the region. |
-| `adan56_hybrid_reduced` | hybrid | `adan56_hybrid` with the same nine lumped regions. Starts from the results of `adan56_0d_reduced`. |
+| `adan56_0d_reduced` | fully 0D | `adan56_0d`, with each of the 9 0D regions of `adan56_hybrid` replaced by one `pp_R1ICR2I` module: same total resistance and compliance, with the proximal resistance and inertance fitted to the input impedance of the region. |
+| `adan56_hybrid_reduced` | hybrid | `adan56_hybrid` with the same 9 lumped regions. Starts from the results of `adan56_0d_reduced`. |
 | `adan56_0d_reduced_closedloop` | fully 0D | `adan56_0d_reduced` in a closed loop: heart, pulmonary circulation, 8 venous compartments and the venae cavae, calibrated to the flows and pressures of the open-loop model. |
 | `adan56_hybrid_reduced_closedloop` | hybrid | `adan56_hybrid_reduced` in the same closed loop: the 0D heart feeds the 1D aortic arch. Starts from the results of `adan56_0d_reduced_closedloop`. |
+
+**Note.** Most of the 0D/hybrid test models provided generate with CVODE solver (`solver: CVODE` in `[file_prefix]_user_inputs.yaml`). However, all models can also be generated and solved using PETSc, by switching to `solver: PETSC` and selecting the preferred PETSc method (`petsc_solver: BDF2` (recommended), `BDF1`, or `CN` in `solver_info`).
 
 ### Counterparts
 
@@ -415,7 +414,7 @@ They are not part of the tests: do not commit them.
 | other `aortic_bif_hybrid*` | — | — | The `aortic_bif_0d*` models have the same parameters, but other 0D modules for the vessels or the terminals. Compare them with these hybrid models only qualitatively. |
 | `cvs_model_hybrid` | `cvs_model_0d` | — | Viscoelastic 0D vessels in `cvs_model_0d`. The characteristic impedance `Zc` of the 6 `vp_ZCIR_wCont` terminals is 0 in `cvs_model_0d`, as a fully 0D model does not apply it, and that of the upstream 1D vessel in `cvs_model_hybrid`, where the 1D solver applies it. |
 | `adan56_hybrid_terminals` | `adan56_0d_elastic` | `adan56_1d` | None: all three models are elastic, with the same parameters. `adan56_1d` has RCR terminals of the 1D solver, with the same resistances and compliances as the 0D terminals. |
-| `adan56_hybrid`, `adan56_hybrid_reduced`, `adan56_hybrid_reduced_closedloop` | `adan56_0d`, `adan56_0d_reduced`, `adan56_0d_reduced_closedloop` | — | The 38 vessels that are 1D in the hybrid model are viscoelastic 0D vessels in the fully 0D model. The 12 terminals at the outlets of these vessels are `pp_R1CR2_wCont` in the hybrid model, and `pp_R1ICR2I` with a negligible inertance (`I_T1 = I_T2 = 1e-6` J s² m⁻⁶) in the fully 0D model. |
+| `adan56_hybrid`, `adan56_hybrid_reduced`, `adan56_hybrid_reduced_closedloop` | `adan56_0d`, `adan56_0d_reduced`, `adan56_0d_reduced_closedloop` | — | The 38 vessels that are 1D in the hybrid model are viscoelastic 0D vessels in the fully 0D model. The 12 terminals at the outlets of these vessels are `pp_R1CR2_wCont` in the hybrid model, and `pp_R1ICR2I` with a negligible inertance (`I_T1 = I_T2 = 1e-6` [Js2_per_m6]) in the fully 0D model. |
 
 # License
 circulatory_autogen is fully open source and distributed under the very permissive Apache License 2.0. See LICENSE for more information.
