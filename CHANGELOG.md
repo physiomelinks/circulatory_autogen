@@ -284,6 +284,9 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- The `[aadc]` extra requires aadc-ode 0.16.3. Before it, a `gradient_strategy: vbdf` solve whose
+  stored Newton LUs exceeded aadc-ode's `max_lu_bytes` (default 1 GiB: long or tight-tolerance
+  solves of the larger models) could get a different forward solution and gradient.
 - A calibration workflow's target takes nothing from a result whose model its step no longer runs:
   another model, another place in the target, or an edited model file or library module it uses
   (its config, CellML or module array, not the values its parameterisations set); nor from a step that took values from such a result. The run

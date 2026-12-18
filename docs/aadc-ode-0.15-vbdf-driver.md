@@ -5,8 +5,9 @@ that computes cost and gradient through aadc-ode's **variable-order (1–5),
 variable-step BDF** (`VbdfIntegrator`) instead of the fixed-step, frozen-diagonal
 kernel loop of the `'kernel'` strategy.
 
-> **Availability.** It needs aadc-ode **0.15 or newer**; the current public release is
-> **0.16.1** on PyPI (`pip install aadc aadc-ode`, aadc core 2.41). The measurements in
+> **Availability.** It needs aadc-ode **0.15 or newer**, and the `[aadc]` extra requires
+> **0.16.3** (`pip install aadc aadc-ode`, aadc core 2.41): before 0.16.3, a solve whose stored
+> Newton LUs exceeded `max_lu_bytes` (default 1 GiB) got a different forward solution and gradient. The measurements in
 > this document were taken on the 0.15.0 release-candidate wheel with aadc core 2.29.0;
 > 0.15.x–0.16.1 ship the same solver code (0.16.x changed only the core pin and the
 > packaging), and the driver's tests and gradient checks pass unchanged on 0.16.1 with
