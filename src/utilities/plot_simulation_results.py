@@ -19,7 +19,10 @@ that file, and a file with user_inputs_path_override set is replaced by the file
 What is plotted
 - 0d module: the flows and the pressures of its vessel ports, at the inlet (entrance ports) and at the outlet (exit
   ports), its internal flows and pressures (e.g. the pressure in the compliance of a pp vessel, labelled 'midpoint' when
-  it is the only one), and its volume (volume port).
+  it is the only one), and its volume (volume port). The pressure u in the compliance of a terminal module (vessel_type
+  in TERMINAL_VESSEL_TYPES, u = u_C + u_ext) is labelled 'midpoint', both when it is at the entrance port (vp terminals,
+  whose proximal resistance, if any, is applied outside the module, e.g. by the 1d solver) and when it is not (pp
+  terminals, whose inlet pressure u_in is upstream of their proximal resistance).
   The output files have each variable once, under the module that computes it. A port variable that a module receives
   (e.g. the inlet pressure u_in of a pv vessel, computed by the upstream vessel) is found through the connections of the
   generated CellML model (<generated_models_dir>/<file_prefix>/<file_prefix>.cellml); the legend then gives the column it
@@ -39,8 +42,8 @@ What is plotted
   model by make_fully_1d_reference.py, with the 0d terminals of the hybrid model replaced by RCR terminals of the 1d
   solver), plotted with the models when its results are available. Its 1d vessels are matched by name, as those of a
   hybrid model; its RCR terminal at the outlet of a 1d vessel is matched with the 0d module at the outlet of that vessel
-  in the models (e.g. terminal_1), with its pressure (sol0D_RCRterm<ID>.txt; label inlet, as the pressure u at the
-  entrance port of the 0d terminal) and its outflow (P - Pout)/R_T2 (label outlet). The differences between each model
+  in the models (e.g. terminal_1), with its pressure P, in its compliance (sol0D_RCRterm<ID>.txt; label midpoint, as the
+  pressure u in the compliance of the 0d terminal), and its outflow (P - Pout)/R_T2 (label outlet). The differences between each model
   and the reference, at the plotted times, are written to <name>_differences.csv in the output folder: for each pair of
   curves with the same quantity and label, the largest and the root mean square difference, also relative to the range
   of the reference curve. With a hybrid model and its fully 1D counterpart, they are the error of the 1d-0d coupling.
@@ -142,6 +145,8 @@ ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__
 MMHG = 133.322368 # [Pa]
 LOCATIONS = ['inlet', 'midpoint', 'outlet', 'mean'] # position labels, with fixed colours (first slots of PALETTE)
 SUFFIX_1D = {'inlet': 'prox', 'midpoint': 'mid', 'outlet': 'dist', 'mean': 'int'}
+# vessel types of the terminal modules, whose pressure u in the compliance is labelled 'midpoint' (see entries())
+TERMINAL_VESSEL_TYPES = ['terminal', 'single_terminal']
 # categorical palette (fixed order, distinguishable with colour vision deficiencies)
 PALETTE = ['#2a78d6', '#eb6834', '#1baf7a', '#eda100', '#e87ba4', '#008300', '#6250d6', '#e34948']
 MAX_LABELS_PER_SUBPLOT = 6
@@ -175,6 +180,19 @@ def find_path(path):
         if os.path.exists(candidate):
             return os.path.abspath(candidate)
     error(f"{path} not found (absolute, or relative to the current folder or to {ROOT_DIR})")
+
+
+def test_fold_of(config, ini_path):
+    """testFold of a 1d input file (input.ini, read in config). A relative testFold is relative to the folder the 1d
+    solver runs in: it is looked for relative to the folder of input.ini, to the current folder, and to the CA root
+    folder (e.g. resources/coupler/aortic_bif_1d/run000/, relative to the CA root folder), in this order."""
+    test_fold = config.get('network', 'testFold', fallback=os.path.dirname(ini_path))
+    if os.path.isabs(test_fold):
+        return test_fold
+    for base in (os.path.dirname(os.path.abspath(ini_path)), os.getcwd(), ROOT_DIR):
+        if os.path.isdir(os.path.join(base, test_fold)):
+            return os.path.join(base, test_fold)
+    return os.path.join(os.path.dirname(os.path.abspath(ini_path)), test_fold)
 
 
 def read_user_inputs(path):
@@ -433,9 +451,7 @@ class Model:
             error(f"1d input file {ini_path} (model_1d_config_path of {self.user_inputs}) not found")
         config = configparser.ConfigParser()
         config.read(ini_path)
-        test_fold = config.get('network', 'testFold', fallback=os.path.dirname(ini_path))
-        if not os.path.isabs(test_fold):
-            test_fold = os.path.join(os.path.dirname(ini_path), test_fold)
+        test_fold = test_fold_of(config, ini_path)
         self.results_1d_dir = os.path.join(test_fold, config.get('results', 'outputFoldName', fallback='res'))
         input_fold = config.get('network', 'inputFold', fallback='NA')
         input_fold = os.path.join(test_fold if input_fold == 'NA' else input_fold,
@@ -583,6 +599,19 @@ class Model:
                 else:
                     label = 'volume' if quantity == 'volume' else 'midpoint'
                 add(variable, column, label)
+        if not special and self.vessel_type(module) in TERMINAL_VESSEL_TYPES:
+            # terminal: its pressure u in the compliance is labelled 'midpoint', whether it is at its entrance port (vp
+            # terminal) or not (pp terminal, whose inlet pressure u_in is upstream of the proximal resistance), so that
+            # it is compared with the u of the other models and with the pressure P of the RCR terminal of a fully 1D
+            # reference, and not with an inlet pressure upstream of a proximal resistance
+            # (another pressure labelled 'midpoint', e.g. u_C of a vp terminal, is then labelled with its name)
+            if any(e['variable'] == 'u' and e['quantity'] == 'pressure' for e in entries):
+                for e in entries:
+                    if e['quantity'] == 'pressure':
+                        if e['variable'] == 'u':
+                            e['label'] = 'midpoint'
+                        elif e['label'] == 'midpoint':
+                            e['label'] = e['variable']
         extra = [self.entry(module, v, v, self.columns[c][0], self.columns[c][1], self.t0d)
                  for v, c in self.module_columns(module) if c not in used]
         return entries, extra
@@ -631,7 +660,7 @@ class Reference1D(Model):
         self.period = settings.period if settings.period else config.getfloat('discretization', 'T0', fallback=None)
         self.columns, self.derived, self.t0d = {}, {}, None
         self.equivalences = Equivalences('', {})
-        test_fold = config.get('network', 'testFold', fallback=os.path.dirname(ini_path))
+        test_fold = test_fold_of(config, ini_path)
         input_fold = config.get('network', 'inputFold', fallback='NA')
         input_fold = os.path.join(test_fold if input_fold == 'NA' else input_fold,
                                   config.get('network', 'inputFoldName', fallback='input_files'))
@@ -682,7 +711,8 @@ class Reference1D(Model):
             return self.entries_1d(module), []
         if module in self.terminals:
             vessel, t, pressure, outflow = self.terminals[module]
-            entries = [self.entry(module, 'P (RCR terminal)', 'inlet', 'dyne/cm2', pressure, t, kind='1d')]
+            # P is the pressure in the compliance of the RCR terminal, as u in a 0d terminal (see Model.entries())
+            entries = [self.entry(module, 'P (RCR terminal)', 'midpoint', 'dyne/cm2', pressure, t, kind='1d')]
             if outflow is not None:
                 entries.append(self.entry(module, '(P - Pout)/R_T2 (RCR terminal)', 'outlet', 'ml/s', outflow, t,
                                           kind='1d'))
@@ -712,7 +742,7 @@ def find_reference_1d(setting, models):
             if path != m.ini_1d and os.path.isfile(path):
                 config = configparser.ConfigParser()
                 config.read(path)
-                res = os.path.join(config.get('network', 'testFold', fallback=os.path.dirname(path)),
+                res = os.path.join(test_fold_of(config, path),
                                    config.get('results', 'outputFoldName', fallback='res'))
                 if os.path.isdir(res) and any(f.startswith('sol1D_') for f in os.listdir(res)):
                     print(f"{NAME}: 1D reference {path} (REFERENCE_1D = 'auto', from {m.prefix})")
