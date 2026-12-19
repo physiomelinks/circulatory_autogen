@@ -69,20 +69,12 @@ def generate_param_array(inp_data_dict=None):
     # print(params_df.keys())
 
 
-    # module_config = '../generators/resources/module_config.json'
-    # with open(module_config, "r") as file:
-    #     modules = json.load(file)
-    module_config_fold1 = root_dir_src + '/generators/resources/'
-    module_config_fold2 = root_dir + '/module_config_user/'
+    # the module configs model generation reads (ModuleSources), either key style read as the
+    # current keys
+    from libcuflynx.utilities.module_library import ModuleSources
     modules = []
-    for filename in os.listdir(module_config_fold1):
-        if filename.endswith(".json"):
-            # either key style, read as the current keys
-            modules.extend(load_module_config(os.path.join(module_config_fold1, filename)))
-    for filename in os.listdir(module_config_fold2):
-        if filename.endswith(".json"):
-            # either key style, read as the current keys
-            modules.extend(load_module_config(os.path.join(module_config_fold2, filename)))
+    for path in ModuleSources(inp_data_dict or {}).config_files:
+        modules.extend(load_module_config(path))
 
 
     # this list might not be complete

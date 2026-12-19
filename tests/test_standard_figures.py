@@ -443,6 +443,9 @@ def test_the_best_fit_input_reads_each_item_over_its_subexperiment(analysis_run)
     np.testing.assert_allclose(course['model'], 1.0 + np.linspace(0.0, 1.0, 5))
     np.testing.assert_allclose(course['obs_t'], [0.0, 0.5, 1.0])
     assert course['fit'] is None
+    # the cost each item is scored with, for its likelihood interval: the default when unset
+    assert (z_max['cost_type'], z_max['cost_kwargs']) == ('gaussian_MLE', {})
+    assert loaded['cost_funcs_path'] is None
 
 
 @pytest.mark.unit
@@ -637,11 +640,62 @@ def test_a_standard_figure_step_is_the_same_drawn_alone(finished, tmp_path, step
 
 
 @pytest.mark.integration
+def test_a_workflow_run_leaves_each_calibrations_trace_plots(finished, tmp_path):
+    """No figure step asks for them: the run draws them into each calibration step's
+    param_id/plots_param_id, in png and pdf, and write_trace_plots redraws them from the run."""
+    _, out = finished
+    for step_id in ('fit_a', 'rest'):
+        result = _read_json(os.path.join(out, step_id, 'step_result.json'))
+        plots = os.path.join(result['param_id_output_dir'], figures.TRACE_PLOT_DIR)
+        drawn = sorted(name for name in os.listdir(plots) if name.startswith('best_fit_'))
+        assert drawn and {os.path.splitext(name)[1] for name in drawn} == {'.png', '.pdf'}
+    redrawn = figures.write_trace_plots(out, 'rest', formats=('png',), out_dir=str(tmp_path))
+    assert [os.path.basename(path) for path in redrawn] == ['best_fit_mod__C_z_exp_0.png']
+    with pytest.raises(figures.WorkflowError, match='calibration'):
+        figures.write_trace_plots(out, 'scan')
+
+
+def _drawn(directory):
+    """The image files anywhere under ``directory``."""
+    return sorted(name for _, _, names in os.walk(directory) for name in names
+                  if os.path.splitext(name)[1] in ('.png', '.pdf', '.eps', '.svg'))
+
+
+@pytest.mark.integration
+def test_a_calibration_step_keeps_its_errors_and_draws_only_its_trace_plots(finished):
+    """No reconstruction or error-bar figure (a study of many runs held thousands of them), and
+    the error vectors are in the result whatever the data are called: the trace name of rest's
+    item has more underscores than a reconstruction page's label allows."""
+    _, out = finished
+    for step_id in ('fit_a', 'rest'):
+        drawn = _drawn(os.path.join(out, step_id))
+        assert drawn and all(name.startswith('best_fit_') for name in drawn)
+        result = _read_json(os.path.join(out, step_id, 'step_result.json'))
+        percent = np.load(result['percent_error_vec'])
+        assert len(percent) == len(np.load(result['error_vec_names'])) == 1
+
+
+@pytest.mark.integration
+def test_no_trace_plots_leaves_a_calibration_step_without_a_figure(tmp_path):
+    """The data stay: write_trace_plots draws them from the finished run."""
+    from libcuflynx.scripts.calibration_workflow_run_script import build_parser, run
+    path = build_workflow_library(str(tmp_path / 'library'))['chain_rest']
+    out = str(tmp_path / 'out')
+    run(build_parser().parse_args([path, '--output-dir', out, '--only', 'fit_a',
+                                   '--no-trace-plots']))
+    assert _drawn(os.path.join(out, 'fit_a')) == []
+    assert os.path.isfile(_read_json(os.path.join(out, 'fit_a', 'step_result.json'))
+                          ['percent_error_vec'])
+    assert figures.write_trace_plots(out, 'fit_a', formats=('png',))
+
+
+@pytest.mark.integration
 def test_the_simulation_gives_the_features_drawn(finished):
     _, out = finished
     loaded = figures.load_inputs(out, {'run': {'kind': 'sweep', 'step': 'run'}})['run']
     np.testing.assert_allclose(loaded['feature_values'][0], [Y_A + 1.0, Y_A + 4.0], rtol=1e-6)
     assert loaded['manifest']['plot_groups'] == []
+    assert os.path.isfile(loaded['model_path'])
 
 
 @pytest.mark.integration
@@ -674,7 +728,7 @@ def test_the_best_fit_is_the_calibrated_model_against_its_data(finished):
     (item,) = loaded['f']['items']
     (p_a,), (q_c,) = loaded['a'].values(), loaded['c'].values()
     assert (item['data_item_name'], item['model'], item['window']) == ('z_c', None, (0.0, 1.0))
-    assert item['plot_type'] == 'horizontal'
+    assert item['plot_type'] == ['horizontal']
     np.testing.assert_allclose(item['fit'], 2 * p_a ** 2 + q_c ** 2, rtol=1e-6)
     assert item['fit'] != item['value']
 
@@ -710,6 +764,36 @@ def test_a_time_course_output_the_step_did_not_record_is_named(tmp_path):
 
 
 @pytest.mark.unit
+def test_a_time_course_is_drawn_in_its_data_items_unit(tmp_path, monkeypatch):
+    """The model's z is in mV, its data in V: the simulation's z is drawn in V beside it."""
+    import matplotlib.pyplot as plt
+    from libcuflynx.calibration_workflow import standard_figures
+    model = tmp_path / 'mv.cellml'
+    model.write_text('''<?xml version="1.0" encoding="UTF-8"?>
+<model xmlns="http://www.cellml.org/cellml/2.0#" name="mv">
+  <units name="mV"><unit prefix="milli" units="volt"/></units>
+  <component name="mod__C"><variable name="z" units="mV" initial_value="0"/></component>
+</model>''')
+    obs = _read_json(_features_obs(str(tmp_path / 'obs.json'), plots=[
+        {'name': 'q and z', 'kind': 'input_and_output',
+         'input': {'params_to_change': 'mod__C/q'}, 'output': 'mod__C/z', 'experiments': [0]}]))
+    obs['data_items'] = [{'data_item_name': 'z_data', 'operands': ['mod__C/z'], 'unit': 'V',
+                          'data_type': 'series', 'experiment_idx': 0, 'obs_dt': 0.5,
+                          'value': [0.002, 0.003], 'std': 0.0001}]
+    simulation = {'points': np.zeros((1, 0)), 'failed': np.array([False]),
+                  'outputs': np.array(['mod__C/z']), 'features': np.array([], dtype=str),
+                  'feature_values': np.zeros((1, 0)), 'time_0': np.array([0.0, 0.5, 1.0]),
+                  'trace_0': np.array([[[2.0, 3.0, 4.0]]]), 'model_path': str(model)}
+    kept = []
+    monkeypatch.setattr(plt, 'close', kept.append)
+    standard_figures.prediction_plots(simulation, obs, str(tmp_path / 'out'))
+    ax_out = kept[0].axes[1]
+    assert ax_out.get_ylabel() == 'mod__C/z [V]'
+    np.testing.assert_allclose(ax_out.lines[0].get_ydata(), [0.002, 0.003, 0.004])
+    np.testing.assert_allclose(ax_out.lines[-1].get_ydata(), [0.002, 0.003])
+
+
+@pytest.mark.unit
 def test_every_standard_figure_passes_the_script_check(tmp_path):
     """Each function, named by a figure step with the inputs its docstring gives, passes the
     check a workflow makes when it is loaded."""
@@ -724,46 +808,19 @@ def test_every_standard_figure_passes_the_script_check(tmp_path):
                                           'inputs': {n: {} for n in names}, 'files': []}))
 
 
-@pytest.mark.unit
-def test_a_best_fit_separate_vs_subexp_item_is_drawn_against_the_subexperiment(tmp_path):
-    """Constants drawn separate_vs_subexp are not on their trace's page: one page per
-    item_name and experiment, a point per subexperiment."""
-    from libcuflynx.calibration_workflow import standard_figures
-
-    def item(name, k, plot_type, value, fit):
-        return {'data_item_name': name, 'trace_name': 'z', 'item_name': f'{name[0]} (period)',
-                'data_type': 'constant', 'operation': 'period', 'operation_kwargs': {},
-                'plot_type': plot_type, 'unit': 'second', 'experiment_idx': 0,
-                'subexperiment_idx': k, 'window': (k, k + 1.0), 'value': value, 'std': 0.1,
-                'data_reference': None, 't': None, 'model': None, 'obs_t': None, 'fit': fit}
-
-    fit = {'items': [item('T_0', 0, 'separate_vs_subexp', 1.0, 1.2),
-                     item('T_1', 1, 'separate_vs_subexp', 2.0, None),
-                     item('z_peak', 0, 'horizontal', 3.0, 3.1)],
-           'experiment_labels': ['rest']}
-    paths = standard_figures.best_fit(fit, str(tmp_path))
-    assert sorted(os.path.basename(path) for path in paths) == [
-        'best_fit_T_period_exp_0.png', 'best_fit_z_exp_0.png']
-    assert all(os.path.isfile(path) for path in paths)
+def _period_item(name, e, k, plot_type, value, fit, label='T (period)', plot_vs=None):
+    return {'data_item_name': name, 'trace_name': 'z', 'item_name': label,
+            'data_type': 'constant', 'operation': 'period', 'operation_kwargs': {},
+            'plot_type': plot_type, 'unit': 'second', 'experiment_idx': e,
+            'subexperiment_idx': k, 'window': (k, k + 1.0), 'value': value, 'std': 0.1,
+            'data_reference': None, 't': None, 'model': None, 'obs_t': None, 'fit': fit,
+            'plot_vs': plot_vs}
 
 
-@pytest.mark.unit
-def test_a_best_fit_separate_vs_params_to_change_item_is_drawn_against_the_input(tmp_path):
-    """Against the value params_to_change sets in each subexperiment, labelled by its name."""
+def _best_fit_axes(fit, tmp_path):
     import matplotlib.figure
     from unittest import mock
     from libcuflynx.calibration_workflow import standard_figures
-
-    def item(name, k, value, fit):
-        return {'data_item_name': name, 'trace_name': 'z', 'item_name': 'z (period)',
-                'data_type': 'constant', 'operation': 'period', 'operation_kwargs': {},
-                'plot_type': 'separate_vs_params_to_change', 'unit': 'second',
-                'experiment_idx': 0, 'subexperiment_idx': k, 'window': (k, k + 1.0),
-                'value': value, 'std': 0.1, 'data_reference': None, 't': None, 'model': None,
-                'obs_t': None, 'fit': fit}
-
-    fit = {'items': [item('T_0', 0, 1.0, 1.2), item('T_1', 1, 2.0, None)],
-           'experiment_labels': ['rest'], 'params_to_change': {'c/g': [[5.0, 15.0]]}}
     axes = []
     save = matplotlib.figure.Figure.savefig
 
@@ -773,9 +830,238 @@ def test_a_best_fit_separate_vs_params_to_change_item_is_drawn_against_the_input
 
     with mock.patch.object(matplotlib.figure.Figure, 'savefig', _capture):
         paths = standard_figures.best_fit(fit, str(tmp_path))
-    assert [os.path.basename(path) for path in paths] == ['best_fit_z_period_exp_0.png']
+    return sorted(os.path.basename(path) for path in paths), axes
+
+
+@pytest.mark.unit
+def test_best_fit_pooled_items_are_one_figure_per_label_across_experiments(tmp_path):
+    """Constants drawn pooled are not on their trace's page: one figure per item_name, its
+    items in every experiment, against the experiment when no input varies."""
+    fit = {'items': [_period_item('T_0', 0, 0, 'pooled', 1.0, 1.2),
+                     _period_item('T_1', 1, 0, 'pooled', 2.0, None),
+                     _period_item('z_peak', 0, 0, 'horizontal', 3.0, 3.1, 'z (max)')],
+           'experiment_labels': ['rest', 'exercise']}
+    names, axes = _best_fit_axes(fit, tmp_path)
+    assert names == ['best_fit_T_period_pooled.png', 'best_fit_z_exp_0.png']
+    (ax,) = [ax for ax in axes if ax.get_xlabel() == 'experiment']
+    assert [t.get_text() for t in ax.get_xticklabels()] == ['rest', 'exercise']
+
+    # a list draws each type: both pooled figures, and a line on the trace's page
+    fit['items'] = [_period_item('T_0', 0, 0, ['pooled_vs_exp_name', 'pooled', 'horizontal'],
+                                 1.0, 1.2),
+                    _period_item('T_1', 0, 1, ['pooled', 'horizontal'], 2.0, None)]
+    names, axes = _best_fit_axes(fit, tmp_path)
+    assert names == ['best_fit_T_period_pooled.png', 'best_fit_T_period_pooled_vs_exp_name.png',
+                     'best_fit_z_exp_0.png']
+    (trace_ax,) = [ax for ax in axes if ax.get_xlabel() == 'time [s]']
+    assert [t.get_text() for t in trace_ax.get_legend().get_texts()] == [
+        'T_0 (fitted)', 'T_1 (fitted)', 'dashed: data, shaded: 80% interval',
+        "solid: calibrated model's value"]
+
+
+@pytest.mark.unit
+def test_best_fit_pooled_data_bars_are_the_likelihood_interval(tmp_path):
+    '''A pooled figure's data bar is the item's 80% likelihood interval, as on its trace plot,
+    not +-1 std: for a gaussian cost, +-1.2816 std. The legend says so.'''
+    from libcuflynx.param_id import trace_plot_rules
+    fit = {'items': [_period_item('T_0', 0, 0, 'pooled', 1.0, 1.2)], 'experiment_labels': []}
+    _, axes = _best_fit_axes(fit, tmp_path)
+    (ax,) = axes
+    (bar,) = [c for c in ax.collections if len(c.get_segments())]
+    low, high = sorted(bar.get_segments()[0][:, 1])
+    interval = trace_plot_rules.likelihood_interval(dict(fit['items'][0], cost_type='MSE'),
+                                                    trace_plot_rules.INTERVAL_LEVEL)
+    assert (low, high) == (pytest.approx(interval[0]), pytest.approx(interval[1]))
+    assert high - 1.0 == pytest.approx(1.2816 * 0.1, rel=1e-3)
+    assert [t.get_text() for t in ax.get_legend().get_texts()] == ['data (80% interval)', 'model']
+
+
+@pytest.mark.unit
+def test_best_fit_pooled_items_are_drawn_against_the_input_that_varies(tmp_path):
+    """x is the value params_to_change sets at each item (plot_vs over the first varying
+    key); a null is the model's value in the experiment's best-fit outputs."""
+    fit = {'items': [_period_item('T_0', 0, 0, 'pooled', 1.0, 1.2),
+                     _period_item('T_1', 1, 0, 'pooled', 2.0, None, plot_vs='c/g')],
+           'experiment_labels': ['rest', 'drug'],
+           'params_to_change': {'c/h': [[1.0], [2.0]], 'c/g': [[None], [15.0]]},
+           'model_params': {0: {'c/g': 5.0, 'c/h': 1.0}, 1: {'c/g': 5.0}}}
+    names, axes = _best_fit_axes(fit, tmp_path)
+    assert names == ['best_fit_T_period_pooled.png']
     ax = axes[-1]
     assert ax.get_xlabel() == 'c/g'
     assert list(ax.get_xticks()) == [5.0, 15.0]
-    (model,) = [line for line in ax.get_lines() if line.get_label() == 'model']
+    (model,) = [line for line in ax.get_lines() if line.get_marker() == 'o']
     np.testing.assert_allclose(model.get_xdata(), [6.0])
+    assert [t.get_text() for t in ax.texts] == ['model value']
+
+
+@pytest.mark.unit
+def test_a_trace_plot_draws_changing_inputs_above_and_derived_items_on_their_own(
+        tmp_path, monkeypatch):
+    """A whole-cell-like experiment, rest then a 1 s inflow pulse: the input that changes has
+    its own axis above the trace, those held are one line under the title; a constant with no
+    trace of its own (a subtraction, no operand) gets a pooled figure; the legend names each
+    item by its data_item_name, its source and whether it is fitted."""
+    import matplotlib.pyplot as plt
+    from libcuflynx.calibration_workflow import standard_figures
+
+    def item(name, trace, k, value, std, weight=1.0):
+        return {'data_item_name': name, 'trace_name': trace, 'item_name': f'{trace} (mean)' if trace else name,
+                'data_type': 'constant', 'operation': 'mean', 'operation_kwargs': {},
+                'plot_type': 'horizontal', 'unit': 'mM', 'experiment_idx': 0,
+                'subexperiment_idx': k, 'window': [(0, 200), (200, 201), (201, 1100)][k],
+                'value': value, 'std': std, 'weight': weight,
+                'data_reference': 'Smith 2020; fig 2', 't': None, 'model': None,
+                'obs_t': None, 'fit': None, 'experiment_t': np.array([0.0, 1100.0]),
+                'experiment_model': np.array([14.0, 22.0])}
+
+    fit = {'items': [item('c_Na_rest', 'cell/c_Na', 0, 15.0, 4.0),
+                     item('c_Na_sugar', 'cell/c_Na', 2, 0.0, 1e15, weight=0.0),
+                     item('c_Na_rise', '', 2, 8.0, 3.0)],
+           'experiment_labels': ['whole cell'],
+           'protocol_info': {'sim_times': [[200.0, 1.0, 899.0]],
+                             'params_to_change': {'lumen/v_Glc': [[0.0, 1.5e4, 0.0]],
+                                                  'cell/c_K_init': [[127.0] * 3]}},
+           'input_units': {'lumen/v_Glc': 'mM_per_s', 'cell/c_K_init': 'mM'}}
+    kept = []
+    monkeypatch.setattr(plt, 'close', kept.append)
+    paths = standard_figures.draw_best_fit(fit, str(tmp_path), formats=('png', 'pdf'))
+    assert [os.path.basename(path) for path in paths] == [
+        'best_fit_cell_c_Na_exp_0.png', 'best_fit_cell_c_Na_exp_0.pdf',
+        'best_fit_c_Na_rise_pooled.png', 'best_fit_c_Na_rise_pooled.pdf']
+    page = kept[0]
+    inputs, trace = page.axes
+    assert inputs.get_title(loc='left') == 'v_Glc 0 → 1.5e4 → 0 mM_per_s at t = 200, 201'
+    assert page._suptitle.get_text() == ('whole cell against Smith 2020\n'
+                                         'held: c_K_init 127 mM')
+    # c_Na_sugar has a placeholder std and no model value: nothing drawn, nothing in the legend
+    assert [t.get_text() for t in trace.get_legend().get_texts()] == [
+        'Model', 'c_Na_rest (Smith 2020, fitted)', 'dashed: data, shaded: 80% interval']
+    # the 1 s pulse is too narrow for a label; the two rests are labelled
+    assert [t.get_text() for t in trace.texts] == ['rest', 'rest']
+
+
+@pytest.mark.unit
+def test_a_helper_item_draws_the_models_value_and_names_the_item_it_feeds(tmp_path, monkeypatch):
+    """u_e_with_sugar (weight 0, std 1e15) only feeds the fitted derived item
+    u_e_depolarisation = u_e_with_sugar - u_e_rest: its model value is drawn solid over its
+    window, labelled with the item it feeds, never as an empty 'not fitted' entry; a fitted
+    item's model value is solid too, and one legend key says the solid lines are the
+    calibrated model's values."""
+    import matplotlib.pyplot as plt
+    from libcuflynx.calibration_workflow import standard_figures
+
+    def item(name, trace, k, value, std, fit, weight=1.0, kwargs=None):
+        return {'data_item_name': name, 'trace_name': trace, 'item_name': f'{trace} (mean)',
+                'data_type': 'constant', 'operation': 'mean', 'operation_kwargs': kwargs or {},
+                'plot_type': 'horizontal', 'unit': 'mV', 'experiment_idx': 0,
+                'subexperiment_idx': k, 'window': [(0, 200), (200, 1100)][k],
+                'value': value, 'std': std, 'weight': weight,
+                'data_reference': 'Smith 2020; fig 2', 't': None, 'model': None,
+                'obs_t': None, 'fit': fit, 'experiment_t': np.array([0.0, 1100.0]),
+                'experiment_model': np.array([-38.0, -32.0])}
+
+    fit = {'items': [item('u_e_rest', 'Membrane/u_e', 0, -38.0, 2.0, -37.5),
+                     item('u_e_with_sugar', 'Membrane/u_e', 1, 0.0, 1e15, -32.0, weight=0.0),
+                     item('u_e_depolarisation', '', 1, 6.0, 1.5, 5.5,
+                          kwargs={'subtrahend': 'u_e_rest', 'minuend': 'u_e_with_sugar'})],
+           'experiment_labels': ['whole cell'],
+           'protocol_info': {'sim_times': [[200.0, 900.0]],
+                             'params_to_change': {'lumen/glucose': [[0.0, 15.0]]}},
+           'input_units': {'lumen/glucose': 'mM'}}
+    kept = []
+    monkeypatch.setattr(plt, 'close', kept.append)
+    standard_figures.draw_best_fit(fit, str(tmp_path))
+    trace = kept[0].axes[-1]
+    assert [t.get_text() for t in trace.get_legend().get_texts()] == [
+        'Model', 'u_e_rest (Smith 2020, fitted)',
+        'u_e_with_sugar (model, feeds u_e_depolarisation)',
+        'dashed: data, shaded: 80% interval', "solid: calibrated model's value"]
+    (helper,) = [line for line in trace.get_lines()
+                 if line.get_label().startswith('u_e_with_sugar')]
+    assert helper.get_linestyle() == '-'
+    rest_fit = {line.get_linestyle() for line in trace.get_lines()
+                if len(line.get_ydata()) and np.allclose(line.get_ydata(), -37.5)}
+    assert rest_fit == {'-'}
+    # above the model's trace, which is flat under it
+    (model,) = [line for line in trace.get_lines() if line.get_label() == 'Model']
+    assert helper.get_zorder() > model.get_zorder()
+    np.testing.assert_allclose(helper.get_xdata(), [200.0, 1100.0])
+    np.testing.assert_allclose(helper.get_ydata(), [-32.0, -32.0])
+
+
+@pytest.mark.unit
+def test_a_phase_label_sits_clear_of_a_trace_that_ends_high(tmp_path, monkeypatch):
+    """A trace that rises to its maximum and stays there (c_Na in a glucose phase) would run
+    through the phase label at the top of the axes: the y-axis is raised until every label
+    is above the data under it."""
+    import matplotlib.pyplot as plt
+    from libcuflynx.calibration_workflow import standard_figures
+
+    t, model = np.array([0.0, 300.0, 1100.0]), np.array([14.0, 22.0, 22.0])
+    item = {'data_item_name': 'c_Na_rest', 'trace_name': 'cell/c_Na',
+            'item_name': 'cell/c_Na (mean)', 'data_type': 'constant', 'operation': 'mean',
+            'operation_kwargs': {}, 'plot_type': 'horizontal', 'unit': 'mM',
+            'experiment_idx': 0, 'subexperiment_idx': 0, 'window': (0, 200), 'value': 15.0,
+            'std': 1.0, 'weight': 1.0, 'data_reference': None, 't': None, 'model': None,
+            'obs_t': None, 'fit': None, 'experiment_t': t, 'experiment_model': model}
+    fit = {'items': [item], 'experiment_labels': ['glucose'],
+           'protocol_info': {'sim_times': [[200.0, 900.0]],
+                             'params_to_change': {'lumen/glucose': [[0.0, 15.0]]}},
+           'input_units': {'lumen/glucose': 'mM'}}
+    kept = []
+    monkeypatch.setattr(plt, 'close', kept.append)
+    standard_figures.draw_best_fit(fit, str(tmp_path))
+    trace = kept[0].axes[-1]
+    (label,) = [text for text in trace.texts if text.get_text() == 'glucose 15 mM']
+    box = label.get_window_extent(kept[0].canvas.get_renderer())
+    to_data = trace.transData.inverted()
+    (left, bottom), (right, _) = to_data.transform([[box.x0, box.y0], [box.x1, box.y0]])
+    assert np.interp([left, right], t, model).max() < bottom
+
+
+@pytest.mark.unit
+def test_trace_plot_data_are_dashed_with_their_likelihood_interval_and_weight_0_named(
+        tmp_path, monkeypatch):
+    """Each data value is a dashed line with its 80% likelihood interval shaded (a
+    gaussian_MLE item: value +- 1.2816 std); an item with weight 0 says "weight=0" in its
+    legend and is hatched; a cost with no likelihood (a user cost not @is_MLE) draws the data
+    alone and says "no interval"."""
+    import matplotlib.pyplot as plt
+    from libcuflynx.calibration_workflow import standard_figures
+
+    def item(name, k, value, std, weight=1.0, cost_type=None):
+        return {'data_item_name': name, 'trace_name': 'cell/c_Na', 'item_name': 'c_Na (mean)',
+                'data_type': 'constant', 'operation': 'mean', 'operation_kwargs': {},
+                'plot_type': 'horizontal', 'unit': 'mM', 'experiment_idx': 0,
+                'subexperiment_idx': k, 'window': [(0, 100), (100, 200), (200, 300)][k],
+                'value': value, 'std': std, 'weight': weight, 'cost_type': cost_type,
+                'data_reference': None, 't': None, 'model': None, 'obs_t': None, 'fit': None,
+                'experiment_t': np.array([0.0, 300.0]),
+                'experiment_model': np.array([14.0, 16.0])}
+
+    def bound(output, desired_mean, std, weight):
+        return float(abs(output[0] - desired_mean) > std) * weight
+
+    monkeypatch.setattr(standard_figures, '_cost_funcs',
+                        lambda path=None: {'bound': bound})
+    fit = {'items': [item('rest', 0, 15.0, 2.0), item('shown', 1, 16.0, 1.0, weight=0.0),
+                     item('bounded', 2, 17.0, 1.0, cost_type='bound')],
+           'experiment_labels': ['x'],
+           'protocol_info': {'sim_times': [[100.0, 100.0, 100.0]], 'params_to_change': {}}}
+    kept = []
+    monkeypatch.setattr(plt, 'close', kept.append)
+    standard_figures.draw_best_fit(fit, str(tmp_path))
+    trace = kept[0].axes[-1]
+    assert [t.get_text() for t in trace.get_legend().get_texts()] == [
+        'Model', 'rest (fitted)', 'shown (weight=0)', 'bounded (fitted, no interval)',
+        'dashed: data, shaded: 80% interval']
+    rest, shown = trace.collections
+    np.testing.assert_allclose(rest.get_paths()[0].vertices[:, 1].min(), 15.0 - 1.2816 * 2.0,
+                               atol=1e-3)
+    np.testing.assert_allclose(rest.get_paths()[0].vertices[:, 1].max(), 15.0 + 1.2816 * 2.0,
+                               atol=1e-3)
+    assert rest.get_hatch() is None and shown.get_hatch() == '//'
+    data = [line for line in trace.get_lines() if list(line.get_xdata()) in (
+        [0, 100], [100, 200], [200, 300])]
+    assert len(data) == 3 and {line.get_linestyle() for line in data} == {'--'}

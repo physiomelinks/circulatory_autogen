@@ -19,6 +19,9 @@ CACHE_RTOL = 1e-9
 #: where an input's value comes from: one of these keys
 INPUT_KINDS = ('parameter', 'input_item', 'data_item')
 METHODS = ('cellml', 'python')
+#: a derivation ``n``'s own parameters (its obs_data inputs and fixed constants) are
+#: ``derivation_n/<symbol>`` in a parameters file
+OWN_PREFIX = 'derivation_'
 
 
 class DerivationError(ValueError):
@@ -51,8 +54,9 @@ class Derivation:
     spec: str               # the cellml path or python 'file.py:function', as written
     base_dir: str           # the derivations file's directory
     comment: str = ''
-    fixed_constants: tuple = ()  # cellml: constants that keep the CellML file's initial value
-    fixed_info: dict = field(default_factory=dict)  # name -> {origin, data_reference, reason}
+    fixed_constants: tuple = ()  # constants that are not inputs (cellml: the file's value)
+    # name -> {origin, data_reference, reason}, and for python {value, units}
+    fixed_info: dict = field(default_factory=dict)
 
     def files(self):
         '''The files the method reads, absolute: the CellML model with the local CellML files it
@@ -139,6 +143,34 @@ def _number(value, what):
     return number
 
 
+def series_value(item, what):
+    '''``{'t': ndarray, 'value': ndarray}`` of the series obs_data item ``item``: its samples
+    (``value``, or the .npy file ``value_path``) and their times in seconds from the start of
+    its sub-experiment, ``k * obs_dt`` as a calibration places them (``obs_dt`` defaults to the
+    mean spacing of the .npy file ``t_path``).'''
+    import numpy as np
+    if item.get('value_path'):
+        values = np.load(item['value_path'])
+    elif item.get('value') is not None:
+        values = item['value']
+    else:
+        raise DerivationError(f'{what}: the series has no value.')
+    values = np.asarray(values, dtype=np.float64).ravel()
+    obs_dt = item.get('obs_dt')
+    if obs_dt is None and item.get('t_path'):
+        t = np.load(item['t_path'])
+        obs_dt = float(np.mean(np.diff(t))) if len(t) > 1 else 1.0
+    obs_dt = _number(obs_dt, f'{what}: obs_dt')
+    if not values.size or not np.all(np.isfinite(values)):
+        raise DerivationError(f'{what}: a series input needs finite samples.')
+    return {'t': np.arange(values.size) * obs_dt, 'value': values}
+
+
+def is_series(item):
+    '''Whether the obs_data item ``item`` is a series.'''
+    return item.get('data_type') == 'series'
+
+
 def order_derivations(derivations, doc):
     '''``derivations`` in an order that evaluates each after those whose outputs it reads as
     parameter inputs. DerivationError for a parameter two derivations set, or a loop.'''
@@ -206,7 +238,8 @@ def load_obs_items(obs_data):
 def resolve_inputs(derivation, doc, obs_items, derived=None):
     '''``{symbol: {'kind', 'reference', 'value', 'units', 'std', 'data_reference'}}``
     of ``derivation``'s inputs. A parameter's value is ``derived[path]`` when an earlier
-    derivation set it, otherwise its value in ``doc``.'''
+    derivation set it, otherwise its value in ``doc``. A series item's value is
+    ``series_value``'s ``{'t', 'value'}``; only a python derivation reads one.'''
     derived = derived or {}
     resolved = {}
     for symbol, (kind, ref) in derivation.inputs.items():
@@ -222,14 +255,21 @@ def resolve_inputs(derivation, doc, obs_items, derived=None):
             item = obs_items[kind].get(ref)
             if item is None:
                 raise DerivationError(f'{what}: no obs_data has a {kind} named {ref!r}.')
-            if kind == 'data_item' and item.get('data_type') not in (None, 'constant'):
-                raise DerivationError(f"{what}: a {item.get('data_type')} data_item is not one "
-                                      f"number; an input is a constant item.")
-            value = _number(item.get('value'), what)
+            if is_series(item):
+                if derivation.method != 'python':
+                    raise DerivationError(f"{what} is a series, which a "
+                                          f"{derivation.method} derivation cannot read; a "
+                                          f"python derivation reads series.")
+                value = series_value(item, what)
+            elif item.get('data_type') not in (None, 'constant'):
+                raise DerivationError(f"{what}: a {item.get('data_type')} {kind} is not one "
+                                      f"number; an input is a constant or series item.")
+            else:
+                value = _number(item.get('value'), what)
             units = str(item.get('unit') or '').strip()
             std = item.get('std')
             record = {'value': value, 'units': units,
-                      'std': None if std is None else float(std),
+                      'std': None if std is None or is_series(item) else float(std),
                       'data_reference': item.get('data_reference')}
         if not units:
             raise DerivationError(f'{what} has no units.')
@@ -261,13 +301,33 @@ def unresolved_inputs(derivations, doc, obs_data=None):
 class DerivationResult:
     '''One evaluated derivation: its inputs (``resolve_inputs``), outputs
     (``{symbol: {'parameter', 'path', 'value', 'units', 'cached'}}``, ``cached`` the value text in
-    the parameters file) and fixed constants (``{name: {'value', 'units'}}``, the initial values
-    of the CellML model's ``fixed_constants``, with the ``origin``, ``data_reference`` and
-    ``reason`` the derivation declares for it).'''
+    the parameters file) and fixed constants (``{name: {'value', 'units'}}``: the parameters
+    file's ``derivation_<name>/<symbol>``, else a CellML model's initial value or a python
+    derivation's ``value``, as the generated model takes them), with the ``origin``, ``data_reference``
+    and ``reason`` the derivation declares for it).'''
     derivation: Derivation
     inputs: dict
     outputs: dict = field(default_factory=dict)
     fixed_constants: dict = field(default_factory=dict)
+
+
+def own_fixed_value(derivation, doc, name):
+    '''The parameters file's leaf ``derivation_<derivation name>/<name>`` in ``doc``, or None:
+    the value the generated model gives that fixed constant in place of the derivation's.'''
+    return pf.get_leaf(doc, [OWN_PREFIX + derivation.name, name])
+
+
+def own_fixed_values(derivation, doc, fixed, with_units):
+    '''``fixed`` (``{name: {'value', 'units', ...}}``, the derivation's own values) with each
+    constant that ``doc`` gives (:func:`own_fixed_value`) taking the file's value, and its units
+    too when ``with_units`` and the leaf has some.'''
+    for name, record in fixed.items():
+        leaf = own_fixed_value(derivation, doc, name)
+        if leaf is not None:
+            record['value'] = _number(leaf.get('value'), f"{OWN_PREFIX}{derivation.name}/{name}")
+            if with_units and str(leaf.get('units') or '').strip():
+                record['units'] = str(leaf['units']).strip()
+    return fixed
 
 
 def evaluate_derivations(derivations, doc, obs_data=None):
@@ -285,23 +345,29 @@ def evaluate_derivations(derivations, doc, obs_data=None):
                   for symbol, name in d.outputs.items()}
         output_units = {s: (str(leaf.get('units') or '').strip() or None)
                         for s, leaf in leaves.items()}
-        fixed = {}
         if d.method == 'cellml':
             try:
+                fixed = own_fixed_values(d, doc, {
+                    name: {'value': value, 'units': units, **d.fixed_info.get(name, {})}
+                    for name, (value, units)
+                    in fixed_constant_values(d.files()[0], d.fixed_constants).items()}, True)
+                # each fixed constant goes in as an input, so a value in other units converts
                 values = evaluate_cellml(d.files()[0],
-                                         {s: (i['value'], i['units']) for s, i in inputs.items()},
-                                         output_units, d.fixed_constants)
-                fixed = {name: {'value': value, 'units': units, **d.fixed_info.get(name, {})}
-                         for name, (value, units)
-                         in fixed_constant_values(d.files()[0], d.fixed_constants).items()}
+                                         {s: (i['value'], i['units'])
+                                          for s, i in {**inputs, **fixed}.items()},
+                                         output_units)
             except DerivationModelError as e:
                 raise DerivationModelError(f"derivation '{d.name}': {e}") from None
         else:
+            fixed = own_fixed_values(d, doc, {name: dict(info)
+                                              for name, info in d.fixed_info.items()}, False)
             units = {s: i['units'] for s, i in inputs.items()}
+            units.update({name: f['units'] for name, f in fixed.items()})
             units.update(output_units)
             values = evaluate_python(d.spec, d.base_dir,
-                                     {s: i['value'] for s, i in inputs.items()}, units,
-                                     list(d.outputs))
+                                     {**{s: i['value'] for s, i in inputs.items()},
+                                      **{name: f['value'] for name, f in fixed.items()}},
+                                     units, list(d.outputs))
         result = DerivationResult(d, inputs, fixed_constants=fixed)
         for symbol, name in d.outputs.items():
             path = parameter_path(doc, name)
@@ -313,32 +379,36 @@ def evaluate_derivations(derivations, doc, obs_data=None):
     return results
 
 
-def is_calibrated(leaf):
-    '''Whether a parameter leaf holds a calibrated value (origin ``calibrated``), which a
-    derivation's result never overwrites: the derived value was only its start value.'''
-    return (leaf or {}).get('origin') == pf.CALIBRATED
+#: origins of a parameter that a derivation leaves as it is: its derived value was only a start
+KEPT_ORIGINS = (pf.CALIBRATED, pf.SET_BY_HAND)
 
 
-def calibrated_outputs(results, doc):
-    '''The outputs of ``results`` whose parameter in ``doc`` is calibrated, as
+def is_kept(leaf):
+    '''Whether a parameter leaf holds a value a derivation's result never overwrites, one whose
+    origin is in ``KEPT_ORIGINS`` (calibrated or set by hand).'''
+    return (leaf or {}).get('origin') in KEPT_ORIGINS
+
+
+def kept_outputs(results, doc):
+    '''The outputs of ``results`` whose parameter in ``doc`` is kept (``is_kept``), as
     ``[(derivation name, output)]``: ``cuflynx-derive`` neither checks nor writes them.'''
     return [(result.derivation.name, out) for result in results
             for out in result.outputs.values()
-            if is_calibrated(pf.get_leaf(doc, list(out['path'])))]
+            if is_kept(pf.get_leaf(doc, list(out['path'])))]
 
 
 def check_derivations(results, doc, rtol=CACHE_RTOL):
     '''The problems with the cached values in ``doc`` of the parameters ``results`` set, as
     messages (none when the file is up to date): a cached value that is not the derived one
     within ``rtol``, a parameter naming another derivation, and a parameter naming a derivation
-    no result has. A calibrated parameter (``is_calibrated``) is not a cache and is skipped.'''
+    no result has. A kept parameter (``is_kept``) is not a cache and is skipped.'''
     problems, by_path = [], {}
     for result in results:
         name = result.derivation.name
         for symbol, out in result.outputs.items():
             by_path[out['path']] = name
             leaf = pf.get_leaf(doc, list(out['path']))
-            if is_calibrated(leaf):
+            if is_kept(leaf):
                 continue
             try:
                 cached = float(out['cached'])
@@ -369,14 +439,14 @@ def fixed_constants_text(result):
 def write_derived_values(parameters_path, results):
     '''Write each derived value into the parameters file ``parameters_path`` as its cached value,
     with ``derivation`` naming the derivation and origin ``derived``; every other key and
-    parameter is kept. A calibrated parameter (``is_calibrated``) is left as it is. Returns the
+    parameter is kept. A kept parameter (``is_kept``) is left as it is. Returns the
     number of values that changed.'''
     doc = read_parameters(parameters_path)
     changed = 0
     for result in results:
         for out in result.outputs.values():
             leaf = dict(pf.get_leaf(doc, list(out['path'])))
-            if is_calibrated(leaf):
+            if is_kept(leaf):
                 continue
             try:
                 same = float(leaf.get('value')) == out['value']
@@ -403,3 +473,21 @@ def derivation_files(derivations_path):
     for d in load_derivations(derivations_path):
         files += [f for f in d.files() if f not in files]
     return files
+
+
+def copy_derivations(parameters_source, parameters_dest, copy):
+    '''Copy the derivations file beside ``parameters_source``, if there is one, beside
+    ``parameters_dest`` and named to match it, with the files it reads at their paths relative
+    to it, by calling ``copy(source, destination)``; ``destination`` is relative where
+    ``parameters_dest`` is. ValueError for a file it reads outside its own directory.'''
+    source = derivations_file_for(parameters_source)
+    if not os.path.isfile(source):
+        return
+    copy(source, derivations_file_for(parameters_dest))
+    here, there = os.path.dirname(os.path.abspath(source)), os.path.dirname(parameters_dest)
+    for path in derivation_files(source):
+        relative = os.path.relpath(path, here)
+        if relative.startswith(os.pardir):
+            raise ValueError(f'{source} reads {path}, outside its directory; keep the files '
+                             f'a derivation reads in its directory or below.')
+        copy(path, os.path.join(there, relative))

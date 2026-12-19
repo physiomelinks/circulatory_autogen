@@ -62,6 +62,10 @@ OBS_INFO_CONTRACT = {
     "data_types": (ITEM, "B", "'constant' | 'series' | 'frequency'; decides which compacted "
                    "index space an item also appears in."),
     "units": (ITEM, "B", "each item's unit, for axis labels and error reports."),
+    "unit_factors": (ITEM, "C", "value in the model's units = factor * value in the item's "
+                     "unit (utilities.obs_units); 1 where no conversion applies. plot_outputs "
+                     "and paramID divide model output by it to draw and report in the item's "
+                     "unit."),
     "experiment_idxs": (ITEM, "B", "which experiment each item belongs to. CUFLynx "
                         "obs_cost.py and local_sensitivity.py both walk it."),
     "subexperiment_idxs": (ITEM, "B", "which sub-experiment each item belongs to."),
@@ -75,6 +79,8 @@ OBS_INFO_CONTRACT = {
     "plot_colors": (ITEM, "C", "per-item plot colour. Currently always None -- see "
                     "test_plot_colors_never_gets_its_default."),
     "plot_type": (ITEM, "C", "how a constant is drawn over a trace."),
+    "plot_vs": (ITEM, "C", "the params_to_change key a pooled figure draws the item "
+                "against, None to choose it from the keys that vary."),
     "ground_truth_prob_dist_params": (ITEM, "C", "distribution parameters for a "
                                       "distribution-costed item."),
     # --- scalar ---

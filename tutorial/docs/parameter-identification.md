@@ -87,7 +87,7 @@ field is for.
 
 This file defines the simulation protocol (protocol_info), and ground truth observables that will be used in the cost function for the parameter id optimisation algorithm. It also defines the measurement standard deviation, and weighting for each observable.
 
-Every obs_data is a JSON object with a `protocol_info` that has `pre_times` and `sim_times`. A bare list of data items, or an object without `protocol_info`, is refused; convert it once with `cuflynx-upgrade obs-data [file] --user-inputs [user_inputs.yaml]`, which writes a one-experiment `protocol_info` from that yaml's `pre_time` and `sim_time`.
+Every obs_data is a JSON object with a `protocol_info` that has `pre_times` and `sim_times`. A bare list of data items, or an object without `protocol_info`, is refused; convert it once with `cuflynx-upgrade obs-data [file] --user-inputs [user_inputs.yaml]`, which writes a one-experiment `protocol_info` from that yaml's `pre_time` and `sim_time`. The same command renames the older item keys `variable`, `name_for_plotting` and `dt` to `data_item_name`, `trace_name_for_plotting` and `obs_dt`.
 
 File path of the `obs_data.json` file should be defined as **param_id_obs_path** in `[CA_dir]/user_run_files/user_inputs.yaml`. This path can be absolute or relative to the location of your `user_inputs.yaml`.
 
@@ -119,6 +119,11 @@ is mainly used to simulate for an amout of time to reach steady state or periodi
 parameter -- see [Protocol factors](#protocol-factors).
 - **experiment_colors**: The line color for the plots of each experiment. 
 - **experiment_labels**: The label for each experiment, which is used for plotting and naming plots.
+- **subexperiment_labels** (optional): One list per experiment of one label per subexperiment
+(as many as its `sim_times`), e.g. `[["rest", "lumen glucose 15 mM", "lumen glucose 15 mM"]]`:
+the phase labels of the workflow's trace plots. Without them a subexperiment names the
+`params_to_change` inputs that change across the experiment and are set in it
+(`"v_Glc 1.5e4 fmol_per_mm2_per_s"`), or `"rest"`.
 - **protocol_traces** (optional): Named `{"t": [...], "values": [...]}` waveforms. A `params_to_change`
 entry may be the *name* of one instead of a number, and the parameter then follows that waveform over the
 subexperiment rather than being held constant.
@@ -185,7 +190,12 @@ The entries in the data_item list in the `obs_data.json` file are:
   Replaces the old **variable** entry, which also stood in as the operand — the model
   variable now always goes in **operands**.
 - **data_type**: The format of the data. This can be *"constant"*, *"series"*, or *"frequency"* as shown above.
-- **unit**: The unit of the observable.
+- **unit**: The unit of the observable. An item that reads one model variable directly (no
+  `operation`) can be in any unit of the variable's dimension, for example `mL_per_s` for a
+  variable in `m3_per_s`: its `value` and `std` are converted to the variable's units for the
+  cost, and the plots draw the data and the model output in the item's unit. A unit of another
+  dimension is an error. An item with an operation is not converted: give it in the unit of
+  the operation's result.
 - **trace_name_for_plotting**: The axis label for the *trace* this item is drawn from, in latex
   format. May repeat: the mean and the max of one variable are two features of one series, so
   they share it. Defaults to the first operand.
@@ -499,7 +509,8 @@ You can include a `prediction_items` list in `obs_data.json` to request addition
   `prediction_item` in the file.
 - **operands**: The model variable to record, as a list — e.g. `["heart/lv/u"]`. This is what
   the old **variable** entry named; it no longer doubles as the item's name.
-- **unit**: The unit of the recorded variable.
+- **unit**: The unit of the recorded variable. As for a data item, an item with no `operation`
+  may be in another unit of the variable's dimension; validation compares in the item's unit.
 - **experiment_idx** (optional; defaults to 0)
 - **subexperiment_idx** (optional): the sub-experiment of `experiment_idx` whose run the item is
   recorded over. Defaults to that experiment's **last** sub-experiment, and must exist.
@@ -679,6 +690,9 @@ top-level `prediction_plots` list draws one figure per entry. There are four kin
   model variable can be drawn. An output the model does not have is refused before anything
   runs.
 - `experiments` (optional) lists the experiments to draw. The default is all of them.
+- The output is drawn in the `unit` of the first data_item that has it as a series, with the
+  model output converted to it, and in the model's unit when none does. In the feature kinds,
+  a data_item that reads a variable directly is drawn in its own unit too.
 
 The structure is checked when the obs_data is read: a `params_to_change` key the protocol does
 not set, a `subexperiment_idx` or experiment out of range, a malformed `reduce`, an `at` after
@@ -1142,6 +1156,17 @@ Following a successful parameter id process, the model with updated parameters c
     - `all_outputs_with_best_param_vals_exp_{i}.npz` — written when calibration completes successfully.
     - `all_outputs_with_best_param_vals_exp_{i}_plot.npz` — written at the start of every `plot_outputs()` call. Use these to recover trajectories after an interrupted run as long as `best_param_vals.npy` exists in the same output folder.
 
+    A long protocol makes these files hundreds of MB. Two `optimiser_options`, read by every calibration method, control them:
+
+    ```yaml
+    optimiser_options:
+      save_all_outputs: false          # write neither file (default true)
+      # or keep only some variables, besides time and the obs_data operands (always kept):
+      all_outputs_variables: [heart/q_lv, aortic_root/u]
+    ```
+
+    The calibration's own plots do not read these files. A workflow figure of the best fit (`best_fit`) does: with `save_all_outputs: false` it stops with an error saying so.
+
 ### The study working dir
 
 `param_id_output_dir` is the study's **working dir**: every calibration, MCMC, sensitivity
@@ -1249,8 +1274,8 @@ yamls (in its step folders) and a packed `calibration_workflow.json` are not rew
 workflow from its packed copy.
 
 A generated model's `inputs/system/` holds everything generating it again needs, so the model
-can be regenerated from the working dir alone. Built-in modules are not copied: they come with
-libcuflynx, so the manifest records `use_builtin_modules` and `libcuflynx_version` instead.
+can be regenerated from the working dir alone. The pinned physiome-modules release the model
+used is recorded among its `module_library_dirs`.
 
 ```python
 from libcuflynx.scripts.script_generate_with_new_architecture import generate_with_new_architecture
@@ -1442,7 +1467,7 @@ argument of their own (`sa_options=`, `ia_options=`, `uq_options=`, `emulator_se
 `method=`, `n_params=`, ...). `add_step(id, kind=..., **keys)` takes any step as its raw keys.
 In all of them `model` defaults to the target. `library_module(type, version,
 parameterisation)`, `module_array(path, parameters=None)`, `external_model(path)`, `cellml_model(path,
-parameters=None)`, `selection(*instances)`,
+parameters=None)`, `selection(*instances, parameterisation=None)`,
 `fixed(step, parameters=)`, `prior(step, kind=, inflate=, parameters=)`,
 `set_value(parameter, value, reason=)`, `scale_value(parameter, scale, of=, reason=)`
 and `set_theta(entry, theta, reason=)` give a step's model, fixed values, priors and
@@ -1514,10 +1539,13 @@ When every step is done and current it says so and runs nothing. To run every st
 current or not, use `wf.run(force=True)` (on the command line, leave out `--stale-only`);
 `wf.run(from_step='<id>')` runs one step and every step after it.
 
-A step is stale when something it ran with has changed: its obs_data, its params_for_id, its
-model's parameters file, its settings, or the workflow's functions file (any function in it,
+A step is stale when something it ran with has changed: its model (another model, another place
+in the target, or an edited model file or library module it uses), its
+obs_data, its params_for_id, its model's parameters file, its settings, or the workflow's functions file (any function in it,
 whether or not the step uses it), or when a step it takes values from is stale or ran again.
-`wf.status()` shows which.
+`wf.status()` shows which. A result from a model the step no longer runs, or one that took values
+from such a result, gives the target nothing: a run that leaves it there warns and lists it in
+`workflow_result.json`'s `left_out`, and the run is not `complete`.
 
 - **To change a step, change what you pass and add it again with the same id.** A dict is
   copied when it is added, so editing the dict afterwards changes nothing until
@@ -1664,7 +1692,7 @@ print(wf.result('fit')['best_fit'], wf.result('posterior')['distribution_dir'])
 | step `model`, `obs_data`, `params_for_id` | what the step calibrates, and against what |
 | step `module_map` | a module array whose modules are named differently in the target: `{"aorta": "aortic_root"}` |
 | step `submodule` / `module` | where a library module sits in the target: a submodule of a library supermodule target (`i_M`, or `soma/i_M` when nested), or a module of a module-array target; inferred when the module occurs once |
-| step `fixed_from` | steps whose calibrated values -- and the values they were themselves given -- are fixed in this step's model, except those it calibrates itself. An entry `{"step": "fit_a", "parameters": ["p_A"]}` fixes only those of the step's own calibrated or set values (model names in that step), and none it was given |
+| step `fixed_from` | steps whose calibrated values -- and the values they were themselves given -- are fixed in this step's model, except those it calibrates itself. An entry `{"step": "fit_a", "parameters": ["p_A"]}` fixes only those of the step's own calibrated or set values (model names in that step), and none it was given. `"fixed_from": "all"` (in place of the list) names every calibration, set and combine step listed before this one whose values reach the target, in workflow order: not a point step, nor a step an earlier combine step combines. A whole-model calibration after per-module ones then needs no new entry for each new module step; the workflow view and the methods report list the steps it names |
 | step `priors_from` | steps whose stored posterior becomes this step's prior (below) |
 | step `store_distribution` | sample the posterior by MCMC after the fit and store it |
 | step `start_from` | (calibration) a calibration or set step whose values of this step's own parameters are where its fit starts (below) |
@@ -1701,6 +1729,20 @@ parameters file under them, a nested instance's under its path (`heart/lv`; see
 from earlier steps go over those. Its obs_data and params_for_id name vessels as
 the target does (`C/z`, `heart__lv/E`). For one instance, whose model is generated as `mod`,
 renamed copies are written to `<step_id>/inputs/` and run from there.
+
+A selection of one instance may name a `parameterisation` of the instance's module, found where
+that module keeps its parameterisations (`<module>/versions/<version>/parameterisations/`):
+
+```json
+{"id": "kir-hansen", "model": {"select": ["Kir"], "parameterisation": "hansen2002"},
+ "obs_data": "data/hansen2002_obs.json", "params_for_id": "data/kir_params.json"}
+```
+
+The step then starts from that parameterisation's values in place of the target's for the
+instance, as a step naming `{"module_type", "version", "parameterisation"}` would: an
+experiment's own conditions (concentrations, volumes, ...) that its protocol does not set. They
+are for that step only; what it calibrates reaches the target as any selection's values do, and
+stays found by instance name when the target's module types or versions change.
 
 A port the selection leaves open turns its boundary condition into a parameter. Give it a
 protocol in the step's obs_data, which sets its value while the step runs:
@@ -1742,9 +1784,10 @@ step's `model` (an external Python model).
 | `reduction` | keeps the parameters a Sobol step found most influential, or those chosen by hand (`"method": "manual"`) | `sensitivity_from`, `param_reduction_options` in its settings; no model or files (chosen by hand: `params_for_id`, and no `sensitivity_from`) | |
 | `emulation` | trains an emulator of the observables | `emulator_settings` (optional) | `fixed_from`, `params_for_id_from` |
 | `identifiability` | Identifiability analysis (Laplace or a profile likelihood) at a step's values, or at the model's own | `ia_options` | `fixed_from`, `result_from` |
-| `uq` | MCMC or a Laplace approximation at a step's values, or at the model's own, with no fit of its own; stores the distribution | `UQ_options` with `method` `mcmc` (default) or `laplace` | `fixed_from`, `result_from`, `emulator_from` |
+| `uq` | MCMC or a Laplace approximation at a step's values, or at the model's own, with no fit of its own; stores the distribution. With no model, MCMC of a shared fit step's parts ([below](#values-several-calibrations-share)) | `UQ_options` with `method` `mcmc` (default) or `laplace` | `fixed_from`, `result_from`, `emulator_from` |
 | `set` | declares values or scales by hand, each with a reason; with `"point": true` they are only a point for other steps and never reach the target | `set`; no model or files | the calibration or set steps it scales |
 | `combine` | gives one value per parameter from several steps: the values of the calibration with the lowest cost (`best_fit`), or each parameter's mean (`mean`). Its values are used in place of theirs, in later steps and in the target ([below](#one-value-per-parameter)) | `combine_from`, `combine`; no model or files | the calibration, set or combine steps it combines |
+| `shared_fit` | fits two or more parts together in one fit, each a model with its own obs_data and params_for_id, with values tied to one parameter. Its values pass on as a calibration's ([below](#values-several-calibrations-share)) | `parts` (each with its own `model`, `obs_data`, `params_for_id`), optionally `tie` and `settings`; no model or files of its own | `fixed_from` |
 | `sweep` | runs a model across chosen parameter values and keeps every run | `model` (or `"on_target": true`), `sweep`, `dt`, and `sim_time` or an `obs_data`; no `params_for_id` | `fixed_from`, `result_from` |
 | `simulate` | runs a model once through its protocol; a sweep of no parameters | `model` (or `"on_target": true`), `dt`, and `sim_time` or an `obs_data`; `simulate.outputs` or prediction items | `fixed_from`, `result_from` |
 | `figure` | calls a Python function that draws figures from other steps' results | `function`, `inputs`; no model or files of data | the steps its `inputs` name |
@@ -2141,6 +2184,62 @@ with every step's result kept, so a run with `--stale-only` after adding the com
 runs only that step. A choice made by hand (`"method": "manual"`) is known from the file, so
 a step fitting it is checked before anything runs, like any other calibration. The builder's `add_combine(id, combine_from, method=)`.
 
+#### Values several calibrations share
+
+Models of separate modules each have their own copy of a value that is one quantity in the
+target: a transporter's and a pump's constant for the same ion in the same compartment. A
+`shared_fit` step fits them together, in one fit, with those values tied. Its `parts` are the
+models, each with its own obs_data and params_for_id:
+
+```json
+{"id": "na_constants", "kind": "shared_fit",
+ "parts": [
+   {"id": "sglt1", "model": "modules/SGLT1.json", "obs_data": "sglt1_obs.json",
+    "params_for_id": "sglt1_params_for_id.json"},
+   {"id": "nka", "model": "modules/NKA.json", "obs_data": "nka_obs.json",
+    "params_for_id": "nka_params_for_id.json"}],
+ "tie": [["SGLT1/K_Na_i", "NKA/K_Nai"]]}
+```
+
+A part takes the keys a calibration step uses for its model and data (`model`, `obs_data`,
+`params_for_id`, and optionally `submodule`, `module`, `module_map`, `settings`, `description`,
+`comment`); its `id` is unique in the step. A part is not a step: it is not fitted on its own
+first, runs only inside the shared fit, and the step is one box in the workflow. Each part takes
+the step's `fixed_from`, and its own `settings` over the step's. One optimiser fits one vector
+over the mean cost of every part's observables, as one calibration's cost is the mean over its
+own:
+
+- Each group of `tie` names target values, as the target names them (`vessel/param`, or a
+  library target's parameterisation name). The entries that set them are one parameter,
+  bounded by the intersection of their bounds; bounds that do not overlap are refused.
+- A target value two parts both calibrate is one parameter without a tie.
+- Every other entry stays its part's own.
+- The fit starts from each part's model values (a tied parameter at their mean, within its bounds).
+
+The step's `settings` give its fit's `param_id_method` and `optimiser_options` (else the
+workflow's). Its parts run on their models, not on an emulator, with no priors and no modifier
+entries. Part `p` of step `s` is generated and writes its outputs at the shared fit in
+`s/parts/p`; its view is `"s/p"`. The step's `step_result.json` lists the values under
+`calibrated`, each with `joined_from` (the part it came from); `tied` lists the entries tied,
+and `parts` each part's cost at the start and at the fit, and its run directory. The target and
+later steps take its values as a calibration's. The builder's
+`add_shared_fit(id, parts, tie=, fixed_from=, settings=)`, each part a dict of the keys above.
+
+A `uq` step with no `model`, `obs_data` or `params_for_id`, whose `result_from` is a shared fit step,
+samples the joint posterior of its parts with MCMC, starting from the shared fit:
+
+```json
+{"id": "both_uq", "kind": "uq", "result_from": "both",
+ "settings": {"UQ_options": {"num_steps": 2000, "num_walkers": 8}}}
+```
+
+The log posterior is the sum of the parts' log likelihoods (each part's data are independent)
+plus one prior per shared fit value, so a tied value's prior counts once; tied entries must have the
+same prior. Each part runs on its own model, obs_data and params_for_id (in `<uq step>/uq/parts/<part>`),
+and the chain is stored as the step's distribution, one parameter per shared fit value, named by the
+target values it sets. Only `mcmc` is supported here, and there is no posterior predictive check
+yet. The builder's `add_uq(id, result_from=<shared fit step>, uq_options=...)`.
+
 #### Overwritten values and different values on one path
 
 Two steps are on one serial path when one takes from the other, directly or through other steps;
@@ -2168,7 +2267,7 @@ with different values of a parameter:
     provenance.svg                    that graph as a diagram to place in a report
     <step_id>/step_result.json        its kind; calibrated values, the fixed values and priors it was given, input hashes; an analysis's outputs and the point it analysed (at or nominal; not in fixed)
     <step_id>/model/                  the generated step model
-    <step_id>/param_id/               the usual param_id outputs
+    <step_id>/param_id/               the calibration's data and error vectors; plots_param_id/ holds the step's trace plots (below)
     <step_id>/distribution/           with store_distribution
     <step_id>/sensitivity/            a sensitivity step's indices and plots
     <step_id>/emulator/               an emulation step's emulator
@@ -2204,7 +2303,7 @@ none of its results, into the new directory `DIR`: `DIR/calibration_workflow.jso
 and gives the same results. `--pack DIR --overwrite` (`pack_workflow(..., overwrite=True)`)
 replaces an earlier pack in `DIR`; a directory holding anything a pack does not write is
 refused. It holds each step's files under `inputs/<step_id>/`, the module
-versions the workflow uses under `modules/` (built-in modules come with libcuflynx), and the
+versions the workflow uses under `modules/`, and the
 files its settings name under `settings/`. Paths in `settings` (`external_modules_dir`,
 `*_funcs_external_path`) are relative to the workflow file, like its other paths.
 
@@ -2273,13 +2372,49 @@ libCellML version. A commit is null outside a repository.
 Each step's inputs show as `current`, `stale` or `missing`. A step's result is stale when its
 files or settings changed since it ran, or when a step it took something from is stale or ran
 again after it, and a later step refuses to reuse it (`Run the workflow from ...`). A changed
-module library is shown and warned about but does not make a step stale, because a library holds
-far more than one model uses. A build before the workflow is not tracked.
+module library is shown and warned about, but makes a step stale only when a module its model uses
+changed (its `library_modules` input), because a library holds far more than one model uses. A build before the workflow is not tracked.
 
 A figure step is a box like any other step, with a dotted arrow from each step it reads, labelled
 with what it reads, and one box under it naming the files it wrote. Its inputs in the graph are
 its declaration (`settings`), its script and each file it lists, each `current`, `stale` or
 `missing`.
+
+#### Trace plots
+
+A workflow run ends by drawing the trace plots of every calibration step it ran into the step's
+`param_id/.../plots_param_id/`, as `best_fit_<trace>_exp_<e>.png` and `.pdf`, with no figure
+step: per trace a data_item is measured on and per experiment, the model's trace over the
+whole experiment against each target. They are the pictures CUFLynx's trace view draws, by the
+same rules (`libcuflynx.param_id.trace_plot_rules`):
+
+- the experiment's inputs that change in it (`params_to_change`) on strips above the trace, on
+  its time axis; those held through it in one line under the title;
+- its subexperiments as phases, alternate ones shaded, labelled from `subexperiment_labels`
+  or else from the inputs set in them (`rest` when none); a label is drawn where it fits;
+- each target's data a dashed line over the window it applies to, with its 80% interval
+  shaded, and the calibrated model's value a solid line; named in the legend by its
+  `item_name_for_plotting` (else its `data_item_name`), its source (its `data_reference` up
+  to any `;`) and `fitted`, `weight=0` or `not fitted`. The interval is the central 80% of the
+  model output under the target's own likelihood (its `cost_type`): `gaussian_MLE` and `MSE`
+  give value ± 1.28 std, `AE` (a Laplace) value ± ln 5 std, and any other `@is_MLE` cost,
+  your own included, is evaluated on a grid of outputs and its 10th and 90th percentiles
+  taken. A cost that is not a likelihood draws the data alone, `no interval` in the legend.
+  A series has its interval as bars. A target with weight 0, or a std of `1e10` or more (a
+  placeholder such as `1e15`), is not fitted: hatched; a helper with a placeholder std (read
+  by a later item's `operation_kwargs`) draws only the model's value, solid, labelled with
+  the items it feeds;
+- a title naming the experiment and the fitted targets' sources.
+
+A constant measured on no trace of its own (a subtraction of two items, a `time_to_*`) gets a
+figure of its own. A plot that cannot be drawn is a warning; the run still finishes. Redraw a
+finished run's plots with
+`libcuflynx.calibration_workflow.figures.write_trace_plots(<run directory>, <step id>,
+formats=('png', 'pdf'), out_dir=None)`.
+
+`--no-trace-plots` (`run_calibration_workflow(..., trace_plots=False)`) leaves them out. They are
+the only figures a run draws for a calibration step: its reconstruction and error-bar pages
+(`plot_outputs`) are drawn when asked for, with `WorkflowBuilder.load(<workflow>).plot_step(<step id>)`.
 
 ### Figure steps
 
@@ -2313,11 +2448,11 @@ script reads or imports (helpers, a style module beside it).
 | `sensitivity` | sensitivity step | Sobol indices, `{"S1": {output: {parameter: value}}, "ST": {...}}` (empty for a local analysis); and `local`, `{"relative": {output: {parameter: value}}, "absolute": {...}}` from a local analysis (`sa_options.method: "local"`), else None |
 | `progress` | calibration step | the optimiser's history (`param_id.run_history.read_run_history`): `param_labels`, `cost_history` (per generation, best first), `param_history_norm` (0-1), `grad_history`, `starts` (per multi-start: `cost`, `params` in actual values), `best_cost`; and `param_mins`, `param_maxs`, the params_for_id bounds |
 | `fit_errors` | calibration step | the best fit's error per data_item, which a calibration writes when it ends: `names`, `percent_error` (100 (model - data) / data), `std_error` ((model - data) / std; a series: averaged over its points) and `data_references`, in obs_data order |
-| `best_fit` | calibration step | the best fit against its data, from the outputs a calibration saves per experiment it fits (`all_outputs_with_best_param_vals_exp_<e>.npz`) and its obs_data: `items`, per data_item its `data_item_name`, `trace_name`, `data_type`, `operation`, `operation_kwargs`, `plot_type` (a constant without one: `horizontal`), `unit`, `experiment_idx`, `subexperiment_idx`, `window` (its subexperiment's start and end), `value`, `std`, `data_reference`, `t` and `model` (its first operand over its subexperiment; None when the solver did not log it, as Myokit does not log a constant), `obs_t` (a series: the times of its values) and `fit` (a constant: the calibrated model's value, from the best fit's std error); and `experiment_labels` |
+| `best_fit` | calibration step | the best fit against its data, from the outputs a calibration saves per experiment it fits (`all_outputs_with_best_param_vals_exp_<e>.npz`) and its obs_data: `items`, per data_item its `data_item_name`, `trace_name`, `data_type`, `operation`, `operation_kwargs`, `plot_type` (the list of plot types the calibration draws; a missing one its default, `[]` for null), `unit`, `experiment_idx`, `subexperiment_idx`, `window` (its subexperiment's start and end), `value`, `std`, `data_reference`, `t` and `model` (its first operand over its subexperiment; None when the solver did not log it, as Myokit does not log a constant), `obs_t` (a series: the times of its values) and `fit` (a constant: the calibrated model's value, from the best fit's std error), `plot_vs`, `legend_name` (its `item_name_for_plotting`, else its `data_item_name`), `weight`, `experiment_t` and `experiment_model` (its first operand over the whole experiment); `experiment_labels`; `params_to_change`; `model_params` (per experiment, each `params_to_change` key's value in its best-fit outputs: where a pooled figure puts an item whose key is null); `protocol_info`; and `input_units` (each `params_to_change` entry's unit in the model) |
 | `mcmc_chain` | calibration with `store_distribution` | its MCMC chain: `chain`, an array (steps, walkers, parameters) cut to the draws every walker reached; `param_labels`; `burn_in_index`, the first step after the burn-in its UQ options give |
 | `emulator_validation` | emulation step | the held-out points of `emulator_validation.npz` in real units: `theta` (points, parameters), `y_true` and `y_pred` (points, features), `feature_labels`, `param_entry_labels`; and `feature_r2`, `feature_rmse`, `feature_nrmse` from `emulator_metadata.json` (None where not recorded) |
 | `distribution` | calibration with `store_distribution`, or uq step | `{"names": [...], "samples": array (samples, parameters)}`, named by the model's names |
-| `laplace` | identifiability step, or uq step with method `laplace` | `{"parameters": [...], "mean", "covariance", "std"}` as arrays |
+| `laplace` | identifiability step, or uq step with method `laplace` | `{"parameters": [...], "mean", "covariance", "std"}` as arrays, each parameter named as the params_for_id writes it (`heart/lv/E`) |
 | `posterior_predictive` | uq step (with `posterior_predictive`, the default) | its posterior predictive check: `labels` (one per scalar observable), `predictions` (draws, observables), `ground_truth`, `std` and `thetas` as arrays; `coverage`, `posterior_predictive_coverage.json` as its JSON document; and `series`, when it kept traces, `{"meta": {time, observables, segments, experiment_labels}, "traces": {"<segment>|<variable>": array (draws, points)}, "time": {"<segment>": array}}`, else None |
 | `profile_likelihood` | identifiability step with method `profile_likelihood` | `{"nll_threshold_95", "profiles": [{"parameter", "param_values", "costs", "best_val", "best_cost", "ci_95"}]}`, the sweeps as arrays |
 | `reduction` | reduction step | its report (`param_reduction.json`: `reduction`, `selected`, ...); for a PCA reduction also `modes`, `[{mode, variance, variance_share, informative, loadings: {feature: value}}]`, and `mode_indices`, `{"S1": {"mode_<k>": {parameter: value}}, "ST": {...}}` (both None for a Sobol reduction) |
@@ -2418,7 +2553,7 @@ The input names are the function's parameters:
 | `local_sensitivity` | a heatmap of a local analysis's relative sensitivities, parameters by outputs (`local_sensitivity_heatmap.png`) | `sensitivity`: `sensitivity` |
 | `pca_modes` | per PCA mode its loading on each feature and the ST of each parameter (`pca_mode_<k>.png`), and ST per mode (`pca_mode_ST_heatmap.png`) | `reduction`: `reduction` |
 | `calibration_progress` | the best cost per generation on a log axis, with the band up to the worst recorded best cost (a genetic algorithm's top 10), or a line per start (`cost_history.png`); each parameter normalised by its bounds per generation (`param_history.png`) | `progress`: `progress` |
-| `best_fit` | per trace a data_item is measured on and experiment, as the calibration draws it (`best_fit_<trace>_exp_<e>.png`): the model's trace over the subexperiments its items read; a constant as a dashed line at its data over a ±1 std band and a solid line at the model's value (`horizontal`; `horizontal_from_min` from the trace's minimum; `vertical` a time); a series as its values with ±1 std bars. Units in m3, m3_per_s and J_per_m3 are drawn in cm^3, cm^3/s and kPa | `fit`: `best_fit` |
+| `best_fit` | per trace a data_item is measured on and experiment (`best_fit_<trace>_exp_<e>.png`), the trace plots every workflow run draws ([Trace plots](#trace-plots)): the model's trace over the whole experiment, its subexperiments as labelled phases and the inputs that change in it on strips above; a constant as a dashed line at its data over its 80% likelihood interval and a solid line at the model's value (`horizontal`; `horizontal_from_min` from the trace's minimum; `vertical` a time), each type its `plot_type` lists; a series as its values with 80% interval bars. A constant with a pooled type is also drawn on a figure of its label (`best_fit_<item>_pooled.png`, `best_fit_<item>_pooled_vs_exp_name.png`): every constant of that `item_name_for_plotting`, in any experiment, its data (with its 80% interval, named in the legend) beside the best fit, against the `params_to_change` value that varies across them (`plot_vs` names it; a second varying key colours the points, in order of value; points at the same x are drawn side by side; a null value is the model's, marked) or against the experiment's label; a constant measured on no trace of its own (a subtraction, a `time_to_*`) is drawn only there, as `pooled` without a pooled type. Units in m3, m3_per_s and J_per_m3 are drawn in cm^3, cm^3/s and kPa | `fit`: `best_fit` |
 | `mcmc_diagnostics` | per parameter each walker's trace (`mcmc_chain.png`), its running mean from step 0 and from the burn-in (`mcmc_cumulative_mean.png`), and its autocorrelation against lag with guides at ±0.1, titled "within" or "still correlated" over the last 20% of lags (`mcmc_autocorrelation.png`); at most 12 walkers and 400 steps drawn | `chain`: `mcmc_chain` |
 | `emulator_validation` | per feature the emulator against the simulator at the held-out points, with y = x, R2 and NRMSE (`emulator_parity.png`); per feature the normalised residual against each parameter (`emulator_residuals_<feature>.png`) | `emulator`: `emulator_validation` |
 | `posterior` | per parameter a histogram, its mean and 5-95% band (`posterior.png`) | `distribution`: `distribution` |
@@ -2450,7 +2585,10 @@ A later step lists it in `priors_from`, either by id or as
 picks some of the stored parameters, by their names in the earlier step's model (`rho_M_mod`;
 its `step_result.json` lists them as `calibrated[].model_name`); without it, all of them. Those parameters
 are then calibrated again in the later step, with the stored posterior as a prior over all of
-them jointly. `kind` is how the samples are represented, each on a scale on which the parameter's
+them jointly. The later step's params_for_id need not list them; if it does, its entry keeps its
+bounds and its own prior is replaced by the stored posterior (whose density is zero outside the
+earlier step's bounds). A parameter the prior groups with others is listed as one entry with the
+same targets, or not at all. A step can't take a prior on a parameter it is given as a fixed value. `kind` is how the samples are represented, each on a scale on which the parameter's
 bounds are unbounded (logit for `[min, max]`, log for a lower bound only), so the density respects
 the bounds and can follow a skewed posterior:
 

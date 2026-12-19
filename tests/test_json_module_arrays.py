@@ -39,6 +39,7 @@ from libcuflynx.utilities.supermodules import (expand_supermodules, instance_val
                                                write_instance_parameters)
 from libcuflynx.utilities import parameters_file
 from _parameters import MODULE, read_parameters, write_parameters
+import _module_library as module_library
 from libcuflynx.utilities.mpi_utils import launcher_environment
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -474,9 +475,7 @@ def test_a_supermodule_without_its_module_array_is_an_error(tmp_path):
 def test_a_supermodule_s_module_array_is_not_read_as_a_module_config(super_library_dir):
     """external_modules_dir reads every JSON file in it as a config, but the module arrays
     beside a supermodule's config."""
-    from libcuflynx.utilities.module_library import ModuleSources
-    files = ModuleSources({'external_modules_dir': super_library_dir,
-                           'use_builtin_modules': False}).config_files
+    files = module_library.module_sources(external_modules_dir=super_library_dir).config_files
     assert sorted(os.path.basename(f) for f in files) == ['schema_test_modules_config.json',
                                                           'super_modules_config.json']
 
@@ -1092,7 +1091,6 @@ def test_resources_module_arrays_and_module_configs_validate_against_the_json_sc
         tmp_path, super_library_dir):
     jsonschema = pytest.importorskip('jsonschema')
     from libcuflynx.schemas import MODULE_CONFIG_SCHEMA, MODULE_ARRAY_SCHEMA, load_schema
-    from libcuflynx.utilities.package_resources import builtin_modules_dir
     vessel_schema = load_schema(MODULE_ARRAY_SCHEMA)
     module_schema = load_schema(MODULE_CONFIG_SCHEMA)
     for schema in (vessel_schema, module_schema):
@@ -1108,8 +1106,8 @@ def test_resources_module_arrays_and_module_configs_validate_against_the_json_sc
     vessel_validator.validate(_flowpair_host())
     vessel_validator.validate(_flowpair_host(per_inputs=[{'coll': ['src_a', 'src_b']}]))
 
-    config_files = (glob.glob(os.path.join(builtin_modules_dir(), '*.json')) +
-                    glob.glob(os.path.join(REPO_ROOT, 'module_config_user', '*.json')) +
+    config_files = (glob.glob(os.path.join(module_library.modules_dir_or_skip(), '**',
+                                           '*_modules_config.json'), recursive=True) +
                     glob.glob(os.path.join(super_library_dir, '*_modules_config.json')))
     assert len(config_files) > 20
     for path in config_files:
@@ -1149,10 +1147,8 @@ def test_an_api_block_needs_name_role_and_transport_in_the_code_and_the_schema()
     jsonschema = pytest.importorskip('jsonschema')
     from libcuflynx.generators.cpp.api import APIConfigError, validate_api_block
     from libcuflynx.schemas import MODULE_CONFIG_SCHEMA, load_schema
-    from libcuflynx.utilities.package_resources import builtin_modules_dir
     validator = jsonschema.Draft202012Validator(load_schema(MODULE_CONFIG_SCHEMA))
-    with open(os.path.join(str(builtin_modules_dir()), 'coupling_modules_config.json')) as f:
-        entries = json.load(f)
+    entries = module_library.library_config_entries('coupling')
     entry = next(e for e in entries if isinstance(e.get('api'), dict))
     validate_api_block(entry['api'])
     assert validator.is_valid([entry])

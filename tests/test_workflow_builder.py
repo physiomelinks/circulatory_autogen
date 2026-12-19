@@ -1486,6 +1486,8 @@ def test_show_plan_and_show_status_print_a_line_for_each_step(library, tmp_path,
     wf = _chain(library, tmp_path / 'wf')
     assert wf.show_plan() is None
     lines = capsys.readouterr().out.splitlines()
+    # planning generates the models, which print before the plan does
+    lines = lines[next(i for i, line in enumerate(lines) if line.startswith('[workflow]')):]
     assert lines[0].startswith('[workflow] chain_built: 2 steps, in run order')
     assert lines[1].split() == ['step', 'kind', 'model', 'takes', 'from', 'gives']
     assert lines[2].split()[:3] == ['fit_a', 'calibration', 'lin_a/v1/fit_a']

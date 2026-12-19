@@ -135,20 +135,21 @@ class ParamReduction:
     @staticmethod
     def write_params_for_id(source_path, out_path, keep):
         """Write the entries of the params_for_id ``source_path`` whose parameter is in
-        ``keep``, whole and in its order, to ``out_path``. Returns the number written."""
-        from libcuflynx.parsers.PrimitiveParsers import (ObsAndParamDataParser,
-                                                         param_entry_labels)
+        ``keep``, whole and in its order, to ``out_path``. A nested vessel's parameter is named
+        by its path (``heart/lv/E``) or its model name (``heart__lv/E``). Returns the number
+        written."""
         from libcuflynx.utilities import params_for_id_file as pfi
         doc = pfi.read_params_for_id(source_path, keep_text=True)
         entries = list(doc.get('params') or [])
-        labels = param_entry_labels(ObsAndParamDataParser().get_param_id_info(source_path))
+        labels = written_labels(source_path)
         if len(labels) != len(entries):
             raise ValueError(f'{source_path} has {len(entries)} entries but {len(labels)} '
                              f'parameters; a reduction keeps whole entries, one parameter each.')
-        unknown = sorted(set(keep) - set(labels))
+        keep = [labels.get(name, name) for name in keep]
+        unknown = sorted(set(keep) - set(labels.values()))
         if unknown:
             raise ValueError(f'{source_path} has no parameter {unknown}.')
-        kept = [entry for entry, label in zip(entries, labels) if label in keep]
+        kept = [entry for entry, label in zip(entries, labels.values()) if label in keep]
         out_dir = os.path.dirname(os.path.abspath(out_path))
         os.makedirs(out_dir, exist_ok=True)
         pfi.write_params_for_id(out_path, dict(doc, params=kept))
@@ -170,7 +171,9 @@ class ParamReduction:
         it. Returns the selection (see :meth:`select`); a ValueError when nothing is kept."""
         report_dir = os.path.dirname(os.path.abspath(out_path))
         os.makedirs(report_dir, exist_ok=True)
-        selected = self.select(self.run_files(sensitivity_dir), report_dir)
+        labels = written_labels(params_for_id_path)
+        selected = [dict(row, parameter=labels.get(row['parameter'], row['parameter']))
+                    for row in self.select(self.run_files(sensitivity_dir), report_dir)]
         if not selected:
             raise ValueError(f'the {self.method} reduction kept no parameter '
                              f'({self.as_dict()}).')
@@ -185,6 +188,12 @@ class ParamReduction:
     def report_extra(self):
         """More keys for ``param_reduction.json``."""
         return {}
+
+
+def written_labels(params_for_id_path):
+    """``written_entry_labels`` of a params_for_id file."""
+    from libcuflynx.parsers.PrimitiveParsers import ObsAndParamDataParser, written_entry_labels
+    return written_entry_labels(ObsAndParamDataParser().get_param_id_info(params_for_id_path))
 
 
 def _check_index_type(index_type):

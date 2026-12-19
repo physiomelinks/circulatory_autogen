@@ -60,9 +60,9 @@ import time
 import warnings
 from pathlib import Path
 
-from libcuflynx.calibration_workflow.spec import (ALLOWED_SETTINGS, PATH_SETTINGS,
-                                                  WORKFLOW_FILE_NAME, WorkflowError,
-                                                  parse_workflow)
+from libcuflynx.calibration_workflow.spec import (ALLOWED_SETTINGS, FIXED_FROM_ALL,
+                                                  PATH_SETTINGS, WORKFLOW_FILE_NAME,
+                                                  WorkflowError, parse_workflow)
 from libcuflynx.utilities.mpi_utils import launcher_environment
 from libcuflynx.utilities.user_funcs_file import (FUNCS_SETTINGS, HEADER_NAMES,
                                                   funcs_file_source, is_unedited,
@@ -97,7 +97,7 @@ _MARKS = {'operation': [('series_to_constant', 'series_to_constant'),
 #: TARGET_DIR, cuflynx_study.INPUTS_DIR); the schema refuses them too
 _RESERVED_IDS = frozenset({'models', 'target', '_target', 'inputs'})
 #: the kinds of step that name no model (spec._NO_MODEL_KINDS)
-_NO_MODEL_KINDS = ('reduction', 'set', 'combine', 'figure')
+_NO_MODEL_KINDS = ('reduction', 'set', 'combine', 'shared_fit', 'figure')
 #: the file formats plot_outputs saves a figure in
 PLOT_FORMATS = ('png', 'pdf', 'eps')
 #: the calibration method of a step whose settings name none (the parser's default)
@@ -109,7 +109,7 @@ _STEP_KEYS = ('id', 'kind', 'description', 'comment', 'model', 'obs_data', 'para
               'submodule', 'module', 'module_map', 'fixed_from', 'priors_from',
               'store_distribution', 'on_target', 'settings', 'emulator_from', 'emulator_dir',
               'result_from', 'start_from', 'sensitivity_from', 'params_for_id_from', 'set',
-              'point', 'combine_from', 'combine', 'sweep', 'simulate', 'function', 'inputs',
+              'point', 'combine_from', 'combine', 'parts', 'tie', 'sweep', 'simulate', 'function', 'inputs',
               'files')
 #: the keys of a model that are paths, relative to the workflow file when written
 _MODEL_PATH_KEYS = ('module_array', 'parameters', 'external_model_path', 'cellml_model_path')
@@ -181,19 +181,24 @@ def cellml_model(path, parameters=None):
     return model
 
 
-def selection(*instances):
+def selection(*instances, parameterisation=None):
     '''A step model that is a selection of the target's instances.
 
     Args:
         *instances: record names of the target's module array, or paths into a super
             instance such as ``heart/lv`` (or one list of them).
+        parameterisation: (one instance) a parameterisation of its module, which the step
+            starts from in place of the target's values for it (an experiment's conditions).
 
     Returns:
-        ``{'select': [...]}``, the schema's form.
+        ``{'select': [...]}`` (with ``parameterisation``), the schema's form.
     '''
     if len(instances) == 1 and isinstance(instances[0], (list, tuple)):
         instances = instances[0]
-    return {'select': list(instances)}
+    out = {'select': list(instances)}
+    if parameterisation is not None:
+        out['parameterisation'] = parameterisation
+    return out
 
 
 def prior(step, kind=None, inflate=None, parameters=None):
@@ -583,7 +588,8 @@ class WorkflowBuilder:
                 :func:`library_module` or :func:`selection`. Default: the target.
             fixed_from: calibration or set step ids, or :func:`fixed` entries for only some
                 of a step's values (one, or a list), whose values are fixed in this step's
-                model; this step runs after them.
+                model; this step runs after them. ``'all'``: every calibration, set and combine
+                step added before this one whose values reach the target.
             priors_from: step ids or :func:`prior` entries whose stored distributions become
                 this step's priors (those steps set ``store_distribution``).
             store_distribution: after the fit, sample the posterior by MCMC (needs the
@@ -762,7 +768,7 @@ class WorkflowBuilder:
         given['settings'] = dict(settings or {}, ia_options=dict(ia_options))
         return self.add_step(id, kind='identifiability', **given)
 
-    def add_uq(self, id, *, obs_data, params_for_id, uq_options={}, result_from=None,
+    def add_uq(self, id, *, obs_data=None, params_for_id=None, uq_options={}, result_from=None,
                model=None, fixed_from=(), emulator_from=None, emulator_dir=None, module=None,
                submodule=None, module_map=None, settings=None, description=None, comment=None):
         """Add an uncertainty quantification of ``params_for_id`` at a step's values, with
@@ -774,7 +780,8 @@ class WorkflowBuilder:
                 ``'laplace'``), written into the step's settings (copied, never changed).
                 Default ``{}``: the workflow's, else MCMC with the engine's defaults.
             result_from: the calibration or set step whose values it is at. Default: the
-                model's own values.
+                model's own values. A shared fit step, with no ``obs_data``, ``params_for_id`` or
+                ``model``: MCMC samples the joint posterior of its parts from the shared fit.
 
         The other arguments, what is returned and when files are written are as for
         :meth:`add_calibration`.
@@ -821,6 +828,34 @@ class WorkflowBuilder:
         return self.add_step(id, kind='combine', combine_from=list(combine_from),
                              combine={'method': method},
                              **_given({'description': description, 'comment': comment}))
+
+    def add_shared_fit(self, id, parts, *, tie=(), fixed_from=(), settings=None,
+                       description=None, comment=None):
+        """Add a shared fit step: one fit of two or more parts together, each a model with its
+        own obs_data and params_for_id, with the target values each group of ``tie`` names as
+        one parameter. The parts are not steps: they run only inside this fit, which starts
+        from each part's model values. Later steps and the target take its values as a
+        calibration's.
+
+        Args:
+            id: the step's name (see :meth:`add_calibration`).
+            parts: the parts (two or more), each a dict with ``id`` (unique in the step, no
+                ``/``), ``obs_data`` and ``params_for_id`` (as :meth:`add_calibration` takes
+                them), and optionally ``model`` (default the target), ``submodule``,
+                ``module``, ``module_map``, ``settings`` (over the step's), ``description``
+                and ``comment``. Part ``p`` writes to ``<id>/parts/p``; its view is ``"<id>/p"``.
+            tie: groups of target values (``"SGLT1/K_Na_i"``) that are one parameter.
+            fixed_from: the steps whose values every part holds fixed.
+            settings: its fit's settings (``param_id_method``, ``optimiser_options``).
+            description, comment: free text.
+
+        Returns ``id``.
+        """
+        return self.add_step(id, kind='shared_fit', parts=[dict(part) for part in parts],
+                             **_given({'tie': [list(group) for group in tie] or None,
+                                       'fixed_from': list(fixed_from) or None,
+                                       'settings': settings, 'description': description,
+                                       'comment': comment}))
 
     def add_sweep(self, id, *, parameters, model=None, on_target=False, obs_data=None,
                   design=None, outputs=None, zip=None, fixed_from=(), result_from=None,
@@ -915,24 +950,21 @@ class WorkflowBuilder:
         for key, value in raw.items():
             if value is not None:
                 step[key] = copy.deepcopy(value)
-        if 'model' not in step and kind not in _NO_MODEL_KINDS and not step.get('on_target'):
+        # a uq step with no obs_data samples the shared fit step its result_from names
+        shared_fit_uq = kind == 'uq' and 'obs_data' not in step
+        if 'model' not in step and kind not in _NO_MODEL_KINDS and not step.get('on_target') \
+                and not shared_fit_uq:
             step['model'] = copy.deepcopy(self._head['target'])
-        if 'obs_data' in step:
-            step['obs_data'] = self._obs_data(id, step['obs_data'])
-        if 'params_for_id' in step:
-            step['params_for_id'] = self._params_for_id(id, step['params_for_id'])
-        if 'emulator_dir' in step:
-            step['emulator_dir'] = self._abs(step['emulator_dir'])
+        step = self._inputs(id, step)
+        if isinstance(step.get('parts'), list):
+            step['parts'] = [_ordered(self._inputs(
+                f'{id}/{part.get("id")}', {'model': copy.deepcopy(self._head['target'])} | part))
+                if isinstance(part, dict) else part for part in step['parts']]
         step = self._figure_paths(step, self._abs)
-        if 'model' in step:
-            step['model'] = self._abs_model(step['model'])
         for key in ('fixed_from', 'priors_from'):
-            if isinstance(step.get(key), (str, dict)):
+            if isinstance(step.get(key), (str, dict)) and step[key] != FIXED_FROM_ALL:
                 step[key] = [step[key]]
-        if 'settings' in step and kind != 'reduction':
-            step['settings'] = self._abs_settings(step['settings'])
-        step = {k: step[k] for k in _STEP_KEYS if k in step} | \
-            {k: v for k, v in step.items() if k not in _STEP_KEYS}
+        step = _ordered(step)
         self._validate_step(step)
         ids = self.steps
         steps = list(self._steps)
@@ -943,6 +975,21 @@ class WorkflowBuilder:
         self._check_funcs_settings(steps=steps)
         self._steps = steps
         return id
+
+    def _inputs(self, id, step):
+        """``step`` (a step or a shared fit's part) with its obs_data and params_for_id as
+        absolute paths or :class:`_Inline` content, and its other paths absolute."""
+        if 'obs_data' in step:
+            step['obs_data'] = self._obs_data(id, step['obs_data'])
+        if 'params_for_id' in step:
+            step['params_for_id'] = self._params_for_id(id, step['params_for_id'])
+        if 'emulator_dir' in step:
+            step['emulator_dir'] = self._abs(step['emulator_dir'])
+        if 'model' in step:
+            step['model'] = self._abs_model(step['model'])
+        if 'settings' in step and step.get('kind') != 'reduction':
+            step['settings'] = self._abs_settings(step['settings'])
+        return step
 
     def _check_id(self, id):
         """A WorkflowError for an id whose files could not be told from another step's on
@@ -1465,7 +1512,8 @@ class WorkflowBuilder:
             ``{'workflow_name', 'target', 'target_parameters', 'module_library_dirs',
             'steps'}``; ``steps`` is in run order, each ``{'id', 'kind', 'model', 'place',
             'depends_on', 'obs_data', 'params_for_id', 'calibrates' (each parameter and where
-            it lands in the target), 'fixed_from', 'priors_from', 'store_distribution',
+            it lands in the target), 'estimates' (a uq step's parameters, the same way),
+            'fixed_from', 'priors_from', 'store_distribution',
             'settings'}``.
         """
         from libcuflynx.calibration_workflow.runner import plan_workflow
@@ -1632,10 +1680,11 @@ class WorkflowBuilder:
         Returns:
             ``{'workflow_name', 'order', 'complete', 'steps'}``: ``complete`` is True when
             every step is done and current, and ``steps`` is ``{id: {'status' ('done' or
-            'not_run'), 'stale', 'library_changed', 'best_cost', 'finished',
-            'point_estimate'}}``. ``stale`` is True when the step's obs_data, params_for_id,
-            parameters, settings or functions file changed since it ran, or a step it takes
-            values from is stale or ran again after it.
+            'not_run'), 'stale', 'model_changed', 'library_changed', 'best_cost', 'finished',
+            'point_estimate'}}``. ``stale`` is True when the step's model, obs_data,
+            params_for_id, parameters, settings or functions file changed since it ran, or a
+            step it takes values from is stale or ran again after it; ``model_changed`` when
+            that change is one of model, so the target takes nothing from the result.
         """
         from libcuflynx.calibration_workflow.runner import workflow_status
         return workflow_status(self.write(), os.fspath(output_dir or self.output_dir))
@@ -1830,17 +1879,13 @@ class WorkflowBuilder:
     def _data_files(self):
         '''``({path relative to directory: text}, {text: path})`` of the inline inputs; content
         several steps share is written once, named after the first step.'''
-        files, by_text, owner = {}, {}, {}
-        for step in self._steps:
-            for key in ('obs_data', 'params_for_id'):
-                value = step.get(key)
-                if isinstance(value, _Inline) and value.text not in by_text:
-                    relative = f'{DATA_DIR}/{_file_stem(step["id"])}_{key}.json'
-                    by_text[value.text] = relative
-                    files[relative] = value.text
-                    owner[os.path.join(self._dir, DATA_DIR,
-                                       os.path.basename(relative))] = (step['id'], key)
-        for step in self._steps:
+        files, owner = {}, {}
+        by_text = _data_names(self._steps)
+        for relative, (text, step_id, key) in by_text.items():
+            files[relative] = text
+            owner[os.path.join(self._dir, DATA_DIR, os.path.basename(relative))] = (step_id, key)
+        by_text = {text: relative for relative, (text, _, _) in by_text.items()}
+        for step in _with_parts(self._steps):
             for key in ('obs_data', 'params_for_id'):
                 value = step.get(key)
                 if isinstance(value, str) and os.path.normpath(value) in owner:
@@ -1856,10 +1901,8 @@ class WorkflowBuilder:
         '''Check one step against the schema, as a one-step workflow.'''
         from libcuflynx.schemas import CALIBRATION_WORKFLOW_SCHEMA
         from libcuflynx.schemas.validation import SchemaValidationError, validate
-        raw = self._rel_step(step, {})
-        raw = jsonable({k: (f'{DATA_DIR}/{_file_stem(step["id"])}_{k}.json'
-                            if isinstance(v, _Inline)
-                            else v) for k, v in raw.items()})
+        raw = jsonable(self._rel_step(step, {text: relative for relative, (text, _, _)
+                                             in _data_names([step]).items()}))
         try:
             validate(CALIBRATION_WORKFLOW_SCHEMA,
                      {'workflow_name': self.name, 'target': self._rel_model(self._head['target']),
@@ -1913,6 +1956,9 @@ class WorkflowBuilder:
             step['model'] = self._abs_model(step['model'], base)
         if isinstance(step.get('settings'), dict) and step.get('kind') != 'reduction':
             step['settings'] = self._abs_settings(step['settings'], base)
+        if isinstance(step.get('parts'), list):
+            step['parts'] = [self._abs_step(part, base) if isinstance(part, dict) else part
+                             for part in step['parts']]
         return self._figure_paths(step, lambda path: self._abs(path, base))
 
     @staticmethod
@@ -1940,6 +1986,9 @@ class WorkflowBuilder:
                 value = self._rel_model(value)
             elif key == 'settings' and step.get('kind') != 'reduction':
                 value = self._rel_settings(value)
+            elif key == 'parts' and isinstance(value, list):
+                value = [self._rel_step(part, by_text) if isinstance(part, dict) else part
+                         for part in value]
             out[key] = copy.deepcopy(value)
         return self._figure_paths(out, self._rel)
 
@@ -1948,6 +1997,36 @@ def _forward_slashes(relative, sep=os.sep):
     """A relative path as a workflow file holds it on every platform: with ``/``, which
     Windows reads too."""
     return relative.replace(sep, '/') if sep != '/' else relative
+
+
+def _ordered(step):
+    """``step`` with its keys in the schema's order."""
+    return {k: step[k] for k in _STEP_KEYS if k in step} | \
+        {k: v for k, v in step.items() if k not in _STEP_KEYS}
+
+
+def _with_parts(steps):
+    """Every step, each followed by its shared fit's parts (which hold no ``kind``) with
+    ``id`` ``"<step>_<part>"``, the stem of their data files."""
+    for step in steps:
+        yield step
+        for part in step.get('parts') or ():
+            if isinstance(part, dict):
+                yield part | {'id': f'{step["id"]}_{part.get("id")}'}
+
+
+def _data_names(steps):
+    """``{path relative to the directory: (text, step id, key)}`` of the inline inputs of
+    ``steps`` and their parts; content several share is named after the first."""
+    names, seen = {}, set()
+    for step in _with_parts(steps):
+        for key in ('obs_data', 'params_for_id'):
+            value = step.get(key)
+            if isinstance(value, _Inline) and value.text not in seen:
+                seen.add(value.text)
+                names[f'{DATA_DIR}/{_file_stem(step["id"])}_{key}.json'] = \
+                    (value.text, step['id'], key)
+    return names
 
 
 def _adder(kind):

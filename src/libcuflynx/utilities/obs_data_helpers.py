@@ -24,62 +24,183 @@ from typing import Any
 # distribution is a ``constant`` whose cost_type takes ``prob_dist_params``.
 VALID_DATA_TYPES = ("constant", "series", "frequency")
 
-# A constant drawn on a figure of its own, one point per subexperiment against the
-# subexperiment index, rather than over its operand's trace: for a feature whose units are
-# not the trace's (a period, a ratio).
-SEPARATE_VS_SUBEXP = "separate_vs_subexp"
+# A constant drawn on a figure of its own with every constant of its label
+# (item_name_for_plotting), in any experiment or subexperiment, against a params_to_change
+# value (utilities.pooled_plots).
+POOLED = "pooled"
 
-# The same figure against the value a params_to_change entry sets in each subexperiment
-# (``subexp_input``) instead of the subexperiment index.
-SEPARATE_VS_PARAMS_TO_CHANGE = "separate_vs_params_to_change"
+# The same figure against each item's experiment label instead.
+POOLED_VS_EXP_NAME = "pooled_vs_exp_name"
 
-# The plot_types that draw a constant on a figure of its own.
-SEPARATE_PLOT_TYPES = (SEPARATE_VS_SUBEXP, SEPARATE_VS_PARAMS_TO_CHANGE)
+# The plot_types that draw a constant on a pooled figure.
+POOLED_PLOT_TYPES = (POOLED, POOLED_VS_EXP_NAME)
 
 # Recognised ``plot_type`` values. ``None`` / ``""`` means "draw no marker".
 VALID_PLOT_TYPES = (
     "horizontal",
     "vertical",
+    "vertical_from_subexp_start",
     "horizontal_from_min",
     "series",
     "frequency",
-    SEPARATE_VS_SUBEXP,
-    SEPARATE_VS_PARAMS_TO_CHANGE,
+    POOLED,
+    POOLED_VS_EXP_NAME,
 )
 
 
-def subexp_input(params_to_change, exp_idx):
-    """The params_to_change entry a separate_vs_params_to_change constant of experiment
-    ``exp_idx`` is drawn against: ``(name, values)``, one number per subexperiment, for the
-    first entry that is a number in every subexperiment of that experiment and not the same
-    in all of them; None when no entry is (the figure is then against the subexperiment
-    index)."""
-    for name, rows in (params_to_change or {}).items():
-        row = rows[exp_idx] if isinstance(rows, (list, tuple)) and exp_idx < len(rows) else None
-        if not isinstance(row, (list, tuple)) or not row:
+# Older names of ``pooled``, refused when an obs_data is read (``check_older_plot_types``).
+OLDER_PLOT_TYPES = ("separate_vs_subexp", "separate_vs_params_to_change")
+
+# A plot_type that draws no marker.
+NO_MARKER_PLOT_TYPES = ("None", "none", "NONE", "null", "Null", "NULL", "nan", "")
+
+# Operations whose result is in the units of their operand, so a constant they make sits on
+# its trace's axis: what decides the default plot_type when the trace's unit is unknown
+# (CA reads no model units when it reads obs_data).
+SAME_SCALE_OPERATIONS = frozenset((
+    'max', 'min', 'mean', 'max_in_range', 'min_in_range', 'mean_in_range', 'max_first_half',
+    'steady_state_avg', 'steady_state_min', 'max_minus_min', 'max_minus_min_in_range',
+    'max_minus_mean_in_range', 'mean_in_range_minus_initial', 'abs_diff_start_to_last_quarter',
+    'addition', 'subtraction', 'V_plateau', 'mean_AP_threshold', 'calc_min_peak',
+    'min_between_first_two_spikes', 'AHP_minus_steady_state_min'))
+
+
+def plot_type_list(plot_type):
+    """A data_item's plot_type as the list of types it draws: [] for null, NaN or "None", the
+    one type as a list, a list as given less its no-marker entries."""
+    if plot_type is None or (isinstance(plot_type, float) and np.isnan(plot_type)):
+        return []
+    types = plot_type if isinstance(plot_type, (list, tuple)) else [plot_type]
+    return [str(t) for t in types if str(t) not in NO_MARKER_PLOT_TYPES]
+
+
+def pooled_plot_types(plot_type):
+    """The pooled types a plot_type (string or list) holds, in order."""
+    return [t for t in plot_type_list(plot_type) if t in POOLED_PLOT_TYPES]
+
+
+def draws_only_off_trace(plot_type):
+    """Whether a plot_type draws its item only on pooled figures (nothing over the trace)."""
+    types = plot_type_list(plot_type)
+    return bool(types) and all(t in POOLED_PLOT_TYPES for t in types)
+
+
+def default_plot_types(data_type, shares_label, same_unit):
+    """The plot types of a data_item with no plot_type: its data_type for a series or
+    frequency item. A constant whose unit is its trace's (``same_unit``) is drawn
+    ``horizontal`` over the trace, and also ``pooled`` when another constant has its label
+    (``shares_label``); one in another unit cannot sit on the trace and is drawn ``pooled``
+    only."""
+    if data_type != "constant":
+        return [data_type]
+    if not same_unit:
+        return [POOLED]
+    return ["horizontal", POOLED] if shares_label else ["horizontal"]
+
+
+def _missing(value):
+    return value is None or (isinstance(value, float) and np.isnan(value))
+
+
+def item_plot_label(item):
+    """A data_item's item_name_for_plotting, or its default (the trace's name and operation),
+    from the item as written: what groups constants on a pooled figure."""
+    from libcuflynx.parsers.PrimitiveParsers import default_item_name_for_plotting
+    label = item.get("item_name_for_plotting")
+    if not _missing(label) and str(label):
+        return str(label)
+    operands = item.get("operands")
+    trace = item.get("trace_name_for_plotting")
+    if _missing(trace) or not str(trace):
+        trace = (str(operands[0]) if operands is not None and len(operands)
+                 else item.get("data_item_name"))
+    operation = item.get("operation")
+    return default_item_name_for_plotting(trace, None if _missing(operation) else operation)
+
+
+def resolved_plot_types(data_items, protocol_info=None):
+    """Each data_item's plot types (``plot_type_list``), a missing plot_type (absent, None or
+    NaN; an explicit null is spelled "None" first) taking ``default_plot_types``: a constant
+    shares its label (``item_plot_label``) when another constant has it; its unit is its
+    trace's when it equals the unit of a series item on the same operand, or, with none, when
+    its operation keeps its operand's units (``SAME_SCALE_OPERATIONS``) or it has none.
+    Raises ``CAInputError`` for a plot_type that is not a known one, a plot_vs that names no
+    params_to_change entry, or two items of one pooled label that name different ones."""
+    check_plot_types(data_items)
+    check_plot_vs(data_items, (protocol_info or {}).get("params_to_change"))
+
+    def operand(item):
+        operands = item.get("operands")
+        return str(operands[0]) if operands is not None and len(operands) else ""
+
+    trace_units, label_counts = {}, {}
+    for item in data_items:
+        if item.get("data_type") == "series":
+            trace_units.setdefault(operand(item), item.get("unit"))
+        elif item.get("data_type", "constant") == "constant":
+            label = item_plot_label(item)
+            label_counts[label] = label_counts.get(label, 0) + 1
+    resolved = []
+    for item in data_items:
+        plot_type = item.get("plot_type")
+        if not _missing(plot_type):
+            resolved.append(plot_type_list(plot_type))
             continue
-        if (all(isinstance(v, (int, float)) and not isinstance(v, bool) and np.isfinite(v)
-                for v in row) and len(set(row)) > 1):
-            return name, [float(v) for v in row]
-    return None
+        operation = item.get("operation")
+        same_unit = (trace_units[operand(item)] == item.get("unit")
+                     if operand(item) in trace_units else
+                     plot_type_list(operation) == [] or operation in SAME_SCALE_OPERATIONS)
+        resolved.append(default_plot_types(
+            item.get("data_type", "constant"), label_counts.get(item_plot_label(item), 0) > 1,
+            same_unit))
+    return resolved
 
 
-def separate_feature_axis(plot_type, params_to_change, exp_idx, subexp_idxs):
-    """The x axis of a figure of constants of experiment ``exp_idx`` drawn on their own
-    (``SEPARATE_PLOT_TYPES``), measured on subexperiments ``subexp_idxs``: ``(xs, label,
-    step)``, the x of each, the axis label, and the spacing of the distinct xs. Against the
-    ``subexp_input`` value for separate_vs_params_to_change when there is one, else against
-    the subexperiment index."""
-    subs = [int(k) for k in subexp_idxs]
-    found = (subexp_input(params_to_change, exp_idx)
-             if plot_type == SEPARATE_VS_PARAMS_TO_CHANGE else None)
-    if found is None or max(subs, default=0) >= len(found[1]):
-        return [float(k) for k in subs], "subexperiment", 1.0
-    name, values = found
-    xs = [values[k] for k in subs]
-    distinct = np.unique(xs)
-    step = float(np.min(np.diff(distinct))) if len(distinct) > 1 else 1.0
-    return xs, name, step
+def check_older_plot_types(data_items, where):
+    """Raise ``CAInputError`` when a data_item's plot_type holds one of OLDER_PLOT_TYPES, naming
+    the file (``where``) and the type to write instead."""
+    from libcuflynx.errors import CAInputError
+    old = sorted({t for item in data_items for t in plot_type_list(item.get("plot_type"))
+                  if t in OLDER_PLOT_TYPES})
+    if old:
+        raise CAInputError(f'{where} has items with the older plot_type {", ".join(old)}, which '
+                           f'libcuflynx no longer reads. Change to the new name "{POOLED}".')
+
+
+def check_plot_types(data_items):
+    """Raise ``CAInputError`` when a data_item's plot_type holds one not in VALID_PLOT_TYPES."""
+    from libcuflynx.errors import CAInputError
+    for item in data_items:
+        unknown = [t for t in plot_type_list(item.get("plot_type")) if t not in VALID_PLOT_TYPES]
+        if unknown:
+            raise CAInputError(
+                f"data_item '{item.get('data_item_name')}' has plot_type "
+                f"{', '.join(map(repr, unknown))}, which is not one of "
+                f"{', '.join(VALID_PLOT_TYPES)}.")
+
+
+def check_plot_vs(data_items, params_to_change):
+    """Raise ``CAInputError`` when a data_item's ``plot_vs`` is not a params_to_change entry,
+    or two constants of one label name different ones."""
+    from libcuflynx.errors import CAInputError
+    keys = set(params_to_change or {})
+    chosen = {}
+    for item in data_items:
+        plot_vs = item.get("plot_vs")
+        if _missing(plot_vs):
+            continue
+        name = item.get("data_item_name")
+        if plot_vs not in keys:
+            raise CAInputError(
+                f"data_item '{name}' has plot_vs '{plot_vs}', which is not a params_to_change "
+                f"entry of protocol_info ({', '.join(sorted(keys)) or 'it has none'}).")
+        label = item_plot_label(item)
+        other = chosen.setdefault(label, (plot_vs, name))
+        if other[0] != plot_vs:
+            raise CAInputError(
+                f"data_items '{other[1]}' and '{name}' share the label '{label}', so they are "
+                f"drawn on one pooled figure, but name different plot_vs ('{other[0]}', "
+                f"'{plot_vs}'); give them the same one.")
 
 
 # The cost function a data_item gets when it does not name one. Single source of truth:
@@ -329,10 +450,13 @@ def get_valid_plot_types():
     return list(VALID_PLOT_TYPES)
 
 
-# The keys of an obs_data ``input_items`` entry: a number a parameter derivation reads
-# (libcuflynx.derivations), never scored. Required keys first; the rest default to None.
-INPUT_ITEM_REQUIRED_KEYS = ('data_item_name', 'value', 'unit')
+# The keys of an obs_data ``input_items`` entry: a number (or, data_type ``series``, a series)
+# a parameter derivation reads (libcuflynx.derivations), never scored. Required keys first; the
+# rest default to None, data_type to ``constant``. A constant also requires ``value``; a series
+# has ``value`` and ``obs_dt``, or ``t_path`` and ``value_path``.
+INPUT_ITEM_REQUIRED_KEYS = ('data_item_name', 'unit')
 INPUT_ITEM_KEYS = INPUT_ITEM_REQUIRED_KEYS + (
+    'value', 'data_type', 'obs_dt', 't_path', 'value_path',
     'std', 'prob_dist_params', 'data_reference', 'comment', 'species', 'location')
 
 
@@ -348,12 +472,15 @@ def parse_input_items(json_obj):
                              f"which an input item does not take: name where the number comes "
                              f"from in 'data_reference'.")
         missing = [k for k in INPUT_ITEM_REQUIRED_KEYS if raw.get(k) is None]
+        if raw.get('data_type', 'constant') == 'constant' and raw.get('value') is None:
+            missing.append('value')
         if missing:
             raise ValueError(f'input_items[{idx}] is missing {missing}.')
         name = str(raw['data_item_name'])
         if name in items:
             raise ValueError(f"input_items: data_item_name {name!r} is given twice.")
         items[name] = {key: raw.get(key) for key in INPUT_ITEM_KEYS}
+        items[name]['data_type'] = raw.get('data_type') or 'constant'
     return items
 
 
@@ -545,9 +672,10 @@ class ObsDataCreator:
         self.obs_data_dict['data_items'].append(entry)
 
     def add_input_item(self, entry):
-        """Add an input item: a number a parameter derivation reads, never scored.
+        """Add an input item: a number (or series) a parameter derivation reads, never scored.
 
-        entry: dict with ``data_item_name``, ``value`` and ``unit``, and optionally ``std``,
+        entry: dict with ``data_item_name``, ``value`` and ``unit`` (a series: ``data_type``
+        ``series`` with ``obs_dt``, or ``t_path`` and ``value_path``), and optionally ``std``,
         ``data_reference``, ``comment``, ``species``, ``location`` and
         ``prob_dist_params``.
         """
@@ -624,5 +752,9 @@ def fill_protocol_info(
         kept = existing.get(key)
         if isinstance(kept, list) and len(kept) == n:
             merged[key] = kept
+    kept = existing.get("subexperiment_labels")
+    if isinstance(kept, list) and [len(labels or []) for labels in kept] == [
+            len(times) for times in protocol_info.get("sim_times", [])]:
+        merged["subexperiment_labels"] = kept
     out["protocol_info"] = merged
     return out

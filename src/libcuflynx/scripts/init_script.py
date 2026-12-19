@@ -1,50 +1,54 @@
 """``cuflynx-init``: write a starter study into a directory.
 
 The package ships no user inputs of its own, so after ``pip install libcuflynx`` there is
-nothing for ``cuflynx-generate`` to read. This writes ``user_run_files/user_inputs.yaml`` and
-the 3compartment model's resources (module array, parameters, params_for_id, obs_data) into a
-directory, from which every stage command then runs unchanged.
+nothing for ``cuflynx-generate`` to read. This writes ``user_run_files/user_inputs.yaml`` and,
+into ``resources/``, the 3compartment system model of the pinned module library release (module
+array, parameters, params_for_id, obs_data; ``utilities/system_models.py``), from which every
+stage command then runs unchanged.
 
 Existing files are never overwritten unless ``--force`` is given.
 """
 import argparse
 import os
+import shutil
 import sys
 
+from libcuflynx.errors import CAInputError
 from libcuflynx.utilities.package_resources import package_data_file
 from libcuflynx.utilities.paths import CUFLYNX_USER_DIR_ENV_VAR, user_data_root
+from libcuflynx.utilities.system_models import pinned_library_root, system_model_files
 
-#: Starter files, as (file name in the package's ``scripts/starter/``, path written under the
-#: target directory).
-STARTER_FILES = (
-    ('user_inputs.yaml', os.path.join('user_run_files', 'user_inputs.yaml')),
-    ('3compartment_module_array.csv', os.path.join('resources', '3compartment_module_array.csv')),
-    ('3compartment_parameters.json', os.path.join('resources', '3compartment_parameters.json')),
-    ('3compartment_params_for_id.json',
-     os.path.join('resources', '3compartment_params_for_id.json')),
-    ('3compartment_obs_data.json', os.path.join('resources', '3compartment_obs_data.json')),
-)
+#: The system model of the pinned library the starter runs.
+STARTER_MODEL = '3compartment'
+#: The starter's user inputs: the package's ``scripts/starter/user_inputs.yaml``.
+USER_INPUTS = os.path.join('user_run_files', 'user_inputs.yaml')
 
 
-def write_starter(directory, force=False):
-    """Write the starter files under *directory*; return the paths written.
+def write_starter(directory, force=False, library_root=None):
+    """Write the starter files under *directory*: the user inputs, and the 3compartment system
+    model of the library at *library_root* (default: the pinned release) into ``resources/``.
+    Return the paths written.
 
     Raises ``FileExistsError`` naming every file that is already there, before writing any,
     unless *force*.
     """
     directory = os.path.abspath(directory)
-    targets = [(name, os.path.join(directory, relative)) for name, relative in STARTER_FILES]
-    existing = [path for _, path in targets if os.path.exists(path)]
+    yaml_path = os.path.join(directory, USER_INPUTS)
+    copies = [(src, os.path.join(directory, 'resources', name)) for src, name in
+              system_model_files(STARTER_MODEL, library_root or pinned_library_root())]
+    existing = [path for path in [yaml_path] + [dest for _, dest in copies]
+                if os.path.exists(path)]
     if existing and not force:
         raise FileExistsError(
             'cuflynx-init would overwrite ' + ', '.join(existing) + '. Choose another '
             'directory, or pass --force to replace them.')
-    for name, path in targets:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        data = package_data_file('libcuflynx.scripts', 'starter', name).read_bytes()
-        with open(path, 'wb') as f:
-            f.write(data)
-    return [path for _, path in targets]
+    os.makedirs(os.path.dirname(yaml_path), exist_ok=True)
+    with open(yaml_path, 'wb') as f:
+        f.write(package_data_file('libcuflynx.scripts', 'starter', 'user_inputs.yaml').read_bytes())
+    os.makedirs(os.path.join(directory, 'resources'), exist_ok=True)
+    for src, dest in copies:
+        shutil.copyfile(src, dest)
+    return [yaml_path] + [dest for _, dest in copies]
 
 
 def next_steps(directory):
@@ -76,7 +80,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         written = write_starter(args.directory, force=args.force)
-    except FileExistsError as e:
+    except (FileExistsError, CAInputError) as e:
         print(f'ERROR: {e}', file=sys.stderr)
         return 1
     print('Wrote:\n' + '\n'.join(f'    {path}' for path in written))

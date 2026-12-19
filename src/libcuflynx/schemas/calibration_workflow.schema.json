@@ -115,6 +115,11 @@
             "description": "an instance of the target: a record name, or a path into a super instance (heart/lv)"
           },
           "description": "instances of the workflow's module-array target, calibrated as they are in it. One instance is calibrated as its library module, placed at that instance; several (records of the target) as the module array they form, cut from the target"
+        },
+        "parameterisation": {
+          "type": "string",
+          "minLength": 1,
+          "description": "(one instance) a parameterisation of the instance's module, found where its module keeps its parameterisations: the step's model starts from its values in place of the target's for that instance, for this step only (an experiment's own conditions). Its calibrated values reach the target as any selection's do"
         }
       },
       "description": "a selection of the target's instances"
@@ -228,7 +233,6 @@
         "do_ad": {},
         "UQ_options": {},
         "debug_UQ_options": {},
-        "use_builtin_modules": {},
         "external_modules_dir": {},
         "operation_funcs_external_path": {},
         "cost_funcs_external_path": {},
@@ -697,11 +701,12 @@
             "sweep",
             "uq",
             "combine",
+            "shared_fit",
             "simulate",
             "figure"
           ],
           "default": "calibration",
-          "description": "calibration: a param_id run (MCMC with store_distribution). sensitivity: sensitivity analysis (settings.sa_options). reduction: chooses the parameters to calibrate from a Sobol sensitivity step (sensitivity_from, settings.param_reduction_options), for a calibration's or emulation's params_for_id_from. With method manual the choice is made by hand: the parameters named, of the step's own params_for_id, and no sensitivity_from. emulation: trains an emulator (settings.emulator_settings) for steps with emulator_from. identifiability: identifiability analysis (settings.ia_options) at the values of result_from, or at the model's own. uq: uncertainty quantification (settings.UQ_options, method mcmc or laplace) at the values of result_from, or at the model's own, with no fit of its own; it stores the distribution it finds, for priors_from. set: declares values or scales by hand (set), for fixed_from and the target. combine: gives one value per parameter from several calibration, set or combine steps (combine_from, combine), for fixed_from and the target in place of theirs. sweep: runs a model across chosen parameter values (sweep), feeding nothing forward. A step of any other kind than reduction, set, combine or sweep needs model, obs_data and params_for_id (a calibration or emulation may give params_for_id_from instead)."
+          "description": "calibration: a param_id run (MCMC with store_distribution). sensitivity: sensitivity analysis (settings.sa_options). reduction: chooses the parameters to calibrate from a Sobol sensitivity step (sensitivity_from, settings.param_reduction_options), for a calibration's or emulation's params_for_id_from. With method manual the choice is made by hand: the parameters named, of the step's own params_for_id, and no sensitivity_from. emulation: trains an emulator (settings.emulator_settings) for steps with emulator_from. identifiability: identifiability analysis (settings.ia_options) at the values of result_from, or at the model's own. uq: uncertainty quantification (settings.UQ_options, method mcmc or laplace) at the values of result_from, or at the model's own, with no fit of its own; it stores the distribution it finds, for priors_from. set: declares values or scales by hand (set), for fixed_from and the target. combine: gives one value per parameter from several calibration, set or combine steps (combine_from, combine), for fixed_from and the target in place of theirs. shared_fit: fits two or more parts together in one fit, each a model with its own obs_data and params_for_id, with the target values each tie names as one parameter; its values pass on as a calibration's do. sweep: runs a model across chosen parameter values (sweep), feeding nothing forward. A step of any other kind than reduction, set, combine, shared_fit or sweep needs model, obs_data and params_for_id (a calibration or emulation may give params_for_id_from instead)."
         },
         "description": {
           "type": "string"
@@ -741,7 +746,15 @@
           "description": "a module-array model: its module names -> the target's (a submodule path for a library target). Unmapped modules keep their names."
         },
         "fixed_from": {
-          "type": "array",
+          "anyOf": [
+            {
+              "type": "array"
+            },
+            {
+              "const": "all",
+              "description": "every calibration, set and combine step listed before this one whose values reach the target (not a point step), in workflow order"
+            }
+          ],
           "items": {
             "oneOf": [
               {
@@ -775,7 +788,7 @@
             ]
           },
           "uniqueItems": true,
-          "description": "calibration, set or combine steps whose values are fixed in this step's model: a step id (every value it calibrated or set, and the values it was given as fixed), or {step, parameters} for only some of its own values; this step runs after them"
+          "description": "calibration, set or combine steps whose values are fixed in this step's model: a step id (every value it calibrated or set, and the values it was given as fixed), or {step, parameters} for only some of its own values; or \"all\", every calibration, set and combine step listed before this one whose values reach the target; this step runs after them"
         },
         "priors_from": {
           "type": "array",
@@ -864,6 +877,27 @@
             }
           },
           "description": "a combine step: how it gives one value per parameter"
+        },
+        "parts": {
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "$ref": "#/$defs/shared_fit_part"
+          },
+          "description": "a shared fit step: the models fitted together, in one fit, each with its own obs_data and params_for_id. A part is not a step: it runs only inside the shared fit, which starts from each part's model values; its values pass on and reach the target as a calibration's do"
+        },
+        "tie": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "minItems": 2,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "description": "a shared fit step: groups of target values (\"SGLT1/K_Na_i\", as the target names them) that are one parameter of the fit, bounded by the intersection of their entries' bounds. A target value two parts calibrate is one parameter without a tie"
         },
         "sweep": {
           "type": "object",
@@ -1134,6 +1168,51 @@
         },
         {
           "if": {
+            "properties": {
+              "kind": {
+                "const": "shared_fit"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "parts"
+            ],
+            "description": "A shared fit step needs parts (the models it fits together)."
+          }
+        },
+        {
+          "if": {
+            "anyOf": [
+              {
+                "required": [
+                  "parts"
+                ]
+              },
+              {
+                "required": [
+                  "tie"
+                ]
+              }
+            ]
+          },
+          "then": {
+            "properties": {
+              "kind": {
+                "const": "shared_fit"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "description": "parts and tie are for a shared fit step."
+          }
+        },
+        {
+          "if": {
             "anyOf": [
               {
                 "required": [
@@ -1288,20 +1367,40 @@
         },
         {
           "if": {
-            "properties": {
-              "kind": {
-                "enum": [
-                  "reduction",
-                  "set",
-                  "combine",
-                  "sweep",
-                  "simulate",
-                  "figure"
+            "anyOf": [
+              {
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "reduction",
+                      "set",
+                      "combine",
+                      "shared_fit",
+                      "sweep",
+                      "simulate",
+                      "figure"
+                    ]
+                  }
+                },
+                "required": [
+                  "kind"
                 ]
+              },
+              {
+                "properties": {
+                  "kind": {
+                    "const": "uq"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "not": {
+                  "required": [
+                    "model"
+                  ]
+                }
               }
-            },
-            "required": [
-              "kind"
             ]
           },
           "else": {
@@ -1327,10 +1426,61 @@
                 "params_for_id_from"
               ]
             },
-            "description": "A step that is not a reduction, set, combine, sweep, simulate or figure step names its model, obs_data and params_for_id (a calibration or emulation may take params_for_id from a reduction instead: params_for_id_from, not both)."
+            "description": "A step that is not a reduction, set, combine, shared_fit, sweep, simulate or figure step names its model, obs_data and params_for_id (a calibration or emulation may take params_for_id from a reduction instead: params_for_id_from, not both). A uq step with no model samples the shared fit step its result_from names."
           }
         }
       ]
+    },
+    "shared_fit_part": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "model",
+        "obs_data",
+        "params_for_id"
+      ],
+      "description": "a part of a shared fit step: a model, obs_data and params_for_id fitted with the other parts. It takes the shared fit step's fixed_from, and its settings over the shared fit step's",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[^/\\\\]+$",
+          "description": "a label for the part, unique in its shared fit step: it names the part's output directory (<step>/parts/<part>) and its view (<step>/<part>)"
+        },
+        "description": {
+          "type": "string"
+        },
+        "comment": {
+          "type": "string"
+        },
+        "model": {
+          "$ref": "#/$defs/step_model",
+          "description": "the model this part runs on"
+        },
+        "obs_data": {
+          "type": "string",
+          "minLength": 1,
+          "description": "the obs_data file it is fitted against"
+        },
+        "params_for_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "the params_for_id file: what it calibrates"
+        },
+        "submodule": {
+          "$ref": "#/$defs/step/properties/submodule"
+        },
+        "module": {
+          "$ref": "#/$defs/step/properties/module"
+        },
+        "module_map": {
+          "$ref": "#/$defs/step/properties/module_map"
+        },
+        "settings": {
+          "type": "object",
+          "description": "its own settings over the shared fit step's (a model_type or solver, say); the fit's own (param_id_method, optimiser_options) are the shared fit step's"
+        }
+      }
     },
     "reduction_step_settings": {
       "type": "object",

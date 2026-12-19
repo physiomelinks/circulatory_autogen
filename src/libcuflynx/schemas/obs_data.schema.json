@@ -299,7 +299,7 @@
         },
         "unit": {
           "type": "string",
-          "description": "Required. The unit of the observable (a CellML unit name)."
+          "description": "Required. The unit of the observable (a CellML unit name). An item that reads one model variable directly (no operation) may be in any unit of the variable's dimension: its value and std are converted to the variable's units for scoring, and plots draw it in this unit. A unit of another dimension is refused. An item with an operation is in the operation's result unit and is not converted."
         },
         "operands": {
           "type": "array",
@@ -444,11 +444,29 @@
           "description": "Label of the item itself, used in sensitivity tables and error reports. Default: \"<trace_name_for_plotting> (<operation>)\", or trace_name_for_plotting when there is no operation."
         },
         "plot_type": {
+          "anyOf": [
+            {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1
+            }
+          ],
+          "description": "How the ground truth is drawn: one plot type, or a list of them, each drawn. The types: \"horizontal\", \"vertical\", \"horizontal_from_min\", \"series\", \"frequency\", \"pooled\" (a constant drawn on a figure of its own with every constant of its label, item_name_for_plotting, in any experiment or subexperiment, against the params_to_change value that varies across them: plot_vs, else the first key that is a number or null at every item and not the same at all, null being the model's value; a second varying key colours the points; against the experiment when none varies) or \"pooled_vs_exp_name\" (the same figure against each item's experiment label); null or \"None\" draws no marker. Default: \"series\" for a series, \"frequency\" for a frequency item; for a constant whose unit is its trace's, \"horizontal\", and \"pooled\" too when another constant shares its label; for a constant in another unit, \"pooled\" only."
+        },
+        "plot_vs": {
           "type": [
             "string",
             "null"
           ],
-          "description": "How the ground truth is drawn: \"horizontal\", \"vertical\", \"horizontal_from_min\", \"series\", \"frequency\", \"separate_vs_subexp\" (a constant drawn on a figure of its own against the subexperiment index, for a feature not in its trace's units) or \"separate_vs_params_to_change\" (the same figure against the value a params_to_change entry sets in each subexperiment: the first that is a number in every subexperiment of the experiment and not the same in all; against the index when none is; null or \"None\" draws no marker). Default: \"horizontal\" for a constant, \"series\" for a series, \"frequency\" for a frequency item."
+          "description": "The params_to_change key a pooled figure draws the item against; constants sharing a label must name the same one. Default: chosen from the params_to_change values that vary across the figure's items."
         },
         "plot_color": {
           "type": [
@@ -777,7 +795,7 @@
         },
         "unit": {
           "type": "string",
-          "description": "Required. The unit of the prediction."
+          "description": "Required. The unit of the prediction. An item that reads one model variable directly (no operation) may be in any unit of the variable's dimension: the model output is converted to this unit for validation. A unit of another dimension is refused. An item with an operation is in the operation's result unit and is not converted."
         },
         "operation": {
           "type": [
@@ -1007,11 +1025,10 @@
     },
     "inputItem": {
       "type": "object",
-      "description": "One measured or assumed number a parameter derivation reads (libcuflynx.derivations). Unknown keys are refused. Its data_item_name is unique across data_items, prediction_items and input_items.",
+      "description": "One measured or assumed number, or series, a parameter derivation reads (libcuflynx.derivations); never scored. Unknown keys are refused. Its data_item_name is unique across data_items, prediction_items and input_items.",
       "additionalProperties": false,
       "required": [
         "data_item_name",
-        "value",
         "unit"
       ],
       "properties": {
@@ -1021,8 +1038,34 @@
           "description": "Required. The name a derivation refers to it by: unique across every data_item, prediction_item and input_item of the file."
         },
         "value": {
+          "type": [
+            "number",
+            "array"
+          ],
+          "items": {
+            "type": "number"
+          },
+          "description": "The number, in unit; for a series (data_type series) the list of its samples, obs_dt apart. A constant requires it; a series has it or value_path."
+        },
+        "data_type": {
+          "enum": [
+            "constant",
+            "series"
+          ],
+          "description": "constant: value is one number. series: value is a list of samples, obs_dt apart from the start of the sub-experiment (only a python derivation reads one). Default: constant."
+        },
+        "obs_dt": {
           "type": "number",
-          "description": "Required. The number, in unit."
+          "exclusiveMinimum": 0,
+          "description": "The spacing of a series' samples, in seconds. A series needs it, or t_path to take it from."
+        },
+        "t_path": {
+          "type": "string",
+          "description": "A series' sample times as a .npy file (absolute, or relative to the working directory), with value_path instead of value; obs_dt defaults to their mean spacing."
+        },
+        "value_path": {
+          "type": "string",
+          "description": "A series' values as a .npy file, with t_path, instead of value (not both)."
         },
         "std": {
           "type": [
@@ -1075,7 +1118,91 @@
           ],
           "description": "Where in the body it was measured. Not read."
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "data_type": {
+                "const": "series"
+              }
+            },
+            "required": [
+              "data_type"
+            ]
+          },
+          "then": {
+            "properties": {
+              "value": {
+                "type": "array"
+              }
+            },
+            "oneOf": [
+              {
+                "required": [
+                  "value",
+                  "obs_dt"
+                ],
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "t_path"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "value_path"
+                      ]
+                    }
+                  ]
+                }
+              },
+              {
+                "required": [
+                  "t_path",
+                  "value_path"
+                ],
+                "not": {
+                  "required": [
+                    "value"
+                  ]
+                }
+              }
+            ]
+          },
+          "else": {
+            "properties": {
+              "value": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "value"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "obs_dt"
+                  ]
+                },
+                {
+                  "required": [
+                    "t_path"
+                  ]
+                },
+                {
+                  "required": [
+                    "value_path"
+                  ]
+                }
+              ]
+            }
+          },
+          "description": "A constant's value is one number. A series' value is a list with obs_dt, or is loaded from t_path and value_path (not both)."
+        }
+      ]
     },
     "protocolInfo": {
       "type": "object",
@@ -1154,6 +1281,22 @@
             "null"
           ],
           "description": "One label per experiment, for plots. Default: none."
+        },
+        "subexperiment_labels": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "description": "One list per experiment of one label per sub-experiment (as many as its sim_times), for plots: the phase labels of its trace plots. Default: each sub-experiment names the params_to_change inputs that change across the experiment and are set in it, or \"rest\"."
         },
         "experiment_ids": {
           "type": [

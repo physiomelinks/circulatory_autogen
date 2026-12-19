@@ -71,8 +71,8 @@ def _coupling_variable(df_vess, registry, vess, vess1d, side):
 def convert_0d_to_1d(model, folder_0d, param_file_0d, folder_hyb=None, vess_1d_list=[],
                      module_sources_inputs=None):
     """``module_sources_inputs``: the module source settings (``module_library_dirs``,
-    ``use_builtin_modules``, ``external_modules_dir``) whose module configs give each 0D
-    neighbour's coupling port; default the built-in modules."""
+    ``external_modules_dir``) whose module configs give each 0D neighbour's coupling port;
+    default the pinned physiome-modules release."""
 
     if len(vess_1d_list) == 0:
         print(f"Warning :: No vessels to convert from 0D to 1D for model {model}. Use fully 0D model input files.")

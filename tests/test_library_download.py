@@ -11,6 +11,7 @@ import os
 import pathlib
 import re
 import tarfile
+import warnings
 import zipfile
 
 import pytest
@@ -153,44 +154,41 @@ def _pin(monkeypatch, release):
     monkeypatch.setattr(ld, 'pinned_release', lambda: release)
 
 
-def test_unset_use_builtin_modules_means_the_pinned_release(tmp_path, monkeypatch):
+def test_the_pinned_release_is_always_a_source(tmp_path, monkeypatch):
     from libcuflynx.utilities.module_library import ModuleSources
-    from libcuflynx.utilities.package_resources import builtin_modules_dir
-    builtin = os.path.realpath(builtin_modules_dir())
-
-    def from_builtin(sources):
-        return any(os.path.realpath(p).startswith(builtin + os.sep) for p in sources.config_files)
-
-    _pin(monkeypatch, None)
-    assert from_builtin(ModuleSources({}))
-
     release = _release(_library_archive(tmp_path))
     _pin(monkeypatch, release)
     sources = ModuleSources({})
-    assert not from_builtin(sources)
     assert any(p.endswith('decay_modules_config.json') for p in sources.config_files)
     assert ld.is_downloaded(release)
-    # set either way, use_builtin_modules is kept and the pin is not read
-    _pin(monkeypatch, {'url': 'file:///nowhere.tar.gz', 'sha256': '0' * 64})
-    assert from_builtin(ModuleSources({'use_builtin_modules': True}))
-    assert not from_builtin(ModuleSources({'use_builtin_modules': False}))
+    # and beside a library of the user's own
+    mine = tmp_path / 'mine'
+    _write_module(str(mine), 'other', 'other', 'other_type')
+    sources = ModuleSources({'module_library_dirs': [str(mine)]})
+    names = [os.path.basename(p) for p in sources.config_files]
+    assert 'decay_modules_config.json' in names and 'other_modules_config.json' in names
 
 
-def test_a_study_records_the_modules_an_unset_use_builtin_modules_used(tmp_path, monkeypatch):
+def test_with_nothing_pinned_a_library_is_required(monkeypatch):
+    from libcuflynx.utilities.module_library import ModuleSources
+    _pin(monkeypatch, None)
+    with pytest.raises(CAInputError, match='module_library_dirs'):
+        ModuleSources({})
+
+
+def test_a_study_records_the_pinned_release_among_its_libraries(tmp_path, monkeypatch):
     '''A study's system block says where the modules came from, so its working dir regenerates
-    the model: the built-ins while nothing is pinned, the pinned release once one is.'''
+    the model: the libraries listed, then the pinned release.'''
     from libcuflynx.utilities.cuflynx_study import _study_level
     array, params = tmp_path / 'm_module_array.json', tmp_path / 'm_parameters.json'
     array.write_text('[]')
     params.write_text('{}')
     inp = {'file_prefix': 'm', 'vessels_csv_abs_path': str(array),
-           'parameters_csv_abs_path': str(params), 'use_builtin_modules': None}
-    _pin(monkeypatch, None)
-    assert _study_level(inp, str(tmp_path))['system']['use_builtin_modules'] is True
+           'parameters_csv_abs_path': str(params)}
     release = _release(_library_archive(tmp_path))
     _pin(monkeypatch, release)
     system = _study_level(dict(inp, module_library_dirs=['mine']), str(tmp_path))['system']
-    assert system['use_builtin_modules'] is False
+    assert 'use_builtin_modules' not in system
     assert system['module_library_dirs'] == ['mine', ld.library_dir(release)]
 
 
@@ -199,8 +197,11 @@ def test_a_library_listed_takes_precedence_over_the_pinned_release(tmp_path, mon
     _pin(monkeypatch, _release(_library_archive(tmp_path)))
     mine = tmp_path / 'mine'
     _write_module(str(mine), 'decay', 'decay', 'decay_type')
-    with pytest.warns(ModuleShadowWarning, match='pinned physiome-modules release'):
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter('always')
         sources = ModuleSources({'module_library_dirs': [str(mine)]})
+    # the release's copy is identical, so it is left out without a warning
+    assert not [w for w in caught if isinstance(w.message, ModuleShadowWarning)]
     decay = [p for p in sources.config_files if p.endswith('decay_modules_config.json')]
     kept = [p for p in decay
             if not any(e[0] == p for e in sources.excluded_entries)]
@@ -214,7 +215,7 @@ def test_a_model_generates_from_a_downloaded_library(tmp_path):
         generate_with_new_architecture
     release = _release(_library_archive(tmp_path))
     _write_resources(str(tmp_path / 'resources'), 'lib_decay', 'decay')
-    config = _config(tmp_path, 'lib_decay', release, use_builtin_modules=False)
+    config = _config(tmp_path, 'lib_decay', release)
     assert generate_with_new_architecture(False, config)
     modules = (tmp_path / 'generated_models' / 'lib_decay' / 'lib_decay_modules.cellml')
     assert '<component name="decay_type"' in modules.read_text()

@@ -79,7 +79,8 @@ def test_a_one_parameter_search_evaluates_its_start_first_and_never_ends_worse(s
     start's: a profile likelihood re-fit started at the best fit relies on it."""
     for seed in range(10):
         optimiser, cost = _calibrate(start, seed)
-        assert cost.points[0] == start
+        if optimiser.rank == 0:  # only rank 0 evaluates the start
+            assert cost.points[0] == start
         start_cost = _OneParameterCost(start).get_cost_from_params([start])
         best = _OneParameterCost(start).get_cost_from_params(optimiser.best_param_vals)
         assert best <= start_cost

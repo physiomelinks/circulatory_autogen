@@ -6,12 +6,16 @@ a workflow already has:
 * one instance (a record, or ``heart/lv`` inside a super instance) is its library module,
   placed at that instance (``naming.Placed``), as a step naming ``module`` would be. Its
   parameterisation is the record's; a submodule's is its version's default. A selected
-  supermodule instance is generated with the model's values for it as its instance's values;
+  supermodule instance is generated with the model's values for it as its instance's values.
+  A selection that names a ``parameterisation`` (of the instance's module, found where that
+  module keeps its parameterisations) starts from that parameterisation instead, as a step
+  naming the module and that parameterisation would: an experiment's own conditions, for that
+  step only;
 * several records are the module array they form, cut from the target (``naming.Renamed``,
   names unchanged). A link to a record outside the selection is dropped, which leaves that
   port open.
 
-Either way the step starts from the target's values for those instances: the entries of the
+Otherwise the step starts from the target's values for those instances: the entries of the
 target's parameters file under them (``utilities/parameters_file.py``; a nested instance's under
 its path, ``heart/lv``) are the step model's parameters, under any values fixed from earlier
 steps; a cut array takes the target's entries of its records. A cut port's boundary condition
@@ -102,6 +106,10 @@ def resolve_selection(step, target, components, supermodules):
         raise WorkflowError(f'step "{step.id}": {exc}') from exc
     if len(names) == 1:
         return _single(step, _parts(names[0]), by_name, doc, components, supermodules)
+    if step.model.parameterisation:
+        raise WorkflowError(f'step "{step.id}" names parameterisation '
+                            f'"{step.model.parameterisation}", which is one module\'s, and selects '
+                            f'{len(names)} instances. Name a parameterisation with one instance.')
     nested = [n for n in names if len(_parts(n)) > 1]
     if nested:
         raise WorkflowError(f'step "{step.id}" selects {nested} inside a super instance along '
@@ -136,8 +144,9 @@ def _single(step, parts, by_name, doc, components, supermodules):
                 f'{sorted(subs) or "none"}).')
         entry = _entry(subs[name], components, supermodules, where)
         parameterisation = None
+    named = step.model.parameterisation
     try:
-        chosen, _ = parameterisation_rows(entry, parameterisation, where)
+        chosen, _ = parameterisation_rows(entry, named or parameterisation, where)
     except ValueError as exc:
         raise WorkflowError(str(exc)) from exc
     if chosen is None:
@@ -145,6 +154,10 @@ def _single(step, parts, by_name, doc, components, supermodules):
             f'{where}: {entry["module_type"]} {entry["module_subtype"]} has no parameterisation '
             f'to calibrate (no "parameterisation" and no default_parameterisation file).')
     model = LibraryModule(entry['module_type'], entry['module_subtype'], chosen)
+    if named:
+        # the named parameterisation's values, not the target's (a supermodule instance's
+        # values from its version, as a new instance's)
+        return ResolvedSelection(model=model, vessel=flat_name(parts), rows=[])
 
     # the target's values under the selected instance, named for the step model
     node = doc
@@ -201,8 +214,8 @@ def _entry(record, components, supermodules, where):
 def step_input_paths(step_dir, step):
     '''Where :func:`write_step_inputs` writes the renamed obs_data and params_for_id.'''
     directory = os.path.join(step_dir, 'inputs')
-    return (os.path.join(directory, f'{step.id}_obs_data.json'),
-            os.path.join(directory, f'{step.id}_params_for_id.json'))
+    return (os.path.join(directory, f'{step.file_name}_obs_data.json'),
+            os.path.join(directory, f'{step.file_name}_params_for_id.json'))
 
 
 def write_step_inputs(step_dir, step, params_for_id, vessel_map, target_vessels):

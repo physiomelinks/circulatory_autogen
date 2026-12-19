@@ -86,8 +86,7 @@ def real_library():
     from libcuflynx.utilities.module_library import ModuleSources
     # the library holds its own copies of the built-in modules, so it is used alone, as its
     # own harness does
-    files = ModuleSources({'module_library_dirs': [modules],
-                           'use_builtin_modules': False}).config_files
+    files = module_library.module_sources(module_library_dirs=[modules]).config_files
     return types.SimpleNamespace(modules=modules, files=files,
                                  components=load_component_registry(files),
                                  supermodules=load_supermodule_registry(files))
@@ -899,7 +898,7 @@ def test_generation_uses_parameterisations_and_the_host_file_wins(tmp_path, real
     config = {'file_prefix': prefix, 'input_param_file': f'{prefix}_parameters.json',
               'model_type': 'cellml', 'solver': 'CVODE_myokit', 'resources_dir': str(resources),
               'generated_models_dir': str(generated), 'module_library_dirs': [lib.modules],
-              'use_builtin_modules': False, 'DEBUG': False}
+              'DEBUG': False}
     assert generate_with_new_architecture(False, config), f'generation of {prefix} failed'
     # the generated model's parameters, named as the model names them
     params = {row['variable_name']: (row['value'], row['data_reference'])

@@ -22,8 +22,9 @@ from libcuflynx.calibration_workflow.protocol_factors import has_factors
 from libcuflynx.calibration_workflow.select import resolve_selection
 from libcuflynx.utilities.parameter_names import flat_name
 from libcuflynx.calibration_workflow.spec import SWEEP_KINDS, WorkflowError
-from libcuflynx.parsers.PrimitiveParsers import ObsAndParamDataParser, param_entry_labels
-from libcuflynx.utilities.config_schemas import is_supermodule_entry, read_module_array_records
+from libcuflynx.parsers.PrimitiveParsers import ObsAndParamDataParser, written_entry_labels
+from libcuflynx.utilities.config_schemas import (is_supermodule_entry, read_module_array_records,
+                                                supermodule_array_path)
 from libcuflynx.utilities.parameterisations import parameterisations_dir
 from libcuflynx.utilities.supermodules import submodule_path_parts
 from libcuflynx.utilities.module_library import ModuleSources
@@ -339,6 +340,31 @@ class ResolvedWorkflow:
         source, receiver = self.steps[source_id].vessel_map, self.steps[receiver_id].vessel_map
         return lambda vessel: naming.between(source, receiver, vessel)
 
+    def library_files(self, model):
+        '''The files that define the modules of a resolved ``model``, sorted: for each module,
+        submodules included, its config and its CellML or supermodule's module array. Not the
+        values its parameterisations set, nor units files, which are looked up across the whole
+        library. None for a model that is a file.'''
+        files = set()
+
+        def add(record):
+            key = (record['module_type'], record['module_subtype'])
+            entry = self.components.get(key) or self.supermodules.get(key) or {}
+            config = entry.get('config_path')
+            if not config:
+                return
+            files.update([config, supermodule_array_path(config, entry)])
+            if entry.get('component_file'):
+                files.add(os.path.join(os.path.dirname(config), entry['component_file']))
+            for sub in entry.get('submodules', []):
+                add(sub)
+
+        if model.kind == 'library':
+            add({'module_type': model.target.module_type, 'module_subtype': model.target.version})
+        for record in getattr(model, 'records', []):
+            add(record)
+        return sorted(os.path.abspath(f) for f in files if os.path.isfile(f))
+
     def module_configs(self):
         '''The module config files of every module in the target.'''
         return self.target.config_paths(self.components, self.supermodules)
@@ -346,10 +372,9 @@ class ResolvedWorkflow:
 
 def library_inputs(workflow, settings=None):
     '''The generation keys that locate modules: the workflow's library dirs, plus any
-    use_builtin_modules / external_modules_dir in its settings.'''
+    external_modules_dir in its settings.'''
     settings = workflow.settings if settings is None else settings
-    inputs = {'module_library_dirs': list(workflow.module_library_dirs),
-              'use_builtin_modules': settings.get('use_builtin_modules')}
+    inputs = {'module_library_dirs': list(workflow.module_library_dirs)}
     if settings.get('external_modules_dir'):
         inputs['external_modules_dir'] = settings['external_modules_dir']
     return inputs
@@ -385,7 +410,7 @@ def resolve_workflow(workflow, target_overlap='warn'):
                             f'workflow "{workflow.name}" target')
     resolved = {}
     claimed = {}
-    for step in workflow.steps:
+    for step in workflow.with_parts():
         where = f'step "{step.id}"'
         if step.kind == 'reduction':
             # reads a sensitivity step's results, or keeps the entries named of its own
@@ -402,12 +427,17 @@ def resolve_workflow(workflow, target_overlap='warn'):
         if step.kind == 'set':
             resolved[step.id] = _resolve_set_step(step, target, claimed)
             continue
-        if step.kind == 'combine':
-            continue      # after the steps it combines, below
+        if step.kind in ('combine', 'shared_fit'):
+            continue      # after the steps it combines or refits, below
         if step.kind == 'figure':
             # reads other steps' results; its script is checked without importing it
             from libcuflynx.calibration_workflow.figures import check_script
             check_script(step)
+            resolved[step.id] = ResolvedStep(step=step, model=None, vessel_map=None,
+                                             parameters=[], target=target)
+            continue
+        if step.model is None:
+            # a uq step on a shared fit step: samples its parts, on their models
             resolved[step.id] = ResolvedStep(step=step, model=None, vessel_map=None,
                                              parameters=[], target=target)
             continue
@@ -477,14 +507,17 @@ def resolve_workflow(workflow, target_overlap='warn'):
                     f'"{landing}" of the target {workflow.target.label()}, which has no such '
                     f'module (its modules: {sorted(target.vessels)}). Map it with '
                     f'"module_map" (a module array) or "module"/"submodule" (a library module).')
-            if not workflow.chosen_at_run(step):
-                # a reduction's candidates are not what it calibrates: the run checks those
+            if not workflow.chosen_at_run(step) and not step.part_of:
+                # a reduction's candidates are not what it calibrates: the run checks those.
+                # A shared fit's part gives its values through the shared fit step.
                 claimed.setdefault(name, []).append(step.id)
         resolved[step.id] = resolved_step
     for step in workflow.topological_order():
         if step.kind == 'combine':
             resolved[step.id] = _resolve_combine_step(workflow, step, resolved, target, claimed)
-    resolved = {step.id: resolved[step.id] for step in workflow.steps}
+        if step.kind == 'shared_fit':
+            resolved[step.id] = _resolve_shared_fit_step(workflow, step, resolved, target, claimed)
+    resolved = {step.id: resolved[step.id] for step in workflow.with_parts()}
     overlap = check_given_once(workflow, claimed, f'the target {workflow.target.label()}',
                                on_clash=target_overlap)
 
@@ -492,7 +525,10 @@ def resolve_workflow(workflow, target_overlap='warn'):
                               config_files=sources.config_files, library_inputs=inputs,
                               components=components, supermodules=supermodules,
                               target_overlap=overlap)
-    for step in workflow.steps:
+    for step in workflow.with_parts():
+        if step.model is None:
+            # a shared fit step's parts are checked themselves; a uq step on one runs them
+            continue
         flows = step.fixed_from + [p.step for p in step.priors_from] + \
             [s for s in (step.result_from, step.start_from) if s]
         for source in flows:
@@ -712,6 +748,37 @@ def _resolve_combine_step(workflow, step, resolved, target, claimed):
     return out
 
 
+def shared_fit_names(rs, parameter):
+    '''The names a shared fit step's ``tie`` may give ``parameter`` of the part ``rs`` (a resolved
+    calibration step), as the target names it: ``vessel/param`` and, for a library target,
+    its parameterisation's name.'''
+    host = naming.host_row_name(rs.to_target(parameter.vessel), parameter.param)
+    return {host, rs.target_parameterisation_name(parameter)} - {None}
+
+
+def _resolve_shared_fit_step(workflow, step, resolved, target, claimed):
+    '''A shared fit step's parameters: every parameter its parts calibrate, named as the target
+    names them. Its map is the target's own. Each name a tie gives is one a part calibrates.'''
+    out = ResolvedStep(step=step, model=None, parameters=[], target=target,
+                       vessel_map=naming.Renamed({}, target.vessels))
+    named = set()
+    for part in step.parts:
+        rs = resolved[part.id]
+        for parameter in rs.parameters:
+            in_target = CalibratedParameter(rs.to_target(parameter.vessel), parameter.param)
+            named |= shared_fit_names(rs, parameter)
+            if in_target not in out.parameters:
+                out.parameters.append(in_target)
+                claimed.setdefault(in_target.model_name, []).append(step.id)
+    unknown = sorted({n for group in step.tie for n in group} - named)
+    if unknown:
+        raise WorkflowError(
+            f'shared fit step "{step.id}" ties {unknown}, which none of its parts '
+            f'{[part.part_id for part in step.parts]} calibrates; name each as the target '
+            f'names it ("vessel/param").')
+    return out
+
+
 def _left(workflow, givers):
     '''The steps of ``givers`` whose value is not replaced by a step that takes from them,
     directly or through other steps, in run order.'''
@@ -811,8 +878,10 @@ def _check_steps_given_once(result):
         return out
 
     for step in workflow.topological_order():
-        if step.on_target:
-            continue        # given what the target is, which is checked as the target
+        if step.on_target or step.model is None and step.kind == 'uq':
+            # given what the target is, which is checked as the target; or a uq step on a
+            # shared fit step, which runs its parts as they ran
+            continue
         given = {key: owners for key, owners in received(step).items()
                  if key not in own.get(step.id, ())}
         if step.kind in spec.VALUE_KINDS:
@@ -849,12 +918,13 @@ def read_calibrated_parameters(params_for_id_path, where='', keep=None):
         raise WorkflowError(f'{where}: cannot read {params_for_id_path}: {exc}') from exc
     entries = list(info['param_names'])
     if keep is not None:
-        labels = param_entry_labels(info)
-        unknown = [name for name in keep if name not in labels]
+        written = written_entry_labels(info)
+        keep = [written.get(name, name) for name in keep]
+        unknown = [name for name in keep if name not in written.values()]
         if unknown:
             raise WorkflowError(f'{where}: {params_for_id_path} has no entry for {unknown} '
-                                f'(its parameters: {labels}).')
-        entries = [names for names, label in zip(entries, labels) if label in keep]
+                                f'(its parameters: {list(written.values())}).')
+        entries = [names for names, label in zip(entries, written.values()) if label in keep]
     parameters = []
     for names in entries:
         for qname in (names if isinstance(names, (list, tuple)) else [names]):

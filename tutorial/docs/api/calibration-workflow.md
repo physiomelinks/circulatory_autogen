@@ -28,6 +28,7 @@ plan and read a workflow file however it was written.
         - add_uq
         - add_set
         - add_combine
+        - add_shared_fit
         - add_sweep
         - add_simulate
         - add_figure

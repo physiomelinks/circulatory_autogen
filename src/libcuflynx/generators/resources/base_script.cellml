@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='UTF-8'?>
 <!--#This model was automatically generated with the circulatory_autogen software-->
 <!--# https://github.com/FinbarArgus/circulatory_autogen -->
-<model name="CardiovascularSystem" xmlns="http://www.cellml.org/cellml/1.1#" xmlns:cellml="http://www.cellml.org/cellml/1.1#" xmlns:xlink="http://www.w3.org/1999/xlink">
+<model name="GENERATED_FROM_FILE_PREFIX" xmlns="http://www.cellml.org/cellml/1.1#" xmlns:cellml="http://www.cellml.org/cellml/1.1#" xmlns:xlink="http://www.w3.org/1999/xlink">
     <import xlink:href="parameters_autogen.cellml">
         <component component_ref="parameters" name="parameters"/>
         <component component_ref="parameters_global" name="parameters_global"/>

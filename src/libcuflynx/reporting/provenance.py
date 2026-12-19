@@ -32,7 +32,8 @@ import os
 import textwrap
 from xml.sax.saxutils import escape, quoteattr
 
-from libcuflynx.calibration_workflow.spec import INHERITED_BASE, raw_sweep, scale_sources
+from libcuflynx.calibration_workflow.spec import (INHERITED_BASE, fixed_from_entries, raw_sweep,
+                                                  scale_sources)
 from libcuflynx.reporting import flowchart
 from libcuflynx.utilities import parameters_file
 from libcuflynx.utilities.parameters_file import (CALIBRATED, DERIVED, INHERITED, MEASURED,
@@ -84,11 +85,13 @@ _EDGE_DASHES = {'prior': '7 4', 'merge': '2 4', 'given': '7 4', 'writes': '2 3',
                 'reads': '2 3'}
 
 
-def _sources(raw_step):
-    '''``{source key: [step ids]}`` of a step as the workflow file writes it.'''
+def _sources(raw_steps, index):
+    '''``{source key: [step ids]}`` of step ``raw_steps[index]`` as the workflow file writes it,
+    ``"fixed_from": "all"`` read as the steps it names.'''
+    raw_step = raw_steps[index]
     out = {}
     for key in _SOURCE_KEYS:
-        value = raw_step.get(key)
+        value = fixed_from_entries(raw_steps, index) if key == 'fixed_from' else raw_step.get(key)
         if value:
             items = value if isinstance(value, list) else [value]
             out[key] = [item['step'] if isinstance(item, dict) else item for item in items]
@@ -156,9 +159,9 @@ def _graph_steps(run):
     '''The steps of a run as :func:`flowchart.workflow_graph` takes them.'''
     workflow = run['workflow']
     steps = []
-    for raw in workflow.get('steps', []):
+    for index, raw in enumerate(workflow.get('steps', [])):
         result = run['steps'].get(raw.get('id'))
-        sources = _sources(raw)
+        sources = _sources(workflow['steps'], index)
         if raw.get('on_target'):
             # given every calibration's, set step's and combine step's values, as the target is
             sources['fixed_from'] = [s['id'] for s in workflow.get('steps', [])
@@ -183,6 +186,7 @@ def _graph_steps(run):
             'reduction': (raw.get('settings') or {}).get('param_reduction_options'),
             'by_hand': _chosen_by_hand(raw),
             'set': raw.get('set'), 'sweep': raw_sweep(raw), 'combine': raw.get('combine'),
+            'parts': raw.get('parts'), 'tie': raw.get('tie'),
             'figure': _figure(raw) if raw.get('kind') == 'figure' else None,
             'on_target': bool(raw.get('on_target')), 'point': bool(raw.get('point')),
             'protocol_factors': (result or {}).get('protocol_factors') or []})
@@ -275,11 +279,11 @@ def _mark(counts):
     return present[0] if len(present) == 1 else MIXED
 
 
-def _settings_status(step_id, path, recorded, workflows):
+def _settings_status(step_id, path, recorded, workflows, result=None):
     '''Whether a step's settings in the workflow file at ``path`` still have the digest its
-    result recorded, computed as the runner computes it (so a re-formatted file, or a change to
+    result recorded (and, with ``result``, the step its model), computed as the runner computes it (so a re-formatted file, or a change to
     another step's settings, leaves it current). ``workflows`` caches each file's parse.'''
-    from libcuflynx.calibration_workflow.runner import step_settings_digest
+    from libcuflynx.calibration_workflow.runner import model_identity, step_settings_digest
     from libcuflynx.calibration_workflow.spec import WorkflowError, load_workflow
     if not path or not os.path.isfile(path):
         return MISSING
@@ -289,21 +293,32 @@ def _settings_status(step_id, path, recorded, workflows):
         except (WorkflowError, OSError):
             workflows[path] = None
     workflow = workflows[path]
-    step = next((s for s in workflow.steps if s.id == step_id), None) if workflow else None
+    step = next((s for s in workflow.with_parts() if s.id == step_id), None) if workflow \
+        else None
     if step is None:
+        return STALE
+    if result is not None and 'model' in result and model_identity(result['model']) != \
+            model_identity(step.model.as_dict() if step.model is not None else None):
         return STALE
     return CURRENT if step_settings_digest(workflow, step) == recorded else STALE
 
 
 def _input_entries(step_id, result, workflows):
-    from libcuflynx.calibration_workflow.runner import (LIBRARY_INPUT, SETTINGS_INPUT,
+    from libcuflynx.calibration_workflow.runner import (LIBRARY_INPUT, MODULES_INPUT,
+                                                        SETTINGS_INPUT, files_digest,
                                                         input_digest)
+    from libcuflynx.calibration_workflow.spec import PART_SEP
     entries = []
     for key, info in (result or {}).get('inputs', {}).items():
         path, recorded = info.get('path'), info.get('sha256')
-        if key == SETTINGS_INPUT:
-            status = _settings_status(step_id, path, recorded, workflows)
-        elif key != LIBRARY_INPUT and (not path or not os.path.exists(path)):
+        # a shared fit step's part's inputs are "<part>/<key>"
+        part, _, own_key = key.rpartition(PART_SEP)
+        if own_key == SETTINGS_INPUT:
+            status = _settings_status(f'{step_id}{PART_SEP}{part}' if part else step_id, path,
+                                      recorded, workflows, None if part else result)
+        elif own_key == MODULES_INPUT:
+            status = CURRENT if files_digest(info['files']) == recorded else STALE
+        elif own_key != LIBRARY_INPUT and (not path or not os.path.exists(path)):
             status = MISSING
         else:
             status = CURRENT if input_digest(key, path) == recorded else STALE
@@ -330,7 +345,8 @@ def _workflow_file_status(result):
 def _stale_steps(steps, inputs, results):
     '''``{step id: whether its result is out of date}``: an input changed, or a step it took
     something from is stale, has no result, or ran again after it. A changed module library is
-    shown on the step's input and does not make it stale, as in ``workflow_status``.'''
+    shown on the step's input and does not make it stale unless a module the step uses changed,
+    as in ``workflow_status``.'''
     from libcuflynx.calibration_workflow.runner import LIBRARY_INPUT
     depends = {s['id']: s['depends_on'] for s in steps}
     stale = {}
