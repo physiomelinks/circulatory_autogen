@@ -180,6 +180,10 @@ next release; add to that section as you land a change.
 
 ### Changed
 
+- A generated model's CellML name (`<model name="...">`) is its `file_prefix`, made a valid CellML
+  identifier (characters other than letters, digits and `_` become `_`; a leading digit gets
+  `N_`: `3compartment` is named `N_3compartment`, `br-1977` `br_1977`). It was
+  `CardiovascularSystem` for every model. Output file names still come from `file_prefix`.
 - **Breaking:** `user_inputs.yaml` no longer holds `pre_time` or `sim_time`. Every run, a plain
   simulation too, takes its times from the `protocol_info` of the obs_data that
   `param_id_obs_path` names (a plain simulation runs experiment 0's first sub-experiment; its
