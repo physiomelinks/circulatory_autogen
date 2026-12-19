@@ -203,6 +203,12 @@ def _simulation_helper(model_path, solver, model_type, dt, sim_time, solver_info
             # available" hides the difference between "autoemulate is missing"
             # and "the import itself raised", and only one of those is an install.
             raise RuntimeError(_unavailable_message('emulator', 'use_emulator'))
+        from libcuflynx.emulators.chained_emulator import emulator_kind
+        if emulator_bundle is None and emulator_kind(emulator_dir) == 'chained':
+            from libcuflynx.solver_wrappers.emulator_solver_helper import \
+                ChainedSimulationHelper
+            return ChainedSimulationHelper(emulator_dir, dt, sim_time, solver_info,
+                                           pre_time=pre_time, out_of_bounds=out_of_bounds)
         return EmulatorSimulationHelper(emulator_dir, dt, sim_time, solver_info,
                                         pre_time=pre_time, bundle=emulator_bundle,
                                         out_of_bounds=out_of_bounds)

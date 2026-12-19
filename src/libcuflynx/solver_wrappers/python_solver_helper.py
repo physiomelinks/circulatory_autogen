@@ -454,6 +454,14 @@ class SimulationHelper(ExperimentTimeMixin):
         self.states = copy.copy(self.default_state_inits)
         self.model.compute_computed_constants(self.variables)
 
+    def get_state_names(self):
+        """State names ('component/variable'), in the order of get_state_values()."""
+        return [VariableNameResolver.canonical(info) for info in self.STATE_INFO]
+
+    def get_state_values(self):
+        """The current state: the end of the last run, or the start of the next one."""
+        return np.asarray(self.states, dtype=float)
+
     def close_simulation(self):
         """Release simulation resources (no-op for the SciPy backend)."""
         # no-op for scipy solver
