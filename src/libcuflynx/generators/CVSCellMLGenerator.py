@@ -14,6 +14,7 @@ from libcuflynx.utilities.paths import default_resources_dir
 from libcuflynx.utilities.parameters_file import CALIBRATED
 from libcuflynx.utilities.module_library import (ModuleSources, ModuleShadowWarning, collect_units,
                                                  CELLML_1_1_NS)
+from libcuflynx.generators.naming import make_identifier
 from libcuflynx.generators.port_order import couples, neighbour_port_index
 from libcuflynx.generators.vessel_nodes import check_vessel_nodes
 from libcuflynx.errors import CAInputError
@@ -403,6 +404,11 @@ class CVS0DCellMLGenerator(object):
         embedding = self.__embedding()
         return embedding.derived if embedding else {}
 
+    @property
+    def cellml_model_name(self):
+        '''The generated model's CellML name: its file_prefix made a valid CellML identifier.'''
+        return make_identifier(self.file_prefix)
+
     def __adjust_units_import_line(self, line):
         if 'import xlink:href="units.cellml"' in line:
             line = re.sub('units', f'{self.file_prefix}_units', line)
@@ -417,6 +423,9 @@ class CVS0DCellMLGenerator(object):
             with open(self.base_script, 'r') as rf:
                 for line in rf:
                     line = self.__adjust_units_import_line(line)
+                    if line.startswith('<model '):
+                        line = re.sub(r'name="[^"]*"', f'name="{self.cellml_model_name}"', line,
+                                      count=1)
                     if 'import xlink:href="parameters_autogen.cellml"' in line:
                         line = re.sub('parameters_autogen', f'{self.file_prefix}_parameters', line)
 
