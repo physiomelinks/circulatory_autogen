@@ -58,7 +58,9 @@ A working dir tracked by git keeps its history there instead: :func:`keep_one_co
 nested in it, is used where it is; one outside it has one folder, ``inputs/<kind>/<its name>/``,
 overwritten when its content changes, in that working dir's ``inputs/`` even when a study
 nested in it copies it (of a module library, only the units files defining units the model
-names); and a calibration workflow inside it is not packed. An app keeping the inputs it edits
+names); and a calibration workflow inside it is not packed. Since a later edit changes what a
+run read, each ``runs`` and ``sensitivity`` entry records, when the run starts, ``git``: the
+commit and the input files that differ from it (:func:`git_record`). An app keeping the inputs it edits
 (CUFLynx) stores them with :func:`store_input` and finds the one saved last with
 :func:`latest_input`. Every path in the manifest is
 relative to the manifest's folder. A manifest nested inside a larger working dir (a calibration workflow's
@@ -133,6 +135,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import tempfile
 import threading
 import xml.etree.ElementTree as ET
@@ -157,6 +160,7 @@ __all__ = [
     'store_input',
     'latest_input',
     'read_index',
+    'git_record',
     'study_inputs',
     'update_study',
     'read_study',
@@ -717,6 +721,52 @@ def latest_input(working_dir, kind, name=None):
     return best
 
 
+def _git(cwd, *args):
+    """``git <args>``'s output in ``cwd``, or None when git is missing or fails."""
+    try:
+        done = subprocess.run(['git', *args], cwd=cwd, capture_output=True, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return done.stdout.decode('utf-8', 'replace') if done.returncode == 0 else None
+
+
+def git_record(root, used):
+    """What git says of the inputs a run in a one-copy working dir read: its ``commit``
+    (``HEAD``, None before the first commit) and ``dirty``, ``{path relative to the
+    repository: sha256, or None when deleted}`` of each input file that differs from it,
+    untracked ones too. In place, a later edit changes the inputs a run's manifest names;
+    with this, a reader can tell whether a commit holds the inputs a run used.
+
+    Args:
+        root: the one-copy working dir (:func:`one_copy_root`).
+        used: the absolute paths of the run's inputs (files or folders).
+
+    Returns:
+        ``{'commit', 'dirty'}``, or None when ``root`` is not in a git repository.
+    """
+    top = _git(root, 'rev-parse', '--show-toplevel')
+    if top is None:
+        return None
+    top = top.strip()
+    head = _git(top, 'rev-parse', '--verify', '-q', 'HEAD')
+    inside = sorted({os.path.relpath(os.path.realpath(p), os.path.realpath(top))
+                     for p in used if _inside(os.path.realpath(p), os.path.realpath(top))})
+    dirty = {}
+    if inside:
+        status = _git(top, 'status', '--porcelain=v1', '-z', '--untracked-files=all', '--',
+                      *inside) or ''
+        entries = iter(status.split('\0'))
+        for line in entries:
+            if len(line) < 4:
+                continue
+            if line[0] in 'RC':
+                next(entries, None)            # a rename's source follows its target
+            relative = line[3:]
+            path = os.path.join(top, relative)
+            dirty[relative] = _sha256(path) if os.path.isfile(path) else None
+    return {'commit': head.strip() if head else None, 'dirty': dirty}
+
+
 def _record_run(root, used, run):
     """Add ``run`` (an output directory) to the ``runs`` of each version holding a path in
     ``used``."""
@@ -1254,6 +1304,12 @@ def update_study(inp, section=None, entry=None, emulator=None, workflow=None):
                 item['obs_data'] = paths.input(obs, 'obs_data')
             if item.get('method'):
                 item.setdefault('analyses', [item['method']])
+            one_copy = one_copy_root(paths.root) if paths.copy else None
+            if one_copy and item.get('status') in (None, 'running'):
+                # when the run starts: the inputs it reads, as git has them then
+                git = git_record(one_copy, paths.used)
+                if git is not None:
+                    item['git'] = git
             item['updated'] = _now()
             record[section] = _upsert(record.get(section), item)
             if paths.copy:

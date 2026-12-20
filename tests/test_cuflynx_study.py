@@ -8,6 +8,7 @@ that a broken write never fails the run it describes.
 import json
 import os
 import re
+import shutil
 import zipfile
 from datetime import datetime
 
@@ -1359,3 +1360,58 @@ def test_one_copy_names_a_library_the_model_needs_nothing_from_where_it_is(
     assert not (repo / 'inputs' / 'system').exists()
     assert not [v for v in cuflynx_study.read_index(repo) if v['kind'] == 'system']
 
+
+def _git_repo(path):
+    import subprocess
+    run = lambda *a: subprocess.run(['git', *a], cwd=path, check=True, capture_output=True)
+    run('init', '-q')
+    run('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', '0')
+    return run
+
+
+@pytest.mark.skipif(shutil.which('git') is None, reason='needs git')
+def test_one_copy_runs_record_the_commit_and_the_inputs_that_differ_from_it(study, tmp_path):
+    """In place, a later edit changes what a run's manifest names: each run records, when it
+    starts, the commit and its input files that differ from it."""
+    repo = tmp_path
+    run = _git_repo(repo)
+    cuflynx_study.keep_one_copy(repo)
+    out = repo / 'out'
+    study['param_id_output_dir'] = str(out)
+    run('add', 'inputs')
+    run('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'inputs')
+    head = run('rev-parse', 'HEAD').stdout.decode().strip()
+
+    raw = _raw(cuflynx_study.update_study(
+        study, 'runs', {'dir': str(out / 'run'), 'method': 'm', 'status': 'running'}))
+    # out/ and inputs/index.json are not inputs: only the run's own inputs are checked
+    assert raw['runs'][0]['git'] == {'commit': head, 'dirty': {}}
+
+    (repo / 'inputs' / 'params.csv').write_text('edited')
+    (repo / 'inputs' / 'obs2.json').write_text('new')
+    study['param_id_obs_path'] = str(repo / 'inputs' / 'obs2.json')
+    raw = _raw(cuflynx_study.update_study(
+        study, 'runs', {'dir': str(out / 'run'), 'method': 'm', 'status': 'running'}))
+    git = raw['runs'][0]['git']
+    assert git['commit'] == head
+    assert set(git['dirty']) == {os.path.join('inputs', 'params.csv'),
+                                 os.path.join('inputs', 'obs2.json')}
+    assert git['dirty'][os.path.join('inputs', 'params.csv')] == \
+        cuflynx_study._sha256(repo / 'inputs' / 'params.csv')
+
+    # the end of the run keeps the record its start made
+    (repo / 'inputs' / 'ops.py').write_text('edited mid-run')
+    raw = _raw(cuflynx_study.update_study(
+        study, 'runs', {'dir': str(out / 'run'), 'method': 'm', 'status': 'finished'}))
+    assert raw['runs'][0]['git'] == git
+
+
+def test_runs_record_no_git_outside_a_repository_or_one_copy(study, tmp_path):
+    raw = _raw(cuflynx_study.update_study(
+        study, 'runs', {'dir': study['param_id_output_dir'] + '/run', 'status': 'running'}))
+    assert 'git' not in raw['runs'][0]
+    cuflynx_study.keep_one_copy(tmp_path)
+    raw = _raw(cuflynx_study.update_study(
+        study, 'runs', {'dir': study['param_id_output_dir'] + '/run', 'status': 'running'}))
+    if cuflynx_study._git(str(tmp_path), 'rev-parse', '--show-toplevel') is None:
+        assert 'git' not in raw['runs'][0]

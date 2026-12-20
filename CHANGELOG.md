@@ -12,6 +12,11 @@ next release; add to that section as you land a change.
   nested in it, is used where it is, one outside it has one folder `inputs/<kind>/<its name>/`
   overwritten when it changes, and a calibration workflow inside it is not packed. A rerun after
   an edit adds no dated folder (#896).
+- In a one-copy working dir inside a git repository, each `runs` and `sensitivity` entry of the
+  study manifest records `git` when the run starts: the `commit` and, in `dirty`, each of its
+  input files that differs from it (path relative to the repository: sha256, or null when
+  deleted). Inputs used in place change with later edits; this tells whether a commit holds the
+  inputs a run read (`cuflynx_study.git_record`).
 - A module-array connection may name the port types it couples:
   `{"name": "aorta", "port_types": ["vessel_port"]}` in `inp_instances`/`out_instances`
   (physiome_schemas module_array). Without them a connection couples every shared port type, as
