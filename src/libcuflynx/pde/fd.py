@@ -3,26 +3,35 @@ Finite differences: a :class:`~libcuflynx.pde.definition.PDEDefinition` turned i
 nodes of a grid (the method of lines), built symbolically with SymPy so that a solver can print
 them as code and differentiate them.
 
-Each domain gets ``nodes`` equally spaced nodes, at both its ends (``x_i = i h``,
-``h = length / (nodes - 1)``); the spacing stays an expression in the parameters, so a geometry
-parameter can be calibrated. Each derivative in x is replaced by a stencil the user chooses per
-term (``schemes``): ``{'order': p}``, a centred stencil accurate to order p, or
-``{'offsets': [...]}``, the node offsets to use (``[-1, 0]`` is first-order upwind). The weights
-come from :func:`sympy.finite_diff_weights`. Near an end, a stencil is shifted to stay on the
-nodes it may use: the domain's nodes and, at a neumann end, one ghost node set by the boundary
-condition, discretised to the stencil's order. A dirichlet end's node is not a state: its value
-is the condition.
+Each domain gets ``nodes`` equally spaced nodes. On the default vertex grid they lie at both
+its ends (``x_i = i h``, ``h = length / (nodes - 1)``); on the cell grid (``grid='cell'``) the
+domain is split into ``nodes`` equal cells with a node at each centre (``x_i = (i + 1/2) h``,
+``h = length / nodes``), so the end faces lie half a cell beyond the end nodes. The spacing
+stays an expression in the parameters, so a geometry parameter can be calibrated.
+:meth:`FiniteDifference.from_spacing` picks the counts from a largest spacing.
+
+Each derivative in x is replaced by a stencil the user chooses per term (``schemes``):
+``{'order': p}``, a centred stencil accurate to order p, or ``{'offsets': [...]}``, the node
+offsets to use (``[-1, 0]`` is first-order upwind). The weights come from
+:func:`sympy.finite_diff_weights`. Near an end, a stencil is shifted to stay on the nodes it
+may use: the domain's nodes and one ghost node beyond each end with a condition, set by the
+condition at the end face to the stencil's order (a neumann condition by a first-derivative
+stencil there, a dirichlet condition on the cell grid by interpolation to the face). On the
+second-order cell grid a sealed end is zero flux through the end face, the usual
+compartmental cable. A dirichlet end's node on the vertex grid is not a state: its value is the
+condition.
 
 What the definition leaves to the solver stays as symbols in the rates: each membrane output at
 each node (``I_ion__cable_3``) and each in port (its own name). A local term or an in port with
 regions acts at a node in proportion to the overlap of the node's cell (``[x_i - h/2,
-x_i + h/2]``, clipped to the domain) with its regions, so a region that ends between nodes
+x_i + h/2]``, clipped to the domain on the vertex grid) with its regions, so a region that ends between nodes
 gives a result that converges with the grid instead of jumping as a node crosses its end.
 Derived parameters and each domain's own parameter values are substituted, so the rates are in
 the parameters' defaults only. Out ports and outputs are given as their expression at every
 node of their domain, for the solver to interpolate at their point (and delay).
 '''
 
+import math
 from dataclasses import dataclass, field
 
 import sympy as sp
@@ -75,11 +84,11 @@ class SemiDiscreteSystem:
     outputs: list = field(default_factory=list)  # NodeValues
 
 
-def stencil(derivative, offsets):
-    '''The weights of the ``derivative``-th derivative at offset 0 on nodes ``offsets``
-    (unit spacing): exact rationals.'''
+def stencil(derivative, offsets, at=0):
+    '''The weights of the ``derivative``-th derivative (0: interpolation) at ``at`` on nodes
+    ``offsets`` (unit spacing): exact rationals.'''
     offsets = [sp.Integer(o) for o in offsets]
-    return sp.finite_diff_weights(derivative, offsets, 0)[derivative][-1]
+    return sp.finite_diff_weights(derivative, offsets, sp.nsimplify(at))[derivative][-1]
 
 
 def centred_offsets(derivative, order):
@@ -105,13 +114,33 @@ def overlap(regions, lo, hi):
     return sp.Add(*[sp.Max(0, sp.Min(hi, r.stop) - sp.Max(lo, r.start)) for r in regions]) / (hi - lo)
 
 
+GRIDS = ('vertex', 'cell')
+
+
 class FiniteDifference:
     '''A finite-difference discretiser. ``nodes`` is the node count of every domain, or
     ``{domain: count}``. ``schemes`` maps a derivative as the definition writes it after
     parsing (``'Derivative(V(x, t), (x, 2))'``) or a field's name with its derivative order
-    (``'V:2'``), or ``'default'``, to ``{'order': p}`` or ``{'offsets': [...]}``.'''
+    (``'V:2'``), or ``'default'``, to ``{'order': p}`` or ``{'offsets': [...]}``. ``grid`` is
+    ``'vertex'`` (nodes at the ends) or ``'cell'`` (nodes at cell centres).'''
 
-    def __init__(self, pde, nodes, schemes=None):
+    @classmethod
+    def from_spacing(cls, pde, dx, minimum=3, schemes=None, grid='vertex'):
+        '''A discretiser whose spacing on each domain is at most ``dx`` (at the parameters'
+        defaults), with at least ``minimum`` cells (a count, or ``{domain: count}``).'''
+        nodes = {}
+        for d in pde.domains:
+            defaults = {pde.symbols[k]: v for k, v in pde.parameters.items()}
+            length = float(pde.resolve(d.length, d.name).xreplace(defaults))
+            least = minimum[d.name] if isinstance(minimum, dict) else minimum
+            cells = max(int(least), int(math.ceil(length / dx - 1e-9)))
+            nodes[d.name] = cells if grid == 'cell' else cells + 1
+        return cls(pde, nodes, schemes, grid)
+
+    def __init__(self, pde, nodes, schemes=None, grid='vertex'):
+        if grid not in GRIDS:
+            raise CAInputError(f'grid is one of {", ".join(GRIDS)}, not {grid!r}.')
+        self.grid = grid
         if any(d.geometry != 'segment' for d in pde.domains):
             raise CAInputError('The finite-difference discretiser handles segments only.')
         if pde.interfaces:
@@ -141,17 +170,25 @@ class FiniteDifference:
         symmetric = offsets == [-o for o in reversed(offsets)]
         return offsets, accuracy + (symmetric and accuracy % 2)
 
-    def _ghost_order(self, field_name):
-        '''The accuracy the first-derivative condition setting a neumann ghost node needs: the
-        field's scheme accuracy plus its highest x derivative's order less one (the ghost's
-        error is divided by h to that power).'''
+    def _ghost_points(self, field_name):
+        '''The node count (ghost included) of the stencil that sets a ghost node from the
+        condition at the end face. On the vertex grid, a first-derivative stencil one order
+        above the field's scheme accuracy plus its highest x derivative's order less one (the
+        ghost's error is divided by h to that power), so the end node keeps the order. On the
+        cell grid at order 2, the two nodes either side of the face (the finite-volume flux: a
+        sealed end mirrors its end node, the compartmental cable), whose solution keeps order 2
+        though the end cell's local error is lower; at higher orders, one node more than the
+        scheme's accuracy, which keeps that order.'''
         u = self.pde.function(field_name)
         found = [d for rhs in self.pde.rhs.values() for d in rhs.atoms(sp.Derivative)
                  if d.expr == u]
         if not found:
-            return DEFAULT_ORDER
+            return DEFAULT_ORDER + 1
         d = max(found, key=lambda d: d.derivative_count)
-        return self._offsets(d)[1] + d.derivative_count - 1
+        accuracy = self._offsets(d)[1]
+        if self.grid == 'cell':
+            return 2 if accuracy <= 2 else accuracy + 1
+        return accuracy + d.derivative_count
 
     def discretise(self):
         pde = self.pde
@@ -163,8 +200,9 @@ class FiniteDifference:
             d, n = domain.name, self.nodes[domain.name]
             own = pde.substitutions(d)
             length = domain.length.xreplace(own)
-            h = sp.simplify(length / (n - 1))
-            xs = [i * h for i in range(n)]
+            cell = self.grid == 'cell'
+            h = sp.simplify(length / (n if cell else n - 1))
+            xs = [(i + sp.Rational(1, 2)) * h if cell else i * h for i in range(n)]
             grid = DomainGrid(d, n, h, xs, {})
             dirichlet = {(bc.field, bc.end): bc for bc in pde.boundary_conditions
                          if bc.domain == d and bc.type == 'dirichlet'}
@@ -173,30 +211,40 @@ class FiniteDifference:
             for f in pde.fields:
                 for i in range(n):
                     end = 'start' if i == 0 else 'end' if i == n - 1 else None
-                    if end and (f, end) in dirichlet:
+                    if end and (f, end) in dirichlet and not cell:
                         grid.values[(f, i)] = dirichlet[(f, end)].value.xreplace(own)
                     else:
                         grid.values[(f, i)] = sp.Symbol(f'{f}__{d}_{i}', real=True)
-                # a ghost node beyond each neumann end, from the condition at the field's order
-                p = self._ghost_order(f)
+                # a ghost node beyond each end with a condition at its face (a neumann end, or
+                # on the cell grid a dirichlet end), from the condition at the field's order
+                points = self._ghost_points(f)
                 for end, ghost, sign in (('start', -1, -1), ('end', n, 1)):
-                    if (f, end) not in neumann:
+                    bc = neumann.get((f, end)) or (dirichlet.get((f, end)) if cell else None)
+                    if bc is None:
                         continue
-                    base = 0 if end == 'start' else n - 1
-                    offsets = list(range(-1, p)) if end == 'start' else list(range(-p + 1, 2))
-                    weights = stencil(1, offsets)
+                    k = 1 if bc.type == 'neumann' else 0
+                    face = ((-sp.Rational(1, 2) if end == 'start' else n - sp.Rational(1, 2))
+                            if cell else (0 if end == 'start' else n - 1))
+                    nodes = (list(range(-1, points - 1)) if end == 'start'
+                             else list(range(n - points + 1, n + 1)))
+                    if not all(i == ghost or 0 <= i < n for i in nodes):
+                        raise CAInputError(f'Domain {d!r} has too few nodes for the boundary '
+                                           f'condition stencil on {f}: use more nodes.')
                     g = sp.Symbol('ghost')
-                    terms = [w * (g if base + o == ghost else grid.values[(f, base + o)])
-                             for o, w in zip(offsets, weights)]
-                    value = neumann[(f, end)].value.xreplace(own)
-                    grid.values[(f, ghost)] = sp.solve(sp.Add(*terms) / h - sign * value, g)[0]
+                    terms = [w * (g if i == ghost else grid.values[(f, i)])
+                             for i, w in zip(nodes, stencil(k, nodes, face))]
+                    value = bc.value.xreplace(own) * (sign if k else 1)
+                    grid.values[(f, ghost)] = sp.solve(sp.Add(*terms) / h ** k - value, g)[0]
             grids.append(grid)
 
             def weight(regions, i):
                 mine = [r for r in regions if r.domain == d]
                 if not mine:
                     return sp.S.Zero
-                lo, hi = (xs[i] - h / 2 if i else 0), (xs[i] + h / 2 if i < n - 1 else length)
+                if cell:
+                    lo, hi = i * h, (i + 1) * h
+                else:
+                    lo, hi = (xs[i] - h / 2 if i else 0), (xs[i] + h / 2 if i < n - 1 else length)
                 return overlap([type(r)(d, r.start.xreplace(own), r.stop.xreplace(own))
                                 for r in mine], lo, hi)
 

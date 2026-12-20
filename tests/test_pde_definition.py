@@ -270,9 +270,9 @@ def test_a_missing_or_broken_file_is_refused(tmp_path):
 from libcuflynx.pde.fd import FiniteDifference, centred_offsets, stencil  # noqa: E402
 
 
-def _truncation_error(pde, exact, outputs, nodes, schemes, t=0.7):
+def _truncation_error(pde, exact, outputs, nodes, schemes, t=0.7, grid='vertex'):
     '''(max over states of |rate(exact at nodes) - exact du/dt| at time t, the spacing).'''
-    system = FiniteDifference(pde, nodes, schemes).discretise()
+    system = FiniteDifference(pde, nodes, schemes, grid).discretise()
     values = {pde.symbols[k]: v for k, v in pde.parameters.items()}
     u = sp.lambdify(X, exact['V'].subs(values).subs(T, t))
     du_dt = sp.lambdify(X, sp.diff(exact['V'], T).subs(values).subs(T, t))
@@ -290,6 +290,40 @@ def _truncation_error(pde, exact, outputs, nodes, schemes, t=0.7):
     return np.max(np.abs(got - du_dt(x[index]))), float(grid.spacing.subs(values))
 
 
+def _solution_error(pde, exact, outputs, nodes, schemes, grid, t_end):
+    '''(max over states of |solution - exact| at t_end, the spacing): the discretised system,
+    membrane outputs in closed form, integrated by scipy with tolerances far below the
+    spatial error.'''
+    from scipy.integrate import solve_ivp
+    system = FiniteDifference(pde, nodes, schemes, grid).discretise()
+    values = {pde.symbols[k]: v for k, v in pde.parameters.items()}
+    closed = {s: outputs[name].subs(pde.function('V'), m.inputs['membrane/V'])
+              for m in system.membrane_nodes for name, s in m.outputs.items()}
+    rates = sp.lambdify((T, system.states),
+                        [r.xreplace(closed).subs(values) for r in system.rates])
+    (grid_,) = system.grids
+    x = np.array([float(xi.subs(values)) for xi in grid_.x])
+    index = [int(str(s).rsplit('_', 1)[1]) for s in system.states]
+    u = sp.lambdify((X, T), exact['V'].subs(values))
+    sol = solve_ivp(lambda t, y: rates(t, y), (0, t_end), u(x[index], 0), method='DOP853',
+                    rtol=1e-12, atol=1e-13)
+    assert sol.success
+    return np.max(np.abs(sol.y[:, -1] - u(x[index], t_end))), float(grid_.spacing.subs(values))
+
+
+@pytest.mark.parametrize('grid', ['vertex', 'cell'])
+@pytest.mark.parametrize('name', sorted(REFERENCE_CASES))
+@pytest.mark.parametrize('order', [2, 4])
+def test_fd_solutions_converge_at_the_schemes_order(name, order, grid):
+    pde = load_pde_definition(_path(name))
+    exact, outputs = REFERENCE_CASES[name](pde)
+    counts = (20, 40, 80) if grid == 'cell' else (21, 41, 81)
+    h, e = zip(*[_solution_error(pde, exact, outputs, n, {'default': {'order': order}}, grid,
+                                 t_end=2.0)[::-1] for n in counts])
+    orders = observed_orders(h, e)
+    assert min(orders) > order - 0.3, (orders, e)
+
+
 @pytest.mark.parametrize('name', sorted(REFERENCE_CASES))
 @pytest.mark.parametrize('order', [2, 4])
 def test_fd_rates_converge_at_the_schemes_order(name, order):
@@ -298,8 +332,8 @@ def test_fd_rates_converge_at_the_schemes_order(name, order):
     h, e = zip(*[_truncation_error(pde, exact, outputs, n, {'default': {'order': order}})[::-1]
                  for n in (21, 41, 81)])
     orders = observed_orders(h, e)
-    # the ghost node at a neumann end keeps the order (a first derivative condition of the
-    # same order); a one-sided stencil next to a dirichlet end keeps it too
+    # on the vertex grid the ghost node at a neumann end keeps the order (a first derivative
+    # condition one order up); a one-sided stencil next to a dirichlet end keeps it too
     assert min(orders) > order - 0.3, (orders, e)
 
 
@@ -388,3 +422,40 @@ def test_fd_leaves_in_ports_as_symbols_and_gives_out_ports_and_outputs_at_every_
     assert tip.values[5] == system.states[5] - system.membrane_nodes[5].outputs['I_ion']
     v_all = system.outputs[1]
     assert (v_all.name, v_all.x) == ('V_all', None) and v_all.values == system.states
+
+
+def test_the_cell_grid_puts_nodes_at_cell_centres_and_seals_ends_by_zero_face_flux():
+    pde = load_pde_definition(_path('passive_cable_pde.json'))
+    system = FiniteDifference(pde, 5, grid='cell').discretise()
+    (grid,) = system.grids
+    L = pde.symbols['L']
+    assert grid.spacing == L / 5 and grid.x[0] == L / 10 and grid.x[-1] == 9 * L / 10
+    # second order: a sealed end node couples to its one neighbour only, g (V_1 - V_0)
+    V0, V1 = system.states[:2]
+    a, R_a, Cm = _symbols(pde, 'a', 'R_a', 'Cm')
+    I0 = system.membrane_nodes[0].outputs['I_ion']
+    assert sp.simplify(system.rates[0] - (a / (2 * R_a) * (V1 - V0) / (L / 5) ** 2 - I0) / Cm) == 0
+    # a nagumo dirichlet end node is a state on the cell grid
+    pde = load_pde_definition(_path('nagumo_front_pde.json'))
+    assert len(FiniteDifference(pde, 5, grid='cell').discretise().states) == 5
+
+
+def test_the_cell_grid_weights_a_region_by_its_cells():
+    pde = _cable_with_ports()  # r acts on [0, 0.066] of a cable of 0.2
+    system = FiniteDifference(pde, 10, grid='cell').discretise()
+    values = {pde.symbols[k]: v for k, v in pde.parameters.items()}
+    r = pde.symbols['r']
+    weights = [float((-sp.diff(rate, r) / (2 * state)).subs(values) / values[pde.symbols['g_L']])
+               for rate, state in zip(system.rates, system.states)]
+    np.testing.assert_allclose(weights, [1, 1, 1, 0.3] + [0] * 6, atol=1e-12)
+
+
+def test_from_spacing_picks_counts_from_a_largest_spacing():
+    pde = load_pde_definition(_path('passive_cable_pde.json'))  # L = 0.2
+    assert FiniteDifference.from_spacing(pde, 0.03, grid='cell').nodes == {'cable': 7}
+    assert FiniteDifference.from_spacing(pde, 0.02, grid='cell').nodes == {'cable': 10}
+    assert FiniteDifference.from_spacing(pde, 0.02).nodes == {'cable': 11}
+    assert FiniteDifference.from_spacing(pde, 0.1, minimum={'cable': 10},
+                                         grid='cell').nodes == {'cable': 10}
+    with pytest.raises(CAInputError, match='grid is one of'):
+        FiniteDifference(pde, 5, grid='staggered')
