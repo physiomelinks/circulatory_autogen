@@ -17,7 +17,7 @@ from libcuflynx.pde.verification import (boundary_residual, convergence_study, o
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PDE_DIR = os.path.join(HERE, 'test_inputs', 'resources', 'pde')
-EXAMPLE = os.path.join(HERE, 'test_inputs', 'schema_examples', 'two_fibre_synapse_pde.json')
+EXAMPLE = os.path.join(HERE, 'test_inputs', 'schema_examples', 'fibre_with_synapse_pde.json')
 
 
 def _path(name):
@@ -101,20 +101,53 @@ def test_the_passive_cable_reads_as_sympy():
     assert pde.outputs[0].x == pde.symbols['L'] / 2
 
 
-def test_the_example_reads_with_its_couplings_and_domain_parameters():
+def test_the_example_reads_with_its_ports_derived_parameters_and_domain_parameters():
     pde = load_pde_definition(EXAMPLE)
-    assert pde.domain_parameters('pre')['a'] == pytest.approx(0.92e-4)
+    assert pde.domain_parameters('trunk')['a'] == pytest.approx(0.92e-4)
     assert pde.domain_parameters('branch')['a'] == pytest.approx(1.2e-4)
-    assert pde.interfaces == [[('post', 'end'), ('branch', 'start')]]
+    assert pde.domain_parameters('branch')['g_L'] == pytest.approx(0.35 * 3.0 ** 1.5)
+    assert 'g_L' not in pde.parameters and 'g_L' in pde.derived
+    assert pde.interfaces == [[('trunk', 'end'), ('branch', 'start')]]
     assert pde.initial['V'] == 'steady_state'
-    (coupling,) = pde.couplings
-    assert (coupling.source_domain, coupling.delay) == ('pre', pde.symbols['d_rel'])
-    assert coupling.targets[0].stop == pde.symbols['SYN_LEN']
-    assert coupling.targets[0].start == 0
+    (r_syn,) = pde.in_ports()
+    assert (r_syn.name, r_syn.default) == ('r_syn', 0.0)
+    assert r_syn.regions[0].stop == pde.symbols['SYN_LEN'] and r_syn.regions[0].start == 0
+    (tip,) = pde.out_ports()
+    assert (tip.domain, tip.x, tip.delay) == ('branch', pde.symbols['L_TRUNK'] / 2,
+                                              pde.symbols['d_rel'])
     (stim,) = pde.local_terms
     assert stim.regions[0].stop == pde.symbols['STIM_LEN']
-    assert stim.regions[0].domain == 'pre'
+    assert stim.regions[0].domain == 'trunk'
     assert pde.membrane_on('branch').name == 'leak'
+    assert [(o.name, o.domain, o.x) for o in pde.outputs][1] == ('V_trunk', 'trunk', None)
+    # div(a/(2 R_a) grad(V)) is kept as written, and read on a segment as a second derivative
+    a, R_a = _symbols(pde, 'a', 'R_a')
+    V = pde.function('V')
+    assert pde.rhs_written['V'].has(sp.Function('div'))
+    assert pde.rhs['V'].coeff(sp.Derivative(V, (X, 2))) == a / (2 * R_a)
+
+
+def test_derived_parameters_follow_domain_values():
+    doc = _doc('passive_cable_pde.json')
+    doc['parameters'] += [{'name': 'lam', 'expression': 'sqrt(a/(2*R_a*g_L))'},
+                          {'name': 'lam2', 'expression': '2*lam'}]
+    doc['domains'][0]['parameters'] = {'a': '4*a'}
+    pde = parse_pde_definition(doc, _path('passive_cable_pde.json'))
+    a, R_a, g_L = _symbols(pde, 'a', 'R_a', 'g_L')
+    assert pde.derived['lam2'] == 2 * sp.sqrt(a / (2 * R_a * g_L))
+    subs = pde.substitutions('cable')
+    assert subs[pde.symbols['lam2']] == 2 * sp.sqrt(4 * a / (2 * R_a * g_L))
+    assert pde.domain_parameters('cable')['lam'] == pytest.approx((4e-4 / (2 * 0.1 * 0.1)) ** 0.5)
+
+
+@pytest.mark.parametrize('rhs', ['a/(2*R_a)*laplace(V) - I_ion', 'div(a/(2*R_a)*grad(V)) - I_ion',
+                                 'a/(2*R_a)*div(grad(V)) - I_ion'])
+def test_the_operators_read_as_derivatives_on_a_segment(rhs):
+    doc = _doc('passive_cable_pde.json')
+    doc['equations'][0]['rhs'] = rhs
+    pde = parse_pde_definition(doc, _path('passive_cable_pde.json'))
+    written = load_pde_definition(_path('passive_cable_pde.json'))
+    assert sp.simplify(pde.rhs['V'] - written.rhs['V']) == 0
 
 
 def test_names_sympy_knows_stay_the_files_own():
@@ -170,6 +203,27 @@ def _set(path, value):
     (_set(('membranes', 0, 'domains'), ['axon']), "domain 'axon'"),
     (lambda d: d.pop('membranes'), 'I_ion, which is not defined'),
     (_set(('outputs', 0, 'point', 'domain'), 'axon'), "domain 'axon'"),
+    (_set(('outputs', 0, 'domain'), 'cable'), 'problem'),
+    (lambda d: d['parameters'].extend([{'name': 'p', 'expression': 'q'},
+                                       {'name': 'q', 'expression': '2*p'}]), 'in a cycle'),
+    (lambda d: d['parameters'].append({'name': 'p', 'value': 1, 'expression': 'a'}), 'problem'),
+    (lambda d: d['parameters'].append({'name': 'p', 'expression': 'p + 1'}),
+     'p, which cannot be used here'),
+    (_set(('equations', 0, 'rhs'), 'div(I_ion*grad(V))'), 'inside div only'),
+    (_set(('equations', 0, 'rhs'), 'curl(V)'), 'calls curl'),
+    (_set(('equations', 0, 'rhs'), 'y*V'), 'y, which is not defined'),
+    (_set(('ports',), [{'name': 'Vout', 'direction': 'out', 'expression': 'V'}]), 'problem'),
+    (_set(('ports',), [{'name': 'g', 'direction': 'in', 'point': {'domain': 'cable', 'x': 0}}]),
+     'problem'),
+    (_set(('ports',), [{'name': 'Vout', 'direction': 'out', 'expression': 'V*t',
+                        'point': {'domain': 'cable', 'x': 0}}]), 't, which cannot be used here'),
+    (_set(('ports',), [{'name': 'Vout', 'direction': 'out', 'expression': 'V',
+                        'point': {'domain': 'axon', 'x': 0}}]), "domain 'axon'"),
+    (_set(('ports',), [{'name': 'V', 'direction': 'in'}]), "name 'V' is defined more"),
+    (lambda d: (d.__setitem__('ports', [{'name': 'J', 'direction': 'in',
+                                         'regions': [{'domain': 'cable'}]}]),
+                d['boundary_conditions'][0].__setitem__('value', 'J')),
+     'J, which cannot be used here'),
     (_set(('pde_definition_version',), 2), 'problem'),
 ])
 def test_a_malformed_definition_is_refused(edit, message):
@@ -182,7 +236,7 @@ def test_an_equation_using_a_membrane_output_needs_a_membrane_on_every_domain():
         doc['boundary_conditions'] += [
             {'domain': 'bare', 'end': e, 'field': 'V', 'type': 'neumann', 'value': 0}
             for e in ('start', 'end')]
-    _refused(edit, "I_ion on domain 'bare', but no membrane there")
+    _refused(edit, "I_ion is used on domain 'bare', but no membrane there")
 
 
 def test_an_interface_end_takes_no_boundary_condition():
@@ -282,3 +336,55 @@ def test_fd_refuses_too_few_nodes_and_interfaces():
         FiniteDifference(pde, 2)
     with pytest.raises(CAInputError, match='interfaces'):
         FiniteDifference(load_pde_definition(EXAMPLE), 11)
+
+
+def _cable_with_ports():
+    doc = _doc('passive_cable_pde.json')
+    doc['parameters'] += [{'name': 'R_LEN', 'value': 0.066},
+                          {'name': 'g_eff', 'expression': '2*g_L'}]
+    doc['equations'][0]['rhs'] = 'a/(2*R_a)*laplace(V) - I_ion - g_eff*r*V + I_end'
+    doc['ports'] = [
+        {'name': 'r', 'direction': 'in', 'regions': [{'domain': 'cable', 'to': 'R_LEN'}]},
+        {'name': 'I_end', 'direction': 'in', 'default': 0.5},
+        {'name': 'V_tip', 'direction': 'out', 'expression': 'V - I_ion',
+         'point': {'domain': 'cable', 'x': 'L'}, 'delay': 'L/2'}]
+    doc['boundary_conditions'][1]['value'] = 'I_end'
+    doc['outputs'].append({'name': 'V_all', 'expression': 'V', 'domain': 'cable'})
+    return parse_pde_definition(doc, _path('passive_cable_pde.json'))
+
+
+def test_fd_weights_a_region_by_its_overlap_with_each_cell():
+    pde = _cable_with_ports()
+    n = 11
+    system = FiniteDifference(pde, n).discretise()
+    values = {pde.symbols[k]: v for k, v in pde.parameters.items()}
+    r = pde.symbols['r']
+    g_L, Cm = values[pde.symbols['g_L']], values[pde.symbols['Cm']]
+    weights = [float((-sp.diff(rate, r) * Cm / (2 * g_L * state)).subs(values))
+               for rate, state in zip(system.rates, system.states)]
+    h = 0.2 / (n - 1)
+    cells = [h / 2] + [h] * (n - 2) + [h / 2]
+    # the region [0, 0.066] covers the cells of nodes 0-2 and 0.8 of node 3's, [0.05, 0.07]
+    np.testing.assert_allclose(weights, [1, 1, 1, 0.8] + [0] * 7, atol=1e-12)
+    assert sum(w * c for w, c in zip(weights, cells)) == pytest.approx(0.066)
+
+
+def test_fd_leaves_in_ports_as_symbols_and_gives_out_ports_and_outputs_at_every_node():
+    pde = _cable_with_ports()
+    system = FiniteDifference(pde, 6).discretise()
+    r, I_end = pde.symbols['r'], pde.symbols['I_end']
+    assert system.in_ports == [(r, 0.0), (I_end, 0.5)]
+    # derived parameters are substituted: the rates use only the parameters with values
+    free = set().union(*[rate.free_symbols for rate in system.rates])
+    assert pde.symbols['g_eff'] not in free and {r, I_end} <= free
+    assert free <= (set(system.parameters) | set(system.states) | {r, I_end, T}
+                    | {s for m in system.membrane_nodes for s in m.outputs.values()})
+    # I_end is a source everywhere, and at the end also sets the neumann condition (the ghost)
+    assert sp.simplify(sp.diff(system.rates[-1], I_end) - sp.diff(system.rates[2], I_end)) != 0
+    assert sp.simplify(sp.diff(system.rates[0], I_end) - sp.diff(system.rates[2], I_end)) == 0
+    (tip,) = system.out_ports
+    L = pde.symbols['L']
+    assert (tip.name, tip.domain, tip.x, tip.delay) == ('V_tip', 'cable', L, L / 2)
+    assert tip.values[5] == system.states[5] - system.membrane_nodes[5].outputs['I_ion']
+    v_all = system.outputs[1]
+    assert (v_all.name, v_all.x) == ('V_all', None) and v_all.values == system.states

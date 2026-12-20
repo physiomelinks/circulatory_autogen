@@ -14,9 +14,13 @@ condition, discretised to the stencil's order. A dirichlet end's node is not a s
 is the condition.
 
 What the definition leaves to the solver stays as symbols in the rates: each membrane output at
-each node (``I_ion__cable_3``), and each coupling's (possibly delayed) value
-(``V_pre__coupling``), zeroed outside the coupling's targets by an indicator of the region.
-Local terms are written into the rates with the same indicators.
+each node (``I_ion__cable_3``) and each in port (its own name). A local term or an in port with
+regions acts at a node in proportion to the overlap of the node's cell (``[x_i - h/2,
+x_i + h/2]``, clipped to the domain) with its regions, so a region that ends between nodes
+gives a result that converges with the grid instead of jumping as a node crosses its end.
+Derived parameters and each domain's own parameter values are substituted, so the rates are in
+the parameters' defaults only. Out ports and outputs are given as their expression at every
+node of their domain, for the solver to interpolate at their point (and delay).
 '''
 
 from dataclasses import dataclass, field
@@ -48,12 +52,13 @@ class MembraneNode:
 
 
 @dataclass
-class CouplingSource:
-    coupling: object  # definition.Coupling
-    symbol: sp.Symbol  # its value in the rates
+class NodeValues:
+    '''An out port or output: its expression at each node of its domain.'''
+    name: str
     domain: str
-    values: list  # the coupled expression at each node of the source domain
-    x: sp.Expr  # where on the source domain it is read (the solver interpolates)
+    values: list  # Expr in the states, membrane output symbols, parameters and t, per node
+    x: sp.Expr = None  # where it is read (the solver interpolates); None: at every node
+    delay: sp.Expr = sp.S.Zero
 
 
 @dataclass
@@ -65,8 +70,9 @@ class SemiDiscreteSystem:
     initial: list  # Expr per state, or 'steady_state'
     grids: list
     membrane_nodes: list
-    couplings: list
-    outputs: list = field(default_factory=list)  # (name, Expr in the states) at its point
+    in_ports: list = field(default_factory=list)  # (Symbol in the rates, default value)
+    out_ports: list = field(default_factory=list)  # NodeValues
+    outputs: list = field(default_factory=list)  # NodeValues
 
 
 def stencil(derivative, offsets):
@@ -93,8 +99,10 @@ def _fit(offsets, i, lo, hi):
     return [o + shift for o in offsets]
 
 
-def _indicator(region, x):
-    return sp.Piecewise((1, sp.And(x >= region.start, x <= region.stop)), (0, True))
+def overlap(regions, lo, hi):
+    '''The fraction of the cell ``[lo, hi]`` inside the union of ``regions`` (intervals
+    assumed not to overlap one another).'''
+    return sp.Add(*[sp.Max(0, sp.Min(hi, r.stop) - sp.Max(lo, r.start)) for r in regions]) / (hi - lo)
 
 
 class FiniteDifference:
@@ -104,6 +112,8 @@ class FiniteDifference:
     (``'V:2'``), or ``'default'``, to ``{'order': p}`` or ``{'offsets': [...]}``.'''
 
     def __init__(self, pde, nodes, schemes=None):
+        if any(d.geometry != 'segment' for d in pde.domains):
+            raise CAInputError('The finite-difference discretiser handles segments only.')
         if pde.interfaces:
             raise CAInputError('The finite-difference discretiser does not handle interfaces yet: '
                                'join the domains into one, or use the FEniCS discretiser.')
@@ -146,16 +156,14 @@ class FiniteDifference:
     def discretise(self):
         pde = self.pde
         params = [pde.symbols[name] for name in pde.parameters]
-        states, rates, initial, grids = [], [], [], []
-        membrane_nodes, couplings, outputs = [], [], []
-
-        coupling_symbols = {c.name: sp.Symbol(f'{c.name}__coupling', real=True)
-                            for c in pde.couplings}
+        states, rates, initial, grids, membrane_nodes = [], [], [], [], []
+        node_outputs = {}  # domain -> per node {membrane output Symbol: its node Symbol}
 
         for domain in pde.domains:
             d, n = domain.name, self.nodes[domain.name]
-            own = {pde.symbols[k]: v for k, v in domain.parameters.items()}
-            h = sp.simplify(domain.length.subs(own) / (n - 1))
+            own = pde.substitutions(d)
+            length = domain.length.xreplace(own)
+            h = sp.simplify(length / (n - 1))
             xs = [i * h for i in range(n)]
             grid = DomainGrid(d, n, h, xs, {})
             dirichlet = {(bc.field, bc.end): bc for bc in pde.boundary_conditions
@@ -166,7 +174,7 @@ class FiniteDifference:
                 for i in range(n):
                     end = 'start' if i == 0 else 'end' if i == n - 1 else None
                     if end and (f, end) in dirichlet:
-                        grid.values[(f, i)] = dirichlet[(f, end)].value.subs(own)
+                        grid.values[(f, i)] = dirichlet[(f, end)].value.xreplace(own)
                     else:
                         grid.values[(f, i)] = sp.Symbol(f'{f}__{d}_{i}', real=True)
                 # a ghost node beyond each neumann end, from the condition at the field's order
@@ -180,54 +188,63 @@ class FiniteDifference:
                     g = sp.Symbol('ghost')
                     terms = [w * (g if base + o == ghost else grid.values[(f, base + o)])
                              for o, w in zip(offsets, weights)]
-                    value = neumann[(f, end)].value.subs(own)
+                    value = neumann[(f, end)].value.xreplace(own)
                     grid.values[(f, ghost)] = sp.solve(sp.Add(*terms) / h - sign * value, g)[0]
             grids.append(grid)
 
+            def weight(regions, i):
+                mine = [r for r in regions if r.domain == d]
+                if not mine:
+                    return sp.S.Zero
+                lo, hi = (xs[i] - h / 2 if i else 0), (xs[i] + h / 2 if i < n - 1 else length)
+                return overlap([type(r)(d, r.start.xreplace(own), r.stop.xreplace(own))
+                                for r in mine], lo, hi)
+
             membrane = pde.membrane_on(d)
+            node_outputs[d] = []
             for i in range(n):
                 x_i = xs[i]
                 node = {pde.function(f): grid.values[(f, i)] for f in pde.fields}
-                local = {pde.symbols[term.name]: sp.Add(*[
-                    _indicator(r, x_i) for r in term.regions if r.domain == d]) * term.expression
-                    for term in pde.local_terms}
-                coupled = {pde.symbols[c.name]: sp.Add(*[
-                    _indicator(r, x_i) for r in c.targets if r.domain == d]) * coupling_symbols[c.name]
-                    for c in pde.couplings}
+                regional = {pde.symbols[p.name]: weight(p.regions, i) * pde.symbols[p.name]
+                            for p in pde.in_ports() if p.regions is not None}
+                local = {pde.symbols[term.name]: weight(term.regions, i)
+                         * term.expression.xreplace(regional)
+                         for term in pde.local_terms}
+                at = dict(node=node, local=local, regional=regional, own=own, x_i=x_i)
                 outs = {}
                 if membrane:
                     outs = {name: sp.Symbol(f'{name}__{d}_{i}', real=True) for name in membrane.outputs}
-                    inputs = {v: self._at_node(e, node, local, coupled, own, x_i)
-                              for v, e in membrane.inputs.items()}
+                    inputs = {v: self._at_node(e, **at) for v, e in membrane.inputs.items()}
                     membrane_nodes.append(MembraneNode(membrane, d, i, inputs, outs))
                 out_subs = {pde.symbols[k]: v for k, v in outs.items()}
+                node_outputs[d].append(out_subs)
                 for f in pde.fields:
                     u_i = grid.values[(f, i)]
                     if not isinstance(u_i, sp.Symbol):
                         continue
                     rhs = self._derivatives(pde.rhs[f], grid, f, i)
-                    rhs = self._at_node(rhs.subs(out_subs), node, local, coupled, own, x_i)
-                    coefficient = self._at_node(pde.time_coefficients[f], node, local, coupled,
-                                                own, x_i)
+                    rhs = self._at_node(rhs.xreplace(out_subs), **at)
+                    coefficient = self._at_node(pde.time_coefficients[f], **at)
                     states.append(u_i)
                     rates.append(rhs / coefficient)
                     start = pde.initial[f]
                     initial.append(start if start == 'steady_state'
-                                   else start.subs(own).subs(X, x_i))
+                                   else start.xreplace(own).subs(X, x_i))
 
-        for c in pde.couplings:
-            grid = next(g for g in grids if g.name == c.source_domain)
-            own = {pde.symbols[k]: v for k, v in pde.domain(c.source_domain).parameters.items()}
-            values = []
-            for i in range(grid.nodes):
-                node = {pde.function(f): grid.values[(f, i)] for f in pde.fields}
-                values.append(c.expression.subs(node).subs(own))
-            couplings.append(CouplingSource(c, coupling_symbols[c.name], c.source_domain, values,
-                                            c.source_x.subs(own)))
-        for o in pde.outputs:
-            outputs.append(o)
-        return SemiDiscreteSystem(params, states, rates, initial, grids, membrane_nodes, couplings,
-                                  outputs)
+        def node_values(o, delay=sp.S.Zero):
+            grid = next(g for g in grids if g.name == o.domain)
+            own = pde.substitutions(o.domain)
+            values = [o.expression.xreplace(node_outputs[o.domain][i]).xreplace(
+                {pde.function(f): grid.values[(f, i)] for f in pde.fields}).xreplace(own)
+                for i in range(grid.nodes)]
+            x = None if o.x is None else o.x.xreplace(own)
+            return NodeValues(o.name, o.domain, values, x, delay.xreplace(own))
+
+        return SemiDiscreteSystem(
+            params, states, rates, initial, grids, membrane_nodes,
+            in_ports=[(pde.symbols[p.name], p.default) for p in pde.in_ports()],
+            out_ports=[node_values(p, p.delay) for p in pde.out_ports()],
+            outputs=[node_values(o) for o in pde.outputs])
 
     def _derivatives(self, expr, grid, f, i):
         '''``expr`` with each derivative in x replaced by its stencil at node ``i``.'''
@@ -248,5 +265,6 @@ class FiniteDifference:
                              ) / grid.spacing ** d.derivative_count
         return expr.xreplace(subs)
 
-    def _at_node(self, expr, node, local, coupled, own, x_i):
-        return expr.xreplace(local).xreplace(coupled).xreplace(node).subs(own).subs(X, x_i)
+    def _at_node(self, expr, node, local, regional, own, x_i):
+        # in ports first: a local term's value already has its in ports weighted
+        return expr.xreplace(regional).xreplace(local).xreplace(node).xreplace(own).subs(X, x_i)
