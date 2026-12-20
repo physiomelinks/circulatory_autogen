@@ -291,9 +291,17 @@ def _truncation_error(pde, exact, outputs, nodes, schemes, t=0.7, grid='vertex')
 
 
 def _solution_error(pde, exact, outputs, nodes, schemes, grid, t_end):
-    '''(max over states of |solution - exact| at t_end, the spacing): the discretised system,
-    membrane outputs in closed form, integrated by scipy with tolerances far below the
-    spatial error.'''
+    '''(max over states of |solution - exact| at t_end, the spacing).'''
+    x, y, h = _fd_solution(pde, exact, outputs, nodes, schemes, grid, t_end)
+    values = {pde.symbols[k]: v for k, v in pde.parameters.items()}
+    u = sp.lambdify((X, T), exact['V'].subs(values))
+    return np.max(np.abs(y - u(x, t_end))), h
+
+
+def _fd_solution(pde, exact, outputs, nodes, schemes, grid, t_end):
+    '''(the states' positions, their values at t_end, the spacing), started from the exact
+    solution: the discretised system, membrane outputs in closed form, integrated by scipy with
+    tolerances far below the spatial error.'''
     from scipy.integrate import solve_ivp
     system = FiniteDifference(pde, nodes, schemes, grid).discretise()
     values = {pde.symbols[k]: v for k, v in pde.parameters.items()}
@@ -308,7 +316,7 @@ def _solution_error(pde, exact, outputs, nodes, schemes, grid, t_end):
     sol = solve_ivp(lambda t, y: rates(t, y), (0, t_end), u(x[index], 0), method='DOP853',
                     rtol=1e-12, atol=1e-13)
     assert sol.success
-    return np.max(np.abs(sol.y[:, -1] - u(x[index], t_end))), float(grid_.spacing.subs(values))
+    return x[index], sol.y[:, -1], float(grid_.spacing.subs(values))
 
 
 @pytest.mark.parametrize('grid', ['vertex', 'cell'])
@@ -459,3 +467,12 @@ def test_from_spacing_picks_counts_from_a_largest_spacing():
                                          grid='cell').nodes == {'cable': 10}
     with pytest.raises(CAInputError, match='grid is one of'):
         FiniteDifference(pde, 5, grid='staggered')
+
+
+def test_the_finite_element_discretiser_says_how_to_get_fenicsx(monkeypatch):
+    import sys
+    from libcuflynx.pde.fem import FiniteElement
+    monkeypatch.setitem(sys.modules, 'dolfinx', None)
+    pde = load_pde_definition(_path('passive_cable_pde.json'))
+    with pytest.raises(CAInputError, match='conda install -c conda-forge fenics-dolfinx'):
+        FiniteElement(pde, 5).discretise()

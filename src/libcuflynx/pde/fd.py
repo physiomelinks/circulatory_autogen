@@ -68,6 +68,7 @@ class NodeValues:
     values: list  # Expr in the states, membrane output symbols, parameters and t, per node
     x: sp.Expr = None  # where it is read (the solver interpolates); None: at every node
     delay: sp.Expr = sp.S.Zero
+    weights: list = None  # each node's weight in the value at x, where the discretiser gives it
 
 
 @dataclass
@@ -145,7 +146,7 @@ class FiniteDifference:
             raise CAInputError('The finite-difference discretiser handles segments only.')
         if pde.interfaces:
             raise CAInputError('The finite-difference discretiser does not handle interfaces yet: '
-                               'join the domains into one, or use the FEniCS discretiser.')
+                               'join the domains into one.')
         self.pde = pde
         self.nodes = {d.name: (nodes[d.name] if isinstance(nodes, dict) else int(nodes))
                       for d in pde.domains}
