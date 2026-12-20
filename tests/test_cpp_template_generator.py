@@ -560,6 +560,8 @@ def test_provider_api_module_couples_through_ports(user_inputs_dir, resources_di
         'variables_and_units': [['V_heart', 'm3', 'access', 'variable']],
         'api': {'name': 'probe', 'role': 'provider', 'transport': 'cpp_class', 'namespace': 'probe',
                 'class_name': 'Probe',
+                'chamber_enum': {'type': 'probe::Chamber', 'header': 'probe/chambers.hpp',
+                                 'values': {'H': {'volume': 'V_heart'}}},
                 'functions': [{'name': 'get_heart_volume', 'kind': 'get', 'variable': 'V_heart', 'api_units': 'ml'},
                               {'name': 'get_aortic_pressure', 'kind': 'get', 'variable': 'aortic_root/u',
                                'api_units': 'mmHg'},
@@ -581,7 +583,13 @@ def test_provider_api_module_couples_through_ports(user_inputs_dir, resources_di
     source = (model_dir / 'circulation_api.cpp').read_text()
     assert '// heart/q_heart' in source
     assert '// aortic_root/u' in source
-    assert 'class Probe' in (model_dir / 'circulation_api.h').read_text()
+    header = (model_dir / 'circulation_api.h').read_text()
+    assert 'class Probe' in header
+    # the macro that takes the chamber enum from the other model's header is named for the api's
+    # namespace; the generated code names no particular 3D solver
+    assert '#ifdef CVS_WITH_PROBE\n#include "probe/chambers.hpp"' in header
+    for name in ('circulation_api.h', 'circulation_api.cpp', 'api_test_driver.cpp'):
+        assert 'lifex' not in (model_dir / name).read_text().lower()
     _cmake_build(model_dir, model_dir / 'build')
 
 
