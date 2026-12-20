@@ -1,0 +1,24 @@
+{
+  "pde_definition_version": 1,
+  "name": "passive_cable",
+  "description": "A sealed passive cable started in its first cosine mode: V = V0 cos(pi x / L) exp(-(g_L + a/(2 R_a) (pi/L)^2) t / Cm).",
+  "parameters": [
+    {"name": "Cm", "value": 1.0, "units": "uF/cm2", "description": "membrane capacitance"},
+    {"name": "a", "value": 1e-4, "units": "cm", "description": "fibre radius"},
+    {"name": "R_a", "value": 0.1, "units": "kOhm.cm", "description": "axial resistivity"},
+    {"name": "g_L", "value": 0.1, "units": "mS/cm2", "description": "leak conductance"},
+    {"name": "L", "value": 0.2, "units": "cm", "description": "cable length"},
+    {"name": "V0", "value": 1.0, "units": "mV", "description": "initial amplitude"}
+  ],
+  "fields": [{"name": "V", "units": "mV", "initial": "V0*cos(pi*x/L)", "description": "membrane potential relative to rest"}],
+  "equations": [{"field": "V", "lhs": "Cm*Derivative(V, t)", "rhs": "a/(2*R_a)*Derivative(V, x, 2) - I_ion", "description": "the cable equation"}],
+  "domains": [{"name": "cable", "length": "L"}],
+  "boundary_conditions": [
+    {"domain": "cable", "end": "start", "field": "V", "type": "neumann", "value": 0},
+    {"domain": "cable", "end": "end", "field": "V", "type": "neumann", "value": 0}
+  ],
+  "membranes": [{"name": "leak", "cellml": "passive_membrane.cellml", "domains": ["cable"],
+                 "inputs": {"membrane/V": "V", "membrane/g_L": "g_L"},
+                 "outputs": {"I_ion": "membrane/I_ion"}}],
+  "outputs": [{"name": "V_mid", "expression": "V", "point": {"domain": "cable", "x": "L/2"}}]
+}

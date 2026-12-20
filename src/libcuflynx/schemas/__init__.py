@@ -42,6 +42,9 @@ PR and then a new pin, written by ``python -m libcuflynx.schemas.pin_physiome_sc
   which checks what it writes against the schema). CUFLynx draws the same file. The schema is
   closed, so its ``schema_version`` goes up whenever it gains or changes a kind, style or key,
   and a reader refuses a version it does not know.
+* ``pde_definition.schema.json`` -- ``<name>_pde.json``: the mathematics of a 1D PDE system (fields,
+  equations, domains, boundary and interface conditions, local terms, couplings, CellML membranes,
+  outputs), with no discretisation (``libcuflynx.pde``).
 * ``progress.schema.json`` -- ``progress.json``, an output: how far a running Sobol analysis,
   emulator training or profile likelihood is (``libcuflynx.utilities.progress``). Open: a phase
   may carry keys a reader does not know.
@@ -77,6 +80,7 @@ DERIVATIONS_SCHEMA = 'derivations.schema.json'
 PYTHON_DERIVATIONS_SCHEMA = 'python_derivations.schema.json'
 PROVENANCE_GRAPH_SCHEMA = 'provenance_graph.schema.json'
 PROGRESS_SCHEMA = 'progress.schema.json'
+PDE_DEFINITION_SCHEMA = 'pde_definition.schema.json'
 
 
 #: The directory of the pinned physiome_schemas copies, and the pin file in it.

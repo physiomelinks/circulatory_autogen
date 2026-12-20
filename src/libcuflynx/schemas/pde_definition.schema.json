@@ -1,0 +1,443 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/physiomelinks/circulatory_autogen/schemas/pde_definition.schema.json",
+  "title": "libcuflynx 1D PDE definition (<name>_pde.json)",
+  "description": "The mathematics of a system of 1D partial differential equations: its fields, equations, domains (segments of given length), boundary and interface conditions, localised terms, point couplings between segments, and the CellML membrane models evaluated at every node. It says nothing about how the equations are discretised or solved: a discretiser (finite differences, finite elements) and a solver are chosen separately. Expressions are SymPy expressions in the field names, the parameter names, x (position along a domain, from 0 at its start to its length) and t (time). Paths are relative to this file. Read by libcuflynx.pde (load_pde_definition).",
+  "type": "object",
+  "required": [
+    "pde_definition_version",
+    "fields",
+    "equations",
+    "domains",
+    "boundary_conditions"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "pde_definition_version": {
+      "const": 1,
+      "description": "The version of this file's format."
+    },
+    "name": {
+      "type": "string",
+      "description": "A name for the system, used in generated file names and reports."
+    },
+    "description": {
+      "type": "string",
+      "description": "What the system models, for people reading the file."
+    },
+    "parameters": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/parameter"
+      },
+      "description": "The constants the expressions use, with default values. A domain may set its own value of any of them (domain parameters)."
+    },
+    "fields": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/field"
+      },
+      "description": "The unknowns that vary along x and in time, defined on every domain."
+    },
+    "equations": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/equation"
+      },
+      "description": "One evolution equation per field: lhs = rhs, with lhs a coefficient times the field's first time derivative."
+    },
+    "domains": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/domain"
+      },
+      "description": "The 1D segments the fields live on. x runs from 0 at a domain's start to its length at its end."
+    },
+    "boundary_conditions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/boundary_condition"
+      },
+      "description": "A condition on a field at a domain end that no interface joins. Every such end needs one for each field whose equation has a second derivative in x."
+    },
+    "interfaces": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/interface"
+      },
+      "description": "Domain ends joined together: each field is continuous across the join and its fluxes sum to zero (Kirchhoff)."
+    },
+    "local_terms": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/local_term"
+      },
+      "description": "Named terms that are nonzero only on given regions of given domains (a stimulus, a synaptic patch). An equation or a membrane input uses the term by its name; it is 0 elsewhere."
+    },
+    "couplings": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/coupling"
+      },
+      "description": "Values carried from a point of one domain to a region of another, optionally delayed (a pre-synaptic terminal's V driving transmitter release on the post-synaptic fibre). An equation, local term or membrane input uses the coupling by its name; it is 0 outside its target region."
+    },
+    "membranes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/membrane"
+      },
+      "description": "CellML models with one instance per node on their domains (the ODE part: ion channels, gates, pools). Each takes field values and other symbols as inputs and returns outputs the equations use."
+    },
+    "outputs": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/output"
+      },
+      "description": "Time courses recorded during a solve: an expression evaluated at a point of a domain."
+    }
+  },
+  "$defs": {
+    "symbol": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
+      "not": {
+        "enum": ["x", "t"]
+      },
+      "description": "A name usable in an expression: a letter, then letters, digits or underscores; not x or t, which are position and time."
+    },
+    "expression": {
+      "description": "A SymPy expression, written as a string, or a number. Derivative(V, x, 2) is a second derivative in x; Heaviside, exp, Piecewise and the other SymPy functions are available.",
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "number"
+        }
+      ]
+    },
+    "parameter": {
+      "type": "object",
+      "required": ["name", "value"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/symbol"
+        },
+        "value": {
+          "type": "number",
+          "description": "The default value."
+        },
+        "units": {
+          "type": "string",
+          "description": "Units, for reading only (not checked)."
+        },
+        "description": {
+          "type": "string",
+          "description": "What the parameter is."
+        }
+      }
+    },
+    "field": {
+      "type": "object",
+      "required": ["name", "initial"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/symbol"
+        },
+        "units": {
+          "type": "string",
+          "description": "Units, for reading only (not checked)."
+        },
+        "initial": {
+          "description": "The field at t = 0: an expression in x and the parameters, or steady_state (the field and the membrane states at which every time derivative is zero).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/expression"
+            },
+            {
+              "const": "steady_state"
+            }
+          ]
+        },
+        "description": {
+          "type": "string",
+          "description": "What the field is."
+        }
+      }
+    },
+    "equation": {
+      "type": "object",
+      "required": ["field", "lhs", "rhs"],
+      "additionalProperties": false,
+      "properties": {
+        "field": {
+          "$ref": "#/$defs/symbol",
+          "description": "The field this equation evolves."
+        },
+        "lhs": {
+          "$ref": "#/$defs/expression",
+          "description": "A coefficient (free of derivatives) times Derivative(<field>, t)."
+        },
+        "rhs": {
+          "$ref": "#/$defs/expression",
+          "description": "The right-hand side: may use derivatives in x of the fields up to second order, the parameters, the local terms, the couplings and the membranes' outputs."
+        },
+        "description": {
+          "type": "string",
+          "description": "What the equation states."
+        }
+      }
+    },
+    "domain": {
+      "type": "object",
+      "required": ["name", "length"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/symbol"
+        },
+        "length": {
+          "$ref": "#/$defs/expression",
+          "description": "The domain's length: an expression in the parameters."
+        },
+        "parameters": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/symbol"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/expression"
+          },
+          "description": "Parameter values on this domain only, overriding the defaults: each an expression in the parameters (a = a_pre)."
+        },
+        "description": {
+          "type": "string",
+          "description": "What the domain is."
+        }
+      }
+    },
+    "end": {
+      "type": "object",
+      "required": ["domain", "end"],
+      "additionalProperties": false,
+      "properties": {
+        "domain": {
+          "$ref": "#/$defs/symbol",
+          "description": "The domain."
+        },
+        "end": {
+          "enum": ["start", "end"],
+          "description": "start is x = 0, end is x = the domain's length."
+        }
+      }
+    },
+    "boundary_condition": {
+      "type": "object",
+      "required": ["domain", "end", "field", "type", "value"],
+      "additionalProperties": false,
+      "properties": {
+        "domain": {
+          "$ref": "#/$defs/symbol",
+          "description": "The domain."
+        },
+        "end": {
+          "enum": ["start", "end"],
+          "description": "start is x = 0, end is x = the domain's length."
+        },
+        "field": {
+          "$ref": "#/$defs/symbol",
+          "description": "The field the condition sets."
+        },
+        "type": {
+          "enum": ["dirichlet", "neumann"],
+          "description": "dirichlet sets the field's value; neumann sets its derivative along the outward normal (d/dx at the end, -d/dx at the start). A sealed cable end is neumann 0."
+        },
+        "value": {
+          "$ref": "#/$defs/expression",
+          "description": "The value: an expression in t and the parameters."
+        }
+      }
+    },
+    "interface": {
+      "type": "object",
+      "required": ["ends"],
+      "additionalProperties": false,
+      "properties": {
+        "ends": {
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "$ref": "#/$defs/end"
+          },
+          "description": "The domain ends that meet at the join."
+        }
+      }
+    },
+    "region": {
+      "type": "object",
+      "required": ["domain"],
+      "additionalProperties": false,
+      "properties": {
+        "domain": {
+          "$ref": "#/$defs/symbol",
+          "description": "The domain."
+        },
+        "from": {
+          "$ref": "#/$defs/expression",
+          "description": "Where the region starts on the domain (default 0)."
+        },
+        "to": {
+          "$ref": "#/$defs/expression",
+          "description": "Where it ends (default the domain's length)."
+        }
+      }
+    },
+    "local_term": {
+      "type": "object",
+      "required": ["name", "expression", "regions"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/symbol"
+        },
+        "expression": {
+          "$ref": "#/$defs/expression",
+          "description": "Its value on its regions: an expression in x, t, the fields and the parameters."
+        },
+        "regions": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/region"
+          },
+          "description": "Where the term is nonzero."
+        },
+        "description": {
+          "type": "string",
+          "description": "What the term is."
+        }
+      }
+    },
+    "point": {
+      "type": "object",
+      "required": ["domain", "x"],
+      "additionalProperties": false,
+      "properties": {
+        "domain": {
+          "$ref": "#/$defs/symbol",
+          "description": "The domain."
+        },
+        "x": {
+          "$ref": "#/$defs/expression",
+          "description": "The position on the domain: an expression in the parameters."
+        }
+      }
+    },
+    "coupling": {
+      "type": "object",
+      "required": ["name", "expression", "source", "targets"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/symbol"
+        },
+        "expression": {
+          "$ref": "#/$defs/expression",
+          "description": "What is carried: an expression in the fields and the membranes' outputs, evaluated at the source point."
+        },
+        "source": {
+          "$ref": "#/$defs/point",
+          "description": "Where the expression is evaluated."
+        },
+        "targets": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/region"
+          },
+          "description": "Where its value is available."
+        },
+        "delay": {
+          "$ref": "#/$defs/expression",
+          "description": "A delay in time: the target sees the source's value this long ago (the value at t = 0 before then). An expression in the parameters; default 0."
+        },
+        "description": {
+          "type": "string",
+          "description": "What the coupling is."
+        }
+      }
+    },
+    "cellml_variable": {
+      "type": "string",
+      "pattern": "^[A-Za-z_][A-Za-z0-9_]*/[A-Za-z_][A-Za-z0-9_]*$",
+      "description": "A variable of the CellML model as component/variable."
+    },
+    "membrane": {
+      "type": "object",
+      "required": ["cellml", "domains", "inputs", "outputs"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/symbol",
+          "description": "A name for the membrane, used in reports."
+        },
+        "cellml": {
+          "type": "string",
+          "description": "The CellML file, relative to this file."
+        },
+        "domains": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/symbol"
+          },
+          "description": "The domains with an instance of this model at every node. A domain has at most one membrane."
+        },
+        "inputs": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/cellml_variable"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/expression"
+          },
+          "description": "CellML variable to the expression that sets it at each node: in the fields, the parameters, x, t, the local terms and the couplings."
+        },
+        "outputs": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/symbol"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/cellml_variable"
+          },
+          "description": "Symbol the equations use to the CellML variable that gives it at each node (I_ion: membrane/I_ion)."
+        }
+      }
+    },
+    "output": {
+      "type": "object",
+      "required": ["name", "expression", "point"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/symbol"
+        },
+        "expression": {
+          "$ref": "#/$defs/expression",
+          "description": "What is recorded: an expression in the fields and the membranes' outputs."
+        },
+        "point": {
+          "$ref": "#/$defs/point",
+          "description": "Where it is recorded."
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "pde_definition_version": 1,
+  "name": "nagumo_front",
+  "description": "The Nagumo equation's travelling front V = 1 / (1 + exp((x - x0 - c t) / w)), w = sqrt(2 D / k), c = sqrt(k D / 2) (1 - 2 alpha), held at its exact values at both ends.",
+  "parameters": [
+    {"name": "D", "value": 1.0, "description": "diffusivity"},
+    {"name": "k", "value": 1.0, "description": "reaction rate"},
+    {"name": "alpha", "value": 0.25, "description": "threshold"},
+    {"name": "L", "value": 20.0, "description": "domain length"},
+    {"name": "x0", "value": 5.0, "description": "front position at t = 0"}
+  ],
+  "fields": [{"name": "V", "initial": "1/(1 + exp((x - x0)/sqrt(2*D/k)))"}],
+  "equations": [{"field": "V", "lhs": "Derivative(V, t)", "rhs": "D*Derivative(V, x, 2) - I_ion"}],
+  "domains": [{"name": "line", "length": "L"}],
+  "boundary_conditions": [
+    {"domain": "line", "end": "start", "field": "V", "type": "dirichlet",
+     "value": "1/(1 + exp((0 - x0 - sqrt(k*D/2)*(1 - 2*alpha)*t)/sqrt(2*D/k)))"},
+    {"domain": "line", "end": "end", "field": "V", "type": "dirichlet",
+     "value": "1/(1 + exp((L - x0 - sqrt(k*D/2)*(1 - 2*alpha)*t)/sqrt(2*D/k)))"}
+  ],
+  "membranes": [{"name": "cubic", "cellml": "nagumo_membrane.cellml", "domains": ["line"],
+                 "inputs": {"membrane/V": "V", "membrane/k": "k", "membrane/alpha": "alpha"},
+                 "outputs": {"I_ion": "membrane/I_ion"}}],
+  "outputs": [{"name": "V_mid", "expression": "V", "point": {"domain": "line", "x": "L/2"}}]
+}
