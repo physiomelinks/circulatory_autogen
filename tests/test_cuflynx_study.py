@@ -1158,8 +1158,9 @@ def test_one_copy_is_kept_through_index_writes_and_can_be_turned_off(tmp_path):
                        .split(os.sep)[2])
 
 
-def test_one_copy_tells_apart_two_files_of_one_name(tmp_path):
+def test_one_copy_tells_apart_two_files_of_one_name(tmp_path, monkeypatch):
     """Two steps' params_for_id.csv from different folders keep a copy each."""
+    monkeypatch.setattr('tempfile.tempdir', str(tmp_path / 'tmp'))
     work = tmp_path / 'work'
     cuflynx_study.keep_one_copy(work)
     for step in ('kir', 'nka'):
@@ -1258,3 +1259,21 @@ def test_one_copy_keeps_two_files_of_one_stem_apart(tmp_path):
     assert cuflynx_study.latest_input(work, 'model', 'target.cellml') == str(work / cellml)
     assert cuflynx_study.store_input(work, 'model', b'<model>2</model>', 'target.cellml') == cellml
     assert cuflynx_study.latest_input(work, 'model', 'target.omex') == str(work / omex)
+
+
+def test_one_copy_uploads_of_one_name_overwrite_one_copy(tmp_path, monkeypatch):
+    """An app stores each upload from a new temporary folder: that is not a new input."""
+    import tempfile
+    (tmp_path / 'tmp').mkdir()
+    monkeypatch.setattr(tempfile, 'tempdir', str(tmp_path / 'tmp'))
+    work = tmp_path / 'work'
+    cuflynx_study.keep_one_copy(work)
+    stored = set()
+    for content in ('a', 'b'):
+        upload = tempfile.mkdtemp(prefix='cuflynx_uploads_')
+        path = os.path.join(upload, 'katp_obs_data.json')
+        with open(path, 'w') as handle:
+            handle.write(content)
+        stored.add(cuflynx_study.store_input(work, 'obs_data', path))
+    assert stored == {os.path.join('inputs', 'obs_data', 'katp_obs_data', 'katp_obs_data.json')}
+    assert (work / stored.pop()).read_text() == 'b'

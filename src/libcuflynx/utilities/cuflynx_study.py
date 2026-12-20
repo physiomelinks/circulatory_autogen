@@ -529,8 +529,11 @@ def _place_one_copy(root, kind, sources, main, files, digest, origin, slot=None)
     files overwritten with ``sources``. Files no longer in it are left, so another input
     sharing the folder keeps what it reads. Another input with the same slot takes
     ``<slot>_<extension>`` (``target.omex`` beside ``target.cellml``), and one from another
-    ``origin`` ``<slot>_2``, ``_3``... ``slot`` names the folder instead of :func:`_slot`."""
+    ``origin`` ``<slot>_2``, ``_3``... An origin in the temporary directory (an app's upload)
+    is no identity, so it overwrites the slot of its name. ``slot`` names the folder instead of :func:`_slot`."""
     origin = os.path.realpath(origin) if origin else None
+    if origin and _inside(origin, os.path.realpath(tempfile.gettempdir())):
+        origin = None  # an upload's temporary copy names a new folder each time: no identity
     versions = read_index(root)
     parent = os.path.join(INPUTS_DIR, kind)
     base = slot or _slot(kind, sources, main)
