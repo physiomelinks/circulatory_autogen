@@ -207,3 +207,78 @@ def test_a_missing_or_broken_file_is_refused(tmp_path):
     bad.write_text('{')
     with pytest.raises(CAInputError, match='is not JSON'):
         load_pde_definition(str(bad))
+
+
+# --------------------------------------------------------------------------------------------
+# finite differences: the discretised rates converge to the exact ones at the scheme's order
+# --------------------------------------------------------------------------------------------
+
+from libcuflynx.pde.fd import FiniteDifference, centred_offsets, stencil  # noqa: E402
+
+
+def _truncation_error(pde, exact, outputs, nodes, schemes, t=0.7):
+    '''(max over states of |rate(exact at nodes) - exact du/dt| at time t, the spacing).'''
+    system = FiniteDifference(pde, nodes, schemes).discretise()
+    values = {pde.symbols[k]: v for k, v in pde.parameters.items()}
+    u = sp.lambdify(X, exact['V'].subs(values).subs(T, t))
+    du_dt = sp.lambdify(X, sp.diff(exact['V'], T).subs(values).subs(T, t))
+    (grid,) = system.grids
+    x = np.array([float(xi.subs(values)) for xi in grid.x])
+    out_symbols = [s for m in system.membrane_nodes for s in m.outputs.values()]
+    out_exprs = [outputs[name].subs(pde.function('V'), m.inputs['membrane/V'])
+                 for m in system.membrane_nodes for name in m.outputs]
+    args = list(system.states) + out_symbols
+    rates = sp.lambdify(args, [r.subs(values).subs(T, t) for r in system.rates])
+    outs = sp.lambdify(system.states, [e.subs(values).subs(T, t) for e in out_exprs])
+    index = [int(str(s).rsplit('_', 1)[1]) for s in system.states]
+    y = list(u(x[index]))
+    got = np.array(rates(*y, *outs(*y)), float)
+    return np.max(np.abs(got - du_dt(x[index]))), float(grid.spacing.subs(values))
+
+
+@pytest.mark.parametrize('name', sorted(REFERENCE_CASES))
+@pytest.mark.parametrize('order', [2, 4])
+def test_fd_rates_converge_at_the_schemes_order(name, order):
+    pde = load_pde_definition(_path(name))
+    exact, outputs = REFERENCE_CASES[name](pde)
+    h, e = zip(*[_truncation_error(pde, exact, outputs, n, {'default': {'order': order}})[::-1]
+                 for n in (21, 41, 81)])
+    orders = observed_orders(h, e)
+    # the ghost node at a neumann end keeps the order (a first derivative condition of the
+    # same order); a one-sided stencil next to a dirichlet end keeps it too
+    assert min(orders) > order - 0.3, (orders, e)
+
+
+def test_fd_stencils():
+    assert centred_offsets(2, 2) == [-1, 0, 1] and centred_offsets(2, 4) == [-2, -1, 0, 1, 2]
+    assert centred_offsets(1, 2) == [-1, 0, 1]
+    assert stencil(2, [-1, 0, 1]) == [1, -2, 1]
+    assert stencil(1, [-1, 0]) == [-1, 1]
+
+
+def test_fd_dirichlet_nodes_are_not_states_and_neumann_nodes_are():
+    pde = load_pde_definition(_path('nagumo_front_pde.json'))
+    system = FiniteDifference(pde, 11).discretise()
+    assert [str(s) for s in system.states] == [f'V__line_{i}' for i in range(1, 10)]
+    assert len(system.membrane_nodes) == 11
+    pde = load_pde_definition(_path('passive_cable_pde.json'))
+    system = FiniteDifference(pde, 11).discretise()
+    assert len(system.states) == 11 and len(system.initial) == 11
+
+
+@pytest.mark.parametrize('schemes, message', [
+    ({'default': {'order': 3}}, 'even order'),
+    ({'V:2': {'offsets': [0, 1]}}, 'too few'),
+])
+def test_fd_refuses_bad_schemes(schemes, message):
+    pde = load_pde_definition(_path('passive_cable_pde.json'))
+    with pytest.raises(CAInputError, match=message):
+        FiniteDifference(pde, 11, schemes).discretise()
+
+
+def test_fd_refuses_too_few_nodes_and_interfaces():
+    pde = load_pde_definition(_path('passive_cable_pde.json'))
+    with pytest.raises(CAInputError, match='at least 3 nodes'):
+        FiniteDifference(pde, 2)
+    with pytest.raises(CAInputError, match='interfaces'):
+        FiniteDifference(load_pde_definition(EXAMPLE), 11)
