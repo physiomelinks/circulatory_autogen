@@ -772,6 +772,7 @@ class CVS0DCppGenerator(object):
             namespace=api.get('namespace', 'cuflynx'),
             class_name=api.get('class_name', 'Circulation'),
             chamber_header=enum.get('header'),
+            build_macro=enum.get('build_macro') or f"CVS_WITH_{api.get('namespace', 'cuflynx').upper()}",
             chamber_type=enum.get('type', 'Chamber'),
             provider_vessel=prov['vessel'],
         )

@@ -207,7 +207,7 @@ The class generated for a provider api, e.g. `lifex::Circulation`. It owns a `Mo
 
 **Solver restarts:** a value set from outside is a discontinuity for CVODE's multistep history, so setters raise `inputsChanged_`. `advance()` then calls `reinitialiseSolver()` before the next step.
 
-**Chamber enum:** with `-DCVS_WITH_LIFEX`, `chamber_enum.type` (e.g. `iheart::Chamber`) comes from `chamber_enum.header`. Otherwise an enum with the value names from the api block (`LA`, `LV`, …) is declared in the generated header.
+**Chamber enum:** when `chamber_enum.header` is given, building with `-D<build_macro>` takes `chamber_enum.type` (e.g. `heart::Chamber`) from that header. `build_macro` is `chamber_enum.build_macro`, or `CVS_WITH_<NAMESPACE>` (e.g. `CVS_WITH_HEART3D` for namespace `heart3d`). Otherwise, or without a header, an enum with the value names from the api block (`LA`, `LV`, …) is declared in the generated header.
 
 **Getting from a Compartment to a Chamber:** `extrapolate` converts lifex's `Compartment` keys to `Chamber` with `static_cast`. This assumes both enums list the chambers in the same order.
 
@@ -252,7 +252,8 @@ Added for the provider templates:
 | `chambers` | from `chamber_enum.values`: `{name, <field>: ModelRef, ...}` |
 | `chamber_units` | factors for `chamber_enum.units` (`pressure`, `volume`) |
 | `namespace`, `class_name` | where the class goes and what it's called |
-| `chamber_type`, `chamber_header` | the enum type and lifex header |
+| `chamber_type`, `chamber_header` | the enum type and the header that declares it in the other model |
+| `build_macro` | `chamber_enum.build_macro`, or `CVS_WITH_<NAMESPACE>` |
 | `provider_vessel` | the provider's module-array row name |
 
 ## `api` blocks in brief

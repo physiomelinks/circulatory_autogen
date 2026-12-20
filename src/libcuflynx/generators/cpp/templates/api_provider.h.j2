@@ -3,8 +3,10 @@
 // {{ class_name }} wraps the generated 0D model (Model0d) behind the interface declared in the
 // api block of its module config ({{ api.get('description', '') | truncate(160) }})
 //
-// Build with -DCVS_WITH_LIFEX (and lifex's include path) to use {{ chamber_type }} from
+{% if chamber_header %}
+// Build with -D{{ build_macro }} (and {{ namespace }}'s include path) to use {{ chamber_type }} from
 // {{ chamber_header }}; otherwise an equivalent enum is declared here.
+{% endif %}
 #pragma once
 
 #include <map>
@@ -17,15 +19,17 @@
 {% set ch_ns, _, ch_name = chamber_type.rpartition('::') %}
 {% set cp_type = (api.get('chamber_enum') or {}).get('compartment_type', chamber_type) %}
 {% set cp_ns, _, cp_name = cp_type.rpartition('::') %}
-#ifdef CVS_WITH_LIFEX
 {% if chamber_header %}
+#ifdef {{ build_macro }}
 #include "{{ chamber_header }}"
-{% endif %}
 #endif
+{% endif %}
 
 namespace {{ namespace }}
 {
-#ifndef CVS_WITH_LIFEX
+{% if chamber_header %}
+#ifndef {{ build_macro }}
+{% endif %}
 {% if chambers %}
 {% if ch_ns %}
 namespace {{ ch_ns }}
@@ -44,7 +48,9 @@ using {{ cp_name }} = {{ ch_name }};
 } // namespace {{ ch_ns }}
 {% endif %}
 {% endif %}
+{% if chamber_header %}
 #endif
+{% endif %}
 
 class {{ class_name }}
 {
