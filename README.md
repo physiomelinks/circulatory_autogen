@@ -16,12 +16,12 @@ BETA MODE: This AI-generated tutorial can be used to further understand the code
 
 # C++ models and coupled 1D–0D models
 
-> **Note:** this section documents the branch [`devel_1d0dcoupler_mpi`](https://github.com/beatriceghitti/circulatory_autogen/tree/devel_1d0dcoupler_mpi) of a fork of Circulatory Autogen (CA). This branch will be merged with the official [circulatory_autogen release](https://github.com/physiomelinks/circulatory_autogen/tree/release/0.8.0) and this section will be integrated with the existing documentation (main / tutorial) later [TO DO].
+> **Note:** this section documents the branch [`devel_1d0dcoupler_mpi`](https://github.com/beatriceghitti/circulatory_autogen/tree/devel_1d0dcoupler_mpi) of a fork of Circulatory Autogen (CA). This branch will be merged with the official [circulatory_autogen release](https://github.com/physiomelinks/circulatory_autogen/tree/release/0.8.0) and this section will be integrated with the existing documentation (main / tutorial) later [TO UPDATE].
 
 With `model_type: cpp`, CA generates a C++ version of a model, which runs without OpenCOR:
 
 - **Fully 0D model.** One C++ program integrates the 0D model, which is the CellML model translated into C++ by libCellML. It can use CVODE (SUNDIALS), PETSc or an explicit method.
-- **Coupled 1D–0D model (hybrid model).** Some vessels of the vessel array are 1D vessels, and the other modules form the 0D model. The 1D network is simulated by the Python 1D blood flow solver [`py-heterodim-hemo-solver`](https://github.com/beatriceghitti/py-heterodim-hemo-solver/tree/devel_coupler_mpi) [CHANGE THIS], folder `codes-1d-0d-varyng-params-tube-laws-CAcoupler`. The 0D model is simulated by a generated C++ program, the 0D solver `main0d`. A C++ coupler orchestrates the 1D-0D coupling and relays the messages between the two solvers. The three programs run together as one MPI job.
+- **Coupled 1D–0D model (hybrid model).** Some vessels of the vessel array are 1D vessels, and the other modules form the 0D model. The 1D network is simulated by the Python 1D blood flow solver [`py-heterodim-hemo-solver`](https://github.com/ABI-Animus-Laboratory/py-heterodim-hemo-solver/tree/devel_coupler_mpi), folder `codes-1d-0d-varyng-params-tube-laws-CAcoupler`. The 0D model is simulated by a generated C++ program, the 0D solver `main0d`. A C++ coupler orchestrates the 1D-0D coupling and relays the messages between the two solvers. The three programs run together as one MPI job.
 
 **Contents**
 
@@ -47,7 +47,7 @@ The installation of everything below is described in [`requirements_cpp/REQUIREM
 | MPI (Open MPI) | Coupled models, and PETSc |
 | nlohmann-json | The coupler (coupled models) |
 | Python with `numpy`, `scipy`, `pandas`, `matplotlib` and `mpi4py` | The 1D solver (coupled models) |
-| The 1D solver, [`py-heterodim-hemo-solver`](https://github.com/beatriceghitti/py-heterodim-hemo-solver/tree/devel_coupler_mpi), branch `devel_coupler_mpi` | Coupled models |
+| The 1D solver, [`py-heterodim-hemo-solver`](https://github.com/ABI-Animus-Laboratory/py-heterodim-hemo-solver/tree/devel_coupler_mpi), branch `devel_coupler_mpi` | Coupled models |
 
 **One MPI for all the programs.** A coupled simulation is one MPI job. `mpirun`, the coupler, `main0d`, PETSc (if used) and `mpi4py` must all use the same MPI installation. Otherwise the job hangs or stops at start-up. On a cluster, load the same MPI module (e.g., `module load mpi/openmpi-x86_64` on the ABI HPC) before building and before every run. Build `mpi4py` from source against that MPI. `src/coupler/launch_coupled_mpi.bash` checks this before every coupled run.
 
@@ -319,7 +319,7 @@ The folder [`resources/coupler`](resources/coupler) contains test models for the
 - **Each test has its own user inputs file**, which replaces `user_run_files/user_inputs.yaml`. Set `user_inputs_path_override` in `user_run_files/user_inputs.yaml` to the absolute path of the user inputs file of the test. All the inputs then come from that file, and its relative paths are relative to its folder.
 - **A comparison needs the same parameters.** Compare a fully 0D, a hybrid and a fully 1D model of the same network only if they have the same parameters (geometry, wall and blood properties, terminals, inflow), and compare periodic cycles of the runs (`plot_simulation_results.py` plots the last cycles of each run by default). The table [Counterparts](#counterparts) lists the counterparts in `resources/coupler`, and what differs between them. After you change a parameter of a model, change it in its counterparts too, and generate them again. In a fully 1D model, also check the values of `input.ini` that are not parameters of the 0D model. For example, the outlet pressure `Pout` of its RCR terminals must equal the outlet pressure `u_out` of the 0D terminals: a difference shifts all the pressures.
 - **The 1D vessels are elastic.** The 1D solver has no wall viscosity: the only dissipation in the 1D vessels is the friction of the blood. The 0D vessels with a `material_prop_visco_const` module are viscoelastic. So a hybrid model differs from a viscoelastic fully 0D counterpart in the walls of the vessels that are 1D in the hybrid model. In the 1D vessels, expect high-frequency oscillations and steeper wave fronts, which the viscoelastic walls of the 0D vessels damp. For a comparison with the same wall model, use the elastic fully 0D models (`adan56_0d_elastic`, `aortic_bif_0d_nonlinear_elastic`).
-- **More fully 1D tests** are in the folder [`resources/runs`](https://github.com/beatriceghitti/py-heterodim-hemo-solver/tree/devel_coupler_mpi/resources/runs) [TO CHANGE] of the 1D solver (see its section [Test cases](https://github.com/beatriceghitti/py-heterodim-hemo-solver/tree/devel_coupler_mpi#test-cases)). They run the 1D solver alone.
+- **More fully 1D tests** are in the folder [`resources/runs`](https://github.com/ABI-Animus-Laboratory/py-heterodim-hemo-solver/tree/devel_coupler_mpi/resources/runs) of the 1D solver (see its section [Test cases](https://github.com/ABI-Animus-Laboratory/py-heterodim-hemo-solver/tree/devel_coupler_mpi#test-cases)). They run the 1D solver alone.
 
 ### Running a test
 
