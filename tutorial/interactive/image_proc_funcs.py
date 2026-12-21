@@ -723,6 +723,27 @@ class VesselNetwork():
 
         print('Network Solved!')
 
+    def use_library_versions(self, inp_data_dict=None):
+        """Retype the vessels generate_module_array names as the microvasculature's old inlet,
+        outlet and junction types (``artery_inlet``, ``artery_Min``, ...) to the module library's
+        versions, as ``cuflynx-upgrade junctions`` does: the library's renames.json says which."""
+        import tempfile
+        from libcuflynx.junction_upgrade import config_index, convert_records, library_entries
+        from libcuflynx.utilities.config_schemas import module_array_csv_to_records
+        from libcuflynx.utilities.module_library import ModuleSources
+
+        library_dirs = ModuleSources(inp_data_dict or {}).library_dirs
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, 'module_array.csv')
+            self.vessel_df.to_csv(path, index=False)
+            records = convert_records(module_array_csv_to_records(path),
+                                      library_entries(library_dirs), config_index(library_dirs))[0]
+        if [r['name'] for r in records] != list(self.vessel_df['name']):
+            raise ValueError('The module library splits or removes a vessel of this network; '
+                             'run cuflynx-upgrade junctions on the written module array instead.')
+        self.vessel_df['module_type'] = [r['module_type'] for r in records]
+        self.vessel_df['module_subtype'] = [r['module_subtype'] for r in records]
+
     def generate_parameter_array(self, inp_data_dict=None):
         """parameter_df for the module array in self.vessel_df: a row (value -1, TO_DO) for each
         constant of each vessel's module, and the global constants with their defaults.
@@ -1150,7 +1171,11 @@ class VesselNetwork():
             vessel_param_df['u_0'] = vessel_param_df['vessel_name'].map(result_lookup_map)
 
             # the pressure boundary conditions of the open ends (generation asks for them as the
-            # inlet vessels' u_in and the outlet vessels' u_out)
+            # inlet vessels' u_in and the outlet vessels' u_out); object columns, as they hold
+            # 'to_fill' strings beside the numbers
+            for column in ('u_in', 'u_out'):
+                if column in vessel_param_df:
+                    vessel_param_df[column] = vessel_param_df[column].astype(object)
             for _, row in network_vessels_df.iterrows():
                 at = vessel_param_df['vessel_name'] == row['name']
                 if not row['inp_instances'] and 'u_in' in vessel_param_df:
@@ -2776,6 +2801,7 @@ def run_image_to_model(target_image_path, resources_path, ilastik_path, model_pa
                                     vessel_centroids=vessel_centroids)
 
     vessel_network.generate_module_array()
+    vessel_network.use_library_versions()
 
     module_array_csv_filepath_resources = resources_path / 'image_to_model_module_array.csv'
     module_array_csv_filepath_user_output = output_dir / 'image_to_model_module_array.csv'

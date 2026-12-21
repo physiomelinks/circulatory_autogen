@@ -5,6 +5,14 @@ next release; add to that section as you land a change.
 
 ## Unreleased
 
+### Fixed
+
+- The image-to-model tutorial pipeline names its inlet, outlet and junction vessels with the module
+  library's types (`artery pv_micro` where it wrote `artery_inlet pv_micro`, as `cuflynx-upgrade
+  junctions` converts them): since the built-in modules were removed, generating its parameters
+  stopped with "No module config defines module_type 'artery_inlet'". With pandas 3 it also
+  stopped setting the open ends' pressures.
+
 ### Added
 
 - A working dir tracked by git can keep one copy of each input (`cuflynx_study.keep_one_copy`,
