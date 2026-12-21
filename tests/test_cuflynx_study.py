@@ -1332,3 +1332,30 @@ def test_one_copy_copies_only_the_library_units_the_model_needs(tmp_path, monkey
     kept = cuflynx_study._units_the_model_needs(system, [str(config)], files, ['modules/v'])
     assert sorted(kept) == ['modules/a/a_units.cellml', 'modules/b/b_units.cellml',
                             'modules/v/x/x.cellml']
+
+
+def test_one_copy_names_a_library_the_model_needs_nothing_from_where_it_is(
+        study, tmp_path, monkeypatch):
+    """When no units file of a library outside the working dir is needed, nothing is copied
+    and the manifest names the library where it is."""
+    repo = tmp_path / 'repo'
+    repo.mkdir()
+    cuflynx_study.keep_one_copy(repo)
+    pinned = tmp_path / 'pinned'
+    (pinned / 'm').mkdir(parents=True)
+    (pinned / 'm' / 'm_units.cellml').write_text('<model><units name="unused"/></model>')
+    monkeypatch.setattr('libcuflynx.utilities.library_download.pinned_library_dir',
+                        lambda: str(pinned))
+    monkeypatch.setattr(cuflynx_study, '_module_configs', lambda system: [])
+    resources = repo / 'system'
+    resources.mkdir()
+    (resources / 'demo_module_array.json').write_text('{}')
+    (resources / 'demo_parameters.json').write_text('{}')
+    study.update(param_id_output_dir=str(repo / 'out'),
+                 vessels_csv_abs_path=str(resources / 'demo_module_array.json'),
+                 parameters_csv_abs_path=str(resources / 'demo_parameters.json'))
+    raw = _raw(cuflynx_study.update_study(study))
+    assert raw['system']['module_library_dirs'] == [str(pinned)]
+    assert not (repo / 'inputs' / 'system').exists()
+    assert not [v for v in cuflynx_study.read_index(repo) if v['kind'] == 'system']
+

@@ -885,7 +885,7 @@ def _system_sources(paths, system):
         (p, os.stat(p).st_mtime_ns, os.stat(p).st_size)
         for p in files + tuple(derivations.values())) + (
         tuple(libraries), tuple(externals))
-    if key in _BROUGHT and os.path.isdir(_BROUGHT[key][0]):
+    if key in _BROUGHT and (_BROUGHT[key][0] is None or os.path.isdir(_BROUGHT[key][0])):
         target, sources = _BROUGHT[key]
     else:
         sources, copied = {}, dict(system)
@@ -900,9 +900,10 @@ def _system_sources(paths, system):
             if away:
                 homes, module_files = _module_files(dict(system, module_library_dirs=libraries),
                                                     away)
-                sources.update(module_files)
-                home = dict(zip(away, homes))
-                copied['module_library_dirs'] = [home.get(d, d) for d in libraries]
+                if module_files:
+                    sources.update(module_files)
+                    home = dict(zip(away, homes))
+                    copied['module_library_dirs'] = [home.get(d, d) for d in libraries]
         elif any(not _inside(d, paths.root) for d in libraries):
             homes, module_files = _module_files(dict(system, module_library_dirs=libraries))
             sources.update(module_files)
@@ -915,12 +916,18 @@ def _system_sources(paths, system):
                     if os.path.isfile(path) and not name.startswith('.'):
                         sources[os.path.join(home, name)] = path
             copied['external_modules_dir'] = homes[0] if isinstance(external, str) else homes
-        main = copied['module_array'] if copied['module_array'] in sources else None
-        target = _place(paths.in_place, 'system', sources, main,
-                        origin=system['module_array'] if main else None,
-                        slot=None if main else 'libraries')
+        if sources:
+            main = copied['module_array'] if copied['module_array'] in sources else None
+            target = _place(paths.in_place, 'system', sources, main,
+                            origin=system['module_array'] if main else None,
+                            slot=None if main else 'libraries')
+        else:
+            # none of the libraries outside holds a file the model needs: named where they are
+            target = None
         sources = copied
         _BROUGHT[key] = (target, sources)
+    if target is None:
+        return dict(sources)
     out = dict(sources)
     for name in ('module_array', 'parameters', 'module_library_dirs', 'external_modules_dir'):
         value = out.get(name)
@@ -1080,15 +1087,25 @@ def _encode(paths, key, value):
 def _encode_system(paths, system):
     """The ``system`` block as stored: copied into ``inputs/system/`` (see
     :func:`_system_sources`) when it has a module array and parameters file, its paths
-    relative."""
+    relative, but for a library outside a one-copy working dir that holds nothing the model
+    needs, named by its absolute path."""
     if paths.copy and system.get('module_array') and system.get('parameters'):
         system = _system_sources(paths, system)
+    one_copy = paths.copy and one_copy_root(paths.root) is not None
+
+    def encode(name, value):
+        if (one_copy and name in MODULE_SOURCE_KEYS
+                and not _inside(os.path.abspath(value), paths.in_place)):
+            # keeping one copy, a library still outside holds nothing the model needs
+            return os.path.abspath(value)
+        return paths.input(value, 'system')
+
     out = {}
     for name, value in system.items():
         if isinstance(value, (list, tuple)):
-            out[name] = [paths.input(v, 'system') for v in value]
+            out[name] = [encode(name, v) for v in value]
         else:
-            out[name] = paths.input(value, 'system')
+            out[name] = encode(name, value)
     return out
 
 
