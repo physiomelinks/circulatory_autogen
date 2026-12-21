@@ -1257,6 +1257,30 @@ def test_a_workflow_of_module_arrays_runs_and_writes_beside_the_target(library, 
 
 
 @pytest.mark.integration
+def test_a_workflow_in_a_one_copy_working_dir_is_used_where_it_is(library, tmp_path):
+    """In a working dir keeping one copy per input (a git repo), the workflow is not packed and
+    its steps' inputs are named where they are, so a rerun adds no file under inputs/."""
+    from libcuflynx.utilities.cuflynx_study import keep_one_copy, read_study
+    keep_one_copy(str(tmp_path))
+    out = str(tmp_path / 'run')
+    run_calibration_workflow(library['chain_array'], output_dir=out)
+    assert not os.path.exists(os.path.join(out, 'inputs', 'workflows'))
+    study = read_study(os.path.join(out, 'chain_array_cuflynx_study.json'))
+    assert study['workflow']['source'] == library['chain_array']
+    steps = {s['id']: s for s in study['workflow']['steps']}
+    assert os.path.realpath(steps['a-alone']['obs_data']).startswith(
+        os.path.realpath(tmp_path / 'library'))
+
+    def inputs():
+        return sorted(os.path.join(root, f) for root, _, names in
+                      os.walk(os.path.join(out, 'inputs')) for f in names
+                      if not f.endswith('.yaml') and f != 'index.json')
+    first = inputs()
+    run_calibration_workflow(library['chain_array'], output_dir=out)
+    assert inputs() == first
+
+
+@pytest.mark.integration
 def test_a_workflow_records_itself_in_one_study_manifest(library, tmp_path):
     from libcuflynx.utilities.cuflynx_study import read_index, read_study
     out = str(tmp_path / 'run')

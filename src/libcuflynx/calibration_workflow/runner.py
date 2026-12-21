@@ -1958,12 +1958,17 @@ class _Run:
         into ``<output_dir>/inputs/workflows/<name>/<first used>/`` (``cuflynx_study._place``:
         one dated folder per content, so a run of an unchanged workflow reuses its folder), so
         the working dir holds every input it was run from. Empty when the study does not copy
-        its inputs, or the workflow has no file to pack (a failure to pack is a warning).'''
+        its inputs, the workflow has no file to pack, or the workflow is inside a working dir
+        keeping one copy per input (``cuflynx_study.keep_one_copy``), which holds it already
+        (a failure to pack is a warning).'''
         if getattr(self, '_packed', None) is not None:
             return self._packed
         self._packed = {}
         if not cuflynx_study.copies_inputs(self._study_inp(self.output_dir, self.workflow.name)) \
                 or not self.workflow.path:
+            return self._packed
+        one_copy = cuflynx_study.one_copy_root(self.output_dir)
+        if one_copy and cuflynx_study._inside(os.path.abspath(self.workflow.path), one_copy):
             return self._packed
         from libcuflynx.calibration_workflow.pack import pack_workflow
         inputs = os.path.join(self.output_dir, cuflynx_study.INPUTS_DIR)
@@ -1975,7 +1980,7 @@ class _Run:
                      for root, _, names in os.walk(staging) for name in names}
             dest = cuflynx_study._place(self.output_dir,
                                         os.path.join('workflows', self.workflow.name), files,
-                                        WORKFLOW_FILE_NAME)
+                                        WORKFLOW_FILE_NAME, origin=self.workflow.path)
         except Exception as error:
             print(f'[cuflynx_study] WARNING: could not pack the workflow into {inputs}: {error}')
             return self._packed

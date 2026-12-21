@@ -7,6 +7,11 @@ next release; add to that section as you land a change.
 
 ### Added
 
+- A working dir tracked by git can keep one copy of each input (`cuflynx_study.keep_one_copy`,
+  recorded as `"copies": "one"` in `inputs/index.json`): an input inside it, or inside a study
+  nested in it, is used where it is, one outside it has one folder `inputs/<kind>/<its name>/`
+  overwritten when it changes, and a calibration workflow inside it is not packed. A rerun after
+  an edit adds no dated folder (#896).
 - A module-array connection may name the port types it couples:
   `{"name": "aorta", "port_types": ["vessel_port"]}` in `inp_instances`/`out_instances`
   (physiome_schemas module_array). Without them a connection couples every shared port type, as
