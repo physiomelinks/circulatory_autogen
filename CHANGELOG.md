@@ -40,6 +40,12 @@ physiome-modules release libcuflynx pins. It changes input formats and some resu
   `kept_outputs`; `package_resources.builtin_module*` are `generator_resource` /
   `generator_resource_path`; `launcher_environment` is in `libcuflynx.utilities.mpi_utils`.
 - The module config, module array and parameters schemas are physiome_schemas v0.2.0.
+- **A generated model's CellML name is its `file_prefix`** (`N_3compartment` for `3compartment`),
+  not `CardiovascularSystem`: a script or tool that looks the model up by that name needs the new
+  one (#893).
+- **A provider api's chamber-enum macro** is `CVS_WITH_<NAMESPACE>` (or the api's
+  `chamber_enum.build_macro`), not `CVS_WITH_LIFEX`: build the 3D heart model with the new macro
+  (#895).
 
 ### Results that change
 
@@ -261,7 +267,11 @@ physiome-modules release libcuflynx pins. It changes input formats and some resu
 - A generated model's CellML name (`<model name="...">`) is its `file_prefix`, made a valid CellML
   identifier (characters other than letters, digits and `_` become `_`; a leading digit gets
   `N_`: `3compartment` is named `N_3compartment`, `br-1977` `br_1977`). It was
-  `CardiovascularSystem` for every model. Output file names still come from `file_prefix`.
+  `CardiovascularSystem` for every model. Output file names still come from `file_prefix` (#893).
+- The C++ generated for a provider api names no particular 3D heart model. The macro that takes
+  the chamber enum from the other model's header is `CVS_WITH_<NAMESPACE>`, or
+  `chamber_enum.build_macro` when the api gives one; without `chamber_enum.header` the enum is
+  declared in the generated header and no macro is written (#895).
 - **Breaking:** `user_inputs.yaml` no longer holds `pre_time` or `sim_time`. Every run, a plain
   simulation too, takes its times from the `protocol_info` of the obs_data that
   `param_id_obs_path` names (a plain simulation runs experiment 0's first sub-experiment; its
@@ -382,7 +392,7 @@ physiome-modules release libcuflynx pins. It changes input formats and some resu
 
 - The `[aadc]` extra requires aadc-ode 0.16.3. Before it, a `gradient_strategy: vbdf` solve whose
   stored Newton LUs exceeded aadc-ode's `max_lu_bytes` (default 1 GiB: long or tight-tolerance
-  solves of the larger models) could get a different forward solution and gradient.
+  solves of the larger models) could get a different forward solution and gradient (#892).
 - A calibration workflow's target takes nothing from a result whose model its step no longer runs:
   another model, another place in the target, or an edited model file or library module it uses
   (its config, CellML or module array, not the values its parameterisations set); nor from a step that took values from such a result. The run
