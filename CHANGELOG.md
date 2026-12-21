@@ -5,7 +5,7 @@ next release; add to that section as you land a change.
 
 ## Unreleased
 
-## 0.9.0 — 2026-12-21
+## 0.9.0 — 2026-12-22
 
 The first release since 0.8.0 (0.8.1 was never published; its changes are here). It adds shared fits of
 several models in one calibration workflow step, obs_data items in any unit of their variable's
@@ -395,6 +395,10 @@ physiome-modules release libcuflynx pins. It changes input formats and some resu
 
 ### Fixed
 
+- A units name that two module library files define in different spellings of the same unit
+  (`pL_per_s` as `pico` `litre` per second in one, as `pL` per second in another) is accepted,
+  the first definition kept. Definitions of a different dimension or scale are still refused
+  (#906, #908).
 - The image-to-model tutorial pipeline names its inlet, outlet and junction vessels with the module
   library's types (`artery pv_micro` where it wrote `artery_inlet pv_micro`, as `cuflynx-upgrade
   junctions` converts them): since the built-in modules were removed, generating its parameters
