@@ -6,7 +6,8 @@ void Model0d::set_ode_solver(std::string ODEsolver)
         // explicit schemes need no set-up beyond the work arrays allocated in the constructor
         return;
     }
-    // Create our SUNDIALS context and CVODE solver (BDF, dense direct linear solver).
+    // Create our SUNDIALS context and CVODE solver (BDF, a direct linear solver: dense, or KLU with
+    // PDE modules).
 #if SUNDIALS_VERSION_MAJOR >= 7
     SUNContext_Create(SUN_COMM_NULL, &context);
 #elif SUNDIALS_VERSION_MAJOR == 6
@@ -27,6 +28,20 @@ void Model0d::set_ode_solver(std::string ODEsolver)
     // Set our maximum absolute step size (solver_info dt_solver).
     sunrealtype hmax = {{ dt_solver }};
     CVodeSetMaxStep(solver, hmax);
+{% if pde %}
+    // KLU on the Jacobian's pattern, which pdeJacobian fills by coloured differences.
+    pdeSparsity();
+    sunindextype nnz = jacColptr.back();
+#if SUNDIALS_VERSION_MAJOR >= 6
+    matrix = SUNSparseMatrix(N_STATES, N_STATES, nnz, CSC_MAT, context);
+    linearSolver = SUNLinSol_KLU(y, matrix, context);
+#else
+    matrix = SUNSparseMatrix(N_STATES, N_STATES, nnz, CSC_MAT);
+    linearSolver = SUNLinSol_KLU(y, matrix);
+#endif
+    CVodeSetLinearSolver(solver, linearSolver, matrix);
+    CVodeSetJacFn(solver, cvodeJac);
+{% else %}
 #if SUNDIALS_VERSION_MAJOR >= 6
     matrix = SUNDenseMatrix(N_STATES, N_STATES, context);
     linearSolver = SUNLinSol_Dense(y, matrix, context);
@@ -35,6 +50,7 @@ void Model0d::set_ode_solver(std::string ODEsolver)
     linearSolver = SUNLinSol_Dense(y, matrix);
 #endif
     CVodeSetLinearSolver(solver, linearSolver, matrix);
+{% endif %}
     // Set our scalar relative and absolute tolerances (solver_info rtol/atol).
     sunrealtype reltol = {{ reltol }};
     sunrealtype abstol = {{ abstol }};

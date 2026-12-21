@@ -113,6 +113,31 @@ def test_in_ports_and_region_weights_reach_the_rates(build):
                                rtol=1e-12)
 
 
+@pytest.mark.parametrize('case', ['cable with ports', 'fhn cell order 2'])
+def test_the_pattern_holds_every_row_a_state_or_an_in_port_changes(build, case):
+    if case == 'cable with ports':
+        pde, ports = _cable_with_ports(), {'r': 0.7, 'I_end': -0.2}
+    else:
+        pde, ports = _load(CASES[case][0]), {}
+    system = FiniteDifference(pde, 11).discretise()
+    mol = build(system)
+    rng = np.random.default_rng(2)
+    y = mol.initial_states() + 0.1 * rng.standard_normal(mol.size)
+    mol.set_in_ports(ports)
+    f0 = mol.rates(0.3, y)
+    for j in range(mol.size):
+        dy = y.copy()
+        dy[j] += 1e-3
+        changed = set(np.flatnonzero(mol.rates(0.3, dy) != f0))
+        assert changed <= {r for r, cols in enumerate(mol.pattern) if j in cols}, j
+    changed = set()
+    for name, value in ports.items():
+        mol.set_in_ports({**ports, name: value + 0.5})
+        changed |= set(np.flatnonzero(mol.rates(0.3, y) != f0))
+    assert changed <= set(mol.in_port_rows)
+    assert bool(changed) == bool(ports) == bool(mol.in_port_rows)
+
+
 def _cvode_error(pde, exact, nodes, order, grid, build, t_end=2.0):
     system = FiniteDifference(pde, nodes, {'default': {'order': order}}, grid).discretise()
     mol = build(system)

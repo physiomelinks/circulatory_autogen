@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <cfloat>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -77,6 +78,15 @@ static int cvodeRhs(sunrealtype voi_, N_Vector y, N_Vector yDot, void *userData)
                         model->variables);
     return 0;
 }
+{% if pde %}
+
+static int cvodeJac(sunrealtype t, N_Vector y, N_Vector fy, SUNMatrix J, void *userData, N_Vector tmp1,
+                    N_Vector tmp2, N_Vector tmp3)
+{
+    (void)tmp3;
+    return static_cast<Model0d *>(userData)->pdeJacobian(t, y, fy, J, tmp1, tmp2);
+}
+{% endif %}
 
 {% endif %}
 {% if n_histories %}

@@ -121,3 +121,93 @@ void Model0d::pdeRates(double voiLoc, double *s, double *r, double *v)
     pde{{ m.k }}Eval(pde{{ m.k }}, voiLoc, s + STATE_COUNT + {{ m.offset }}, r + STATE_COUNT + {{ m.offset }});
 {% endfor %}
 }
+{% if solver == 'CVODE' %}
+
+void Model0d::pdeSparsity()
+{
+    // Column j's rows: the CellML block is taken as dense, and its columns also reach every PDE
+    // row that reads an in port (in ports are computed from the CellML states). Each module adds
+    // its own pattern; the out ports reach the CellML model as externals, from the last step.
+    std::vector<std::vector<sunindextype>> columns(N_STATES);
+    for (int j = 0; j < STATE_COUNT; ++j) {
+        for (int i = 0; i < STATE_COUNT; ++i) {
+            columns[j].push_back(i);
+        }
+    }
+    jacColours.assign(STATE_COUNT, {});
+    for (int j = 0; j < STATE_COUNT; ++j) {
+        jacColours[j].push_back(j);
+    }
+{% for m in pde %}
+    {
+        static const sunindextype colptr[] = { {{ m.colptr }} };
+        static const sunindextype rows[] = { {{ m.rows }} };
+        static const int colourPtr[] = { {{ m.colour_ptr }} };
+        static const int colourColumns[] = { {{ m.colour_columns }} };
+{% if m.coupled %}
+        static const int inPortRows[] = { {{ m.in_port_rows }} };
+{% endif %}
+        const int base = STATE_COUNT + {{ m.offset }};
+        for (int c = 0; c < {{ m.size }}; ++c) {
+            for (sunindextype e = colptr[c]; e < colptr[c + 1]; ++e) {
+                columns[base + c].push_back(base + rows[e]);
+            }
+        }
+{% if m.coupled %}
+        for (int k = 0; k < {{ m.n_in_port_rows }}; ++k) {
+            for (int j = 0; j < STATE_COUNT; ++j) {
+                columns[j].push_back(base + inPortRows[k]);
+            }
+        }
+{% endif %}
+        // the modules' rows are disjoint: colour g of every module is one colour
+        for (int g = 0; g < {{ m.n_colours }}; ++g) {
+            if (jacColours.size() <= static_cast<size_t>(STATE_COUNT + g)) {
+                jacColours.emplace_back();
+            }
+            for (int k = colourPtr[g]; k < colourPtr[g + 1]; ++k) {
+                jacColours[STATE_COUNT + g].push_back(base + colourColumns[k]);
+            }
+        }
+    }
+{% endfor %}
+    jacColptr.assign(1, 0);
+    jacRows.clear();
+    for (auto &rows : columns) {
+        std::sort(rows.begin(), rows.end());
+        jacRows.insert(jacRows.end(), rows.begin(), rows.end());
+        jacColptr.push_back(static_cast<sunindextype>(jacRows.size()));
+    }
+    jacInc.assign(N_STATES, 0.0);
+}
+
+int Model0d::pdeJacobian(double t, N_Vector yv, N_Vector fy, SUNMatrix J, N_Vector tmp1, N_Vector tmp2)
+{
+    // increments as CVODE's dense difference quotients choose them
+    double *ys = N_VGetArrayPointer_Serial(yv), *f0 = N_VGetArrayPointer_Serial(fy);
+    double *f1 = N_VGetArrayPointer_Serial(tmp1), *ewt = N_VGetArrayPointer_Serial(tmp2);
+    sunrealtype h = 0.0;
+    CVodeGetErrWeights(solver, tmp2);
+    CVodeGetCurrentStep(solver, &h);
+    const double srur = std::sqrt(DBL_EPSILON), fnorm = N_VWrmsNorm(fy, tmp2);
+    const double minInc = fnorm != 0.0 ? 1000.0 * std::fabs(h) * DBL_EPSILON * N_STATES * fnorm : 1.0;
+    std::copy(jacColptr.begin(), jacColptr.end(), SUNSparseMatrix_IndexPointers(J));
+    std::copy(jacRows.begin(), jacRows.end(), SUNSparseMatrix_IndexValues(J));
+    double *data = SUNSparseMatrix_Data(J);
+    for (const auto &colour : jacColours) {
+        for (int j : colour) {
+            jacInc[j] = std::fmax(srur * std::fabs(ys[j]), minInc / ewt[j]);
+            ys[j] += jacInc[j];
+        }
+        computeRates(t, 0.0, ys, f1, variables);
+        ++jacobianRates;
+        for (int j : colour) {
+            ys[j] -= jacInc[j];
+            for (sunindextype e = jacColptr[j]; e < jacColptr[j + 1]; ++e) {
+                data[e] = (f1[jacRows[e]] - f0[jacRows[e]]) / jacInc[j];
+            }
+        }
+    }
+    return 0;
+}
+{% endif %}

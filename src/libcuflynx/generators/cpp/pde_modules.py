@@ -178,6 +178,8 @@ def context(modules, first_history):
         rows.append(dict(ctx, k=k, row=m.row, offset=m.offset, size=m.code.size,
                          parameters=[value(r) for r in m.parameters],
                          in_ports=[value(r) for r in m.in_ports], outs=outs,
+                         coupled=any(isinstance(r, ModelRef) for r in m.in_ports),
+                         n_in_port_rows=len(m.code.in_port_rows),
                          initial_code=m.code.initial_code('y', 'M.p')))
         names += [f'{m.row}/{n}' for n in m.code.state_names()]
     return {'pde': rows, 'pde_state_names': names, 'pde_state_count': len(names),

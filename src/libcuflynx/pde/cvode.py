@@ -341,7 +341,7 @@ class NodeCode:
             'nnz': int(colptr[-1]), 'colptr': array(colptr), 'rows': array(r for c in columns for r in c),
             'n_colours': self.colours, 'colour_ptr': array(np.cumsum([0] + [len(c) for c in by_colour])),
             'colour_columns': array(c for cols in by_colour for c in cols),
-            'upper': upper, 'lower': lower,
+            'upper': upper, 'lower': lower, 'in_port_rows': array(self.in_port_rows),
             'sundials_libraries': ['cvodes', 'nvecserial', 'sunmatrixdense', 'sunlinsoldense',
                                    'sunmatrixband', 'sunlinsolband', 'sunmatrixsparse', 'sunlinsolklu'],
         }
@@ -380,7 +380,10 @@ class NodeCode:
     def _pattern(self):
         '''The columns of each row of the Jacobian, structurally: a field rate reads the states in
         it and, through a membrane output, everything that node's membrane reads; a membrane rate
-        reads its node's membrane states and the states in its inputs.'''
+        reads its node's membrane states and the states in its inputs. Sets :attr:`in_port_rows`, the
+        rows that read an in port, the same way.'''
+        IN = -1  # the column standing for the in ports
+        inputs = {s: k for k, s in enumerate(self.in_ports)}
         reads = {}  # membrane output Symbol or (domain, node) -> the states its node's membrane reads
         for node in self.system.membrane_nodes:
             base = self.membrane_states[(node.domain, node.node)]
@@ -388,6 +391,7 @@ class NodeCode:
             cols = set(range(base, base + n))
             for e in node.inputs.values():
                 cols |= {self.index[s] for s in e.free_symbols if s in self.index}
+                cols |= {IN for s in e.free_symbols if s in inputs}
             reads[(node.domain, node.node)] = cols
             for s in node.outputs.values():
                 reads[s] = cols
@@ -398,13 +402,16 @@ class NodeCode:
             for x in rate.free_symbols:
                 if x in self.index:
                     row.add(self.index[x])
+                elif x in inputs:
+                    row.add(IN)
                 elif x in reads:
                     row |= reads[x]
         for node in self.system.membrane_nodes:
             base = self.membrane_states[(node.domain, node.node)]
             for j in range(self.membranes[self.membrane_of_domain[node.domain]][1].n_states):
                 pattern[base + j] |= reads[(node.domain, node.node)]
-        return [sorted(r) for r in pattern]
+        self.in_port_rows = [r for r, cols in enumerate(pattern) if IN in cols]
+        return [sorted(cols - {IN}) for cols in pattern]
 
 
 

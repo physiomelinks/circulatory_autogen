@@ -15,6 +15,7 @@ fibre A alone, then the synapse and fibre B driven by A's tip at t - d_rel.'''
 
 import json
 import os
+import re
 import shutil
 import subprocess
 
@@ -156,6 +157,14 @@ def test_the_generated_model_matches_scipy(tank_tube_tank_run):
     # the out port c_out is the tube's last node, written as a variable
     np.testing.assert_allclose(v[:, cv['tube/c_out']], ref[:, -1], atol=1e-6)
     assert ref[-1, 1] > 0.05  # the pulse reached the sink
+
+
+def test_a_pde_model_solves_with_klu_and_its_in_port_rows_reach_the_cellml_columns(tmp_path):
+    code = (_generate(tmp_path) / 'model0d.cpp').read_text()
+    assert 'SUNLinSol_KLU(y, matrix, context)' in code and 'CVodeSetJacFn(solver, cvodeJac)' in code
+    # the tube's in port (the source tank's concentration) enters its first node's rate only
+    rows = re.search(r'inPortRows\[\] = \{ ([^}]*) \}', code).group(1)
+    assert rows == '0, 0'  # row 0, then the arrays' closing 0
 
 
 FHN = dict(k=1.0, alpha=0.1, gamma=0.5)  # fhn_rest_membrane.cellml's constants

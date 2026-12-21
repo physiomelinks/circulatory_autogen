@@ -236,7 +236,7 @@ class CVS0DCppGenerator(object):
         env = template_environment()
         return env.get_template('solver_init.j2').render(
             solver=self.solver, n_max_steps=self.nMaxSteps, dt_solver=self.dtSolver,
-            reltol=self.reltol, abstol=self.abstol)
+            reltol=self.reltol, abstol=self.abstol, pde=())
 
     def generate_cpp(self):
         if self.solver == 'PETSC':
