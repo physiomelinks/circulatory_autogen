@@ -1227,7 +1227,9 @@ git: `cuflynx_study.keep_one_copy('<W>')` (CUFLynx: **Keep one copy of each inpu
 dir) records `"copies": "one"` in `inputs/index.json`. Then an input inside `<W>`, or inside a
 study nested in it, is used where it is; one outside it has one folder,
 `inputs/<kind>/<its name>/`, overwritten when it changes; and a calibration workflow inside it
-is not packed. Commit after a run to keep that run's inputs.
+is not packed. Commit after a run to keep that run's inputs. Each run's entry in the manifest
+records `git` when the run starts: the `commit`, and in `dirty` each input file that differed
+from it then, with its sha256. An empty `dirty` means that commit holds exactly what the run read.
 
 An output written outside the working dir, such as an `sa_options` `output_dir` set to an
 absolute path elsewhere, is allowed but does not travel with the working dir: a zip of the
