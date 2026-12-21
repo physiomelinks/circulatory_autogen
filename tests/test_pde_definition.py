@@ -436,6 +436,51 @@ def test_fd_weights_a_region_by_its_overlap_with_each_cell():
     assert sum(w * c for w, c in zip(weights, cells)) == pytest.approx(0.066)
 
 
+SYNAPSE_CELLML = os.path.join(HERE, 'data', 'pde_coupling', 'modules',
+                              'synapse_current_membrane.cellml')
+
+
+def _with_synapse(name, L_syn, membrane_to=None):
+    '''The cable of ``name`` with a second membrane, the synapse (I_syn = g_syn*r_syn*(V - E_syn)),
+    on its first L_syn; with ``membrane_to``, its own membrane acts only on its first
+    ``membrane_to`` too.'''
+    doc = _doc(name)
+    (domain,) = [d['name'] for d in doc['domains']]
+    doc['parameters'] += [{'name': 'L_syn', 'value': L_syn}, {'name': 'r_syn', 'value': 0.5},
+                          {'name': 'g_syn', 'value': 1.0}, {'name': 'E_syn', 'value': 1.0}]
+    doc['equations'][0]['rhs'] += ' - I_syn'
+    doc['membranes'].append({
+        'name': 'synapse', 'cellml': SYNAPSE_CELLML,
+        'regions': [{'domain': domain, 'to': 'L_syn'}],
+        'inputs': {f'synapse_current/{v}': v for v in ('V', 'r_syn', 'g_syn', 'E_syn')},
+        'outputs': {'I_syn': 'synapse_current/I_syn'}})
+    if membrane_to is not None:
+        doc['parameters'].append({'name': 'L_mem', 'value': membrane_to})
+        own = doc['membranes'][0]
+        own.pop('domains')
+        own['regions'] = [{'domain': domain, 'to': 'L_mem'}]
+    return parse_pde_definition(doc, _path(name))
+
+
+def test_fd_puts_a_membrane_on_regions_only_at_the_nodes_it_overlaps_weighted_by_the_overlap():
+    pde = _with_synapse('passive_cable_pde.json', 0.066)
+    n = 11
+    system = FiniteDifference(pde, n).discretise()
+    on = {name: [m for m in system.membrane_nodes if m.membrane.name == name]
+          for name in ('leak', 'synapse')}
+    assert [m.node for m in on['leak']] == list(range(n))
+    assert [m.node for m in on['synapse']] == [0, 1, 2, 3]  # [0, 0.066] ends in node 3's cell
+    I_syn = [m.outputs['I_syn'] for m in on['synapse']]
+    values = {pde.symbols[k]: v for k, v in pde.parameters.items()}
+    # each node's rate has its own I_syn, weighted by the overlap as a local term is (the test
+    # above); I_syn is absent (0) at the nodes outside
+    weights = [float((-sp.diff(rate, s) * pde.symbols['Cm']).subs(values))
+               for rate, s in zip(system.rates, I_syn)]
+    np.testing.assert_allclose(weights, [1, 1, 1, 0.8], atol=1e-12)
+    for rate in system.rates[4:]:
+        assert not rate.free_symbols & set(I_syn)
+
+
 def test_fd_leaves_in_variables_as_symbols_and_gives_point_values_and_outputs_at_every_node():
     pde = _cable_with_in_variables()
     system = FiniteDifference(pde, 6).discretise(in_variables=CABLE_IN_VARIABLES)

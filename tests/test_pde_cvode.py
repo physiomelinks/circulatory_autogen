@@ -15,7 +15,8 @@ from libcuflynx.pde.definition import X, T
 from libcuflynx.pde.fd import FiniteDifference
 from libcuflynx.pde.verification import observed_orders
 
-from test_pde_definition import CABLE_IN_VARIABLES, REFERENCE_CASES, _cable_with_in_variables, _path
+from test_pde_definition import (CABLE_IN_VARIABLES, REFERENCE_CASES, _cable_with_in_variables, _path,
+                                 _with_synapse)
 
 pytestmark = pytest.mark.skipif(
     shutil.which('cmake') is None or not (shutil.which('cc') or shutil.which('gcc')),
@@ -48,7 +49,10 @@ def _closed_form(system, pde, mol, name):
     closed = {}
     for m in system.membrane_nodes:
         base = mol.membrane_states.get((m.domain, m.node, mol.membrane_of(m)))
-        if name == 'fhn':
+        if m.membrane.name == 'synapse':
+            i = {k.split('/')[1]: e for k, e in m.inputs.items()}
+            closed[m.outputs['I_syn']] = i['g_syn'] * i['r_syn'] * (i['V'] - i['E_syn'])
+        elif name == 'fhn':
             I_ion, dw = fhn_outputs(pde)
             w = sp.Symbol(f'w_{base}')
             V = m.inputs['membrane/V']
@@ -63,8 +67,8 @@ def _closed_form(system, pde, mol, name):
     y = [None] * mol.size
     for s, k in mol.index.items():
         y[k] = s
-    if name == 'fhn':
-        for base in mol.membrane_states.values():
+    for (_, _, m), base in mol.membrane_states.items():
+        if mol.membranes[m][1].n_states:
             y[base] = sp.Symbol(f'w_{base}')
     return sp.lambdify((T, y), [sp.sympify(r).xreplace(ins).xreplace(params) for r in rates])
 
@@ -189,3 +193,38 @@ def test_a_second_build_of_the_same_system_is_loaded_not_rebuilt(build):
     system = FiniteDifference(_load('passive_cable_pde.json'), 9).discretise()
     build(system)
     assert build(system).build_seconds == 0.0
+
+
+def test_two_membranes_on_a_node_and_one_ending_mid_domain_keep_the_systems_rates_and_loops(build):
+    '''fhn (with its state w) on the first 13.3 of the cable and the synapse on its first 6.1: the
+    nodes hold V and w, then only V, and up to three membranes' outputs.'''
+    pde = _with_synapse('fhn_cable_pde.json', 6.1, membrane_to=13.3)
+    lines = []
+    for n in (20, 40):
+        system = FiniteDifference(pde, n, {'default': {'order': 2}}, 'cell').discretise()
+        mol = build(system)
+        mol.set_parameters()
+        assert {mol.node_size[('cable', i)] for i in range(n)} == {1, 2}
+        f = _closed_form(system, pde, mol, 'fhn')
+        rng = np.random.default_rng(3)
+        y = mol.initial_states() + 0.1 * rng.standard_normal(mol.size)
+        np.testing.assert_allclose(mol.rates(0.2, y), f(0.2, y), rtol=1e-11, atol=1e-11)
+        lines.append(len(mol.context['membrane_code']) + len(mol.context['rate_code']))
+    assert lines[0] == lines[1]  # runs of nodes are loops: twice the nodes, the same code
+
+
+def test_a_membrane_on_a_region_ending_between_nodes_converges_with_the_grid(build):
+    '''The charge on the passive cable with the synapse on its first 0.0737 (inside a cell, at a
+    different place in it on each grid) converges to the finest grid's at first order or better
+    (second when the region ends on a cell face).'''
+    pde = _with_synapse('passive_cable_pde.json', 0.0737)
+    counts = (20, 40, 80, 160, 640)
+    charge = []
+    for n in counts:
+        system = FiniteDifference(pde, n, {'default': {'order': 2}}, 'cell').discretise()
+        mol = build(system)
+        index = [mol.index[s] for s in system.states]
+        charge.append(np.sum(mol.run([2.0], rtol=1e-11, atol=1e-13)[-1, index]) * 0.2 / n)
+    errors = np.abs(np.array(charge[:-1]) - charge[-1])
+    orders = observed_orders([0.2 / n for n in counts[:-1]], errors)
+    assert min(orders) > 0.9, (orders, errors)
