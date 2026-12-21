@@ -12,7 +12,7 @@ is a plain symbol.
 The equations keep the coordinate-free operators ``laplace``, ``grad`` and ``div`` as written
 (:attr:`PDEDefinition.rhs_written`, for a discretiser that works on them, such as finite
 elements); :attr:`PDEDefinition.rhs` has them in x, as every domain is a segment in this
-version. Discretisers read the returned :class:`PDEDefinition`; its in ports stay symbols in
+version. Discretisers read the returned :class:`PDEDefinition`; its in variables stay symbols in
 the equations, set by the module they are connected to.
 '''
 
@@ -82,7 +82,7 @@ class LocalTerm:
 
 
 @dataclass
-class Port:
+class CouplingVariable:
     name: str
     direction: str  # 'in' or 'out'
     expression: sp.Expr = None  # out: the value, read at (domain, x)
@@ -125,7 +125,7 @@ class PDEDefinition:
     interfaces: list  # each a list of (domain, end)
     local_terms: list
     membranes: list
-    ports: list
+    coupling_variables: list  # CouplingVariable, in and out
     outputs: list
     path: str = ''
     symbols: dict = dc_field(default_factory=dict)  # every name -> its SymPy object
@@ -137,11 +137,11 @@ class PDEDefinition:
     def domain(self, name):
         return next(d for d in self.domains if d.name == name)
 
-    def in_ports(self):
-        return [p for p in self.ports if p.direction == 'in']
+    def in_variables(self):
+        return [p for p in self.coupling_variables if p.direction == 'in']
 
-    def out_ports(self):
-        return [p for p in self.ports if p.direction == 'out']
+    def out_variables(self):
+        return [p for p in self.coupling_variables if p.direction == 'out']
 
     def substitutions(self, domain):
         '''``{Symbol: Expr}`` taking every derived parameter, and every parameter domain
@@ -171,21 +171,21 @@ class PDEDefinition:
         return values
 
     def with_values(self, values):
-        '''This definition with ``values`` ({name: number}) for its parameters and in ports'
+        '''This definition with ``values`` ({name: number}) for its parameters and in
         defaults (a PDE module takes them from the model's parameters file).'''
-        unknown = sorted(set(values) - set(self.parameters) - {p.name for p in self.in_ports()})
+        unknown = sorted(set(values) - set(self.parameters) - {p.name for p in self.in_variables()})
         if unknown:
             raise CAInputError(f'{self.path or "the PDE definition"}: {", ".join(unknown)} is not '
-                               f'a parameter or in port.')
+                               f'a parameter or in variable.')
         parameters = {k: float(values[k]) if k in values else v for k, v in self.parameters.items()}
-        ports = [replace(p, default=float(values[p.name])) if p.name in values else p
-                 for p in self.ports]
-        return replace(self, parameters=parameters, ports=ports)
+        coupling = [replace(p, default=float(values[p.name])) if p.name in values else p
+                    for p in self.coupling_variables]
+        return replace(self, parameters=parameters, coupling_variables=coupling)
 
     def require_values(self):
-        '''Raise unless every parameter and in port has a value (discretising needs them).'''
+        '''Raise unless every parameter and in variable has a value (discretising needs them).'''
         lacking = [k for k, v in self.parameters.items() if v is None] + \
-            [p.name for p in self.in_ports() if p.default is None]
+            [p.name for p in self.in_variables() if p.default is None]
         if lacking:
             raise CAInputError(f'{self.path or "the PDE definition"}: {", ".join(lacking)} has no '
                                f'value: give one with with_values (a PDE module takes it from '
@@ -241,7 +241,7 @@ class _Parser:
                 raise CAInputError(f'{where}: {value!r} uses {", ".join(known)}, which cannot be '
                                    f'used here; this expression may use: {", ".join(sorted(allowed))}.')
             raise CAInputError(f'{where}: {value!r} uses {", ".join(bad)}, which is not defined '
-                               f'(define it as a parameter, field, local term, in port or '
+                               f'(define it as a parameter, field, local term, in variable or '
                                f'membrane output).')
         names = {n: self.symbols[n] for n in used if n in self.symbols}
         names.update(x=X, t=T, **CONSTANTS)
@@ -329,13 +329,13 @@ def parse_pde_definition(doc, path=''):
                   for p in doc.get('parameters', []) if 'expression' not in p}
     fields = [f['name'] for f in doc['fields']]
     local_names = [term['name'] for term in doc.get('local_terms', [])]
-    ports = doc.get('ports', [])
-    in_names = [p['name'] for p in ports if p['direction'] == 'in']
-    global_in = {p['name'] for p in ports if p['direction'] == 'in' and 'regions' not in p}
+    coupling = doc.get('coupling_variables', [])
+    in_names = [p['name'] for p in coupling if p['direction'] == 'in']
+    global_in = {p['name'] for p in coupling if p['direction'] == 'in' and 'regions' not in p}
     membrane_outputs = [name for m in doc.get('membranes', []) for name in m['outputs']]
     domain_names = [d['name'] for d in doc['domains']]
     _check_unique(domain_names, 'domain', where)
-    _check_unique(parameter_names + fields + local_names + [p['name'] for p in ports]
+    _check_unique(parameter_names + fields + local_names + [p['name'] for p in coupling]
                   + list(dict.fromkeys(membrane_outputs)), 'name', where)
 
     symbols = {name: sp.Symbol(name, real=True)
@@ -448,7 +448,7 @@ def parse_pde_definition(doc, path=''):
         name=doc.get('name', os.path.splitext(os.path.basename(path))[0] if path else 'pde'),
         parameters=parameters, derived=derived, fields=fields, initial=initial,
         time_coefficients=time_coefficients, rhs=rhs, rhs_written=rhs_written, domains=domains,
-        boundary_conditions=bcs, interfaces=interfaces, local_terms=[], membranes=[], ports=[],
+        boundary_conditions=bcs, interfaces=interfaces, local_terms=[], membranes=[], coupling_variables=[],
         outputs=[], path=path, symbols=symbols)
     for name in fields:
         if definition.max_x_order(name) == 2:
@@ -465,16 +465,16 @@ def parse_pde_definition(doc, path=''):
             term['name'], parse(term['expression'], state | set(in_names), f'{here}, expression'),
             [_region(r, lengths, parse, params, here) for r in term['regions']]))
 
-    for p in ports:
-        here = f'{p["direction"]} port {p["name"]}'
+    for p in coupling:
+        here = f'{p["direction"]} variable {p["name"]}'
         if p['direction'] == 'in':
-            definition.ports.append(Port(
+            definition.coupling_variables.append(CouplingVariable(
                 p['name'], 'in', regions=[_region(r, lengths, parse, params, here)
                                           for r in p['regions']] if 'regions' in p else None,
                 default=float(p['default']) if 'default' in p else None))
             continue
         check_domain(p['point']['domain'], here)
-        definition.ports.append(Port(
+        definition.coupling_variables.append(CouplingVariable(
             p['name'], 'out', parse(p['expression'], with_outputs - {'x', 't'},
                                     f'{here}, expression'),
             p['point']['domain'], parse(p['point']['x'], params, f'{here}, x'),
@@ -515,7 +515,7 @@ def parse_pde_definition(doc, path=''):
         membrane = definition.membrane_on(d)
         given = set(membrane.outputs) if membrane else set()
         used = {s.name for e in rhs.values() for s in e.free_symbols}
-        used |= {s.name for o in definition.out_ports() + definition.outputs if o.domain == d
+        used |= {s.name for o in definition.out_variables() + definition.outputs if o.domain == d
                  for s in o.expression.free_symbols}
         lacking = (used & set(membrane_outputs)) - given
         if lacking:

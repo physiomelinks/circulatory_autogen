@@ -15,7 +15,7 @@
     {"domain": "tube", "end": "start", "field": "c", "type": "dirichlet", "value": "c_in"},
     {"domain": "tube", "end": "end", "field": "c", "type": "neumann", "value": "0"}
   ],
-  "ports": [
+  "coupling_variables": [
     {"name": "c_in", "direction": "in", "description": "inlet concentration"},
     {"name": "c_out", "direction": "out", "expression": "c", "point": {"domain": "tube", "x": "L"},
      "description": "outlet concentration"}

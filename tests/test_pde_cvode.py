@@ -15,7 +15,7 @@ from libcuflynx.pde.definition import X, T
 from libcuflynx.pde.fd import FiniteDifference
 from libcuflynx.pde.verification import observed_orders
 
-from test_pde_definition import REFERENCE_CASES, _cable_with_ports, _path
+from test_pde_definition import REFERENCE_CASES, _cable_with_coupling_variables, _path
 
 pytestmark = pytest.mark.skipif(
     shutil.which('cmake') is None or not (shutil.which('cc') or shutil.which('gcc')),
@@ -59,7 +59,7 @@ def _closed_form(system, pde, mol, name):
                 pde.function('V'), m.inputs['membrane/V'])
     for s, r in zip(system.states, system.rates):
         rates[mol.index[s]] = r.xreplace(closed)
-    ins = {s: d for s, d in system.in_ports}
+    ins = {s: d for s, d in system.in_variables}
     y = [None] * mol.size
     for s, k in mol.index.items():
         y[k] = s
@@ -96,13 +96,13 @@ def test_the_c_rates_equal_the_systems_at_any_parameters(build, case):
             np.testing.assert_allclose(mol.rates(t, y), f(t, y), rtol=1e-11, atol=1e-11)
 
 
-def test_in_ports_and_region_weights_reach_the_rates(build):
-    pde = _cable_with_ports()
+def test_in_variables_and_region_weights_reach_the_rates(build):
+    pde = _cable_with_coupling_variables()
     system = FiniteDifference(pde, 11).discretise()
     mol = build(system)
     values = {pde.symbols[k]: v for k, v in pde.parameters.items()}
     ins = {pde.symbols['r']: 0.7, pde.symbols['I_end']: -0.2}
-    mol.set_in_ports({'r': 0.7, 'I_end': -0.2})
+    mol.set_in_variables({'r': 0.7, 'I_end': -0.2})
     y = np.linspace(0.3, 1.1, mol.size)
     closed = {m.outputs['I_ion']: values[pde.symbols['g_L']] * m.inputs['membrane/V']
               for m in system.membrane_nodes}
@@ -114,16 +114,16 @@ def test_in_ports_and_region_weights_reach_the_rates(build):
 
 
 @pytest.mark.parametrize('case', ['cable with ports', 'fhn cell order 2'])
-def test_the_pattern_holds_every_row_a_state_or_an_in_port_changes(build, case):
+def test_the_pattern_holds_every_row_a_state_or_an_in_variable_changes(build, case):
     if case == 'cable with ports':
-        pde, ports = _cable_with_ports(), {'r': 0.7, 'I_end': -0.2}
+        pde, ports = _cable_with_coupling_variables(), {'r': 0.7, 'I_end': -0.2}
     else:
         pde, ports = _load(CASES[case][0]), {}
     system = FiniteDifference(pde, 11).discretise()
     mol = build(system)
     rng = np.random.default_rng(2)
     y = mol.initial_states() + 0.1 * rng.standard_normal(mol.size)
-    mol.set_in_ports(ports)
+    mol.set_in_variables(ports)
     f0 = mol.rates(0.3, y)
     for j in range(mol.size):
         dy = y.copy()
@@ -132,10 +132,10 @@ def test_the_pattern_holds_every_row_a_state_or_an_in_port_changes(build, case):
         assert changed <= {r for r, cols in enumerate(mol.pattern) if j in cols}, j
     changed = set()
     for name, value in ports.items():
-        mol.set_in_ports({**ports, name: value + 0.5})
+        mol.set_in_variables({**ports, name: value + 0.5})
         changed |= set(np.flatnonzero(mol.rates(0.3, y) != f0))
-    assert changed <= set(mol.in_port_rows)
-    assert bool(changed) == bool(ports) == bool(mol.in_port_rows)
+    assert changed <= set(mol.in_variable_rows)
+    assert bool(changed) == bool(ports) == bool(mol.in_variable_rows)
 
 
 def _cvode_error(pde, exact, nodes, order, grid, build, t_end=2.0):

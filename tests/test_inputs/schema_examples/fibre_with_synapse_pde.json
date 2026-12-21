@@ -1,7 +1,7 @@
 {
   "pde_definition_version": 1,
   "name": "fibre_with_synapse",
-  "description": "A fibre that branches at its end, as one module of a module_array: a stimulus near its start, a synaptic conductance on its first SYN_LEN set by an in port (the receptor fraction r_syn from a CellML synapse module), and its branch tip's V, delayed by the release delay, as an out port (driving the next synapse). Two of these and a synapse module make a two-fibre relay.",
+  "description": "A fibre that branches at its end, as one module of a module_array: a stimulus near its start, a synaptic conductance on its first SYN_LEN set by an in variable (the receptor fraction r_syn from a CellML synapse module), and its branch tip's V, delayed by the release delay, as an out variable (driving the next synapse). Two of these and a synapse module make a two-fibre relay.",
   "parameters": [
     {"name": "Cm", "value": 1.0, "units": "uF/cm2", "description": "membrane capacitance"},
     {"name": "a", "value": 1e-4, "units": "cm", "description": "fibre radius (set per domain)"},
@@ -40,7 +40,7 @@
                  "domains": ["trunk", "branch"],
                  "inputs": {"membrane/V": "V", "membrane/g_L": "g_L"},
                  "outputs": {"I_ion": "membrane/I_ion"}}],
-  "ports": [
+  "coupling_variables": [
     {"name": "r_syn", "direction": "in", "regions": [{"domain": "trunk", "to": "SYN_LEN"}],
      "description": "the synapse's open receptor fraction, acting on the first SYN_LEN of the trunk"},
     {"name": "V_tip", "direction": "out", "expression": "V", "point": {"domain": "branch", "x": "L_TRUNK/2"},

@@ -1,7 +1,7 @@
 {
   "pde_definition_version": 1,
   "name": "relay_fibre",
-  "description": "A sealed FitzHugh-Nagumo fibre (dimensionless) for the relay example: a stimulus on its first STIM_LEN, a synaptic current on its first SYN_LEN set by the in port r_syn (a synapse's open receptor fraction), and its tip's V, delayed by the release delay d_rel, as the out port V_tip.",
+  "description": "A sealed FitzHugh-Nagumo fibre (dimensionless) for the relay example: a stimulus on its first STIM_LEN, a synaptic current on its first SYN_LEN set by the in variable r_syn (a synapse's open receptor fraction), and its tip's V, delayed by the release delay d_rel, as the out variable V_tip.",
   "parameters": [
     {
       "name": "D",
@@ -109,7 +109,7 @@
       }
     }
   ],
-  "ports": [
+  "coupling_variables": [
     {
       "name": "r_syn",
       "direction": "in",

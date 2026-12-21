@@ -22,12 +22,12 @@ compartmental cable. A dirichlet end's node on the vertex grid is not a state: i
 condition.
 
 What the definition leaves to the solver stays as symbols in the rates: each membrane output at
-each node (``I_ion__cable_3``) and each in port (its own name). A local term or an in port with
+each node (``I_ion__cable_3``) and each in variable (its own name). A local term or an in variable with
 regions acts at a node in proportion to the overlap of the node's cell (``[x_i - h/2,
 x_i + h/2]``, clipped to the domain on the vertex grid) with its regions, so a region that ends between nodes
 gives a result that converges with the grid instead of jumping as a node crosses its end.
 Derived parameters and each domain's own parameter values are substituted, so the rates are in
-the parameters' defaults only. Out ports and outputs are given as their expression at every
+the parameters' defaults only. Out variables and outputs are given as their expression at every
 node of their domain, for the solver to interpolate at their point (and delay).
 '''
 
@@ -62,7 +62,7 @@ class MembraneNode:
 
 @dataclass
 class NodeValues:
-    '''An out port or output: its expression at each node of its domain.'''
+    '''An out variable or output: its expression at each node of its domain.'''
     name: str
     domain: str
     values: list  # Expr in the states, membrane output symbols, parameters and t, per node
@@ -80,8 +80,8 @@ class SemiDiscreteSystem:
     initial: list  # Expr per state, or 'steady_state'
     grids: list
     membrane_nodes: list
-    in_ports: list = field(default_factory=list)  # (Symbol in the rates, default value)
-    out_ports: list = field(default_factory=list)  # NodeValues
+    in_variables: list = field(default_factory=list)  # (Symbol in the rates, default value)
+    out_variables: list = field(default_factory=list)  # NodeValues
     outputs: list = field(default_factory=list)  # NodeValues
     defaults: list = field(default_factory=list)  # each parameter's default value
 
@@ -198,7 +198,7 @@ class FiniteDifference:
         pde = self.pde
         params = [pde.symbols[name] for name in pde.parameters]
         states, rates, initial, grids, membrane_nodes = [], [], [], [], []
-        node_states = set()  # a dirichlet value may itself be a symbol (an in port)
+        node_states = set()  # a dirichlet value may itself be a symbol (an in variable)
         node_outputs = {}  # domain -> per node {membrane output Symbol: its node Symbol}
 
         for domain in pde.domains:
@@ -260,7 +260,7 @@ class FiniteDifference:
                 x_i = xs[i]
                 node = {pde.function(f): grid.values[(f, i)] for f in pde.fields}
                 regional = {pde.symbols[p.name]: weight(p.regions, i) * pde.symbols[p.name]
-                            for p in pde.in_ports() if p.regions is not None}
+                            for p in pde.in_variables() if p.regions is not None}
                 local = {pde.symbols[term.name]: weight(term.regions, i)
                          * term.expression.xreplace(regional)
                          for term in pde.local_terms}
@@ -296,8 +296,8 @@ class FiniteDifference:
 
         return SemiDiscreteSystem(
             params, states, rates, initial, grids, membrane_nodes,
-            in_ports=[(pde.symbols[p.name], p.default) for p in pde.in_ports()],
-            out_ports=[node_values(p, p.delay) for p in pde.out_ports()],
+            in_variables=[(pde.symbols[p.name], p.default) for p in pde.in_variables()],
+            out_variables=[node_values(p, p.delay) for p in pde.out_variables()],
             outputs=[node_values(o) for o in pde.outputs],
             defaults=[float(v) for v in pde.parameters.values()])
 
@@ -321,5 +321,5 @@ class FiniteDifference:
         return expr.xreplace(subs)
 
     def _at_node(self, expr, node, local, regional, own, x_i):
-        # in ports first: a local term's value already has its in ports weighted
+        # in variables first: a local term's value already has its in variables weighted
         return expr.xreplace(regional).xreplace(local).xreplace(node).xreplace(own).subs(X, x_i)

@@ -101,7 +101,7 @@ def test_the_passive_cable_reads_as_sympy():
     assert pde.outputs[0].x == pde.symbols['L'] / 2
 
 
-def test_the_example_reads_with_its_ports_derived_parameters_and_domain_parameters():
+def test_the_example_reads_with_its_coupling_variables_derived_parameters_and_domain_parameters():
     pde = load_pde_definition(EXAMPLE)
     assert pde.domain_parameters('trunk')['a'] == pytest.approx(0.92e-4)
     assert pde.domain_parameters('branch')['a'] == pytest.approx(1.2e-4)
@@ -109,10 +109,10 @@ def test_the_example_reads_with_its_ports_derived_parameters_and_domain_paramete
     assert 'g_L' not in pde.parameters and 'g_L' in pde.derived
     assert pde.interfaces == [[('trunk', 'end'), ('branch', 'start')]]
     assert pde.initial['V'] == 'steady_state'
-    (r_syn,) = pde.in_ports()
+    (r_syn,) = pde.in_variables()
     assert (r_syn.name, r_syn.default) == ('r_syn', None)  # its module's parameters file values it
     assert r_syn.regions[0].stop == pde.symbols['SYN_LEN'] and r_syn.regions[0].start == 0
-    (tip,) = pde.out_ports()
+    (tip,) = pde.out_variables()
     assert (tip.domain, tip.x, tip.delay) == ('branch', pde.symbols['L_TRUNK'] / 2,
                                               pde.symbols['d_rel'])
     (stim,) = pde.local_terms
@@ -212,15 +212,15 @@ def _set(path, value):
     (_set(('equations', 0, 'rhs'), 'div(I_ion*grad(V))'), 'inside div only'),
     (_set(('equations', 0, 'rhs'), 'curl(V)'), 'calls curl'),
     (_set(('equations', 0, 'rhs'), 'y*V'), 'y, which is not defined'),
-    (_set(('ports',), [{'name': 'Vout', 'direction': 'out', 'expression': 'V'}]), 'problem'),
-    (_set(('ports',), [{'name': 'g', 'direction': 'in', 'point': {'domain': 'cable', 'x': 0}}]),
+    (_set(('coupling_variables',), [{'name': 'Vout', 'direction': 'out', 'expression': 'V'}]), 'problem'),
+    (_set(('coupling_variables',), [{'name': 'g', 'direction': 'in', 'point': {'domain': 'cable', 'x': 0}}]),
      'problem'),
-    (_set(('ports',), [{'name': 'Vout', 'direction': 'out', 'expression': 'V*t',
+    (_set(('coupling_variables',), [{'name': 'Vout', 'direction': 'out', 'expression': 'V*t',
                         'point': {'domain': 'cable', 'x': 0}}]), 't, which cannot be used here'),
-    (_set(('ports',), [{'name': 'Vout', 'direction': 'out', 'expression': 'V',
+    (_set(('coupling_variables',), [{'name': 'Vout', 'direction': 'out', 'expression': 'V',
                         'point': {'domain': 'axon', 'x': 0}}]), "domain 'axon'"),
-    (_set(('ports',), [{'name': 'V', 'direction': 'in'}]), "name 'V' is defined more"),
-    (lambda d: (d.__setitem__('ports', [{'name': 'J', 'direction': 'in',
+    (_set(('coupling_variables',), [{'name': 'V', 'direction': 'in'}]), "name 'V' is defined more"),
+    (lambda d: (d.__setitem__('coupling_variables', [{'name': 'J', 'direction': 'in',
                                          'regions': [{'domain': 'cable'}]}]),
                 d['boundary_conditions'][0].__setitem__('value', 'J')),
      'J, which cannot be used here'),
@@ -380,12 +380,12 @@ def test_fd_refuses_too_few_nodes_and_interfaces():
         FiniteDifference(load_pde_definition(EXAMPLE), 11)
 
 
-def _cable_with_ports():
+def _cable_with_coupling_variables():
     doc = _doc('passive_cable_pde.json')
     doc['parameters'] += [{'name': 'R_LEN', 'value': 0.066},
                           {'name': 'g_eff', 'expression': '2*g_L'}]
     doc['equations'][0]['rhs'] = 'a/(2*R_a)*laplace(V) - I_ion - g_eff*r*V + I_end'
-    doc['ports'] = [
+    doc['coupling_variables'] = [
         {'name': 'r', 'direction': 'in', 'regions': [{'domain': 'cable', 'to': 'R_LEN'}],
          'default': 0},
         {'name': 'I_end', 'direction': 'in', 'default': 0.5},
@@ -402,20 +402,20 @@ def test_a_parameter_or_in_port_without_a_value_is_given_one_before_discretising
     doc = _doc('passive_cable_pde.json')
     for p in doc['parameters']:
         p.pop('value', None)
-    doc['ports'] = [{'name': 'r', 'direction': 'in'}]
+    doc['coupling_variables'] = [{'name': 'r', 'direction': 'in'}]
     pde = parse_pde_definition(doc, _path('passive_cable_pde.json'))
-    assert set(pde.parameters.values()) == {None} and pde.in_ports()[0].default is None
+    assert set(pde.parameters.values()) == {None} and pde.in_variables()[0].default is None
     with pytest.raises(CAInputError, match=r'has no value: give one with with_values'):
         FiniteDifference(pde, 11)
     full = load_pde_definition(_path('passive_cable_pde.json'))
     given = pde.with_values({**full.parameters, 'r': 0.25})
-    assert given.parameters == full.parameters and given.in_ports()[0].default == 0.25
+    assert given.parameters == full.parameters and given.in_variables()[0].default == 0.25
     FiniteDifference(given, 11).discretise()
     assert set(pde.parameters.values()) == {None}  # the original is unchanged
 
 
 def test_fd_weights_a_region_by_its_overlap_with_each_cell():
-    pde = _cable_with_ports()
+    pde = _cable_with_coupling_variables()
     n = 11
     system = FiniteDifference(pde, n).discretise()
     values = {pde.symbols[k]: v for k, v in pde.parameters.items()}
@@ -430,11 +430,11 @@ def test_fd_weights_a_region_by_its_overlap_with_each_cell():
     assert sum(w * c for w, c in zip(weights, cells)) == pytest.approx(0.066)
 
 
-def test_fd_leaves_in_ports_as_symbols_and_gives_out_ports_and_outputs_at_every_node():
-    pde = _cable_with_ports()
+def test_fd_leaves_in_variables_as_symbols_and_gives_out_variables_and_outputs_at_every_node():
+    pde = _cable_with_coupling_variables()
     system = FiniteDifference(pde, 6).discretise()
     r, I_end = pde.symbols['r'], pde.symbols['I_end']
-    assert system.in_ports == [(r, 0.0), (I_end, 0.5)]
+    assert system.in_variables == [(r, 0.0), (I_end, 0.5)]
     # derived parameters are substituted: the rates use only the parameters with values
     free = set().union(*[rate.free_symbols for rate in system.rates])
     assert pde.symbols['g_eff'] not in free and {r, I_end} <= free
@@ -443,7 +443,7 @@ def test_fd_leaves_in_ports_as_symbols_and_gives_out_ports_and_outputs_at_every_
     # I_end is a source everywhere, and at the end also sets the neumann condition (the ghost)
     assert sp.simplify(sp.diff(system.rates[-1], I_end) - sp.diff(system.rates[2], I_end)) != 0
     assert sp.simplify(sp.diff(system.rates[0], I_end) - sp.diff(system.rates[2], I_end)) == 0
-    (tip,) = system.out_ports
+    (tip,) = system.out_variables
     L = pde.symbols['L']
     assert (tip.name, tip.domain, tip.x, tip.delay) == ('V_tip', 'cable', L, L / 2)
     assert tip.values[5] == system.states[5] - system.membrane_nodes[5].outputs['I_ion']
@@ -468,7 +468,7 @@ def test_the_cell_grid_puts_nodes_at_cell_centres_and_seals_ends_by_zero_face_fl
 
 
 def test_the_cell_grid_weights_a_region_by_its_cells():
-    pde = _cable_with_ports()  # r acts on [0, 0.066] of a cable of 0.2
+    pde = _cable_with_coupling_variables()  # r acts on [0, 0.066] of a cable of 0.2
     system = FiniteDifference(pde, 10, grid='cell').discretise()
     values = {pde.symbols[k]: v for k, v in pde.parameters.items()}
     r = pde.symbols['r']

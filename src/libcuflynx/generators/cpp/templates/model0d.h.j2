@@ -39,7 +39,7 @@ extern const char *PDE_STATE_NAMES[];
 // The parameters, coefficients, in ports, membrane outputs and out ports of PDE module {{ m.row }}.
 struct PdeData{{ m.k }}
 {
-    double p[{{ m.n_parameters }} + 1], c[{{ m.n_coefficients }} + 1], inp[{{ m.n_in_ports }} + 1];
+    double p[{{ m.n_parameters }} + 1], c[{{ m.n_coefficients }} + 1], inp[{{ m.n_in_variables }} + 1];
     double mo[{{ m.n_outputs }} + 1], out[{{ m.n_out }} + 1], delay[{{ m.n_out }} + 1];
 {% for mb in m.membranes %}
     double v{{ loop.index0 }}[{{ mb.size }} + 1];
@@ -188,7 +188,7 @@ private:
 {% for m in pde %}
     PdeData{{ m.k }} pde{{ m.k }}{};
 {% endfor %}
-    void pdeInPorts(double *s, double *v);
+    void pdeInVariables(double *s, double *v);
     void pdeInit(double voiLoc, double *s, double *v);
     void pdeOutputs(double voiLoc, double *s, double *v);
     void pdeRates(double voiLoc, double *s, double *r, double *v);

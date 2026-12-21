@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/physiomelinks/circulatory_autogen/schemas/pde_definition.schema.json",
   "title": "libcuflynx 1D PDE definition (<name>_pde.json)",
-  "description": "The mathematics of a system of partial differential equations: its fields, equations, domains, boundary and interface conditions, localised terms, the CellML membrane models evaluated at every node, and the ports through which it joins other modules in a module_array. It says nothing about how the equations are discretised or solved: a discretiser (finite differences, finite elements) and a solver are chosen separately. Domains are segments (1D) in this version; the operators laplace, grad and div keep an equation free of coordinates, so the same definition can later be read on 2D and 3D geometries. Expressions are SymPy expressions in the field names, the parameter names, x (position along a segment, from 0 at its start to its length) and t (time). Paths are relative to this file. Read by libcuflynx.pde (load_pde_definition).",
+  "description": "The mathematics of a system of partial differential equations: its fields, equations, domains, boundary and interface conditions, localised terms, the CellML membrane models evaluated at every node, and the coupling variables through which it joins other modules in a module_array. It says nothing about how the equations are discretised or solved: a discretiser (finite differences, finite elements) and a solver are chosen separately. Domains are segments (1D) in this version; the operators laplace, grad and div keep an equation free of coordinates, so the same definition can later be read on 2D and 3D geometries. Expressions are SymPy expressions in the field names, the parameter names, x (position along a segment, from 0 at its start to its length) and t (time). Paths are relative to this file. Read by libcuflynx.pde (load_pde_definition).",
   "type": "object",
   "required": [
     "pde_definition_version",
@@ -84,12 +84,12 @@
       },
       "description": "CellML models with one instance per node on their domains (the ODE part: ion channels, gates, pools). Each takes field values and other symbols as inputs and returns outputs the equations use."
     },
-    "ports": {
+    "coupling_variables": {
       "type": "array",
       "items": {
-        "$ref": "#/$defs/port"
+        "$ref": "#/$defs/coupling_variable"
       },
-      "description": "The scalar values this system exchanges with other modules when it is a module of a module_array (its module config lists these names as port variables). An out port is an expression read at a point, optionally delayed; an in port is a value another module sets, used by its name in the equations, local terms, boundary conditions and membrane inputs."
+      "description": "The scalar values this system exchanges with other modules when it is a module of a module_array (its module config puts these names on its ports, the only ports there are). An out variable is an expression read at a point, optionally delayed; an in variable is a value another module sets, used by its name in the equations, local terms, boundary conditions and membrane inputs."
     },
     "outputs": {
       "type": "array",
@@ -210,7 +210,7 @@
         },
         "rhs": {
           "$ref": "#/$defs/expression",
-          "description": "The right-hand side: may use the operators and derivatives in x of the fields up to second order, the parameters, the local terms, the in ports and the membranes' outputs."
+          "description": "The right-hand side: may use the operators and derivatives in x of the fields up to second order, the parameters, the local terms, the in variables and the membranes' outputs."
         },
         "description": {
           "type": "string",
@@ -311,7 +311,7 @@
         },
         "value": {
           "$ref": "#/$defs/expression",
-          "description": "The value: an expression in t, the parameters and the in ports that have no regions."
+          "description": "The value: an expression in t, the parameters and the in variables that have no regions."
         }
       }
     },
@@ -368,7 +368,7 @@
         },
         "expression": {
           "$ref": "#/$defs/expression",
-          "description": "Its value on its regions: an expression in x, t, the fields, the parameters and the in ports."
+          "description": "Its value on its regions: an expression in x, t, the fields, the parameters and the in variables."
         },
         "regions": {
           "type": "array",
@@ -441,7 +441,7 @@
           "additionalProperties": {
             "$ref": "#/$defs/expression"
           },
-          "description": "CellML variable to the expression that sets it at each node: in the fields, the parameters, x, t, the local terms and the in ports."
+          "description": "CellML variable to the expression that sets it at each node: in the fields, the parameters, x, t, the local terms and the in variables."
         },
         "outputs": {
           "type": "object",
@@ -492,7 +492,7 @@
         }
       }
     },
-    "port": {
+    "coupling_variable": {
       "type": "object",
       "required": [
         "name",
@@ -512,15 +512,15 @@
         },
         "expression": {
           "$ref": "#/$defs/expression",
-          "description": "An out port's value: an expression in the fields, the membranes' outputs and the parameters, read at point."
+          "description": "An out variable's value: an expression in the fields, the membranes' outputs and the parameters, read at point."
         },
         "point": {
           "$ref": "#/$defs/point",
-          "description": "Where an out port is read."
+          "description": "Where an out variable is read."
         },
         "delay": {
           "$ref": "#/$defs/expression",
-          "description": "An out port's delay: the port gives its expression's value this long ago (the value at t = 0 before then). An expression in the parameters; default 0."
+          "description": "An out variable's delay: the variable gives its expression's value this long ago (the value at t = 0 before then). An expression in the parameters; default 0."
         },
         "regions": {
           "type": "array",
@@ -528,11 +528,11 @@
           "items": {
             "$ref": "#/$defs/region"
           },
-          "description": "An in port's support: inside these regions its name stands for the value (weighted by the fraction of each node's cell inside them), and outside them for 0. Without regions an in port is the same value everywhere (it may then set a boundary condition)."
+          "description": "An in variable's support: inside these regions its name stands for the value (weighted by the fraction of each node's cell inside them), and outside them for 0. Without regions an in variable is the same value everywhere (it may then set a boundary condition)."
         },
         "default": {
           "type": "number",
-          "description": "An in port's value for using the definition on its own (a direct solve). Optional: a PDE module of a module_array ignores it, and an in port no module is connected to takes its value from the parameters file, as a CellML boundary_condition does."
+          "description": "An in variable's value for using the definition on its own (a direct solve). Optional: a PDE module of a module_array ignores it, and an in variable no module is connected to takes its value from the parameters file, as a CellML boundary_condition does."
         },
         "units": {
           "type": "string",
@@ -540,7 +540,7 @@
         },
         "description": {
           "type": "string",
-          "description": "What the port carries."
+          "description": "What the variable carries."
         }
       },
       "if": {

@@ -169,11 +169,11 @@ def _colour(columns_of_row, n):
 
 class NodeCode:
     '''A :class:`~libcuflynx.pde.fd.SemiDiscreteSystem` as C: :attr:`context` holds the code
-    (node loops, coefficients, out ports, the Jacobian's pattern) that ``pde_cvode.c.j2`` and the
+    (node loops, coefficients, out variables, the Jacobian's pattern) that ``pde_cvode.c.j2`` and the
     C++ generator's PDE modules print.
 
     ``index`` maps each state Symbol to its place in the state vector; ``membrane_states[(domain,
-    node)]`` is the place of that node's first membrane state. Out port k's value is
+    node)]`` is the place of that node's first membrane state. Out variable k's value is
     ``out[k]``, interpolated linearly between the two nodes around its point (the nodes chosen at
     the parameters' defaults, the weight computed from the parameters), and its delay
     ``delay[k]``.'''
@@ -226,7 +226,7 @@ class NodeCode:
         for m in system.membrane_nodes:
             for s in m.outputs.values():
                 self.outputs_index[s] = len(self.outputs_index)
-        self.in_ports = [s for s, _ in system.in_ports]
+        self.in_variables = [s for s, _ in system.in_variables]
 
     # ---- code ---------------------------------------------------------------------------
     def _code(self):
@@ -248,8 +248,8 @@ class NodeCode:
                     names[s] = sp.Symbol(_affine('y', self.stride[d], i, self.index[s]))
                 elif s in self.outputs_index:
                     names[s] = sp.Symbol(_affine('mo', n_out[d], i, self.outputs_index[s]))
-                elif s in self.in_ports:
-                    names[s] = sp.Symbol(f'inp[{self.in_ports.index(s)}]')
+                elif s in self.in_variables:
+                    names[s] = sp.Symbol(f'inp[{self.in_variables.index(s)}]')
                 elif s == T:
                     names[s] = sp.Symbol('t')
                 elif s not in self.parameters:
@@ -299,7 +299,7 @@ class NodeCode:
                 if code:
                     rate_code.append((d, i, code))
 
-        out_code = self._out_ports(hoisted, grids)
+        out_code = self._out_variables(hoisted, grids)
 
         # coefficients from the parameters: each distinct expression computed once
         params = {s: sp.Symbol(f'p[{k}]') for k, s in enumerate(self.parameters)}
@@ -331,7 +331,7 @@ class NodeCode:
             return ', '.join(str(v) for v in list(values) + [0])
         ctx = {
             'target': TARGET, 'n': self.size,
-            'n_parameters': len(self.parameters), 'n_in_ports': len(self.in_ports),
+            'n_parameters': len(self.parameters), 'n_in_variables': len(self.in_variables),
             'n_outputs': len(self.outputs_index), 'n_coefficients': len(coefficients),
             'membranes': [{'size': len(a.constants),
                            'constants': ', '.join(batched.c_literal(v) for v in a.constants)}
@@ -341,11 +341,11 @@ class NodeCode:
             'nnz': int(colptr[-1]), 'colptr': array(colptr), 'rows': array(r for c in columns for r in c),
             'n_colours': self.colours, 'colour_ptr': array(np.cumsum([0] + [len(c) for c in by_colour])),
             'colour_columns': array(c for cols in by_colour for c in cols),
-            'upper': upper, 'lower': lower, 'in_port_rows': array(self.in_port_rows),
+            'upper': upper, 'lower': lower, 'in_variable_rows': array(self.in_variable_rows),
             'sundials_libraries': ['cvodes', 'nvecserial', 'sunmatrixdense', 'sunlinsoldense',
                                    'sunmatrixband', 'sunlinsolband', 'sunmatrixsparse', 'sunlinsolklu'],
         }
-        ctx['out_code'], ctx['n_out'] = out_code, len(system.out_ports)
+        ctx['out_code'], ctx['n_out'] = out_code, len(system.out_variables)
         return ctx
 
     def initial_code(self, y='y', p='p'):
@@ -360,16 +360,16 @@ class NodeCode:
             lines += [f'{y}[{base + j}] = {batched.c_literal(v)};' for j, v in enumerate(analysed.initial)]
         return lines
 
-    def _out_ports(self, hoisted, grids):
+    def _out_variables(self, hoisted, grids):
         defaults = {s: v for s, v in zip(self.parameters, self.system.defaults)}
         lines = []
-        for k, o in enumerate(self.system.out_ports):
+        for k, o in enumerate(self.system.out_variables):
             grid = grids[o.domain]
             xs = [float(x.subs(defaults)) for x in grid.x]
             x = float(o.x.subs(defaults))
             h = xs[1] - xs[0]
             if not xs[0] - h <= x <= xs[-1] + h:
-                raise CAInputError(f'Out port {o.name} is read at x = {x:g}, outside domain '
+                raise CAInputError(f'Out variable {o.name} is read at x = {x:g}, outside domain '
                                    f'{o.domain} (nodes from {xs[0]:g} to {xs[-1]:g}).')
             j = min(max(sum(xk <= x for xk in xs) - 1, 0), grid.nodes - 2)
             w = (o.x - grid.x[j]) / (grid.x[j + 1] - grid.x[j])
@@ -380,10 +380,10 @@ class NodeCode:
     def _pattern(self):
         '''The columns of each row of the Jacobian, structurally: a field rate reads the states in
         it and, through a membrane output, everything that node's membrane reads; a membrane rate
-        reads its node's membrane states and the states in its inputs. Sets :attr:`in_port_rows`, the
-        rows that read an in port, the same way.'''
-        IN = -1  # the column standing for the in ports
-        inputs = {s: k for k, s in enumerate(self.in_ports)}
+        reads its node's membrane states and the states in its inputs. Sets :attr:`in_variable_rows`, the
+        rows that read an in variable, the same way.'''
+        IN = -1  # the column standing for the in variables
+        inputs = {s: k for k, s in enumerate(self.in_variables)}
         reads = {}  # membrane output Symbol or (domain, node) -> the states its node's membrane reads
         for node in self.system.membrane_nodes:
             base = self.membrane_states[(node.domain, node.node)]
@@ -410,7 +410,7 @@ class NodeCode:
             base = self.membrane_states[(node.domain, node.node)]
             for j in range(self.membranes[self.membrane_of_domain[node.domain]][1].n_states):
                 pattern[base + j] |= reads[(node.domain, node.node)]
-        self.in_port_rows = [r for r, cols in enumerate(pattern) if IN in cols]
+        self.in_variable_rows = [r for r, cols in enumerate(pattern) if IN in cols]
         return [sorted(cols - {IN}) for cols in pattern]
 
 
@@ -437,7 +437,7 @@ class MethodOfLines(NodeCode):
         d, i, l, p = ctypes.c_double, ctypes.c_int, ctypes.c_long, ctypes.c_void_p
         dp, lp = ctypes.POINTER(d), ctypes.POINTER(l)
         sigs = {'pde_create': ([], p), 'pde_destroy': ([p], None), 'pde_size': ([], i),
-                'pde_set_parameters': ([p, dp], None), 'pde_set_in_ports': ([p, dp], None),
+                'pde_set_parameters': ([p, dp], None), 'pde_set_in_variables': ([p, dp], None),
                 'pde_set_options': ([p, d, d, d, l, i], None), 'pde_rates': ([p, d, dp, dp], None),
                 'pde_membrane_outputs': ([p, dp], None), 'pde_coefficients': ([p, dp], None),
                 'pde_run': ([p, dp, d, i, dp, dp], i), 'pde_stats': ([p, lp], None)}
@@ -470,12 +470,12 @@ class MethodOfLines(NodeCode):
         self.p = self.parameter_values(values)
         self._lib.pde_set_parameters(self._h, batched.ptr(self.p))
 
-    def set_in_ports(self, values):
-        '''The in ports' values, by name or Symbol (the others keep their defaults).'''
-        by_name = {str(s): float(default) for s, default in self.system.in_ports}
+    def set_in_variables(self, values):
+        '''The in variables' values, by name or Symbol (the others keep their defaults).'''
+        by_name = {str(s): float(default) for s, default in self.system.in_variables}
         by_name.update({str(k): float(v) for k, v in values.items()})
-        inp = np.array([by_name[str(s)] for s in self.in_ports] or [0.0])
-        self._lib.pde_set_in_ports(self._h, batched.ptr(inp))
+        inp = np.array([by_name[str(s)] for s in self.in_variables] or [0.0])
+        self._lib.pde_set_in_variables(self._h, batched.ptr(inp))
 
     def initial_states(self):
         '''The states at t = 0 at the current parameters: the fields' initial values, then each

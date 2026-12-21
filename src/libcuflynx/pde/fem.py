@@ -13,7 +13,7 @@ are split into two kinds of term:
   and ``laplace`` are integrated by parts, so a neumann condition enters as the flux through the
   end, in :attr:`load`. These terms must be linear in the fields, and their coefficients may
   depend on x and the parameters but not on t, the fields or the ports.
-* **pointwise terms**, everything else (membrane currents, reactions, local terms, in ports),
+* **pointwise terms**, everything else (membrane currents, reactions, local terms, in variables),
   kept as one SymPy expression per degree of freedom, like the finite-difference rates, and
   interpolated in the space (the nodal values times :attr:`source_mass`). The membrane is one
   instance per degree of freedom.
@@ -30,7 +30,7 @@ are banded.
 
 Matrices hold numbers: a parameter in an operator's coefficient, the time coefficient or a
 domain's length takes its value at discretisation (calibrating one means discretising again).
-The pointwise terms and load keep the parameters as symbols. A local term or an in port with
+The pointwise terms and load keep the parameters as symbols. A local term or an in variable with
 regions acts at a degree of freedom in proportion to ``int(f phi_i) / int(phi_i)``, ``f`` the
 fraction of each cell the regions cover.
 '''
@@ -72,12 +72,12 @@ class FiniteElementSystem:
     operator: object
     source_mass: object
     load: list  # per row, Expr (neumann fluxes through the ends)
-    pointwise: list  # per row, Expr in the states, membrane outputs, in ports, parameters, t
+    pointwise: list  # per row, Expr in the states, membrane outputs, in variables, parameters, t
     initial: list  # Expr per state, or 'steady_state'
     spaces: list
     membrane_nodes: list
-    in_ports: list = field(default_factory=list)  # (Symbol, default value)
-    out_ports: list = field(default_factory=list)  # NodeValues, with the basis weights at x
+    in_variables: list = field(default_factory=list)  # (Symbol, default value)
+    out_variables: list = field(default_factory=list)  # NodeValues, with the basis weights at x
     outputs: list = field(default_factory=list)
 
 
@@ -372,7 +372,7 @@ class FiniteElement:
             for k in range(ndof):
                 node = {pde.function(f): space.values[(f, k)] for f in pde.fields}
                 regional = {pde.symbols[p.name]: weights(p.regions, d)[k] * pde.symbols[p.name]
-                            for p in pde.in_ports() if p.regions is not None}
+                            for p in pde.in_variables() if p.regions is not None}
                 local = {pde.symbols[t.name]: weights(t.regions, d)[k]
                          * t.expression.xreplace(regional) for t in pde.local_terms}
                 at = lambda e: (sp.sympify(e).xreplace(regional).xreplace(local)  # noqa: E731
@@ -422,8 +422,8 @@ class FiniteElement:
         return FiniteElementSystem(
             params, states, free, values, matrix('mass'), matrix('operator'),
             matrix('source_mass'), load, pointwise, initial, spaces, membrane_nodes,
-            in_ports=[(pde.symbols[p.name], p.default) for p in pde.in_ports()],
-            out_ports=[node_values(p, p.delay) for p in pde.out_ports()],
+            in_variables=[(pde.symbols[p.name], p.default) for p in pde.in_variables()],
+            out_variables=[node_values(p, p.delay) for p in pde.out_variables()],
             outputs=[node_values(o) for o in pde.outputs])
 
     def _flux(self, coefficient, argument, end, neumann, functions, space, k, length, own):

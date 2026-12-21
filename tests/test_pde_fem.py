@@ -17,16 +17,16 @@ from libcuflynx.pde.definition import X, T  # noqa: E402
 from libcuflynx.pde.fd import FiniteDifference  # noqa: E402
 from libcuflynx.pde.fem import FiniteElement  # noqa: E402
 from libcuflynx.pde.verification import observed_orders  # noqa: E402
-from test_pde_definition import (EXAMPLE, REFERENCE_CASES, _cable_with_ports, _doc,  # noqa: E402
+from test_pde_definition import (EXAMPLE, REFERENCE_CASES, _cable_with_coupling_variables, _doc,  # noqa: E402
                                  _fd_solution, _path)
 
 
-def _solve(pde, system, outputs, initial, t_end, in_ports=None):
+def _solve(pde, system, outputs, initial, t_end, in_variables=None):
     '''The states at t_end: the system integrated by scipy (DOP853, tolerances far below the
     spatial error), each membrane output in closed form, the mass matrix solved by sparse LU.'''
     values = {pde.symbols[k]: v for k, v in pde.parameters.items()}
-    values.update({s: v for s, v in system.in_ports})
-    values.update(in_ports or {})
+    values.update({s: v for s, v in system.in_variables})
+    values.update(in_variables or {})
     closed = {s: outputs[name].subs(pde.function('V'), m.inputs['membrane/V'])
               for m in system.membrane_nodes for name, s in m.outputs.items()}
     args = (T, system.states)
@@ -121,8 +121,8 @@ def test_dirichlet_ends_are_values_and_neumann_ends_are_states():
     assert len(cable.states) == 9
 
 
-def test_fe_weights_regions_in_ports_and_out_ports():
-    pde = _cable_with_ports()  # r acts on [0, 0.066] of 0.2; I_end everywhere and at the end
+def test_fe_weights_regions_in_variables_and_out_variables():
+    pde = _cable_with_coupling_variables()  # r acts on [0, 0.066] of 0.2; I_end everywhere and at the end
     system = FiniteElement(pde, 10).discretise()
     values = {pde.symbols[k]: v for k, v in pde.parameters.items()}
     r, I_end = pde.symbols['r'], pde.symbols['I_end']
@@ -131,11 +131,11 @@ def test_fe_weights_regions_in_ports_and_out_ports():
                for p, s in zip(system.pointwise, system.states)]
     # int(f phi_k) / int(phi_k): cells 0-2 covered, 0.3 of cell 3
     np.testing.assert_allclose(weights, [1, 1, 1, 0.65, 0.15] + [0] * 6, atol=1e-12)
-    assert system.in_ports == [(r, 0.0), (I_end, 0.5)]
+    assert system.in_variables == [(r, 0.0), (I_end, 0.5)]
     # the neumann value I_end is the flux through the end, a/(2 R_a) I_end
     assert system.load[0] == 0
     assert float(system.load[-1].subs(I_end, 1)) == pytest.approx(1e-4 / 0.2)
-    (tip,) = system.out_ports
+    (tip,) = system.out_variables
     assert (tip.x, tip.weights) == (pde.symbols['L'], [0.0] * 10 + [1.0])
     assert tip.values[3] == system.states[3] - system.membrane_nodes[3].outputs['I_ion']
 
@@ -143,11 +143,11 @@ def test_fe_weights_regions_in_ports_and_out_ports():
 @pytest.mark.parametrize('degree', [1, 2])
 def test_an_out_port_between_nodes_interpolates_with_the_basis(degree):
     doc = _doc('passive_cable_pde.json')
-    doc['ports'] = [{'name': 'V_p', 'direction': 'out', 'expression': 'V',
+    doc['coupling_variables'] = [{'name': 'V_p', 'direction': 'out', 'expression': 'V',
                      'point': {'domain': 'cable', 'x': '0.27*L'}}]
     pde = parse_pde_definition(doc, _path('passive_cable_pde.json'))
     system = FiniteElement(pde, 10, degree).discretise()
-    (port,) = system.out_ports
+    (port,) = system.out_variables
     w, x = np.array(port.weights), np.array(system.spaces[0].x)
     assert w.sum() == pytest.approx(1) and w @ x == pytest.approx(0.27 * 0.2)  # exact on lines
     assert np.count_nonzero(w) == degree + 1  # the nodes of the one cell holding the point
