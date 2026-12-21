@@ -1222,6 +1222,13 @@ files copies nothing (copies are matched by content hash), and a changed file go
 dated folder beside the first (`_2`, `_3`... when two contents are first used in the same
 second). Every path in the manifest is relative to the manifest's folder.
 
+A working dir tracked by git can keep one copy of each input instead, and leave the history to
+git: `cuflynx_study.keep_one_copy('<W>')` (CUFLynx: **Keep one copy of each input** under Working
+dir) records `"copies": "one"` in `inputs/index.json`. Then an input inside `<W>`, or inside a
+study nested in it, is used where it is; one outside it has one folder,
+`inputs/<kind>/<its name>/`, overwritten when it changes; and a calibration workflow inside it
+is not packed. Commit after a run to keep that run's inputs.
+
 An output written outside the working dir, such as an `sa_options` `output_dir` set to an
 absolute path elsewhere, is allowed but does not travel with the working dir: a zip of the
 working dir does not hold it. The run prints a warning naming the directory, and its entry in
