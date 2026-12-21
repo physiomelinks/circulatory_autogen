@@ -1179,7 +1179,8 @@ def test_one_copy_tells_apart_two_files_of_one_name(tmp_path, monkeypatch):
 
 def test_one_copy_uses_inputs_inside_the_working_dir_where_they_are(study, tmp_path, clock):
     """A study nested in a one-copy working dir (a workflow's output inside a git repo) copies
-    nothing that is in the repo; an input outside it has one copy, overwritten when edited."""
+    nothing that is in the repo; an input outside it has one copy in the repo's ``inputs/``,
+    overwritten when edited, and the study keeps no store of its own."""
     repo = tmp_path
     cuflynx_study.keep_one_copy(repo)
     out = repo / 'system_models' / 'cell' / 'output'
@@ -1194,16 +1195,19 @@ def test_one_copy_uses_inputs_inside_the_working_dir_where_they_are(study, tmp_p
     assert raw['params_for_id'] == os.path.relpath(study['params_for_id_path'], out)
     assert raw['user_funcs']['operation'] == os.path.relpath(
         study['operation_funcs_external_path'], out)
-    # outside the repo: one copy
-    assert raw['obs_data'] == os.path.join('inputs', 'obs_data', 'obs', 'obs.json')
-    first = _files_under(out / 'inputs')
+    # outside the repo: one copy, in the repo's inputs
+    assert raw['obs_data'] == os.path.relpath(repo / 'inputs' / 'obs_data' / 'obs' / 'obs.json', out)
+    assert not (out / 'inputs').exists()
+    first = _files_under(repo / 'inputs' / 'obs_data')
+    assert [v['runs'] for v in cuflynx_study.read_index(repo)] == [
+        [os.path.relpath(out / 'run', repo)]]
 
     (outside / 'obs.json').write_text('edited')
     (repo / 'inputs' / 'params.csv').write_text('edited')
     cuflynx_study._BROUGHT.clear()
     clock(datetime(2026, 11, 2, 8, 0, 0))
     raw = _raw(cuflynx_study.update_study(study, 'runs', {'dir': str(out / 'run'), 'method': 'm'}))
-    assert _files_under(out / 'inputs') == first
+    assert _files_under(repo / 'inputs' / 'obs_data') == first
     assert (out / raw['obs_data']).read_text() == 'edited'
     assert cuflynx_study.read_study(cuflynx_study.manifest_path(study))['params_for_id'] == \
         study['params_for_id_path']
@@ -1236,15 +1240,17 @@ def test_one_copy_system_copies_only_the_libraries_outside(study, tmp_path, monk
     assert raw['system']['module_array'] == os.path.relpath(
         resources / 'demo_module_array.json', out)
     assert raw['system']['module_library_dirs'] == [
-        os.path.relpath(own, out), os.path.join('inputs', 'system', 'libraries', 'modules')]
-    assert _files_under(out / 'inputs' / 'system') == [
+        os.path.relpath(own, out),
+        os.path.relpath(repo / 'inputs' / 'system' / 'libraries' / 'modules', out)]
+    assert not (out / 'inputs').exists()
+    assert _files_under(repo / 'inputs' / 'system') == [
         os.path.join('libraries', 'modules', 'm', 'm_units.cellml')]
 
     (own / 'cell' / 'cell_units.cellml').write_text('<model>edited</model>')
     (resources / 'demo_parameters.json').write_text('{"edited": 1}')
     cuflynx_study._BROUGHT.clear()
     cuflynx_study.update_study(study)
-    assert _files_under(out / 'inputs' / 'system') == [
+    assert _files_under(repo / 'inputs' / 'system') == [
         os.path.join('libraries', 'modules', 'm', 'm_units.cellml')]
 
 
@@ -1277,3 +1283,17 @@ def test_one_copy_uploads_of_one_name_overwrite_one_copy(tmp_path, monkeypatch):
         stored.add(cuflynx_study.store_input(work, 'obs_data', path))
     assert stored == {os.path.join('inputs', 'obs_data', 'katp_obs_data', 'katp_obs_data.json')}
     assert (work / stored.pop()).read_text() == 'b'
+
+
+def test_one_copy_store_input_from_a_nested_dir_keeps_the_copy_in_the_working_dir(tmp_path):
+    """Stored from a folder nested in a one-copy working dir, an input goes into the working
+    dir's ``inputs/``; the path returned and :func:`latest_input` still work from the folder."""
+    cuflynx_study.keep_one_copy(tmp_path)
+    nested = tmp_path / 'system' / 'output'
+    nested.mkdir(parents=True)
+    stored = cuflynx_study.store_input(str(nested), 'obs_data', b'{}', name='obs.json')
+    copy = tmp_path / 'inputs' / 'obs_data' / 'obs' / 'obs.json'
+    assert os.path.normpath(nested / stored) == str(copy)
+    assert not (nested / 'inputs').exists()
+    assert cuflynx_study.latest_input(str(nested), 'obs_data') == str(copy)
+

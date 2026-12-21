@@ -56,7 +56,8 @@ is reused, so a rerun with unchanged inputs copies nothing.
 A working dir tracked by git keeps its history there instead: :func:`keep_one_copy` records
 ``"copies": "one"`` in its ``inputs/index.json``. Then an input inside it, or inside a study
 nested in it, is used where it is; one outside it has one folder, ``inputs/<kind>/<its name>/``,
-overwritten when its content changes; and a calibration workflow inside it is not packed. An app keeping the inputs it edits
+overwritten when its content changes, in that working dir's ``inputs/`` even when a study
+nested in it copies it; and a calibration workflow inside it is not packed. An app keeping the inputs it edits
 (CUFLynx) stores them with :func:`store_input` and finds the one saved last with
 :func:`latest_input`. Every path in the manifest is
 relative to the manifest's folder. A manifest nested inside a larger working dir (a calibration workflow's
@@ -638,9 +639,12 @@ def store_input(working_dir, kind, source, name=None):
     The version returned is marked ``stored`` with the time, so :func:`latest_input` gives the
     content saved last even when it is an earlier one saved again. A file or directory already
     inside ``working_dir`` (or, keeping one copy, inside the working dir that does,
-    :func:`keep_one_copy`) is not copied, only marked when it is in a listed version.
+    :func:`keep_one_copy`) is not copied, only marked when it is in a listed version. Keeping
+    one copy, the copy and the index are that working dir's, wherever inside it ``working_dir``
+    is; the path returned is still relative to ``working_dir``.
     """
-    root = os.path.abspath(working_dir)
+    given = os.path.abspath(working_dir)
+    root = _in_place_root(given)
     kind = str(kind).strip('/')
     if not kind or os.path.isabs(kind) or os.pardir in kind.split('/'):
         raise ValueError(f'not an input kind: {kind!r}')
@@ -668,7 +672,7 @@ def store_input(working_dir, kind, source, name=None):
             _, sources, main = _bundle(path)
     try:
         with _INDEX_LOCK:
-            if staging is None and _inside(path, _in_place_root(root)):
+            if staging is None and _inside(path, root):
                 stored = path
             else:
                 folder = _place(root, kind, sources, main,
@@ -682,7 +686,7 @@ def store_input(working_dir, kind, source, name=None):
     finally:
         if staging:
             shutil.rmtree(staging, ignore_errors=True)
-    return os.path.relpath(stored, root)
+    return os.path.relpath(stored, given)
 
 
 def latest_input(working_dir, kind, name=None):
@@ -691,7 +695,7 @@ def latest_input(working_dir, kind, name=None):
 
     Only versions ``inputs/index.json`` lists are found, and only while their file exists.
     """
-    root = os.path.abspath(working_dir)
+    root = _in_place_root(os.path.abspath(working_dir))
     kind = str(kind).strip('/')
     best, best_key = None, None
     for position, version in enumerate(read_index(root)):
@@ -840,7 +844,7 @@ def _system_sources(paths, system):
                         sources[os.path.join(home, name)] = path
             copied['external_modules_dir'] = homes[0] if isinstance(external, str) else homes
         main = copied['module_array'] if copied['module_array'] in sources else None
-        target = _place(paths.root, 'system', sources, main,
+        target = _place(paths.in_place, 'system', sources, main,
                         origin=system['module_array'] if main else None,
                         slot=None if main else 'libraries')
         sources = copied
@@ -862,7 +866,8 @@ class _Paths:
         self.here = study_dir
         self.copy = copies_inputs(inp)
         self.root = working_dir(inp) if self.copy else study_dir
-        #: An input inside it is used where it is (:func:`keep_one_copy`).
+        #: An input inside it is used where it is, and one from outside is copied into its
+        #: ``inputs/`` (:func:`keep_one_copy`).
         self.in_place = _in_place_root(self.root) if self.copy else study_dir
         #: Every input path recorded, as it is in the working dir: the versions a run used.
         self.used = []
@@ -888,7 +893,7 @@ class _Paths:
                 print(f'[cuflynx_study] WARNING: {full} does not exist, so it is recorded '
                       f'by absolute path rather than copied into the working dir')
                 return full
-            full = bring_in(self.root, kind, full)
+            full = bring_in(self.in_place, kind, full)
         self.used.append(full)
         return os.path.relpath(full, self.here)
 
@@ -1163,7 +1168,7 @@ def update_study(inp, section=None, entry=None, emulator=None, workflow=None):
             item['updated'] = _now()
             record[section] = _upsert(record.get(section), item)
             if paths.copy:
-                _record_run(paths.root, paths.used, entry['dir'])
+                _record_run(paths.in_place, paths.used, entry['dir'])
 
         if paths.copy:
             _note_yaml_inputs(record, current, inp, paths)
