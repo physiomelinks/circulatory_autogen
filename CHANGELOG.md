@@ -399,7 +399,7 @@ physiome-modules release libcuflynx pins. It changes input formats and some resu
   library's types (`artery pv_micro` where it wrote `artery_inlet pv_micro`, as `cuflynx-upgrade
   junctions` converts them): since the built-in modules were removed, generating its parameters
   stopped with "No module config defines module_type 'artery_inlet'". With pandas 3 it also
-  stopped setting the open ends' pressures.
+  stopped setting the open ends' pressures (#903).
 - A coupled 0D-1D run starts the 1D solver with the venv of `python_path` even when that venv is
   not activated. The coupler had passed `python` as the interpreter's argv[0], so Python looked it
   up on PATH, found another installation and stopped with `No module named 'numpy'` (#900).
