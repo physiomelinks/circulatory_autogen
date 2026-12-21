@@ -129,6 +129,26 @@ def test_laplace_invert_tolerates_mildly_indefinite_hessian(tmp_path, capsys):
     assert 'non-positive variance' in capsys.readouterr().out
 
 
+def test_laplace_invert_flags_indefinite_covariance_with_positive_variances(tmp_path, capsys):
+    # every variance positive, yet one eigenvalue negative: a diagonal check would miss it
+    ia = _make_ia(_well_conditioned_pid(), [1.0, 1.0], str(tmp_path))
+    precision = np.linalg.inv(np.array([[1.0, 2.0], [2.0, 1.0]]))
+    cov, _ = ia._invert_precision_normalised(precision, 'FD')
+    assert np.all(np.diag(cov) > 0)
+    assert 'not positive definite (1 non-positive eigenvalue(s)' in capsys.readouterr().out
+
+
+def test_negative_curvature_names_the_unconstrained_parameters():
+    from libcuflynx.calibration_workflow.runner import negative_curvature
+    names = ['a', 'b', 'c']
+    assert negative_curvature(np.diag([1e-3, 2e-4, 5e-2]), names) == []
+    # the CUFLynx SN_simple Laplace step's diagonal
+    assert negative_curvature(np.diag([-1.87e-3, -5.31e-10, 9.52e-9]), names) == ['a', 'b']
+    # positive variances, indefinite along a - c (an eigenvector weighting a most)
+    cov = np.array([[1.0, 0.0, 2.0], [0.0, 1.0, 0.0], [2.0, 0.0, 1.5]])
+    assert negative_curvature(cov, names) == ['a']
+
+
 def test_laplace_invert_raises_on_zero_curvature(tmp_path):
     # Exactly-zero curvature is genuinely information-less (infinite variance): still a hard error.
     ia = _make_ia(_well_conditioned_pid(), [1.0, 1.0], str(tmp_path))
