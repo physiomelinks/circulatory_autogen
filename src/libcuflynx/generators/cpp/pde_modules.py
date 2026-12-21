@@ -2,9 +2,12 @@
 ``"module_format": "pde"`` whose ``component_file`` is a PDE definition (``<name>_pde.json``).
 
 The entry's ports name the definition's ports (an in port's variable is set by the module it is
-connected to, an out port's variable is read by it), its ``variables_and_units`` lists those
-port variables and the definition parameters that are constants of each instance (``<var>_<row>``
-in the parameters file; a parameter it does not list keeps the definition's value), and its
+connected to, an out port's variable is read by it). Its ``variables_and_units`` lists every
+parameter of the definition (a ``constant`` or ``global_constant``) and every in port (a
+``boundary_condition``, or a constant), and the out ports on its ports. Their values come from
+the parameters file (``<var>_<row>``) or the entry's ``default_parameterisation``, as for a
+CellML module, never from the definition: an in port no module is connected to is a parameter,
+as a CellML boundary_condition is. The domain lengths in those values set the node counts. Its
 ``pde`` block says how to discretise::
 
     "pde": {"method": "finite_difference", "dx": 0.01, "grid": "vertex", "minimum_cells": 3,
@@ -28,6 +31,8 @@ from libcuflynx.pde.fd import FiniteDifference
 PDE_FORMAT = 'pde'
 PORT_KINDS = ('entrance_ports', 'exit_ports', 'general_ports')
 METHODS = ('finite_difference',)
+CONSTANTS = ('constant', 'global_constant')
+IN_PORT_TYPES = ('boundary_condition',) + CONSTANTS
 
 
 def pde_rows(vessels_df):
@@ -56,10 +61,21 @@ def _check_row(row, definition):
     for name, entry in listed.items():
         if name not in ports and name not in definition.parameters:
             raise CAInputError(f'{where}: variables_and_units lists {name!r}, which is neither a port '
-                               f'nor a parameter (with a value) of {definition.path}.')
-        if name in definition.parameters and entry[3] not in ('constant', 'global_constant'):
+                               f'nor a parameter of {definition.path} (a derived parameter is '
+                               f'computed from the others, not listed).')
+        if name in definition.parameters and entry[3] not in CONSTANTS:
             raise CAInputError(f'{where}: parameter {name!r} is listed as {entry[3]!r}; a PDE '
                                f'parameter is a "constant" or "global_constant".')
+        if ports.get(name) == 'in' and entry[3] not in IN_PORT_TYPES:
+            raise CAInputError(f'{where}: in port {name!r} is listed as {entry[3]!r}; an in port is '
+                               f'a "boundary_condition" (a parameter when nothing is connected to '
+                               f'it) or a constant.')
+    unlisted = [n for n in definition.parameters if n not in listed] + \
+        [p.name for p in definition.in_ports() if p.name not in listed]
+    if unlisted:
+        raise CAInputError(f'{where}: variables_and_units does not list {", ".join(unlisted)} of '
+                           f'{definition.path}. List every parameter (a "constant") and in port '
+                           f'(a "boundary_condition"): their values come from the parameters file.')
     options = row.get('pde') if isinstance(row.get('pde'), dict) else {}
     method = options.get('method', 'finite_difference')
     if method not in METHODS:
@@ -114,42 +130,44 @@ def write_stubs(vessels_df, out_dir):
 
 @dataclass
 class PdeModule:
-    '''One PDE row of the model: its discretised system as C, and where its parameters and in
-    ports come from (a ModelRef, or the definition's value) and where its out ports go.'''
+    '''One PDE row of the model: its discretised system as C, the model variables its parameters
+    and in ports come from, and where its out ports go.'''
     row: str
     code: NodeCode
     offset: int  # its first state's place after the CellML states
-    parameters: list  # ModelRef or float, per parameter of the system
-    in_ports: list  # ModelRef or float, per in port of the system
+    parameters: list  # ModelRef per parameter of the system
+    in_ports: list  # ModelRef per in port of the system
     out_specs: list  # ExternalSpec or None, per out port of the system
     delayed: list = field(default_factory=list)  # out ports read with a delay
 
     def refs(self):
-        return [r for r in self.parameters + self.in_ports if isinstance(r, ModelRef)]
+        return self.parameters + self.in_ports
 
 
-def collect(vessels_df, flat_model):
-    '''A :class:`PdeModule` per PDE row, discretised as its ``pde`` block says.'''
+def collect(vessels_df, flat_model, value_of):
+    '''A :class:`PdeModule` per PDE row, discretised as its ``pde`` block says at the values
+    ``value_of`` (a flat model variable -> its number) gives its parameters and in ports.'''
     modules, offset = [], 0
     for _, row in vessels_df.iterrows():
         path = row.get('pde_definition')
         if not isinstance(path, str):
             continue
-        definition = load_pde_definition(path)
-        ports, listed, options = _check_row(row, definition)
+        definition = load_pde_definition(path)  # its row was checked by write_stubs
+        options = row['pde'] if isinstance(row.get('pde'), dict) else {}
         name = row['name']
+
+        def ref(var):
+            # the module component holds every stub variable, a connected in port included
+            return ModelRef(flat_variable(flat_model, f'{name}_module', var), f'{name}/{var}')
+        inputs = list(definition.parameters) + [p.name for p in definition.in_ports()]
+        definition = definition.with_values({v: value_of(ref(v).variable) for v in inputs})
         discretiser = FiniteDifference.from_spacing(
             definition, float(options.get('dx', 0.05)), options.get('minimum_cells', 3),
             options.get('schemes'), options.get('grid', 'vertex'))
         code = NodeCode(discretiser.discretise())
-
-        def ref(var):
-            return ModelRef(flat_variable(flat_model, name, var), f'{name}/{var}')
         on_ports = set(_port_variables(row))
-        parameters = [ref(str(s)) if str(s) in listed else float(default)
-                      for s, default in zip(code.parameters, code.system.defaults)]
-        in_ports = [ref(str(s)) if str(s) in on_ports else float(default)
-                    for s, default in code.system.in_ports]
+        parameters = [ref(str(s)) for s in code.parameters]
+        in_ports = [ref(str(s)) for s, _ in code.system.in_ports]
         out_specs = [ExternalSpec(ref(o.name), 'pde', initial=None, meta={'row': name})
                      if o.name in on_ports else None for o in code.system.out_ports]
         delayed = [k for k, o in enumerate(code.system.out_ports)
@@ -164,8 +182,6 @@ def context(modules, first_history):
     the modules' own delays, from ``first_history``.'''
     rows, names, history = [], [], first_history
 
-    def value(r):
-        return r.cpp('s', 'v') if isinstance(r, ModelRef) else repr(float(r))
     for k, m in enumerate(modules):
         ctx = m.code.context
         outs = []
@@ -176,9 +192,9 @@ def context(modules, first_history):
                          'history': history if j in m.delayed else None})
             history += j in m.delayed
         rows.append(dict(ctx, k=k, row=m.row, offset=m.offset, size=m.code.size,
-                         parameters=[value(r) for r in m.parameters],
-                         in_ports=[value(r) for r in m.in_ports], outs=outs,
-                         coupled=any(isinstance(r, ModelRef) for r in m.in_ports),
+                         parameters=[r.cpp('s', 'v') for r in m.parameters],
+                         in_ports=[r.cpp('s', 'v') for r in m.in_ports], outs=outs,
+                         coupled=any(not r.constant for r in m.in_ports),
                          n_in_port_rows=len(m.code.in_port_rows),
                          initial_code=m.code.initial_code('y', 'M.p')))
         names += [f'{m.row}/{n}' for n in m.code.state_names()]

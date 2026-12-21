@@ -110,7 +110,7 @@ def test_the_example_reads_with_its_ports_derived_parameters_and_domain_paramete
     assert pde.interfaces == [[('trunk', 'end'), ('branch', 'start')]]
     assert pde.initial['V'] == 'steady_state'
     (r_syn,) = pde.in_ports()
-    assert (r_syn.name, r_syn.default) == ('r_syn', 0.0)
+    assert (r_syn.name, r_syn.default) == ('r_syn', None)  # its module's parameters file values it
     assert r_syn.regions[0].stop == pde.symbols['SYN_LEN'] and r_syn.regions[0].start == 0
     (tip,) = pde.out_ports()
     assert (tip.domain, tip.x, tip.delay) == ('branch', pde.symbols['L_TRUNK'] / 2,
@@ -386,13 +386,32 @@ def _cable_with_ports():
                           {'name': 'g_eff', 'expression': '2*g_L'}]
     doc['equations'][0]['rhs'] = 'a/(2*R_a)*laplace(V) - I_ion - g_eff*r*V + I_end'
     doc['ports'] = [
-        {'name': 'r', 'direction': 'in', 'regions': [{'domain': 'cable', 'to': 'R_LEN'}]},
+        {'name': 'r', 'direction': 'in', 'regions': [{'domain': 'cable', 'to': 'R_LEN'}],
+         'default': 0},
         {'name': 'I_end', 'direction': 'in', 'default': 0.5},
         {'name': 'V_tip', 'direction': 'out', 'expression': 'V - I_ion',
          'point': {'domain': 'cable', 'x': 'L'}, 'delay': 'L/2'}]
     doc['boundary_conditions'][1]['value'] = 'I_end'
     doc['outputs'].append({'name': 'V_all', 'expression': 'V', 'domain': 'cable'})
     return parse_pde_definition(doc, _path('passive_cable_pde.json'))
+
+
+def test_a_parameter_or_in_port_without_a_value_is_given_one_before_discretising():
+    '''A PDE module's definition has no values (they come from the parameters file); one used on
+    its own is given them with with_values.'''
+    doc = _doc('passive_cable_pde.json')
+    for p in doc['parameters']:
+        p.pop('value', None)
+    doc['ports'] = [{'name': 'r', 'direction': 'in'}]
+    pde = parse_pde_definition(doc, _path('passive_cable_pde.json'))
+    assert set(pde.parameters.values()) == {None} and pde.in_ports()[0].default is None
+    with pytest.raises(CAInputError, match=r'has no value: give one with with_values'):
+        FiniteDifference(pde, 11)
+    full = load_pde_definition(_path('passive_cable_pde.json'))
+    given = pde.with_values({**full.parameters, 'r': 0.25})
+    assert given.parameters == full.parameters and given.in_ports()[0].default == 0.25
+    FiniteDifference(given, 11).discretise()
+    assert set(pde.parameters.values()) == {None}  # the original is unchanged
 
 
 def test_fd_weights_a_region_by_its_overlap_with_each_cell():

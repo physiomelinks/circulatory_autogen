@@ -19,7 +19,7 @@ the equations, set by the module they are connected to.
 import ast
 import json
 import os
-from dataclasses import dataclass, field as dc_field
+from dataclasses import dataclass, field as dc_field, replace
 
 import sympy as sp
 from sympy.parsing.sympy_parser import parse_expr
@@ -90,7 +90,7 @@ class Port:
     x: sp.Expr = None
     delay: sp.Expr = sp.S.Zero
     regions: list = None  # in: where the value acts (weighted by overlap); None: everywhere
-    default: float = 0.0  # in: the value when nothing is connected
+    default: float = None  # in: the value when nothing is connected (None: none given)
 
 
 @dataclass
@@ -113,7 +113,7 @@ class Output:
 @dataclass
 class PDEDefinition:
     name: str
-    parameters: dict  # name -> default value (the parameters a calibration may change)
+    parameters: dict  # name -> value, or None when the definition gives none
     derived: dict  # name -> Expr in the parameters, fully expanded
     fields: list  # field names, in file order
     initial: dict  # field -> Expr in x and parameters, or 'steady_state'
@@ -169,6 +169,28 @@ class PDEDefinition:
         for s, e in self.substitutions(name).items():
             values[s.name] = float(e.xreplace(defaults))
         return values
+
+    def with_values(self, values):
+        '''This definition with ``values`` ({name: number}) for its parameters and in ports'
+        defaults (a PDE module takes them from the model's parameters file).'''
+        unknown = sorted(set(values) - set(self.parameters) - {p.name for p in self.in_ports()})
+        if unknown:
+            raise CAInputError(f'{self.path or "the PDE definition"}: {", ".join(unknown)} is not '
+                               f'a parameter or in port.')
+        parameters = {k: float(values[k]) if k in values else v for k, v in self.parameters.items()}
+        ports = [replace(p, default=float(values[p.name])) if p.name in values else p
+                 for p in self.ports]
+        return replace(self, parameters=parameters, ports=ports)
+
+    def require_values(self):
+        '''Raise unless every parameter and in port has a value (discretising needs them).'''
+        lacking = [k for k, v in self.parameters.items() if v is None] + \
+            [p.name for p in self.in_ports() if p.default is None]
+        if lacking:
+            raise CAInputError(f'{self.path or "the PDE definition"}: {", ".join(lacking)} has no '
+                               f'value: give one with with_values (a PDE module takes it from '
+                               f'the parameters file).')
+        return self
 
     def membrane_on(self, domain):
         return next((m for m in self.membranes if domain in m.domains), None)
@@ -303,7 +325,8 @@ def parse_pde_definition(doc, path=''):
         raise CAInputError(str(err)) from None
 
     parameter_names = [p['name'] for p in doc.get('parameters', [])]
-    parameters = {p['name']: float(p['value']) for p in doc.get('parameters', []) if 'value' in p}
+    parameters = {p['name']: float(p['value']) if 'value' in p else None
+                  for p in doc.get('parameters', []) if 'expression' not in p}
     fields = [f['name'] for f in doc['fields']]
     local_names = [term['name'] for term in doc.get('local_terms', [])]
     ports = doc.get('ports', [])
@@ -448,7 +471,7 @@ def parse_pde_definition(doc, path=''):
             definition.ports.append(Port(
                 p['name'], 'in', regions=[_region(r, lengths, parse, params, here)
                                           for r in p['regions']] if 'regions' in p else None,
-                default=float(p.get('default', 0.0))))
+                default=float(p['default']) if 'default' in p else None))
             continue
         check_domain(p['point']['domain'], here)
         definition.ports.append(Port(

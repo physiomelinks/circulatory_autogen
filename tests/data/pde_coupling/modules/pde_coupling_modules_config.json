@@ -101,7 +101,7 @@
         "c_in",
         "mM",
         "access",
-        "variable"
+        "boundary_condition"
       ],
       [
         "c_out",
@@ -118,6 +118,18 @@
       [
         "D",
         "m2_per_s",
+        "access",
+        "constant"
+      ],
+      [
+        "k",
+        "per_s",
+        "access",
+        "constant"
+      ],
+      [
+        "L",
+        "metre",
         "access",
         "constant"
       ]
@@ -154,13 +166,67 @@
     "general_ports": [],
     "variables_and_units": [
       [
+        "r_syn",
+        "dimensionless",
+        "access",
+        "boundary_condition"
+      ],
+      [
         "V_tip",
         "dimensionless",
         "access",
         "variable"
       ],
       [
+        "D",
+        "dimensionless",
+        "access",
+        "constant"
+      ],
+      [
+        "L",
+        "dimensionless",
+        "access",
+        "constant"
+      ],
+      [
+        "eps",
+        "dimensionless",
+        "access",
+        "constant"
+      ],
+      [
         "STIM_AMP",
+        "dimensionless",
+        "access",
+        "constant"
+      ],
+      [
+        "STIM_DUR",
+        "dimensionless",
+        "access",
+        "constant"
+      ],
+      [
+        "STIM_LEN",
+        "dimensionless",
+        "access",
+        "constant"
+      ],
+      [
+        "SYN_G",
+        "dimensionless",
+        "access",
+        "constant"
+      ],
+      [
+        "SYN_E",
+        "dimensionless",
+        "access",
+        "constant"
+      ],
+      [
+        "SYN_LEN",
         "dimensionless",
         "access",
         "constant"
@@ -176,7 +242,8 @@
       "method": "finite_difference",
       "grid": "vertex",
       "dx": 0.1
-    }
+    },
+    "default_parameterisation": "relay_fibre"
   },
   {
     "module_type": "relay_fibre",
@@ -199,11 +266,65 @@
         "r_syn",
         "dimensionless",
         "access",
-        "variable"
+        "boundary_condition"
+      ],
+      [
+        "D",
+        "dimensionless",
+        "access",
+        "constant"
+      ],
+      [
+        "L",
+        "dimensionless",
+        "access",
+        "constant"
+      ],
+      [
+        "eps",
+        "dimensionless",
+        "access",
+        "constant"
+      ],
+      [
+        "STIM_AMP",
+        "dimensionless",
+        "access",
+        "constant"
+      ],
+      [
+        "STIM_DUR",
+        "dimensionless",
+        "access",
+        "constant"
+      ],
+      [
+        "STIM_LEN",
+        "dimensionless",
+        "access",
+        "constant"
       ],
       [
         "SYN_G",
         "dimensionless",
+        "access",
+        "constant"
+      ],
+      [
+        "SYN_E",
+        "dimensionless",
+        "access",
+        "constant"
+      ],
+      [
+        "SYN_LEN",
+        "dimensionless",
+        "access",
+        "constant"
+      ],
+      [
+        "d_rel",
+        "second",
         "access",
         "constant"
       ]
@@ -212,7 +333,8 @@
       "method": "finite_difference",
       "grid": "vertex",
       "dx": 0.1
-    }
+    },
+    "default_parameterisation": "relay_fibre"
   },
   {
     "module_type": "kinetic_synapse",

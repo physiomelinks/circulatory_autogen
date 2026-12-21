@@ -206,6 +206,7 @@ class FiniteElement:
     def from_spacing(cls, pde, dx, minimum=3, degree=1, mass='consistent'):
         '''A discretiser whose cells are at most ``dx`` long (at the parameters' defaults), at
         least ``minimum`` per domain (a count, or ``{domain: count}``).'''
+        pde.require_values()
         defaults = {pde.symbols[k]: v for k, v in pde.parameters.items()}
         cells = {}
         for d in pde.domains:
@@ -224,6 +225,7 @@ class FiniteElement:
         if pde.interfaces:
             raise CAInputError('The finite-element discretiser does not handle interfaces yet: '
                                'join the domains into one.')
+        pde.require_values()
         self.pde, self.degree, self.mass = pde, int(degree), mass
         self.cells = {d.name: (cells[d.name] if isinstance(cells, dict) else int(cells))
                       for d in pde.domains}

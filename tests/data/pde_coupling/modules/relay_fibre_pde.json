@@ -5,52 +5,42 @@
   "parameters": [
     {
       "name": "D",
-      "value": 1.0,
       "description": "diffusivity"
     },
     {
       "name": "L",
-      "value": 10.0,
       "description": "fibre length"
     },
     {
       "name": "eps",
-      "value": 0.01,
       "description": "membrane recovery rate (slow, so a pulse propagates)"
     },
     {
       "name": "STIM_AMP",
-      "value": 0.0,
       "description": "stimulus current"
     },
     {
       "name": "STIM_DUR",
-      "value": 2.0,
       "description": "stimulus duration"
     },
     {
       "name": "STIM_LEN",
-      "value": 3.0,
       "description": "stimulated length"
     },
     {
       "name": "SYN_G",
-      "value": 1.0,
       "description": "synaptic conductance"
     },
     {
       "name": "SYN_E",
-      "value": 1.0,
       "description": "synaptic reversal potential"
     },
     {
       "name": "SYN_LEN",
-      "value": 3.0,
       "description": "length of membrane with synapses"
     },
     {
       "name": "d_rel",
-      "value": 1.0,
       "description": "release delay"
     }
   ],
@@ -123,7 +113,6 @@
     {
       "name": "r_syn",
       "direction": "in",
-      "default": 0,
       "regions": [
         {
           "domain": "fibre",

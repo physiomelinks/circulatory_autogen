@@ -130,6 +130,7 @@ class FiniteDifference:
     def from_spacing(cls, pde, dx, minimum=3, schemes=None, grid='vertex'):
         '''A discretiser whose spacing on each domain is at most ``dx`` (at the parameters'
         defaults), with at least ``minimum`` cells (a count, or ``{domain: count}``).'''
+        pde.require_values()
         nodes = {}
         for d in pde.domains:
             defaults = {pde.symbols[k]: v for k, v in pde.parameters.items()}
@@ -148,6 +149,7 @@ class FiniteDifference:
         if pde.interfaces:
             raise CAInputError('The finite-difference discretiser does not handle interfaces yet: '
                                'join the domains into one.')
+        pde.require_values()
         self.pde = pde
         self.nodes = {d.name: (nodes[d.name] if isinstance(nodes, dict) else int(nodes))
                       for d in pde.domains}

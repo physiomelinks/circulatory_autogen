@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "global": {},
+  "D": {
+    "value": 1.0,
+    "units": "dimensionless"
+  },
+  "L": {
+    "value": 10.0,
+    "units": "dimensionless"
+  },
+  "eps": {
+    "value": 0.01,
+    "units": "dimensionless"
+  },
+  "STIM_AMP": {
+    "value": 0.0,
+    "units": "dimensionless"
+  },
+  "STIM_DUR": {
+    "value": 2.0,
+    "units": "dimensionless"
+  },
+  "STIM_LEN": {
+    "value": 3.0,
+    "units": "dimensionless"
+  },
+  "SYN_G": {
+    "value": 1.0,
+    "units": "dimensionless"
+  },
+  "SYN_E": {
+    "value": 1.0,
+    "units": "dimensionless"
+  },
+  "SYN_LEN": {
+    "value": 3.0,
+    "units": "dimensionless"
+  },
+  "d_rel": {
+    "value": 1.0,
+    "units": "second"
+  },
+  "r_syn": {
+    "value": 0.0,
+    "units": "dimensionless"
+  }
+}

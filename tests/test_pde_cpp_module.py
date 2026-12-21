@@ -39,12 +39,28 @@ RELAY_DEFINITION = os.path.join(MODULES, 'relay_fibre_pde.json')
 RELAY_END = 45.0
 T_END = 2.0
 UPWIND = {'c:1': {'offsets': [-1, 0]}}
+# the definitions carry no values: a PDE module takes them from the parameters files (the tube's
+# from tank_tube_tank_parameters.json, the fibres' from their default parameterisation)
+TUBE_VALUES = dict(v=1.0, D=0.01, k=0.5, L=1.0, c_in=0.0)
+RELAY_VALUES = {k: v['value'] for k, v in json.loads(open(os.path.join(
+    MODULES, 'parameterisations', 'relay_fibre', 'relay_fibre_parameters.json')).read()).items()
+    if isinstance(v, dict) and 'value' in v}
 
 
-def _generate(tmp_path, modules=MODULES, prefix=PREFIX, **extra):
+def _tube():
+    return load_pde_definition(DEFINITION).with_values(TUBE_VALUES)
+
+
+def _generate(tmp_path, modules=MODULES, prefix=PREFIX, parameters=None, **extra):
+    '''Generate the model; ``parameters`` edits its parameters file (a dict) first.'''
     from libcuflynx.scripts.script_generate_with_new_architecture import generate_with_new_architecture
     resources = tmp_path / 'resources'
     shutil.copytree(os.path.join(DATA, 'resources'), resources, dirs_exist_ok=True)
+    if parameters:
+        path = resources / f'{prefix}_parameters.json'
+        doc = json.loads(path.read_text())
+        parameters(doc)
+        path.write_text(json.dumps(doc))
     inp = dict(file_prefix=prefix, input_param_file=f'{prefix}_parameters.json', model_type='cpp',
                resources_dir=str(resources), generated_models_dir=str(tmp_path / 'gen'), pre_time=0.0,
                sim_time=T_END, dt=0.01, DEBUG=False, couple_to_1d=False,
@@ -73,8 +89,7 @@ def _modules_with(tmp_path, change):
 
 def test_an_in_port_dirichlet_end_is_not_a_state():
     '''The inlet node's value is the in port c_in: the states start at the next node.'''
-    system = FiniteDifference.from_spacing(load_pde_definition(DEFINITION), 0.25,
-                                           schemes=UPWIND).discretise()
+    system = FiniteDifference.from_spacing(_tube(), 0.25, schemes=UPWIND).discretise()
     assert [str(s) for s in system.states] == [f'c__tube_{i}' for i in range(1, 5)]
     assert sp.Symbol('c_in', real=True) not in system.states
     assert any(r.has(sp.Symbol('c_in', real=True)) for r in system.rates)
@@ -91,6 +106,12 @@ def test_pde_modules_are_refused_outside_cpp(tmp_path):
         _generate(tmp_path, model_type='cellml', solver_info={'solver': 'CVODE_myokit'})
 
 
+def _drop(name):
+    def change(entry):
+        entry['variables_and_units'] = [e for e in entry['variables_and_units'] if e[0] != name]
+    return change
+
+
 def _rename_c_out(entry):
     entry['exit_ports'][0]['variables'] = ['c_end']
     entry['variables_and_units'][1][0] = 'c_end'
@@ -102,10 +123,33 @@ def _rename_c_out(entry):
      "'h', which is neither a port nor a parameter"),
     (lambda e: e['variables_and_units'][2].__setitem__(3, 'variable'), "'v' is listed as 'variable'"),
     (lambda e: e['pde'].update(method='spectral'), 'pde.method is one of finite_difference'),
+    (lambda e: e['variables_and_units'][0].__setitem__(3, 'variable'),
+     "in port 'c_in' is listed as 'variable'"),
 ])
 def test_a_bad_pde_module_config_is_reported(tmp_path, change, message):
     with pytest.raises(CAInputError, match=message):
         _generate(tmp_path, modules=_modules_with(tmp_path, change))
+
+
+def test_every_pde_parameter_must_be_listed(tmp_path):
+    '''A parameter has no value in the definition, so the config must list it.'''
+    with pytest.raises(CAInputError, match='variables_and_units does not list k of .*List every'):
+        _generate(tmp_path, modules=_modules_with(tmp_path, _drop('k')),
+                  parameters=lambda doc: doc['tube'].pop('k'))
+
+
+def test_a_pde_parameter_without_a_value_is_reported_as_missing(tmp_path):
+    '''A listed parameter the parameters file does not give is CA's usual missing parameter of
+    a C++ model.'''
+    with pytest.raises(Exception, match="'L_tube' .* invalid initial value 'EMPTY_MUST_BE_FILLED'"):
+        _generate(tmp_path, parameters=lambda doc: doc['tube'].pop('L'))
+
+
+def test_a_definition_used_on_its_own_needs_values():
+    with pytest.raises(CAInputError, match='v, D, k, L, c_in has no value'):
+        FiniteDifference.from_spacing(load_pde_definition(DEFINITION), 0.25)
+    with pytest.raises(CAInputError, match='h is not a parameter or in port'):
+        load_pde_definition(DEFINITION).with_values({'h': 1.0})
 
 
 # ---------------------------------------------------------------------------------------------
@@ -116,10 +160,8 @@ def _reference(times):
     '''The same model in scipy: both tanks' ODEs and the tube's rates, c_in the source tank and
     the sink fed by the tube's last node (x = L).'''
     from scipy.integrate import solve_ivp
-    pde = load_pde_definition(DEFINITION)
-    system = FiniteDifference.from_spacing(pde, 0.025, schemes=UPWIND).discretise()
+    system = FiniteDifference.from_spacing(_tube(), 0.025, schemes=UPWIND).discretise()
     params = dict(zip(system.parameters, system.defaults))
-    params.update({pde.symbols['v']: 1.0, pde.symbols['D']: 0.01})
     source, sink = sp.symbols('source sink')
     c_in = sp.Symbol('c_in', real=True)
     tube = [r.xreplace(params).xreplace({c_in: source}) for r in system.rates]
@@ -167,13 +209,29 @@ def test_a_pde_model_solves_with_klu_and_its_in_port_rows_reach_the_cellml_colum
     assert rows == '0, 0'  # row 0, then the arrays' closing 0
 
 
+def test_pde_values_come_from_the_parameters_file_and_the_default_parameterisation(tmp_path):
+    '''Fibre A's in port r_syn is connected to nothing, so it is a parameter, as an unconnected
+    CellML boundary_condition is: here 0.3 from the model's parameters file. Its other values
+    (L) come from the fibre's default parameterisation; fibre B's r_syn is set by the synapse.'''
+    model = _generate(tmp_path, prefix='relay', sim_time=RELAY_END, parameters=lambda doc: doc[
+        'fibre_A'].__setitem__('r_syn', {'value': 0.3, 'units': 'dimensionless'}))
+    parameters = (model / 'relay_parameters.cellml').read_text()
+    assert re.search(r'initial_value="0.3" name="r_syn_fibre_A"', parameters)
+    assert re.search(r'initial_value="10.0" name="L_fibre_A"', parameters)
+    assert 'r_syn_fibre_B' not in parameters
+    code = (model / 'model0d.cpp').read_text()
+    assert 'pde0.inp[0] = v[V_parameters_r_syn_fibre_a];' in code
+    # a constant in port adds no Jacobian entries in the CellML columns: only fibre B's does
+    assert code.count('static const int inPortRows[]') == 1
+
+
 FHN = dict(k=1.0, alpha=0.1, gamma=0.5)  # fhn_rest_membrane.cellml's constants
 
 
 def _fibre(values):
     '''One relay fibre in scipy: (state names, rates(t, y, r_syn), size), y its V states then
     each node's membrane w.'''
-    pde = load_pde_definition(RELAY_DEFINITION)
+    pde = load_pde_definition(RELAY_DEFINITION).with_values(RELAY_VALUES)
     system = FiniteDifference.from_spacing(pde, 0.1).discretise()
     params = dict(zip(system.parameters, system.defaults))
     params.update({pde.symbols[k]: v for k, v in values.items()})

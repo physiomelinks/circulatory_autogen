@@ -262,7 +262,7 @@ class CVS0DCppGenerator(object):
                                      'also be coupled to the 1D solver or to a cpp_class provider yet.')
 
         from libcuflynx.generators.cpp import pde_modules  # imports the generator
-        pdes = pde_modules.collect(vessels_df, flat_model)
+        pdes = pde_modules.collect(vessels_df, flat_model, self._initial_value)
         if pdes and (connections or providers or exchange):
             raise CppGenerationError('A model with PDE modules cannot be coupled to the 1D solver, a '
                                      'provider api or Python external models yet.')
@@ -461,6 +461,7 @@ class CVS0DCppGenerator(object):
         for av, index in cellml.analyser_variables(am):
             if am.areEquivalentVariables(av.variable(), ref.variable):
                 ref.kind, ref.index = 'variable', index
+                ref.constant = index < len(am.constants()) + len(am.computedConstants())
                 ref.symbol = self.variable_symbols[ref.index] if self.human_readable else None
                 return ref
         raise CppGenerationError(f'{ref.label} is not a state or variable of the analysed model.')

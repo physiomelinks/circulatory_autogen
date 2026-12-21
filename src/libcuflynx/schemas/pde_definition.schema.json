@@ -30,7 +30,7 @@
       "items": {
         "$ref": "#/$defs/parameter"
       },
-      "description": "The constants the expressions use: each a value (a default, which calibration may change) or an expression in the other parameters (a derived parameter, such as a Q10 scaling). A domain may set its own value of any of them (domain parameters); derived parameters on that domain then use it."
+      "description": "The constants the expressions use: each a parameter (given its value by the parameters file when the definition is a PDE module, or by an optional value here when it is used on its own) or an expression in the other parameters (a derived parameter, such as a Q10 scaling). A domain may set its own value of any of them (domain parameters); derived parameters on that domain then use it."
     },
     "fields": {
       "type": "array",
@@ -130,18 +130,12 @@
       "required": [
         "name"
       ],
-      "oneOf": [
-        {
-          "required": [
-            "value"
-          ]
-        },
-        {
-          "required": [
-            "expression"
-          ]
-        }
-      ],
+      "not": {
+        "required": [
+          "value",
+          "expression"
+        ]
+      },
       "additionalProperties": false,
       "properties": {
         "name": {
@@ -149,7 +143,7 @@
         },
         "value": {
           "type": "number",
-          "description": "The default value."
+          "description": "A value for using the definition on its own (verification, a direct solve). Optional: a PDE module of a module_array takes every parameter's value from the parameters file and ignores this one."
         },
         "expression": {
           "$ref": "#/$defs/expression",
@@ -538,7 +532,7 @@
         },
         "default": {
           "type": "number",
-          "description": "An in port's value when no module is connected to it. Default 0."
+          "description": "An in port's value for using the definition on its own (a direct solve). Optional: a PDE module of a module_array ignores it, and an in port no module is connected to takes its value from the parameters file, as a CellML boundary_condition does."
         },
         "units": {
           "type": "string",
