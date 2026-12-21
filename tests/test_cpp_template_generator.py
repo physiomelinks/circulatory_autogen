@@ -13,6 +13,7 @@ import re
 import shutil
 import signal
 import subprocess
+import sys
 
 import numpy as np
 import pytest
@@ -510,6 +511,37 @@ def test_coupler_stops_when_a_solver_fails(user_inputs_dir, resources_dir, tmp_p
     message = str(failed.value)
     assert 'timed out' not in message
     assert 'the 1D solver failed (exit status 1); stopping the 0D solver' in message
+
+
+@pytest.mark.integration
+@pytest.mark.slow
+def test_coupler_runs_the_1d_solver_in_the_configured_venv(user_inputs_dir, resources_dir, tmp_path,
+                                                           monkeypatch):
+    """The 1D solver runs with python_path's environment even when another python comes first on
+    PATH: a venv's python is a symlink, and Python finds its venv from the argv[0] it is given."""
+    import venv
+    from libcuflynx.scripts.script_generate_with_new_architecture import generate_with_new_architecture
+    cpp_dir = tmp_path / 'gen' / 'cpp'
+    ini = tmp_path / '1d' / 'run000' / 'input.ini'
+    inp = _generation_inputs(user_inputs_dir, resources_dir, tmp_path, 'aortic_bif_hybrid_V1', 'CVODE',
+                             couple_to_1d=True, create_main_0d=True, generate_1d=True, solver_1d_type='py',
+                             cpp_generated_models_dir=str(cpp_dir), cpp_1d_model_config_path=str(ini),
+                             dt=0.01, pre_time=0.0, sim_time=1.1, coupler_pipe_dir=str(tmp_path / 'pipes'))
+    assert generate_with_new_architecture(False, inp)
+    env_dir = tmp_path / 'solver_venv'
+    venv.EnvBuilder(symlinks=True, with_pip=False).create(env_dir)
+    decoy = tmp_path / 'decoy_bin'
+    decoy.mkdir()
+    (decoy / 'python').symlink_to(os.path.realpath(sys.executable))
+    monkeypatch.setenv('PATH', f"{decoy}{os.pathsep}{os.environ['PATH']}")
+    prefix_file = tmp_path / 'solver_prefix.txt'
+    fake_solver = tmp_path / 'record_prefix.py'
+    fake_solver.write_text(f'import sys\nopen({str(prefix_file)!r}, "w").write(sys.prefix)\nsys.exit(1)\n')
+    _short_coupled_run(cpp_dir, t0=0.05, python_path=str(env_dir / 'bin' / 'python'),
+                       solver1d_path=str(fake_solver))
+    with pytest.raises(AssertionError):
+        _run_coupled(cpp_dir, tmp_path, timeout=120)
+    assert os.path.realpath(prefix_file.read_text()) == os.path.realpath(env_dir)
 
 
 @pytest.mark.integration
