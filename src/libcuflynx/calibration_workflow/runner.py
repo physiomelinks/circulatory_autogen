@@ -1469,6 +1469,14 @@ class _Run:
                 record['distribution_dir'] = self._store_distribution(
                     step, outcome['uq_output_dir'], info, settings)
                 return record
+            unconstrained = negative_curvature(outcome['covariance'], names)
+            if unconstrained:
+                raise WorkflowStepError(step.id, f'the Laplace approximation at {list(at)} has a '
+                                                 f'covariance that is not positive definite: the '
+                                                 f'best fit is not a minimum along '
+                                                 f'{", ".join(unconstrained)}, so it cannot be '
+                                                 f'stored. Calibrate again (more calls) or fix '
+                                                 f'those parameters.')
             samples, dropped = laplace_samples(outcome['mean'], outcome['covariance'],
                                                parameters, _num_samples(settings))
             if samples.shape[0] < 2:
@@ -2225,6 +2233,15 @@ def write_calibrated_cellml(target, calibrated_parameters, path=None):
     path = path or os.path.join(os.path.dirname(target.model.path),
                                 calibrated_model_name(target.model.prefix))
     return write_cellml_with_values(target.model.path, values, path, target.model.label())
+
+
+def negative_curvature(covariance, names):
+    '''The parameters along which ``covariance`` is not positive definite: for each non-positive
+    eigenvalue, the parameter its eigenvector weights most. Empty for a valid covariance.'''
+    covariance = np.atleast_2d(covariance)
+    values, vectors = np.linalg.eigh((covariance + covariance.T) / 2)
+    return list(dict.fromkeys(names[int(np.argmax(np.abs(vectors[:, k])))]
+                              for k in np.flatnonzero(values <= 0)))
 
 
 def laplace_samples(mean, covariance, parameters, n, seed=0):

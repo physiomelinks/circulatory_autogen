@@ -278,16 +278,17 @@ class IdentifiabilityAnalysis():
         covariance_norm = np.linalg.inv(precision_norm)
         covariance_matrix = covariance_norm * outer_scale  # transform back: C = inv(P), exactly
 
-        # A non-positive-definite Hessian (some negative curvature) yields a covariance with a
-        # non-positive variance somewhere. That is a real, finite result (the parameter is poorly
-        # constrained / the best fit is not a clean minimum for it), so return it, but flag it
-        # rather than pass it off as a trustworthy covariance.
-        if np.any(np.diag(covariance_matrix) <= 0):
+        # A non-positive-definite Hessian (some negative curvature) yields a covariance that is
+        # not positive definite, possibly with every variance positive. That is a real, finite
+        # result (the best fit is not a clean minimum), so return it, but flag it; a calibration
+        # workflow refuses to store it as a distribution.
+        eigenvalues = np.linalg.eigvalsh((covariance_matrix + covariance_matrix.T) / 2)
+        if np.any(eigenvalues <= 0):
             neg = [i for i, v in enumerate(np.diag(covariance_matrix)) if v <= 0]
-            print(f"warning: the {gradient_source} Laplace covariance has a non-positive variance "
-                  f"at parameter index(es) {neg}; the Hessian was not positive definite at the best "
-                  "fit (curvature poorly resolved / not a clean minimum), so treat those "
-                  "uncertainties with caution.")
+            print(f"warning: the {gradient_source} Laplace covariance is not positive definite "
+                  f"({int(np.sum(eigenvalues <= 0))} non-positive eigenvalue(s); non-positive "
+                  f"variance at parameter index(es) {neg}): the Hessian has negative curvature at "
+                  "the best fit (not a clean minimum), so treat those uncertainties with caution.")
         return covariance_matrix, cond
 
     def run_laplace_approximation(self, ia_options):
@@ -305,7 +306,8 @@ class IdentifiabilityAnalysis():
         still ill-conditioned (jointly non-identifiable parameters) or a parameter has literally
         zero curvature (no information). A mildly indefinite finite-difference Hessian -- a small
         negative curvature from FD/optimiser noise at a rough optimum -- still yields a finite
-        covariance (with a logged warning), as the plain inverse always did (issue #293).
+        covariance (with a logged warning), as the plain inverse always did (issue #293); a
+        calibration workflow refuses to store such a covariance as a distribution (#915).
 
         Args:
             ia_options: Options dict; ``gradient_source`` ('FD'|'AD'|'FSA', default 'FD') and,
