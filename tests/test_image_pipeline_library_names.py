@@ -16,6 +16,8 @@ PIPELINE = os.path.join(os.path.dirname(__file__), '..', 'tutorial', 'interactiv
 def image_proc_funcs():
     if not os.path.isfile(PIPELINE):
         pytest.skip('the image pipeline needs a source checkout')
+    for name in ('skimage', 'h5py', 'tqdm'):  # the pipeline's own imports, not CA's dependencies
+        pytest.importorskip(name)
     spec = importlib.util.spec_from_file_location('image_proc_funcs', PIPELINE)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
