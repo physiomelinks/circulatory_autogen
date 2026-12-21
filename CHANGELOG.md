@@ -298,6 +298,9 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- A coupled 0D-1D run starts the 1D solver with the venv of `python_path` even when that venv is
+  not activated. The coupler had passed `python` as the interpreter's argv[0], so Python looked it
+  up on PATH, found another installation and stopped with `No module named 'numpy'`.
 - The `[aadc]` extra requires aadc-ode 0.16.3. Before it, a `gradient_strategy: vbdf` solve whose
   stored Newton LUs exceeded aadc-ode's `max_lu_bytes` (default 1 GiB: long or tight-tolerance
   solves of the larger models) could get a different forward solution and gradient.
