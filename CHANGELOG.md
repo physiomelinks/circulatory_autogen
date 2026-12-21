@@ -7,6 +7,9 @@ next release; add to that section as you land a change.
 
 ### Added
 
+- `CVS0DParamID.evaluate_features(param_vals)` returns `{data_item_name: value}` for every
+  constant data_item, evaluated as the cost evaluates it, and every scalar prediction item, from
+  one simulation at `param_vals` (#546).
 - A working dir tracked by git can keep one copy of each input (`cuflynx_study.keep_one_copy`,
   recorded as `"copies": "one"` in `inputs/index.json`): an input inside it, or inside a study
   nested in it, is used where it is, one outside it has one folder `inputs/<kind>/<its name>/`

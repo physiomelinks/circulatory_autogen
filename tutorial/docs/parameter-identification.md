@@ -1301,6 +1301,22 @@ generate_with_new_architecture(False, dict(inp, model_type='cellml',
 | `write_cuflynx_study` | `true` | `false` writes no manifest and copies nothing; sensitivity output and the dated user_inputs go where `cuflynx_study_copy_inputs: false` puts them |
 | `cuflynx_study_copy_inputs` | `true` | `false` copies nothing: the manifest names each input outside the working dir by its absolute path and records the working dir as `study_dir`; sensitivity output defaults to `sensitivity_outputs/<file_prefix>_SA_results` and the dated `user_inputs_<yymmdd>.yaml` goes in `resources_dir` |
 
+### The features at a parameter vector
+
+`CVS0DParamID.evaluate_features(param_vals)` simulates the protocol once at `param_vals` (the
+optimiser's vector, as `get_best_param_vals()` returns it) and returns `{data_item_name: value}`
+for every constant data_item, each over its own experiment and sub-experiment and with
+references to other items resolved, as the cost evaluates it. Prediction items that reduce to a
+number (those with an `operation`) are included too; pass `prediction_items=False` to leave them
+out. Series items are not features and are left out. A failed simulation gives `nan` for every
+value.
+
+```python
+pid = CVS0DParamID.init_from_dict(inp)
+features = pid.evaluate_features(pid.get_best_param_vals())
+# {'MAP': 92.8, 'CO': 5.1, ...}
+```
+
 ### The calibrated model
 
 `libcuflynx.param_id.calibrated_model` writes values into a CellML file. It is the one writer of
