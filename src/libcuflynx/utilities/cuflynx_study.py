@@ -57,7 +57,8 @@ A working dir tracked by git keeps its history there instead: :func:`keep_one_co
 ``"copies": "one"`` in its ``inputs/index.json``. Then an input inside it, or inside a study
 nested in it, is used where it is; one outside it has one folder, ``inputs/<kind>/<its name>/``,
 overwritten when its content changes, in that working dir's ``inputs/`` even when a study
-nested in it copies it; and a calibration workflow inside it is not packed. An app keeping the inputs it edits
+nested in it copies it (of a module library, only the units files defining units the model
+names); and a calibration workflow inside it is not packed. An app keeping the inputs it edits
 (CUFLynx) stores them with :func:`store_input` and finds the one saved last with
 :func:`latest_input`. Every path in the manifest is
 relative to the manifest's folder. A manifest nested inside a larger working dir (a calibration workflow's
@@ -130,6 +131,7 @@ contract between the two, and a study should be describable without the viewer i
 import hashlib
 import json
 import os
+import re
 import shutil
 import tempfile
 import threading
@@ -735,29 +737,99 @@ def _record_run(root, used, run):
         _write_index(root, versions)
 
 
-def _module_files(system, copied=None):
-    """``(homes, files)`` of the module library versions ``system``'s module array uses
-    (``pack.module_version_files``), in the libraries ``copied`` (default: all of them); none
-    when the array cannot be read."""
-    from libcuflynx.calibration_workflow.pack import module_version_files
+def _module_configs(system):
+    """The config files of the module versions ``system``'s module array uses, or None when
+    the array cannot be read."""
     from libcuflynx.calibration_workflow.resolve import ResolvedArray
     from libcuflynx.utilities.config_schemas import read_module_array_records
     from libcuflynx.utilities.module_library import ModuleSources
-    libraries = system.get('module_library_dirs') or []
     try:
         sources = ModuleSources(system)
         components = sources.component_registry()
         supermodules = sources.supermodule_registry()
         array = ResolvedArray(model=None, records=read_module_array_records(system['module_array']),
                               supermodules=supermodules)
-        configs = array.config_paths(components, supermodules)
+        return array.config_paths(components, supermodules)
     except Exception as error:
         print(f'[cuflynx_study] WARNING: could not find the module versions of '
               f'{system["module_array"]} ({error}); copying every units file of its libraries '
               f'but none of their versions')
-        configs = []
-    homes, _, files = module_version_files(configs, libraries if copied is None else copied)
+        return None
+
+
+def _module_files(system, copied=None):
+    """``(homes, files)`` of the module library versions ``system``'s module array uses
+    (``pack.module_version_files``), in the libraries ``copied`` (default: all of them); none
+    when the array cannot be read. Given ``copied`` (keeping one copy), only the units files
+    the model needs are among them (:func:`_units_the_model_needs`)."""
+    from libcuflynx.calibration_workflow.pack import module_version_files
+    libraries = system.get('module_library_dirs') or []
+    configs = _module_configs(system)
+    homes, versions, files = module_version_files(configs or [],
+                                                  libraries if copied is None else copied)
+    if copied is not None and configs is not None:
+        files = _units_the_model_needs(system, configs, files, versions)
     return homes, files
+
+
+def _read_text(path):
+    with open(path, encoding='utf-8', errors='replace') as handle:
+        return handle.read()
+
+
+def _units_the_model_needs(system, configs, files, versions):
+    """``files`` (``{path in the copy: source}``) without the library units files the model
+    does not need.
+
+    Generation merges every units file it can see, but a copy for the record needs only the
+    units the model names: a units file outside a copied module version is kept when it
+    defines a unit that no other units file defines and that a file the model is built from
+    quotes (its module versions, module array, parameters and derivations), or a unit such a
+    unit is built from.
+
+    Args:
+        system: the study-level block, absolute paths.
+        configs: the config files of the module versions the module array uses.
+        files: the library files to copy.
+        versions: the module version directories among them, relative like ``files``.
+
+    Returns:
+        ``files`` without the units files not needed.
+    """
+    from libcuflynx.calibration_workflow.pack import _version_files
+    from libcuflynx.utilities.module_library import _UNITS_BLOCK_RE, ModuleSources
+    candidates = {relative: source for relative, source in files.items()
+                  if source.endswith('units.cellml')
+                  and not any(_inside(relative, v) for v in versions)}
+    if not candidates:
+        return files
+    copying = {os.path.realpath(source) for source in candidates.values()}
+    elsewhere = set()
+    for path in ModuleSources(system).units_files:
+        if os.path.realpath(path) not in copying:
+            elsewhere.update(m.group(1) for m in _UNITS_BLOCK_RE.finditer(_read_text(path)))
+    library = {}
+    for relative, source in sorted(candidates.items()):
+        for match in _UNITS_BLOCK_RE.finditer(_read_text(source)):
+            library.setdefault(match.group(1), (relative, match.group(0)))
+    model = [system['module_array'], system['parameters'],
+             *_derivation_sources(system['parameters']).values()]
+    for config in configs:
+        model += _version_files(os.path.dirname(config))
+    quoted = set()
+    for path in model:
+        if os.path.isfile(path):
+            quoted.update(re.findall(r'["\']([^"\'\s]+)["\']', _read_text(path)))
+    needed = {name for name in library if name in quoted and name not in elsewhere}
+    todo = list(needed)
+    while todo:
+        for part in re.findall(r'\bunits="([^"]+)"', library[todo.pop()][1]):
+            if part in library and part not in elsewhere and part not in needed:
+                needed.add(part)
+                todo.append(part)
+    keep = {library[name][0] for name in needed}
+    return {relative: source for relative, source in files.items()
+            if relative not in candidates or relative in keep}
 
 
 def _external_home(externals):

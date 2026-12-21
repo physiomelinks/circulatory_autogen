@@ -1297,3 +1297,38 @@ def test_one_copy_store_input_from_a_nested_dir_keeps_the_copy_in_the_working_di
     assert not (nested / 'inputs').exists()
     assert cuflynx_study.latest_input(str(nested), 'obs_data') == str(copy)
 
+
+
+def test_one_copy_copies_only_the_library_units_the_model_needs(tmp_path, monkeypatch):
+    """Of a library's units files, the record keeps those defining a unit the model names and
+    no in-place units file defines, and the units those are built from."""
+    (tmp_path / 'pinned').mkdir()
+    monkeypatch.setattr('libcuflynx.utilities.library_download.pinned_library_dir',
+                        lambda: str(tmp_path / 'pinned'))
+    def units(path, *blocks):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('<model>' + ''.join(blocks) + '</model>')
+        return str(path)
+
+    own, lib = tmp_path / 'own', tmp_path / 'lib'
+    units(own / 'cell' / 'v1' / 'cell_units.cellml', '<units name="J_per_C"/>')
+    (own / 'cell' / 'v1' / 'cell.cellml').write_text(
+        '<variable name="c" units="mM"/><variable name="r" units="J_per_C"/>')
+    config = own / 'cell' / 'v1' / 'cell_modules_config.json'
+    config.write_text('[]')
+    files = {
+        'modules/a/a_units.cellml': units(
+            lib / 'a' / 'a_units.cellml', '<units name="mM"><unit units="mole_per_l"/></units>'),
+        'modules/b/b_units.cellml': units(lib / 'b' / 'b_units.cellml', '<units name="mole_per_l"/>'),
+        'modules/c/c_units.cellml': units(lib / 'c' / 'c_units.cellml', '<units name="unused"/>'),
+        'modules/d/d_units.cellml': units(lib / 'd' / 'd_units.cellml', '<units name="J_per_C"/>'),
+        'modules/v/x/x.cellml': str(config),
+    }
+    (tmp_path / 'array.json').write_text('{}')
+    (tmp_path / 'parameters.json').write_text('{"global": {"k": {"units": "unused_too"}}}')
+    system = {'module_array': str(tmp_path / 'array.json'),
+              'parameters': str(tmp_path / 'parameters.json'),
+              'module_library_dirs': [str(own), str(lib)]}
+    kept = cuflynx_study._units_the_model_needs(system, [str(config)], files, ['modules/v'])
+    assert sorted(kept) == ['modules/a/a_units.cellml', 'modules/b/b_units.cellml',
+                            'modules/v/x/x.cellml']
