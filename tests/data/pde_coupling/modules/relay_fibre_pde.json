@@ -1,0 +1,147 @@
+{
+  "pde_definition_version": 1,
+  "name": "relay_fibre",
+  "description": "A sealed FitzHugh-Nagumo fibre (dimensionless) for the relay example: a stimulus on its first STIM_LEN, a synaptic current on its first SYN_LEN set by the in port r_syn (a synapse's open receptor fraction), and its tip's V, delayed by the release delay d_rel, as the out port V_tip.",
+  "parameters": [
+    {
+      "name": "D",
+      "value": 1.0,
+      "description": "diffusivity"
+    },
+    {
+      "name": "L",
+      "value": 10.0,
+      "description": "fibre length"
+    },
+    {
+      "name": "eps",
+      "value": 0.01,
+      "description": "membrane recovery rate (slow, so a pulse propagates)"
+    },
+    {
+      "name": "STIM_AMP",
+      "value": 0.0,
+      "description": "stimulus current"
+    },
+    {
+      "name": "STIM_DUR",
+      "value": 2.0,
+      "description": "stimulus duration"
+    },
+    {
+      "name": "STIM_LEN",
+      "value": 3.0,
+      "description": "stimulated length"
+    },
+    {
+      "name": "SYN_G",
+      "value": 1.0,
+      "description": "synaptic conductance"
+    },
+    {
+      "name": "SYN_E",
+      "value": 1.0,
+      "description": "synaptic reversal potential"
+    },
+    {
+      "name": "SYN_LEN",
+      "value": 3.0,
+      "description": "length of membrane with synapses"
+    },
+    {
+      "name": "d_rel",
+      "value": 1.0,
+      "description": "release delay"
+    }
+  ],
+  "fields": [
+    {
+      "name": "V",
+      "initial": "0",
+      "description": "membrane potential"
+    }
+  ],
+  "equations": [
+    {
+      "field": "V",
+      "lhs": "Derivative(V, t)",
+      "rhs": "D*Derivative(V, x, 2) - I_ion + I_stim - SYN_G*r_syn*(V - SYN_E)"
+    }
+  ],
+  "domains": [
+    {
+      "name": "fibre",
+      "length": "L"
+    }
+  ],
+  "boundary_conditions": [
+    {
+      "domain": "fibre",
+      "end": "start",
+      "field": "V",
+      "type": "neumann",
+      "value": 0
+    },
+    {
+      "domain": "fibre",
+      "end": "end",
+      "field": "V",
+      "type": "neumann",
+      "value": 0
+    }
+  ],
+  "local_terms": [
+    {
+      "name": "I_stim",
+      "expression": "STIM_AMP*Heaviside(STIM_DUR - t)",
+      "regions": [
+        {
+          "domain": "fibre",
+          "to": "STIM_LEN"
+        }
+      ],
+      "description": "the stimulus"
+    }
+  ],
+  "membranes": [
+    {
+      "name": "fhn",
+      "cellml": "../../../test_inputs/resources/pde/fhn_rest_membrane.cellml",
+      "domains": [
+        "fibre"
+      ],
+      "inputs": {
+        "membrane/V": "V",
+        "membrane/eps": "eps"
+      },
+      "outputs": {
+        "I_ion": "membrane/I_ion"
+      }
+    }
+  ],
+  "ports": [
+    {
+      "name": "r_syn",
+      "direction": "in",
+      "default": 0,
+      "regions": [
+        {
+          "domain": "fibre",
+          "to": "SYN_LEN"
+        }
+      ],
+      "description": "the synapse's open receptor fraction"
+    },
+    {
+      "name": "V_tip",
+      "direction": "out",
+      "expression": "V",
+      "point": {
+        "domain": "fibre",
+        "x": "L"
+      },
+      "delay": "d_rel",
+      "description": "the tip's V, delayed by the release delay"
+    }
+  ]
+}

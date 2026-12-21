@@ -25,6 +25,7 @@ typedef realtype sunrealtype;
 #endif
 {% endif %}
 
+// Every state the solver integrates: the CellML states, then each PDE module's.
 {% if pde %}
 #define PDE_STATE_COUNT {{ pde_state_count }}
 #define N_STATES (STATE_COUNT + PDE_STATE_COUNT)
@@ -42,6 +43,8 @@ struct PdeData{{ m.k }}
 };
 {% endfor %}
 
+{% else %}
+#define N_STATES STATE_COUNT
 {% endif %}
 {% if n_histories %}
 // History of one delayed variable: (time, value) pairs stored once per accepted step.

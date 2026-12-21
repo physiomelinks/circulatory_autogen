@@ -1,0 +1,4 @@
+name,module_type,module_subtype,inp_instances,out_instances
+fibre_A,relay_fibre,stimulated,,synapse
+synapse,kinetic_synapse,v1,fibre_A,fibre_B
+fibre_B,relay_fibre,postsynaptic,synapse,

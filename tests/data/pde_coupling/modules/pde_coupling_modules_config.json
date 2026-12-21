@@ -1,39 +1,279 @@
 [
   {
-    "module_type": "draining_tank", "module_subtype": "v1", "module_format": "cellml",
-    "component_file": "tanks_modules.cellml", "component_type": "draining_tank",
-    "entrance_ports": [], "exit_ports": [{"port_type": "concentration_port", "variables": ["C"]}],
-    "general_ports": [],
-    "variables_and_units": [
-      ["C", "mM", "access", "variable"],
-      ["C0", "mM", "access", "constant"],
-      ["tau", "second", "access", "constant"]
-    ]
-  },
-  {
-    "module_type": "fed_tank", "module_subtype": "v1", "module_format": "cellml",
-    "component_file": "tanks_modules.cellml", "component_type": "fed_tank",
-    "entrance_ports": [{"port_type": "concentration_port", "variables": ["C_in"]}], "exit_ports": [],
-    "general_ports": [],
-    "variables_and_units": [
-      ["C", "mM", "access", "variable"],
-      ["C_in", "mM", "access", "variable"],
-      ["tau", "second", "access", "constant"]
-    ]
-  },
-  {
-    "module_type": "transport_tube", "module_subtype": "fd_upwind", "module_format": "pde",
-    "component_file": "tube_transport_pde.json", "component_type": "transport_tube",
-    "entrance_ports": [{"port_type": "concentration_port", "variables": ["c_in"]}],
-    "exit_ports": [{"port_type": "concentration_port", "variables": ["c_out"]}],
-    "general_ports": [],
-    "variables_and_units": [
-      ["c_in", "mM", "access", "variable"],
-      ["c_out", "mM", "access", "variable"],
-      ["v", "m_per_s", "access", "constant"],
-      ["D", "m2_per_s", "access", "constant"]
+    "module_type": "draining_tank",
+    "module_subtype": "v1",
+    "module_format": "cellml",
+    "component_file": "tanks_modules.cellml",
+    "component_type": "draining_tank",
+    "entrance_ports": [],
+    "exit_ports": [
+      {
+        "port_type": "concentration_port",
+        "variables": [
+          "C"
+        ]
+      }
     ],
-    "pde": {"method": "finite_difference", "grid": "vertex", "dx": 0.025,
-            "schemes": {"c:1": {"offsets": [-1, 0]}}}
+    "general_ports": [],
+    "variables_and_units": [
+      [
+        "C",
+        "mM",
+        "access",
+        "variable"
+      ],
+      [
+        "C0",
+        "mM",
+        "access",
+        "constant"
+      ],
+      [
+        "tau",
+        "second",
+        "access",
+        "constant"
+      ]
+    ]
+  },
+  {
+    "module_type": "fed_tank",
+    "module_subtype": "v1",
+    "module_format": "cellml",
+    "component_file": "tanks_modules.cellml",
+    "component_type": "fed_tank",
+    "entrance_ports": [
+      {
+        "port_type": "concentration_port",
+        "variables": [
+          "C_in"
+        ]
+      }
+    ],
+    "exit_ports": [],
+    "general_ports": [],
+    "variables_and_units": [
+      [
+        "C",
+        "mM",
+        "access",
+        "variable"
+      ],
+      [
+        "C_in",
+        "mM",
+        "access",
+        "variable"
+      ],
+      [
+        "tau",
+        "second",
+        "access",
+        "constant"
+      ]
+    ]
+  },
+  {
+    "module_type": "transport_tube",
+    "module_subtype": "fd_upwind",
+    "module_format": "pde",
+    "component_file": "tube_transport_pde.json",
+    "component_type": "transport_tube",
+    "entrance_ports": [
+      {
+        "port_type": "concentration_port",
+        "variables": [
+          "c_in"
+        ]
+      }
+    ],
+    "exit_ports": [
+      {
+        "port_type": "concentration_port",
+        "variables": [
+          "c_out"
+        ]
+      }
+    ],
+    "general_ports": [],
+    "variables_and_units": [
+      [
+        "c_in",
+        "mM",
+        "access",
+        "variable"
+      ],
+      [
+        "c_out",
+        "mM",
+        "access",
+        "variable"
+      ],
+      [
+        "v",
+        "m_per_s",
+        "access",
+        "constant"
+      ],
+      [
+        "D",
+        "m2_per_s",
+        "access",
+        "constant"
+      ]
+    ],
+    "pde": {
+      "method": "finite_difference",
+      "grid": "vertex",
+      "dx": 0.025,
+      "schemes": {
+        "c:1": {
+          "offsets": [
+            -1,
+            0
+          ]
+        }
+      }
+    }
+  },
+  {
+    "module_type": "relay_fibre",
+    "module_subtype": "stimulated",
+    "module_format": "pde",
+    "component_file": "relay_fibre_pde.json",
+    "component_type": "relay_fibre_stimulated",
+    "entrance_ports": [],
+    "exit_ports": [
+      {
+        "port_type": "voltage_port",
+        "variables": [
+          "V_tip"
+        ]
+      }
+    ],
+    "general_ports": [],
+    "variables_and_units": [
+      [
+        "V_tip",
+        "dimensionless",
+        "access",
+        "variable"
+      ],
+      [
+        "STIM_AMP",
+        "dimensionless",
+        "access",
+        "constant"
+      ],
+      [
+        "d_rel",
+        "second",
+        "access",
+        "constant"
+      ]
+    ],
+    "pde": {
+      "method": "finite_difference",
+      "grid": "vertex",
+      "dx": 0.1
+    }
+  },
+  {
+    "module_type": "relay_fibre",
+    "module_subtype": "postsynaptic",
+    "module_format": "pde",
+    "component_file": "relay_fibre_pde.json",
+    "component_type": "relay_fibre_postsynaptic",
+    "entrance_ports": [
+      {
+        "port_type": "fraction_port",
+        "variables": [
+          "r_syn"
+        ]
+      }
+    ],
+    "exit_ports": [],
+    "general_ports": [],
+    "variables_and_units": [
+      [
+        "r_syn",
+        "dimensionless",
+        "access",
+        "variable"
+      ],
+      [
+        "SYN_G",
+        "dimensionless",
+        "access",
+        "constant"
+      ]
+    ],
+    "pde": {
+      "method": "finite_difference",
+      "grid": "vertex",
+      "dx": 0.1
+    }
+  },
+  {
+    "module_type": "kinetic_synapse",
+    "module_subtype": "v1",
+    "module_format": "cellml",
+    "component_file": "relay_modules.cellml",
+    "component_type": "kinetic_synapse",
+    "entrance_ports": [
+      {
+        "port_type": "voltage_port",
+        "variables": [
+          "V_pre"
+        ]
+      }
+    ],
+    "exit_ports": [
+      {
+        "port_type": "fraction_port",
+        "variables": [
+          "r"
+        ]
+      }
+    ],
+    "general_ports": [],
+    "variables_and_units": [
+      [
+        "V_pre",
+        "dimensionless",
+        "access",
+        "variable"
+      ],
+      [
+        "r",
+        "dimensionless",
+        "access",
+        "variable"
+      ],
+      [
+        "alpha",
+        "per_s",
+        "access",
+        "constant"
+      ],
+      [
+        "beta",
+        "per_s",
+        "access",
+        "constant"
+      ],
+      [
+        "V_th",
+        "dimensionless",
+        "access",
+        "constant"
+      ],
+      [
+        "sigma",
+        "dimensionless",
+        "access",
+        "constant"
+      ]
+    ]
   }
 ]

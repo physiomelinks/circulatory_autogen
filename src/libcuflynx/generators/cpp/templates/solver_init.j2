@@ -14,10 +14,10 @@ void Model0d::set_ode_solver(std::string ODEsolver)
 #endif
 #if SUNDIALS_VERSION_MAJOR >= 6
     solver = CVodeCreate(CV_BDF, context);
-    y = N_VMake_Serial({{ 'N_STATES' if pde else 'STATE_COUNT' }}, states, context);
+    y = N_VMake_Serial(N_STATES, states, context);
 #else
     solver = CVodeCreate(CV_BDF);
-    y = N_VMake_Serial({{ 'N_STATES' if pde else 'STATE_COUNT' }}, states);
+    y = N_VMake_Serial(N_STATES, states);
 #endif
     CVodeInit(solver, cvodeRhs, voi, y);
     CVodeSetUserData(solver, this);
@@ -28,10 +28,10 @@ void Model0d::set_ode_solver(std::string ODEsolver)
     sunrealtype hmax = {{ dt_solver }};
     CVodeSetMaxStep(solver, hmax);
 #if SUNDIALS_VERSION_MAJOR >= 6
-    matrix = SUNDenseMatrix({{ 'N_STATES' if pde else 'STATE_COUNT' }}, {{ 'N_STATES' if pde else 'STATE_COUNT' }}, context);
+    matrix = SUNDenseMatrix(N_STATES, N_STATES, context);
     linearSolver = SUNLinSol_Dense(y, matrix, context);
 #else
-    matrix = SUNDenseMatrix({{ 'N_STATES' if pde else 'STATE_COUNT' }}, {{ 'N_STATES' if pde else 'STATE_COUNT' }});
+    matrix = SUNDenseMatrix(N_STATES, N_STATES);
     linearSolver = SUNLinSol_Dense(y, matrix);
 #endif
     CVodeSetLinearSolver(solver, linearSolver, matrix);
