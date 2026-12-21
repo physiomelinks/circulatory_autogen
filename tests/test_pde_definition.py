@@ -476,3 +476,15 @@ def test_the_finite_element_discretiser_says_how_to_get_fenicsx(monkeypatch):
     pde = load_pde_definition(_path('passive_cable_pde.json'))
     with pytest.raises(CAInputError, match='conda install -c conda-forge fenics-dolfinx'):
         FiniteElement(pde, 5).discretise()
+
+
+def test_a_stateless_membranes_output_program_reads_its_external_inputs():
+    '''A membrane with no states (algebraic: no variable of integration) still gives the program
+    computing its outputs from the inputs the PDE sets.'''
+    from libcuflynx.generators import kernel_ir
+    _, am = kernel_ir.analyse_cellml(_path('nagumo_membrane.cellml'),
+                                     [('membrane', 'V'), ('membrane', 'k'), ('membrane', 'alpha')])
+    ((index, expr),) = kernel_ir.outputs_program(am, ['membrane/I_ion'])
+    names = {v.index: v.name for v in kernel_ir._Variables(am).variables}
+    assert names[index] == 'I_ion' and {names[r[1]] for r in kernel_ir.references(expr, set())
+                                         if r[0] == 'in'} == {'V', 'k', 'alpha'}

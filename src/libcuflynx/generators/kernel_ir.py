@@ -171,7 +171,7 @@ class _Variables:
                      VT.ALGEBRAIC_VARIABLE: am.algebraicVariables, VT.EXTERNAL_VARIABLE: am.externalVariables}[vtype]()
             for av in sorted(group, key=lambda a: a.index()):
                 self.variables.append(_model_variable(av, kind, len(self.variables)))
-        self.voi = _model_variable(am.voi(), 'voi', 0)
+        self.voi = _model_variable(am.voi(), 'voi', 0) if am.voi() is not None else None   # None: algebraic
 
     def of(self, variable):
         """The ModelVariable for a variable of the flat model (any of its equivalent variables)."""
