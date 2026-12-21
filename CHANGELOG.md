@@ -5,6 +5,73 @@ next release; add to that section as you land a change.
 
 ## Unreleased
 
+## 0.9.0 — 2026-12-22
+
+The first release since 0.8.0 (0.8.1 was never published; its changes are here). It adds shared fits of
+several models in one calibration workflow step, obs_data items in any unit of their variable's
+dimension and port types on module-array connections. Every model is now generated from the
+physiome-modules release libcuflynx pins. It changes input formats and some results: read
+**Before you upgrade** and **Results that change** first.
+
+### Before you upgrade
+
+- **`user_inputs.yaml` no longer holds `pre_time` or `sim_time`**: every run takes its times from
+  the obs_data's `protocol_info`. `cuflynx-upgrade user-inputs <user_inputs.yaml>` moves them
+  (#597).
+- **Delete `use_builtin_modules`** from user_inputs files, workflows and `ModuleSources` calls:
+  either value is refused. Models are generated from the pinned physiome-modules release
+  (v2026.12.2) plus `module_library_dirs`, `external_modules_dir` and `module_config_user/`.
+  libcuflynx ships no modules of its own; its `module_config_user/` types are in the library
+  (`arteriole`, `venule`, `vein` and `capillary pv/vv_micro` in uL rather than m3).
+- **Junction modules** (`Min_`, `Nout_`, `MinNout_` types) are refused: convert the model with
+  `cuflynx-upgrade junctions` (#829). A module version the library renamed is refused, naming
+  what it is now (#832).
+- **`plot_type` `separate_vs_subexp` and `separate_vs_params_to_change`** (written by CUFLynx
+  from 10 December 2026) are refused when an obs_data is read: change them to `pooled`.
+- **A model with a delayed module (`delay_info`)** is generated as `model_type: cpp`; `cellml`
+  and `python` are refused.
+- **`sp_minimize` and `multi_start_sp_minimize` with `do_ad: true`** are refused on a model with
+  no exact gradient; set `do_ad: false` to run them on finite differences.
+- **The AADC gradient** refuses a protocol with several sub-experiments or cost experiments
+  (#258) and a params_for_id grouped row or modifier (#391).
+- `resources/` holds only the 3compartment example (`cuflynx-init` copies it from the module
+  library); the test models are in `tests/test_inputs/resources/`.
+- Python names: `derivations.is_calibrated` / `calibrated_outputs` are `is_kept` /
+  `kept_outputs`; `package_resources.builtin_module*` are `generator_resource` /
+  `generator_resource_path`; `launcher_environment` is in `libcuflynx.utilities.mpi_utils`.
+- The module config, module array and parameters schemas are physiome_schemas v0.2.0.
+- **A generated model's CellML name is its `file_prefix`** (`N_3compartment` for `3compartment`),
+  not `CardiovascularSystem`: a script or tool that looks the model up by that name needs the new
+  one (#893).
+- **A provider api's chamber-enum macro** is `CVS_WITH_<NAMESPACE>` (or the api's
+  `chamber_enum.build_macro`), not `CVS_WITH_LIFEX`: build the 3D heart model with the new macro
+  (#895).
+
+### Results that change
+
+- **CMA-ES on several ranks** rounds its population up to a multiple of the rank count (16
+  ranks: 17 candidates a generation, now 32) (#837).
+- **The `*_in_range` and windowed operations** include their window's end sample: a feature can
+  move by one sample.
+- **A calibrated parameter a python derivation sets** starts from the derivation's value.
+- **`CVODE_myokit`**: setting a constant moves a state whose initial value depends on it through
+  computed variables; calibrating such a constant changed nothing before.
+- **casadi_python** differentiates through a state's initial value whatever its init parameter
+  is called, and a warm-up or sub-experiment carry moves such a state (#362).
+- **python, casadi_python and aadc_python** keep an offline warm-up on every evaluation, not
+  only the first (#267).
+- **AADC**: `semi_implicit_signed` computes the rates at each sub-step's time (#359), a tape is
+  recorded again when a value it holds changes (#265), and `implicit_euler_ift` raises when a
+  step's solve stops unsolved (#348).
+- **Runs on a trained emulator** use the `min_r2`, `out_of_bounds` and `fd_rel_step` it was
+  trained with when the run sets none.
+- **`sp_minimize` with `do_ad: false`** takes its finite-difference step backward at a
+  parameter's maximum; `multi_start_sp_minimize` no longer falls back to finite differences
+  silently, and profile likelihood re-calibrations use the exact gradient again.
+- **Reported errors**: a data_item with reference value 0 has a percent error of NaN, and an
+  item referencing another sub-experiment shows the value the cost scored. The fits are
+  unchanged.
+
 ### Added
 
 - A working dir tracked by git can keep one copy of each input (`cuflynx_study.keep_one_copy`,
@@ -16,7 +83,7 @@ next release; add to that section as you land a change.
   study manifest records `git` when the run starts: the `commit` and, in `dirty`, each of its
   input files that differs from it (path relative to the repository: sha256, or null when
   deleted). Inputs used in place change with later edits; this tells whether a commit holds the
-  inputs a run read (`cuflynx_study.git_record`).
+  inputs a run read (`cuflynx_study.git_record`, #899).
 - A module-array connection may name the port types it couples:
   `{"name": "aorta", "port_types": ["vessel_port"]}` in `inp_instances`/`out_instances`
   (physiome_schemas module_array). Without them a connection couples every shared port type, as
@@ -187,13 +254,29 @@ next release; add to that section as you land a change.
   `targets` entry whose new parameters take different factors is refused, naming that
   entry form). The converted models give the same pressures, volumes and flows. See
   "Models made with the flat heart" in the design-model docs.
+- CMA-ES writes a row to `best_cost_history.csv` each generation (the best cost so far, then
+  the generation's lowest costs) and the best parameters so far to
+  `best_param_vals_history.csv`, so its cost can be plotted while it runs and each row lines up
+  with its parameters.
+- Bayesian optimisation (`param_id_method: bayesian`) writes the same rows each generation, so
+  its cost can be plotted while it runs too. On one process it used to stop at its first
+  improvement with `'list' object has no attribute 'reshape'`. (#755)
+- Series operations `series_minus_initial`, `series_over_initial` and `series_over_max`: a series
+  data item is compared after removing its baseline or scale. Differentiable, so gradient-based
+  calibration still works. (#545)
+- A constant or series data_item with `weight: 0` may have `"value": null` and no `std` (#544).
+  It is never scored, and its plot shows the model's trace or feature with no data beside it.
 
 ### Changed
 
 - A generated model's CellML name (`<model name="...">`) is its `file_prefix`, made a valid CellML
   identifier (characters other than letters, digits and `_` become `_`; a leading digit gets
   `N_`: `3compartment` is named `N_3compartment`, `br-1977` `br_1977`). It was
-  `CardiovascularSystem` for every model. Output file names still come from `file_prefix`.
+  `CardiovascularSystem` for every model. Output file names still come from `file_prefix` (#893).
+- The C++ generated for a provider api names no particular 3D heart model. The macro that takes
+  the chamber enum from the other model's header is `CVS_WITH_<NAMESPACE>`, or
+  `chamber_enum.build_macro` when the api gives one; without `chamber_enum.header` the enum is
+  declared in the generated header and no macro is written (#895).
 - **Breaking:** `user_inputs.yaml` no longer holds `pre_time` or `sim_time`. Every run, a plain
   simulation too, takes its times from the `protocol_info` of the obs_data that
   `param_id_obs_path` names (a plain simulation runs experiment 0's first sub-experiment; its
@@ -227,9 +310,8 @@ next release; add to that section as you land a change.
   host's derivations too, not only a library's (`cuflynx-derive` neither checks nor writes it,
   and generation keeps it a parameter). `derivations.is_calibrated` and `calibrated_outputs`
   are now `is_kept` and `kept_outputs`, with the origins in `KEPT_ORIGINS`.
-- libcuflynx pins physiome-modules v2026.12.2, so a model whose user inputs leave
-  `use_builtin_modules` unset generates from that release; `use_builtin_modules: true` still
-  gives the built-in modules. Every model shipped with libcuflynx (`resources/`, the test
+- libcuflynx pins physiome-modules v2026.12.2 and generates every model from it (see
+  *Removed*). Every model shipped with libcuflynx (`resources/`, the test
   models, the `cuflynx-init` starter, the tutorial and the benchmarks) is converted to the
   library's module names with `cuflynx-upgrade module-names`, `junctions` and `heart`; the flat
   hearts move onto the library's heart supermodule, except `vp_Ca` and `vp_wCont_mitral`, which
@@ -274,6 +356,21 @@ next release; add to that section as you land a change.
   https://physiomelinks.github.io/physiome-modules/). The docs and CI use the new name; the tests
   find a `physiome-modules` checkout beside this repository, or one still in a
   `circulatory-autogen-modules` folder.
+- `sp_minimize` and `multi_start_sp_minimize` with `do_ad: true` stop at the start with a
+  `CAInputError` when the model has no exact gradient, naming its model type and solver and the
+  ones that have one (`casadi_python` and `aadc_python` by AD, `cellml` with `CVODE_myokit` by
+  forward sensitivities). Reading a user_inputs file refuses the same. `multi_start_sp_minimize`
+  used to switch to finite differences without saying so; `do_ad: false` is the way to run on
+  them, and a user_inputs file with `sp_minimize` and `do_ad: false` on such a model is no longer
+  refused. A profile likelihood's re-calibrations use the model's exact gradient again: since
+  #542 they had switched to finite differences on every model.
+- Generating a model with a module that has `delay_info` as `cellml` or `python` stops with a
+  `CAInputError` that names the delayed modules. Those generators have no delay, so the delayed
+  variable silently equalled the undelayed one; generate such a model with `model_type: cpp`.
+- `CVODE_myokit` extracts each output once per sub-experiment, however many obs_data items name
+  it. A variable computed from constants only is not logged but evaluated through Myokit's
+  expression tree, and was evaluated again for every item: a steady-state fit with 188 items
+  on one such variable spent 8 s of each cost evaluation there.
 
 ### Removed
 
@@ -298,17 +395,21 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- A units name that two module library files define in different spellings of the same unit
+  (`pL_per_s` as `pico` `litre` per second in one, as `pL` per second in another) is accepted,
+  the first definition kept. Definitions of a different dimension or scale are still refused
+  (#906, #908).
 - The image-to-model tutorial pipeline names its inlet, outlet and junction vessels with the module
   library's types (`artery pv_micro` where it wrote `artery_inlet pv_micro`, as `cuflynx-upgrade
   junctions` converts them): since the built-in modules were removed, generating its parameters
   stopped with "No module config defines module_type 'artery_inlet'". With pandas 3 it also
-  stopped setting the open ends' pressures.
+  stopped setting the open ends' pressures (#903).
 - A coupled 0D-1D run starts the 1D solver with the venv of `python_path` even when that venv is
   not activated. The coupler had passed `python` as the interpreter's argv[0], so Python looked it
-  up on PATH, found another installation and stopped with `No module named 'numpy'`.
+  up on PATH, found another installation and stopped with `No module named 'numpy'` (#900).
 - The `[aadc]` extra requires aadc-ode 0.16.3. Before it, a `gradient_strategy: vbdf` solve whose
   stored Newton LUs exceeded aadc-ode's `max_lu_bytes` (default 1 GiB: long or tight-tolerance
-  solves of the larger models) could get a different forward solution and gradient.
+  solves of the larger models) could get a different forward solution and gradient (#892).
 - A calibration workflow's target takes nothing from a result whose model its step no longer runs:
   another model, another place in the target, or an edited model file or library module it uses
   (its config, CellML or module array, not the values its parameterisations set); nor from a step that took values from such a result. The run
@@ -447,9 +548,6 @@ next release; add to that section as you land a change.
 - Tests that start a child process now give it the environment without the suite's MPI job.
   Under `mpiexec` the child had tried to join the job, failed in `MPI_Init`, and left the run
   hanging in `MPI_Finalize` after its tests had finished (#772).
-
-### Fixed
-
 - After a `CVODE_myokit` model compiled, every warning sent through Python's logging (such as
   matplotlib's PostScript one when `plot_outputs` saves `.eps` figures) printed
   `--- Logging error --- ValueError: I/O operation on closed file` instead of the warning.
@@ -464,48 +562,6 @@ next release; add to that section as you land a change.
   other rank stopped with `AttributeError: ... no attribute 'plot_dir'`, as only rank 0 has the
   output directories, so a calibration script calling it on every rank (as
   `cuflynx-generate-pipeline`'s `run_pipeline.py` and `run_multiple_param_id` do) failed.
-
-## 0.8.1 — 2026-12-04
-
-CMA-ES, the default calibration method, and Bayesian optimisation now record their cost as they
-run, as the genetic algorithm does, so CUFLynx's Progress tab plots it. No input format changes, but a model with a
-delayed module (`delay_info`) now has to be generated as C++: read *Changed*.
-
-### Added
-
-- CMA-ES writes a row to `best_cost_history.csv` each generation (the best cost so far, then
-  the generation's lowest costs) and the best parameters so far to
-  `best_param_vals_history.csv`, so its cost can be plotted while it runs and each row lines up
-  with its parameters.
-- Bayesian optimisation (`param_id_method: bayesian`) writes the same rows each generation, so
-  its cost can be plotted while it runs too. On one process it used to stop at its first
-  improvement with `'list' object has no attribute 'reshape'`. (#755)
-- Series operations `series_minus_initial`, `series_over_initial` and `series_over_max`: a series
-  data item is compared after removing its baseline or scale. Differentiable, so gradient-based
-  calibration still works. (#545)
-- A constant or series data_item with `weight: 0` may have `"value": null` and no `std` (#544).
-  It is never scored, and its plot shows the model's trace or feature with no data beside it.
-
-### Changed
-
-- `sp_minimize` and `multi_start_sp_minimize` with `do_ad: true` stop at the start with a
-  `CAInputError` when the model has no exact gradient, naming its model type and solver and the
-  ones that have one (`casadi_python` and `aadc_python` by AD, `cellml` with `CVODE_myokit` by
-  forward sensitivities). Reading a user_inputs file refuses the same. `multi_start_sp_minimize`
-  used to switch to finite differences without saying so; `do_ad: false` is the way to run on
-  them, and a user_inputs file with `sp_minimize` and `do_ad: false` on such a model is no longer
-  refused. A profile likelihood's re-calibrations use the model's exact gradient again: since
-  #542 they had switched to finite differences on every model.
-- Generating a model with a module that has `delay_info` as `cellml` or `python` stops with a
-  `CAInputError` that names the delayed modules. Those generators have no delay, so the delayed
-  variable silently equalled the undelayed one; generate such a model with `model_type: cpp`.
-- `CVODE_myokit` extracts each output once per sub-experiment, however many obs_data items name
-  it. A variable computed from constants only is not logged but evaluated through Myokit's
-  expression tree, and was evaluated again for every item: a steady-state fit with 188 items
-  on one such variable spent 8 s of each cost evaluation there.
-
-### Fixed
-
 - `casadi_python` AD differentiates through a state's initial value whatever its init
   parameter is called. It linked `q_lv_init` to `q_lv` by name only, so a heart supermodule
   chamber's `q_init` (state `q`) got an AD sensitivity of exactly zero. Outside AD mode a
