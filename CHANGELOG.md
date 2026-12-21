@@ -83,7 +83,7 @@ physiome-modules release libcuflynx pins. It changes input formats and some resu
   study manifest records `git` when the run starts: the `commit` and, in `dirty`, each of its
   input files that differs from it (path relative to the repository: sha256, or null when
   deleted). Inputs used in place change with later edits; this tells whether a commit holds the
-  inputs a run read (`cuflynx_study.git_record`).
+  inputs a run read (`cuflynx_study.git_record`, #899).
 - A module-array connection may name the port types it couples:
   `{"name": "aorta", "port_types": ["vessel_port"]}` in `inp_instances`/`out_instances`
   (physiome_schemas module_array). Without them a connection couples every shared port type, as
@@ -397,7 +397,7 @@ physiome-modules release libcuflynx pins. It changes input formats and some resu
 
 - A coupled 0D-1D run starts the 1D solver with the venv of `python_path` even when that venv is
   not activated. The coupler had passed `python` as the interpreter's argv[0], so Python looked it
-  up on PATH, found another installation and stopped with `No module named 'numpy'`.
+  up on PATH, found another installation and stopped with `No module named 'numpy'` (#900).
 - The `[aadc]` extra requires aadc-ode 0.16.3. Before it, a `gradient_strategy: vbdf` solve whose
   stored Newton LUs exceeded aadc-ode's `max_lu_bytes` (default 1 GiB: long or tight-tolerance
   solves of the larger models) could get a different forward solution and gradient (#892).
