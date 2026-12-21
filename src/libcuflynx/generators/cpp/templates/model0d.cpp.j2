@@ -51,6 +51,7 @@ int makeDirectories(const std::string &path)
 } // namespace
 
 {% set CB = ', externalVariableCallback' if has_externals else '' %}
+{% set NS = 'N_STATES' if pde else 'STATE_COUNT' %}
 {% if solver == 'CVODE' %}
 // Right-hand side for CVODE. dtLoc is the size h of the internal step attempt CVODE is taking, on
 // the first call of each attempt, and 0 on every other call (Newton iterations, Jacobian
@@ -79,7 +80,7 @@ static int cvodeRhs(sunrealtype voi_, N_Vector y, N_Vector yDot, void *userData)
 }
 
 {% endif %}
-{% if delays %}
+{% if n_histories %}
 void DelayHistory::store(double t, double value)
 {
     if (!mTimes.empty() && t <= mTimes.back()) {
@@ -113,27 +114,38 @@ void Model0d::storeDelays(double t, double *s, double *v)
 {% for d in delays %}
     delayHistories[{{ loop.index0 }}].store(t, {{ d.meta.source.cpp('s', 'v') }}); // {{ d.meta.source.label }}
 {% endfor %}
+{% for m in pde if m.outs|selectattr('history', 'ne', none)|list %}
+    pde{{ m.k }}Out(pde{{ m.k }}, t, s + STATE_COUNT + {{ m.offset }});
+{% for o in m.outs if o.history is not none %}
+    delayHistories[{{ o.history }}].store(t, pde{{ m.k }}.out[{{ o.k }}]); // {{ o.label }}
+{% endfor %}
+{% endfor %}
 }
 
 {% endif %}
 Model0d::Model0d()
 {
+{% if pde %}
+    states = static_cast<double *>(malloc(N_STATES * sizeof(double)));
+    rates = static_cast<double *>(malloc(N_STATES * sizeof(double)));
+{% else %}
     states = createStatesArray();
     rates = createStatesArray();
+{% endif %}
     variables = createVariablesArray();
     // libCellML fills new arrays with NaN; start from zero so nothing unset leaks into output.
-    std::fill(states, states + STATE_COUNT, 0.0);
-    std::fill(rates, rates + STATE_COUNT, 0.0);
+    std::fill(states, states + {{ NS }}, 0.0);
+    std::fill(rates, rates + {{ NS }}, 0.0);
     std::fill(variables, variables + VARIABLE_COUNT, 0.0);
     ext_cache.assign(VARIABLE_COUNT, 0.0);
 {% for e in externals if e.initial is not none %}
     ext_cache[{{ e.ref.name }}] = {{ e.initial }}; // {{ e.ref.label }}
 {% endfor %}
-    states0.assign(STATE_COUNT, 0.0);
-    k1.assign(STATE_COUNT, 0.0);
-    k2.assign(STATE_COUNT, 0.0);
-    k3.assign(STATE_COUNT, 0.0);
-    k4.assign(STATE_COUNT, 0.0);
+    states0.assign({{ NS }}, 0.0);
+    k1.assign({{ NS }}, 0.0);
+    k2.assign({{ NS }}, 0.0);
+    k3.assign({{ NS }}, 0.0);
+    k4.assign({{ NS }}, 0.0);
 }
 
 Model0d::~Model0d()
@@ -173,12 +185,12 @@ void Model0d::setExternal(size_t index, double value)
 Model0d::Snapshot Model0d::snapshot() const
 {
     Snapshot snap;
-    snap.states.assign(states, states + STATE_COUNT);
-    snap.rates.assign(rates, rates + STATE_COUNT);
+    snap.states.assign(states, states + {{ NS }});
+    snap.rates.assign(rates, rates + {{ NS }});
     snap.variables.assign(variables, variables + VARIABLE_COUNT);
     snap.ext = ext_cache;
     snap.voi = voi;
-{% if delays %}
+{% if n_histories %}
     snap.delays = delayHistories;
 {% endif %}
     return snap;
@@ -191,7 +203,7 @@ void Model0d::restore(const Snapshot &snap)
     std::copy(snap.variables.begin(), snap.variables.end(), variables);
     ext_cache = snap.ext;
     voi = snap.voi;
-{% if delays %}
+{% if n_histories %}
     delayHistories = snap.delays;
 {% endif %}
     reinitialiseSolver();
@@ -245,8 +257,11 @@ void Model0d::initialiseVariablesAndComputeConstants()
     initialise(voi, states, rates, variables, initStatesPath, initVarsPath, false);
     computeComputedConstants(voi, states, rates, variables);
     hookInit();
+{% if pde %}
+    pdeInit(voi, states, variables);
+{% endif %}
     computeVariables(voi, states, rates, variables);
-{% if delays %}
+{% if n_histories %}
     for (auto &h : delayHistories) {
         h.clear();
     }
@@ -279,6 +294,10 @@ void Model0d::computeRates(double voiLoc, double dtLoc, double *statesLoc, doubl
     hookRhs(voiLoc, dtLoc, statesLoc, varLoc);
     // ...then the rates, which read the externals just received.
     ::computeRates(voiLoc, statesLoc, ratesLoc, varLoc{{ CB }});
+{% if pde %}
+    // ...and the PDE modules' rates, which read their in ports just computed.
+    pdeRates(voiLoc, statesLoc, ratesLoc, varLoc);
+{% endif %}
 }
 
 int Model0d::solveOneStep(double dtLoc)
@@ -321,48 +340,48 @@ int Model0d::solveOneStep(double dtLoc)
         double *r2 = k2.data();
         double *r3 = k3.data();
         double *r4 = k4.data();
-        std::copy(states, states + STATE_COUNT, s0);
+        std::copy(states, states + {{ NS }}, s0);
         if (solver_0d == "explEul") {
             computeRates(voi, 0.0 * dt, s0, r1, variables);
-            for (size_t i = 0; i < STATE_COUNT; ++i) {
+            for (size_t i = 0; i < {{ NS }}; ++i) {
                 rates[i] = r1[i];
                 states[i] = s0[i] + dt * rates[i];
             }
         } else if (solver_0d == "Heun") {
             computeRates(voi, 0.0 * dt, s0, r1, variables);
-            for (size_t i = 0; i < STATE_COUNT; ++i) {
+            for (size_t i = 0; i < {{ NS }}; ++i) {
                 states[i] = s0[i] + dt * r1[i];
             }
             computeRates(voi + dt, dt, states, r2, variables);
-            for (size_t i = 0; i < STATE_COUNT; ++i) {
+            for (size_t i = 0; i < {{ NS }}; ++i) {
                 rates[i] = 0.5 * (r1[i] + r2[i]);
                 states[i] = s0[i] + dt * rates[i];
             }
         } else if (solver_0d == "midpoint") {
             computeRates(voi, 0.0 * dt, s0, r1, variables);
-            for (size_t i = 0; i < STATE_COUNT; ++i) {
+            for (size_t i = 0; i < {{ NS }}; ++i) {
                 states[i] = s0[i] + 0.5 * dt * r1[i];
             }
             computeRates(voi + 0.5 * dt, 0.5 * dt, states, r2, variables);
-            for (size_t i = 0; i < STATE_COUNT; ++i) {
+            for (size_t i = 0; i < {{ NS }}; ++i) {
                 rates[i] = r2[i];
                 states[i] = s0[i] + dt * r2[i];
             }
         } else if (solver_0d == "RK4") {
             computeRates(voi, 0.0 * dt, s0, r1, variables);
-            for (size_t i = 0; i < STATE_COUNT; ++i) {
+            for (size_t i = 0; i < {{ NS }}; ++i) {
                 states[i] = s0[i] + 0.5 * dt * r1[i];
             }
             computeRates(voi + 0.5 * dt, 0.5 * dt, states, r2, variables);
-            for (size_t i = 0; i < STATE_COUNT; ++i) {
+            for (size_t i = 0; i < {{ NS }}; ++i) {
                 states[i] = s0[i] + 0.5 * dt * r2[i];
             }
             computeRates(voi + 0.5 * dt, 0.5 * dt, states, r3, variables);
-            for (size_t i = 0; i < STATE_COUNT; ++i) {
+            for (size_t i = 0; i < {{ NS }}; ++i) {
                 states[i] = s0[i] + dt * r3[i];
             }
             computeRates(voi + dt, dt, states, r4, variables);
-            for (size_t i = 0; i < STATE_COUNT; ++i) {
+            for (size_t i = 0; i < {{ NS }}; ++i) {
                 rates[i] = wRK4[0] * r1[i] + wRK4[1] * r2[i] + wRK4[2] * r3[i] + wRK4[3] * r4[i];
                 states[i] = s0[i] + dt * rates[i];
             }
@@ -376,17 +395,23 @@ int Model0d::solveOneStep(double dtLoc)
     }
     hookStepEnd();
     computeVariables(voi, states, rates, variables);
-{% if delays %}
+{% if n_histories %}
     storeDelays(voi, states, variables);
 {% endif %}
 {% if solver == 'CVODE' %}
     tOld = voi;
 {% endif %}
     dt = dtRequested;
-    for (size_t i = 0; i < STATE_COUNT; ++i) {
+    for (size_t i = 0; i < {{ NS }}; ++i) {
         if (!std::isfinite(states[i])) {
+{% if pde %}
+            std::string name = i < STATE_COUNT ? std::string(STATE_INFO[i].component) + "/" + STATE_INFO[i].name
+                                               : std::string(PDE_STATE_NAMES[i - STATE_COUNT]);
+            lastError_ = "state " + name + " is not finite at t = " + std::to_string(voi) + " s";
+{% else %}
             lastError_ = "state " + std::string(STATE_INFO[i].component) + "/" + STATE_INFO[i].name +
                          " is not finite at t = " + std::to_string(voi) + " s";
+{% endif %}
             return -2;
         }
     }
@@ -437,6 +462,9 @@ void Model0d::hookRhsStart(double voiLoc, double dtLoc, double *s, double *v)
     (void)dtLoc;
     (void)s;
     (void)v;
+{% if pde %}
+    pdeOutputs(voiLoc, s, v);
+{% endif %}
 {% for d in delays %}
     setExternal({{ d.ref.name }}, delayHistories[{{ loop.index0 }}].at(voiLoc - v[{{ d.meta.amount.name }}])); // {{ d.ref.label }}, delayed by {{ d.meta.amount.label }}
 {% endfor %}
@@ -492,5 +520,9 @@ void Model0d::hookStepEnd()
 }
 
 {% include 'pipes.j2' %}
+{% if pde %}
+
+{% include 'pde.j2' %}
+{% endif %}
 
 {% include 'io.j2' %}

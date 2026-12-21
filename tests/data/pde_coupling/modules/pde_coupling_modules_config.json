@@ -1,0 +1,39 @@
+[
+  {
+    "module_type": "draining_tank", "module_subtype": "v1", "module_format": "cellml",
+    "component_file": "tanks_modules.cellml", "component_type": "draining_tank",
+    "entrance_ports": [], "exit_ports": [{"port_type": "concentration_port", "variables": ["C"]}],
+    "general_ports": [],
+    "variables_and_units": [
+      ["C", "mM", "access", "variable"],
+      ["C0", "mM", "access", "constant"],
+      ["tau", "second", "access", "constant"]
+    ]
+  },
+  {
+    "module_type": "fed_tank", "module_subtype": "v1", "module_format": "cellml",
+    "component_file": "tanks_modules.cellml", "component_type": "fed_tank",
+    "entrance_ports": [{"port_type": "concentration_port", "variables": ["C_in"]}], "exit_ports": [],
+    "general_ports": [],
+    "variables_and_units": [
+      ["C", "mM", "access", "variable"],
+      ["C_in", "mM", "access", "variable"],
+      ["tau", "second", "access", "constant"]
+    ]
+  },
+  {
+    "module_type": "transport_tube", "module_subtype": "fd_upwind", "module_format": "pde",
+    "component_file": "tube_transport_pde.json", "component_type": "transport_tube",
+    "entrance_ports": [{"port_type": "concentration_port", "variables": ["c_in"]}],
+    "exit_ports": [{"port_type": "concentration_port", "variables": ["c_out"]}],
+    "general_ports": [],
+    "variables_and_units": [
+      ["c_in", "mM", "access", "variable"],
+      ["c_out", "mM", "access", "variable"],
+      ["v", "m_per_s", "access", "constant"],
+      ["D", "m2_per_s", "access", "constant"]
+    ],
+    "pde": {"method": "finite_difference", "grid": "vertex", "dx": 0.025,
+            "schemes": {"c:1": {"offsets": [-1, 0]}}}
+  }
+]

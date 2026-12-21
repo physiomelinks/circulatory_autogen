@@ -46,6 +46,7 @@ class AnalysedMembrane:
     rates: list
     constants: list  # the variables array's starting values (constants; NaN elsewhere)
     initial: list  # each state's initial value
+    state_names: list  # each state's 'component/variable'
 
     @property
     def n_states(self):
@@ -74,7 +75,8 @@ def analyse_membrane(membrane):
     constants = [number(v.component, v.initial, f'{v.component}/{v.name}') if v.kind == 'constant'
                  else float('nan') for v in variables.variables]
     initial = [number(s.component, s.initial, f'state {s.component}/{s.name}') for s in variables.states]
-    return AnalysedMembrane(inputs, outputs, assignments, rates, constants, initial)
+    return AnalysedMembrane(inputs, outputs, assignments, rates, constants, initial,
+                            [f'{s.component}/{s.name}' for s in variables.states])
 
 
 def _affine(array, stride, i, index):
@@ -165,24 +167,34 @@ def _colour(columns_of_row, n):
     return colour
 
 
-class MethodOfLines:
-    '''A :class:`~libcuflynx.pde.fd.SemiDiscreteSystem` built as a C library (under ``parent``,
-    the system temp folder by default, in a folder named after the code's digest) and
-    integrated by CVODE.
+class NodeCode:
+    '''A :class:`~libcuflynx.pde.fd.SemiDiscreteSystem` as C: :attr:`context` holds the code
+    (node loops, coefficients, out ports, the Jacobian's pattern) that ``pde_cvode.c.j2`` and the
+    C++ generator's PDE modules print.
 
     ``index`` maps each state Symbol to its place in the state vector; ``membrane_states[(domain,
-    node)]`` is the place of that node's first membrane state.'''
+    node)]`` is the place of that node's first membrane state. Out port k's value is
+    ``out[k]``, interpolated linearly between the two nodes around its point (the nodes chosen at
+    the parameters' defaults, the weight computed from the parameters), and its delay
+    ``delay[k]``.'''
 
-    def __init__(self, system, parent=None, verbose=False):
+    def __init__(self, system):
         self.system = system
         self.parameters = list(system.parameters)
         self._layout()
-        files = self._sources()
-        parent = parent or os.path.join(tempfile.gettempdir(), 'libcuflynx_pde_c')
-        path, self.build_seconds = batched.build(files, parent, verbose=verbose, target=TARGET)
-        self._load(path)
-        self._h = self._lib.pde_create()
-        self.set_parameters()
+        self.context = self._code()
+
+    def state_names(self):
+        '''Each state's name, in state-vector order: a field's ``<field>__<domain>_<node>``, a
+        membrane's ``<component>/<variable>__<domain>_<node>``.'''
+        names = [None] * self.size
+        for s, k in self.index.items():
+            names[k] = str(s)
+        for (d, i), base in self.membrane_states.items():
+            analysed = self.membranes[self.membrane_of_domain[d]][1]
+            for j, name in enumerate(analysed.state_names):
+                names[base + j] = f'{name}__{d}_{i}'
+        return names
 
     # ---- layout -------------------------------------------------------------------------
     def _layout(self):
@@ -217,7 +229,7 @@ class MethodOfLines:
         self.in_ports = [s for s, _ in system.in_ports]
 
     # ---- code ---------------------------------------------------------------------------
-    def _sources(self):
+    def _code(self):
         system = self.system
         coefficients = []
         rate_of = dict(zip(system.states, system.rates))
@@ -287,6 +299,8 @@ class MethodOfLines:
                 if code:
                     rate_code.append((d, i, code))
 
+        out_code = self._out_ports(hoisted, grids)
+
         # coefficients from the parameters: each distinct expression computed once
         params = {s: sp.Symbol(f'p[{k}]') for k, s in enumerate(self.parameters)}
         first, unique = {}, []
@@ -331,9 +345,37 @@ class MethodOfLines:
             'sundials_libraries': ['cvodes', 'nvecserial', 'sunmatrixdense', 'sunlinsoldense',
                                    'sunmatrixband', 'sunlinsolband', 'sunmatrixsparse', 'sunlinsolklu'],
         }
-        env = template_environment()
-        return {'pde_model.c': env.get_template('pde_cvode.c.j2').render(**ctx),
-                'CMakeLists.txt': env.get_template('pde_CMakeLists.txt.j2').render(**ctx)}
+        ctx['out_code'], ctx['n_out'] = out_code, len(system.out_ports)
+        return ctx
+
+    def initial_code(self, y='y', p='p'):
+        '''C setting ``y`` to the initial states from the parameters ``p``.'''
+        if any(isinstance(start, str) for start in self.system.initial):
+            raise CAInputError('A steady-state initial value is not handled by the CVODE solver yet.')
+        params = {s: sp.Symbol(f'{p}[{k}]') for k, s in enumerate(self.parameters)}
+        lines = [f'{y}[{self.index[s]}] = {_c(start.xreplace(params))};'
+                 for s, start in zip(self.system.states, self.system.initial)]
+        for (d, _), base in self.membrane_states.items():
+            analysed = self.membranes[self.membrane_of_domain[d]][1]
+            lines += [f'{y}[{base + j}] = {batched.c_literal(v)};' for j, v in enumerate(analysed.initial)]
+        return lines
+
+    def _out_ports(self, hoisted, grids):
+        defaults = {s: v for s, v in zip(self.parameters, self.system.defaults)}
+        lines = []
+        for k, o in enumerate(self.system.out_ports):
+            grid = grids[o.domain]
+            xs = [float(x.subs(defaults)) for x in grid.x]
+            x = float(o.x.subs(defaults))
+            h = xs[1] - xs[0]
+            if not xs[0] - h <= x <= xs[-1] + h:
+                raise CAInputError(f'Out port {o.name} is read at x = {x:g}, outside domain '
+                                   f'{o.domain} (nodes from {xs[0]:g} to {xs[-1]:g}).')
+            j = min(max(sum(xk <= x for xk in xs) - 1, 0), grid.nodes - 2)
+            w = (o.x - grid.x[j]) / (grid.x[j + 1] - grid.x[j])
+            value, delay = hoisted([(1 - w) * o.values[j] + w * o.values[j + 1], o.delay], o.domain, j)
+            lines.append(f'i = {j};\nout[{k}] = {_c(value)};\ndelay[{k}] = {_c(delay)};')
+        return lines
 
     def _pattern(self):
         '''The columns of each row of the Jacobian, structurally: a field rate reads the states in
@@ -363,6 +405,24 @@ class MethodOfLines:
             for j in range(self.membranes[self.membrane_of_domain[node.domain]][1].n_states):
                 pattern[base + j] |= reads[(node.domain, node.node)]
         return [sorted(r) for r in pattern]
+
+
+
+class MethodOfLines(NodeCode):
+    '''A :class:`~libcuflynx.pde.fd.SemiDiscreteSystem` built as a C library (under ``parent``,
+    the system temp folder by default, in a folder named after the code's digest) and
+    integrated by CVODE.'''
+
+    def __init__(self, system, parent=None, verbose=False):
+        super().__init__(system)
+        env = template_environment()
+        files = {'pde_model.c': env.get_template('pde_cvode.c.j2').render(**self.context),
+                 'CMakeLists.txt': env.get_template('pde_CMakeLists.txt.j2').render(**self.context)}
+        parent = parent or os.path.join(tempfile.gettempdir(), 'libcuflynx_pde_c')
+        path, self.build_seconds = batched.build(files, parent, verbose=verbose, target=TARGET)
+        self._load(path)
+        self._h = self._lib.pde_create()
+        self.set_parameters()
 
     # ---- the library --------------------------------------------------------------------
     def _load(self, path):

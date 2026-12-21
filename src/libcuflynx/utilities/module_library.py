@@ -106,9 +106,10 @@ def _is_module_cellml(filename):
 
 def _is_any_json(filename):
     # a supermodule version's module array and parameters file (config_schemas.
-    # supermodule_array_path, supermodule_parameters_path) sit beside its config and are not configs
+    # supermodule_array_path, supermodule_parameters_path) sit beside its config and are not configs,
+    # nor is a PDE module's definition (<name>_pde.json)
     return filename.endswith('.json') and not filename.endswith(('_module_array.json',
-                                                                 '_parameters.json'))
+                                                                 '_parameters.json', '_pde.json'))
 
 
 def _is_library_config_json(filename):

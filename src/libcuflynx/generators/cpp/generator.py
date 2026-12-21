@@ -217,7 +217,10 @@ class CVS0DCppGenerator(object):
         self.coupler_pipe_dir = inp_data_dict.get('coupler_pipe_dir')
         if inp_data_dict.get('input_param_file') and inp_data_dict.get('resources_dir'):
             self.parameters_file = os.path.join(inp_data_dict['resources_dir'], inp_data_dict['input_param_file'])
+        from libcuflynx.generators.cpp import pde_modules  # imports the generator
+        stubs = pde_modules.write_stubs(self.model.vessels_df, self.generated_model_subdir)
         cellml_generator = CVS0DCellMLGenerator(self.model, inp_data_dict)
+        cellml_generator.module_scripts = list(cellml_generator.module_scripts) + stubs
         cellml_generator.generate_files()
 
     def annotate_cellml(self):
@@ -258,7 +261,13 @@ class CVS0DCppGenerator(object):
             raise CppGenerationError('A model coupled to Python external models (api transport "python") cannot '
                                      'also be coupled to the 1D solver or to a cpp_class provider yet.')
 
+        from libcuflynx.generators.cpp import pde_modules  # imports the generator
+        pdes = pde_modules.collect(vessels_df, flat_model)
+        if pdes and (connections or providers or exchange):
+            raise CppGenerationError('A model with PDE modules cannot be coupled to the 1D solver, a '
+                                     'provider api or Python external models yet.')
         externals = list(pipe_externals) + list(delays)
+        externals += [spec for m in pdes for spec in m.out_specs if spec is not None]
         for x in exchange:
             for spec in x.specs:
                 # start from the parameter value of the boundary condition until the external sets it
@@ -300,6 +309,8 @@ class CVS0DCppGenerator(object):
             refs += list(prov['get_refs'].values()) + list(prov['state_refs'].values())
         for x in exchange:
             refs += x.refs
+        for m in pdes:
+            refs += m.refs()
         for r in refs:
             self._resolve(r)
         for spec in externals:
@@ -318,7 +329,7 @@ class CVS0DCppGenerator(object):
 
         self._write_core(am)
         self._render_all(pipes, hooks, externals, delays, providers, len(connections),
-                         len(connections) + len(volume_specs), exchange)
+                         len(connections) + len(volume_specs), exchange, pdes)
         if exchange:
             self._write_external_models(python_externals, exchange)
         if process_api is not None:
@@ -607,7 +618,9 @@ class CVS0DCppGenerator(object):
         # next to the generated C++ model, coupled to 1D or not
         return os.path.join(os.path.abspath(self.cpp_generated_models_dir), 'simulation_outputs_cpp', '')
 
-    def _render_all(self, pipes, hooks, externals, delays, providers, n_conn, n_conn_tot, exchange=()):
+    def _render_all(self, pipes, hooks, externals, delays, providers, n_conn, n_conn_tot, exchange=(),
+                    pdes=()):
+        from libcuflynx.generators.cpp import pde_modules  # imports the generator
         env = template_environment()
         pre = float(self.pre_time) if self.pre_time is not None else None
         sim = float(self.sim_time) if self.sim_time is not None else None
@@ -637,6 +650,7 @@ class CVS0DCppGenerator(object):
             default_save_time=pre if pre is not None else 0.0,
             cmake_project=''.join(c if c.isalnum() else '_' for c in self._model_name()) or 'model0d',
             extra_targets=[],
+            **pde_modules.context(pdes, len(delays)),
         )
 
         files = {

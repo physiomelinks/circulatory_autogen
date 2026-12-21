@@ -25,7 +25,25 @@ typedef realtype sunrealtype;
 #endif
 {% endif %}
 
-{% if delays %}
+{% if pde %}
+#define PDE_STATE_COUNT {{ pde_state_count }}
+#define N_STATES (STATE_COUNT + PDE_STATE_COUNT)
+extern const char *PDE_STATE_NAMES[];
+{% for m in pde %}
+
+// The parameters, coefficients, in ports, membrane outputs and out ports of PDE module {{ m.row }}.
+struct PdeData{{ m.k }}
+{
+    double p[{{ m.n_parameters }} + 1], c[{{ m.n_coefficients }} + 1], inp[{{ m.n_in_ports }} + 1];
+    double mo[{{ m.n_outputs }} + 1], out[{{ m.n_out }} + 1], delay[{{ m.n_out }} + 1];
+{% for mb in m.membranes %}
+    double v{{ loop.index0 }}[{{ mb.size }} + 1];
+{% endfor %}
+};
+{% endfor %}
+
+{% endif %}
+{% if n_histories %}
 // History of one delayed variable: (time, value) pairs stored once per accepted step.
 class DelayHistory
 {
@@ -85,7 +103,7 @@ public:
     {
         std::vector<double> states, rates, variables, ext;
         double voi = 0.0;
-{% if delays %}
+{% if n_histories %}
         std::vector<DelayHistory> delays;
 {% endif %}
     };
@@ -148,10 +166,20 @@ private:
     std::ifstream {{ p.member }};
 {% endfor %}
 {% endif %}
-{% if delays %}
+{% if n_histories %}
 
-    std::vector<DelayHistory> delayHistories = std::vector<DelayHistory>({{ delays|length }});
+    std::vector<DelayHistory> delayHistories = std::vector<DelayHistory>({{ n_histories }});
     void storeDelays(double t, double *s, double *v);
+{% endif %}
+{% if pde %}
+
+{% for m in pde %}
+    PdeData{{ m.k }} pde{{ m.k }}{};
+{% endfor %}
+    void pdeInPorts(double *s, double *v);
+    void pdeInit(double voiLoc, double *s, double *v);
+    void pdeOutputs(double voiLoc, double *s, double *v);
+    void pdeRates(double voiLoc, double *s, double *r, double *v);
 {% endif %}
 {% if solver == 'CVODE' %}
 

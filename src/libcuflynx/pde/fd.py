@@ -196,6 +196,7 @@ class FiniteDifference:
         pde = self.pde
         params = [pde.symbols[name] for name in pde.parameters]
         states, rates, initial, grids, membrane_nodes = [], [], [], [], []
+        node_states = set()  # a dirichlet value may itself be a symbol (an in port)
         node_outputs = {}  # domain -> per node {membrane output Symbol: its node Symbol}
 
         for domain in pde.domains:
@@ -217,6 +218,7 @@ class FiniteDifference:
                         grid.values[(f, i)] = dirichlet[(f, end)].value.xreplace(own)
                     else:
                         grid.values[(f, i)] = sp.Symbol(f'{f}__{d}_{i}', real=True)
+                        node_states.add(grid.values[(f, i)])
                 # a ghost node beyond each end with a condition at its face (a neumann end, or
                 # on the cell grid a dirichlet end), from the condition at the field's order
                 points = self._ghost_points(f)
@@ -270,7 +272,7 @@ class FiniteDifference:
                 node_outputs[d].append(out_subs)
                 for f in pde.fields:
                     u_i = grid.values[(f, i)]
-                    if not isinstance(u_i, sp.Symbol):
+                    if u_i not in node_states:
                         continue
                     rhs = self._derivatives(pde.rhs[f], grid, f, i)
                     rhs = self._at_node(rhs.xreplace(out_subs), **at)
