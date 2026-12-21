@@ -3,6 +3,7 @@ Pytest configuration file for circulatory_autogen tests.
 
 It provides fixtures for test data, configuration, and deterministic randomness.
 """
+import json
 import os
 import re
 import sys
@@ -420,23 +421,11 @@ def pytest_runtest_logreport(report):
         # "[AUTOGEN] Starting ..." line before the captured test output.
         try:
             if "solver_task" in getattr(report, "keywords", {}):
-                with open(_SOLVER_RESULTS_FILE, "a") as f:
-                    if msg:
-                        f.write(f"{report.nodeid}|{report.outcome}|{assigned_rank}|call|{msg}\n")
-                    else:
-                        f.write(f"{report.nodeid}|{report.outcome}|{assigned_rank}\n")
+                _append_result(_SOLVER_RESULTS_FILE, report.nodeid, report.outcome, assigned_rank, msg)
             elif "misc_task" in getattr(report, "keywords", {}):
-                with open(_MISC_RESULTS_FILE, "a") as f:
-                    if msg:
-                        f.write(f"{report.nodeid}|{report.outcome}|{assigned_rank}|call|{msg}\n")
-                    else:
-                        f.write(f"{report.nodeid}|{report.outcome}|{assigned_rank}\n")
+                _append_result(_MISC_RESULTS_FILE, report.nodeid, report.outcome, assigned_rank, msg)
             elif "autogen_task" in getattr(report, "keywords", {}):
-                with open(_AUTOGEN_RESULTS_FILE, "a") as f:
-                    if msg:
-                        f.write(f"{report.nodeid}|{report.outcome}|{assigned_rank}|call|{msg}\n")
-                    else:
-                        f.write(f"{report.nodeid}|{report.outcome}|{assigned_rank}\n")
+                _append_result(_AUTOGEN_RESULTS_FILE, report.nodeid, report.outcome, assigned_rank, msg)
         except Exception:
             pass
 
@@ -456,11 +445,7 @@ def pytest_runtest_logreport(report):
                     except Exception:
                         msg = None
                 try:
-                    with open(_PARAM_ID_RESULTS_FILE, "a") as f:
-                        if msg:
-                            f.write(f"{nodeid}|{status}|{rank}|call|{msg}\n")
-                        else:
-                            f.write(f"{nodeid}|{status}|{rank}\n")
+                    _append_result(_PARAM_ID_RESULTS_FILE, nodeid, status, rank, msg)
                 except OSError:
                     pass
     except Exception:
@@ -1207,20 +1192,27 @@ def pytest_report_teststatus(report, config):
     return None
 
 
+def _append_result(path, nodeid, status, rank, message=None):
+    """Append one test's outcome to a results file as a JSON line; a message adds the failing phase."""
+    record = {"nodeid": nodeid, "status": status, "rank": int(rank)}
+    if message:
+        record.update(phase="call", message=message)
+    with open(path, "a") as f:
+        f.write(json.dumps(record) + "\n")
+
+
 def _read_results(path):
+    """The records _append_result wrote to ``path``, in order; a line that is not one is skipped."""
     results = []
-    if not os.path.exists(path):
-        return results
     try:
         with open(path, "r") as f:
             for line in f:
-                parts = line.strip().split("|")
-                if len(parts) >= 2:
-                    nodeid = parts[0]
-                    status = parts[1]
-                    results.append((nodeid, status))
+                try:
+                    results.append(json.loads(line))
+                except ValueError:
+                    continue
     except OSError:
-        return results
+        pass
     return results
 
 
@@ -1309,7 +1301,8 @@ def _augment_terminal_stats(terminalreporter):
     aggregated += _read_results(_SOLVER_RESULTS_FILE)
     aggregated += _read_results(_PARAM_ID_RESULTS_FILE)
 
-    for nodeid, status in aggregated:
+    for record in aggregated:
+        nodeid, status = record["nodeid"], record["status"]
         if nodeid in existing:
             continue
         if status == "passed":
@@ -1353,161 +1346,41 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
 
     duration = time.time() - (_SESSION_START or time.time())
 
-    # --- AUTOGEN summary (existing behavior, but don't return early if absent) ---
-    autogen_results = []
-    if os.path.exists(_AUTOGEN_RESULTS_FILE):
-        try:
-            with open(_AUTOGEN_RESULTS_FILE, "r") as f:
-                for line in f:
-                    parts = line.strip().split("|")
-                    if len(parts) == 3:
-                        nodeid, status, r = parts
-                        autogen_results.append({"nodeid": nodeid, "status": status, "rank": int(r)})
-                    elif len(parts) >= 5:
-                        # extended format with failure info (nodeid|status|rank|phase|message)
-                        nodeid, status, r, phase, msg = parts[0], parts[1], parts[2], parts[3], "|".join(parts[4:])
-                        autogen_results.append({"nodeid": nodeid, "status": status, "rank": int(r), "phase": phase, "message": msg})
-        except OSError:
-            pass
+    for label, path, footer, compact in (
+        ("AUTOGEN", _AUTOGEN_RESULTS_FILE, "across ranks", False),
+        ("MISC", _MISC_RESULTS_FILE, "across ranks", False),
+        ("SOLVER", _SOLVER_RESULTS_FILE, "across ranks", False),
+        ("PARAM_ID", _PARAM_ID_RESULTS_FILE, "(param_id/comparison/SA)", True),
+    ):
+        _write_results_summary(terminalreporter, label, _read_results(path), duration, footer, compact)
 
-    if autogen_results:
-        autogen_results.sort(key=lambda r: r["nodeid"])
-        passed = sum(1 for r in autogen_results if r["status"] == "passed")
-        skipped = sum(1 for r in autogen_results if r["status"] == "skipped")
-        failed = [r for r in autogen_results if r["status"] not in {"passed", "skipped"}]
-        total = len(autogen_results)
 
-        terminalreporter.write_line("")
-        for res in autogen_results:
-            line = f"[AUTOGEN] {res['nodeid']} {res['status'].upper()} on rank {res['rank']}"
-            if "phase" in res:
-                line += f" ({res['phase']})"
-            terminalreporter.write_line(line)
-            if res.get("message"):
-                terminalreporter.write_line(f"[AUTOGEN OUTPUT] {res['message']}")
+def _write_results_summary(terminalreporter, label, results, duration, footer, compact):
+    """One results file's lines and pass/fail counts; ``compact`` shows a message's first line only
+    (pytest has already printed the full traceback)."""
+    if not results:
+        return
+    results.sort(key=lambda r: r["nodeid"])
+    passed = sum(1 for r in results if r["status"] == "passed")
+    skipped = sum(1 for r in results if r["status"] == "skipped")
+    failed = len(results) - passed - skipped
 
-        terminalreporter.write_line(
-            f"[AUTOGEN] Summary: {passed}/{total} passed, {skipped} skipped, {len(failed)} failed in {duration:.2f}s"
-        )
-        footer_line = f"{passed} passed, {skipped} skipped, {len(failed)} failed in {duration:.2f}s across ranks"
-        terminalreporter.write_sep("=", footer_line)
+    terminalreporter.write_line("")
+    for res in results:
+        line = f"[{label}] {res['nodeid']} {res['status'].upper()} on rank {res['rank']}"
+        if "phase" in res:
+            line += f" ({res['phase']})"
+        terminalreporter.write_line(line)
+        message = res.get("message")
+        if message:
+            if compact:
+                message = message.splitlines()[0][:300]
+            terminalreporter.write_line(f"[{label} OUTPUT] {message}")
 
-    # --- MISC summary ---
-    misc_results = []
-    if os.path.exists(_MISC_RESULTS_FILE):
-        try:
-            with open(_MISC_RESULTS_FILE, "r") as f:
-                for line in f:
-                    parts = line.strip().split("|")
-                    if len(parts) == 3:
-                        nodeid, status, r = parts
-                        misc_results.append({"nodeid": nodeid, "status": status, "rank": int(r)})
-                    elif len(parts) >= 5:
-                        nodeid, status, r, phase, msg = parts[0], parts[1], parts[2], parts[3], "|".join(parts[4:])
-                        misc_results.append({"nodeid": nodeid, "status": status, "rank": int(r), "phase": phase, "message": msg})
-        except OSError:
-            pass
-
-    if misc_results:
-        misc_results.sort(key=lambda r: r["nodeid"])
-        passed = sum(1 for r in misc_results if r["status"] == "passed")
-        skipped = sum(1 for r in misc_results if r["status"] == "skipped")
-        failed = [r for r in misc_results if r["status"] not in {"passed", "skipped"}]
-        total = len(misc_results)
-
-        terminalreporter.write_line("")
-        for res in misc_results:
-            line = f"[MISC] {res['nodeid']} {res['status'].upper()} on rank {res['rank']}"
-            if "phase" in res:
-                line += f" ({res['phase']})"
-            terminalreporter.write_line(line)
-            if res.get("message"):
-                terminalreporter.write_line(f"[MISC OUTPUT] {res['message']}")
-
-        terminalreporter.write_line(
-            f"[MISC] Summary: {passed}/{total} passed, {skipped} skipped, {len(failed)} failed in {duration:.2f}s"
-        )
-        footer_line = f"{passed} passed, {skipped} skipped, {len(failed)} failed in {duration:.2f}s across ranks"
-        terminalreporter.write_sep("=", footer_line)
-
-    # --- SOLVER summary ---
-    solver_results = []
-    if os.path.exists(_SOLVER_RESULTS_FILE):
-        try:
-            with open(_SOLVER_RESULTS_FILE, "r") as f:
-                for line in f:
-                    parts = line.strip().split("|")
-                    if len(parts) == 3:
-                        nodeid, status, r = parts
-                        solver_results.append({"nodeid": nodeid, "status": status, "rank": int(r)})
-                    elif len(parts) >= 5:
-                        nodeid, status, r, phase, msg = parts[0], parts[1], parts[2], parts[3], "|".join(parts[4:])
-                        solver_results.append({"nodeid": nodeid, "status": status, "rank": int(r), "phase": phase, "message": msg})
-        except OSError:
-            pass
-
-    if solver_results:
-        solver_results.sort(key=lambda r: r["nodeid"])
-        passed = sum(1 for r in solver_results if r["status"] == "passed")
-        skipped = sum(1 for r in solver_results if r["status"] == "skipped")
-        failed = [r for r in solver_results if r["status"] not in {"passed", "skipped"}]
-        total = len(solver_results)
-
-        terminalreporter.write_line("")
-        for res in solver_results:
-            line = f"[SOLVER] {res['nodeid']} {res['status'].upper()} on rank {res['rank']}"
-            if "phase" in res:
-                line += f" ({res['phase']})"
-            terminalreporter.write_line(line)
-            if res.get("message"):
-                terminalreporter.write_line(f"[SOLVER OUTPUT] {res['message']}")
-
-        terminalreporter.write_line(
-            f"[SOLVER] Summary: {passed}/{total} passed, {skipped} skipped, {len(failed)} failed in {duration:.2f}s"
-        )
-        footer_line = f"{passed} passed, {skipped} skipped, {len(failed)} failed in {duration:.2f}s across ranks"
-        terminalreporter.write_sep("=", footer_line)
-
-    # --- PARAM_ID summary ---
-    param_results = []
-    if os.path.exists(_PARAM_ID_RESULTS_FILE):
-        try:
-            with open(_PARAM_ID_RESULTS_FILE, "r") as f:
-                for line in f:
-                    parts = line.strip().split("|")
-                    if len(parts) == 3:
-                        nodeid, status, r = parts
-                        param_results.append({"nodeid": nodeid, "status": status, "rank": int(r)})
-                    elif len(parts) >= 5:
-                        nodeid, status, r, phase, msg = parts[0], parts[1], parts[2], parts[3], "|".join(parts[4:])
-                        param_results.append({"nodeid": nodeid, "status": status, "rank": int(r), "phase": phase, "message": msg})
-        except OSError:
-            pass
-
-    if param_results:
-        param_results.sort(key=lambda r: r["nodeid"])
-        passed = sum(1 for r in param_results if r["status"] == "passed")
-        skipped = sum(1 for r in param_results if r["status"] == "skipped")
-        failed = [r for r in param_results if r["status"] not in {"passed", "skipped"}]
-        total = len(param_results)
-
-        terminalreporter.write_line("")
-        for res in param_results:
-            line = f"[PARAM_ID] {res['nodeid']} {res['status'].upper()} on rank {res['rank']}"
-            if "phase" in res:
-                line += f" ({res['phase']})"
-            terminalreporter.write_line(line)
-            if res.get("message"):
-                # Keep it compact; full traceback is already in pytest output.
-                first_line = res["message"].splitlines()[0] if res["message"].splitlines() else res["message"]
-                terminalreporter.write_line(f"[PARAM_ID OUTPUT] {first_line[:300]}")
-
-        terminalreporter.write_line(
-            f"[PARAM_ID] Summary: {passed}/{total} passed, {skipped} skipped, {len(failed)} failed in {duration:.2f}s"
-        )
-        footer_line = f"{passed} passed, {skipped} skipped, {len(failed)} failed in {duration:.2f}s (param_id/comparison/SA)"
-        terminalreporter.write_sep("=", footer_line)
-
+    terminalreporter.write_line(
+        f"[{label}] Summary: {passed}/{len(results)} passed, {skipped} skipped, {failed} failed in {duration:.2f}s"
+    )
+    terminalreporter.write_sep("=", f"{passed} passed, {skipped} skipped, {failed} failed in {duration:.2f}s {footer}")
 
 
 def _needs_param_id_autogen(session_items):
