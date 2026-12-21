@@ -51,7 +51,16 @@ named for the local date-time it was first used (``_2``, ``_3``... for a second 
 first used in the same second). No copy sits outside a dated folder, so none looks like the
 current version: the manifest names each run's own copies, and ``inputs/index.json``
 (:func:`read_index`) lists every version. A content already stored (the same content hash)
-is reused, so a rerun with unchanged inputs copies nothing. An app keeping the inputs it edits
+is reused, so a rerun with unchanged inputs copies nothing.
+
+A working dir tracked by git keeps its history there instead: :func:`keep_one_copy` records
+``"copies": "one"`` in its ``inputs/index.json``. Then an input inside it, or inside a study
+nested in it, is used where it is; one outside it has one folder, ``inputs/<kind>/<its name>/``,
+overwritten when its content changes, in that working dir's ``inputs/`` even when a study
+nested in it copies it (of a module library, only the units files defining units the model
+names); and a calibration workflow inside it is not packed. Since a later edit changes what a
+run read, each ``runs`` and ``sensitivity`` entry records, when the run starts, ``git``: the
+commit and the input files that differ from it (:func:`git_record`). An app keeping the inputs it edits
 (CUFLynx) stores them with :func:`store_input` and finds the one saved last with
 :func:`latest_input`. Every path in the manifest is
 relative to the manifest's folder. A manifest nested inside a larger working dir (a calibration workflow's
@@ -124,7 +133,9 @@ contract between the two, and a study should be describable without the viewer i
 import hashlib
 import json
 import os
+import re
 import shutil
+import subprocess
 import tempfile
 import threading
 import xml.etree.ElementTree as ET
@@ -144,9 +155,12 @@ __all__ = [
     'sensitivity_dir',
     'user_inputs_archive_dir',
     'bring_in',
+    'keep_one_copy',
+    'one_copy_root',
     'store_input',
     'latest_input',
     'read_index',
+    'git_record',
     'study_inputs',
     'update_study',
     'read_study',
@@ -375,8 +389,77 @@ def read_index(root):
     return [v for v in versions if isinstance(v, dict)] if isinstance(versions, list) else []
 
 
+def _read_index_raw(root):
+    try:
+        with open(_index_path(root), encoding='utf-8') as handle:
+            raw = json.load(handle)
+    except (OSError, ValueError):
+        return {}
+    return raw if isinstance(raw, dict) else {}
+
+
 def _write_index(root, versions):
-    _write_atomic(_index_path(root), {'schema': 1, 'versions': versions})
+    record = {key: value for key, value in _read_index_raw(root).items()
+              if key not in ('schema', 'versions')}
+    _write_atomic(_index_path(root), {'schema': 1, **record, 'versions': versions})
+
+
+#: ``inputs/index.json``'s ``copies`` when the working dir keeps one copy per input.
+ONE_COPY = 'one'
+
+
+def keep_one_copy(working_dir, on=True):
+    """Make ``working_dir`` keep one copy of each input (``on``), or a dated copy of each
+    content (the default), by recording ``"copies": "one"`` in its ``inputs/index.json``.
+
+    For a working dir tracked by git, which keeps the history: an input inside it (or inside
+    a study nested in it) is used where it is, and one outside it has one folder,
+    ``inputs/<kind>/<its name>/``, overwritten when its content changes (:func:`_place`).
+    A calibration workflow inside it is not packed (``runner.packed_inputs``).
+
+    Args:
+        working_dir: the working dir.
+        on: keep one copy (True) or dated copies (False).
+
+    Returns:
+        None.
+    """
+    root = os.path.abspath(working_dir)
+    record = _read_index_raw(root)
+    if on:
+        record['copies'] = ONE_COPY
+    else:
+        record.pop('copies', None)
+    versions = record.pop('versions', None)
+    record.pop('schema', None)
+    _write_atomic(_index_path(root), {'schema': 1, **record,
+                                      'versions': versions if isinstance(versions, list) else []})
+
+
+def one_copy_root(path):
+    """The working dir keeping one copy per input (:func:`keep_one_copy`) that ``path`` is in
+    or is, nearest first, or None.
+
+    Args:
+        path: a working dir or any path inside one.
+
+    Returns:
+        The absolute path of that working dir, or None.
+    """
+    here = os.path.abspath(path)
+    while True:
+        if _read_index_raw(here).get('copies') == ONE_COPY:
+            return here
+        parent = os.path.dirname(here)
+        if parent == here:
+            return None
+        here = parent
+
+
+def _in_place_root(root):
+    """The dir an input must be inside to be used where it is: the one-copy working dir
+    ``root`` is in, else ``root`` itself."""
+    return one_copy_root(root) or root
 
 
 def _holds(root, version, files):
@@ -426,7 +509,7 @@ def bring_in(root, kind, path):
     if len(sources) == 1 and not os.path.isdir(path):
         copy = _same_file_in(root, os.path.basename(path), _sha256(path))
     if copy is None:
-        copy = os.path.join(_place(root, kind, sources, main), main)
+        copy = os.path.join(_place(root, kind, sources, main, origin=path), main)
     _BROUGHT[key] = copy
     return copy
 
@@ -436,13 +519,80 @@ def _content_hash(files):
     return hashlib.sha256(json.dumps(sorted(files.items())).encode()).hexdigest()
 
 
-def _place(root, kind, sources, main=None):
+def _slot(kind, sources, main):
+    """The name of the one folder a one-copy working dir keeps an input of ``kind`` in: its
+    main file's stem, else the folder it came from, else the kind's last part."""
+    if main:
+        return os.path.splitext(os.path.basename(main))[0]
+    if len(sources) > 1:
+        common = os.path.commonpath([os.path.dirname(s) for s in sources.values()])
+        if common and os.path.basename(common):
+            return os.path.basename(common)
+    return kind.split('/')[-1]
+
+
+def _place_one_copy(root, kind, sources, main, files, digest, origin, slot=None):
+    """``_place`` in a one-copy working dir: ``inputs/<kind>/<slot>/`` (:func:`_slot`), its
+    files overwritten with ``sources``. Files no longer in it are left, so another input
+    sharing the folder keeps what it reads. Another input with the same slot takes
+    ``<slot>_<extension>`` (``target.omex`` beside ``target.cellml``), and one from another
+    ``origin`` ``<slot>_2``, ``_3``... An origin in the temporary directory (an app's upload)
+    is no identity, so it overwrites the slot of its name. ``slot`` names the folder instead of :func:`_slot`."""
+    origin = os.path.realpath(origin) if origin else None
+    if origin and _inside(origin, os.path.realpath(tempfile.gettempdir())):
+        origin = None  # an upload's temporary copy names a new folder each time: no identity
+    versions = read_index(root)
+    parent = os.path.join(INPUTS_DIR, kind)
+    base = slot or _slot(kind, sources, main)
+    extension = os.path.splitext(main)[1].lstrip('.') if main else ''
+
+    def held(name):
+        folder = os.path.join(parent, name)
+        return folder, next((v for v in versions if v.get('folder') == folder), None)
+
+    def ours(version):
+        return version is None or (
+            version.get('kind') == kind and version.get('file') == main
+            and (not origin or not version.get('source') or version['source'] == origin))
+
+    folder, version = held(base)
+    if not ours(version) and extension and version.get('file') != main:
+        base = f'{base}_{extension}'
+        folder, version = held(base)
+    n = 2
+    while not ours(version):
+        folder, version = held(f'{base}_{n}')
+        n += 1
+    target = os.path.join(root, folder)
+    if version is not None and version.get('hash') == digest and _holds(root, version, files):
+        return target
+    for relative, source in sources.items():
+        destination = os.path.join(target, relative)
+        os.makedirs(os.path.dirname(destination), exist_ok=True)
+        shutil.copyfile(source, destination)
+    now = _stamp().isoformat()
+    if version is None:
+        version = {'kind': kind, 'folder': folder, 'first_used': now, 'runs': []}
+        versions.append(version)
+    version.update({'file': main, 'hash': digest, 'files': files, 'updated': now})
+    if origin:
+        version['source'] = origin
+    _write_index(root, versions)
+    return target
+
+
+def _place(root, kind, sources, main=None, origin=None, slot=None):
     """The folder holding ``sources`` (``{relative path: source file}``) in ``<root>/inputs/``:
     the version of ``kind`` the index lists with the same content, or else a new folder
     ``inputs/<kind>/<yyyy-mm-dd_HHMMSS>/`` (``_2``, ``_3``... when that second is taken) they
-    are copied into and the index lists. ``main`` is the file the version is of."""
+    are copied into and the index lists. ``main`` is the file the version is of. In a
+    one-copy working dir (:func:`keep_one_copy`) it is the input's one folder instead
+    (:func:`_place_one_copy`), told apart from another input's by ``origin``, the path it was
+    copied from (None for content saved from memory), and named ``slot`` when given."""
     files = {relative: _sha256(source) for relative, source in sources.items()}
     digest = _content_hash(files)
+    if one_copy_root(root):
+        return _place_one_copy(root, kind, sources, main, files, digest, origin, slot)
     versions = read_index(root)
     for version in versions:
         if (version.get('kind') == kind and version.get('hash') == digest
@@ -494,9 +644,13 @@ def store_input(working_dir, kind, source, name=None):
 
     The version returned is marked ``stored`` with the time, so :func:`latest_input` gives the
     content saved last even when it is an earlier one saved again. A file or directory already
-    inside ``working_dir`` is not copied, only marked when it is in a listed version.
+    inside ``working_dir`` (or, keeping one copy, inside the working dir that does,
+    :func:`keep_one_copy`) is not copied, only marked when it is in a listed version. Keeping
+    one copy, the copy and the index are that working dir's, wherever inside it ``working_dir``
+    is; the path returned is still relative to ``working_dir``.
     """
-    root = os.path.abspath(working_dir)
+    given = os.path.abspath(working_dir)
+    root = _in_place_root(given)
     kind = str(kind).strip('/')
     if not kind or os.path.isabs(kind) or os.pardir in kind.split('/'):
         raise ValueError(f'not an input kind: {kind!r}')
@@ -527,7 +681,8 @@ def store_input(working_dir, kind, source, name=None):
             if staging is None and _inside(path, root):
                 stored = path
             else:
-                folder = _place(root, kind, sources, main)
+                folder = _place(root, kind, sources, main,
+                                origin=None if staging else path)
                 stored = os.path.join(folder, main) if main else folder
             versions = read_index(root)
             version = _version_holding(versions, root, stored)
@@ -537,7 +692,7 @@ def store_input(working_dir, kind, source, name=None):
     finally:
         if staging:
             shutil.rmtree(staging, ignore_errors=True)
-    return os.path.relpath(stored, root)
+    return os.path.relpath(stored, given)
 
 
 def latest_input(working_dir, kind, name=None):
@@ -546,7 +701,7 @@ def latest_input(working_dir, kind, name=None):
 
     Only versions ``inputs/index.json`` lists are found, and only while their file exists.
     """
-    root = os.path.abspath(working_dir)
+    root = _in_place_root(os.path.abspath(working_dir))
     kind = str(kind).strip('/')
     best, best_key = None, None
     for position, version in enumerate(read_index(root)):
@@ -559,10 +714,57 @@ def latest_input(working_dir, kind, name=None):
             os.path.join(root, version['folder'])
         if not os.path.exists(path):
             continue
-        key = (str(version.get('stored') or version.get('first_used') or ''), position)
+        key = (str(version.get('stored') or version.get('updated') or version.get('first_used')
+                    or ''), position)
         if best_key is None or key > best_key:
             best, best_key = path, key
     return best
+
+
+def _git(cwd, *args):
+    """``git <args>``'s output in ``cwd``, or None when git is missing or fails."""
+    try:
+        done = subprocess.run(['git', *args], cwd=cwd, capture_output=True, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return done.stdout.decode('utf-8', 'replace') if done.returncode == 0 else None
+
+
+def git_record(root, used):
+    """What git says of the inputs a run in a one-copy working dir read: its ``commit``
+    (``HEAD``, None before the first commit) and ``dirty``, ``{path relative to the
+    repository: sha256, or None when deleted}`` of each input file that differs from it,
+    untracked ones too. In place, a later edit changes the inputs a run's manifest names;
+    with this, a reader can tell whether a commit holds the inputs a run used.
+
+    Args:
+        root: the one-copy working dir (:func:`one_copy_root`).
+        used: the absolute paths of the run's inputs (files or folders).
+
+    Returns:
+        ``{'commit', 'dirty'}``, or None when ``root`` is not in a git repository.
+    """
+    top = _git(root, 'rev-parse', '--show-toplevel')
+    if top is None:
+        return None
+    top = top.strip()
+    head = _git(top, 'rev-parse', '--verify', '-q', 'HEAD')
+    inside = sorted({os.path.relpath(os.path.realpath(p), os.path.realpath(top))
+                     for p in used if _inside(os.path.realpath(p), os.path.realpath(top))})
+    dirty = {}
+    if inside:
+        status = _git(top, 'status', '--porcelain=v1', '-z', '--untracked-files=all', '--',
+                      *inside) or ''
+        entries = iter(status.split('\0'))
+        for line in entries:
+            if len(line) < 4:
+                continue
+            if line[0] in 'RC':
+                next(entries, None)            # a rename's source follows its target
+            relative = line[3:]
+            path = os.path.join(top, relative)
+            dirty[relative] = _sha256(path) if os.path.isfile(path) else None
+    return {'commit': head.strip() if head else None, 'dirty': dirty}
 
 
 def _record_run(root, used, run):
@@ -585,28 +787,99 @@ def _record_run(root, used, run):
         _write_index(root, versions)
 
 
-def _module_files(system):
-    """``(homes, files)`` of the module library versions ``system``'s module array uses
-    (``pack.module_version_files``); none when the array cannot be read."""
-    from libcuflynx.calibration_workflow.pack import module_version_files
+def _module_configs(system):
+    """The config files of the module versions ``system``'s module array uses, or None when
+    the array cannot be read."""
     from libcuflynx.calibration_workflow.resolve import ResolvedArray
     from libcuflynx.utilities.config_schemas import read_module_array_records
     from libcuflynx.utilities.module_library import ModuleSources
-    libraries = system.get('module_library_dirs') or []
     try:
         sources = ModuleSources(system)
         components = sources.component_registry()
         supermodules = sources.supermodule_registry()
         array = ResolvedArray(model=None, records=read_module_array_records(system['module_array']),
                               supermodules=supermodules)
-        configs = array.config_paths(components, supermodules)
+        return array.config_paths(components, supermodules)
     except Exception as error:
         print(f'[cuflynx_study] WARNING: could not find the module versions of '
               f'{system["module_array"]} ({error}); copying every units file of its libraries '
               f'but none of their versions')
-        configs = []
-    homes, _, files = module_version_files(configs, libraries)
+        return None
+
+
+def _module_files(system, copied=None):
+    """``(homes, files)`` of the module library versions ``system``'s module array uses
+    (``pack.module_version_files``), in the libraries ``copied`` (default: all of them); none
+    when the array cannot be read. Given ``copied`` (keeping one copy), only the units files
+    the model needs are among them (:func:`_units_the_model_needs`)."""
+    from libcuflynx.calibration_workflow.pack import module_version_files
+    libraries = system.get('module_library_dirs') or []
+    configs = _module_configs(system)
+    homes, versions, files = module_version_files(configs or [],
+                                                  libraries if copied is None else copied)
+    if copied is not None and configs is not None:
+        files = _units_the_model_needs(system, configs, files, versions)
     return homes, files
+
+
+def _read_text(path):
+    with open(path, encoding='utf-8', errors='replace') as handle:
+        return handle.read()
+
+
+def _units_the_model_needs(system, configs, files, versions):
+    """``files`` (``{path in the copy: source}``) without the library units files the model
+    does not need.
+
+    Generation merges every units file it can see, but a copy for the record needs only the
+    units the model names: a units file outside a copied module version is kept when it
+    defines a unit that no other units file defines and that a file the model is built from
+    quotes (its module versions, module array, parameters and derivations), or a unit such a
+    unit is built from.
+
+    Args:
+        system: the study-level block, absolute paths.
+        configs: the config files of the module versions the module array uses.
+        files: the library files to copy.
+        versions: the module version directories among them, relative like ``files``.
+
+    Returns:
+        ``files`` without the units files not needed.
+    """
+    from libcuflynx.calibration_workflow.pack import _version_files
+    from libcuflynx.utilities.module_library import _UNITS_BLOCK_RE, ModuleSources
+    candidates = {relative: source for relative, source in files.items()
+                  if source.endswith('units.cellml')
+                  and not any(_inside(relative, v) for v in versions)}
+    if not candidates:
+        return files
+    copying = {os.path.realpath(source) for source in candidates.values()}
+    elsewhere = set()
+    for path in ModuleSources(system).units_files:
+        if os.path.realpath(path) not in copying:
+            elsewhere.update(m.group(1) for m in _UNITS_BLOCK_RE.finditer(_read_text(path)))
+    library = {}
+    for relative, source in sorted(candidates.items()):
+        for match in _UNITS_BLOCK_RE.finditer(_read_text(source)):
+            library.setdefault(match.group(1), (relative, match.group(0)))
+    model = [system['module_array'], system['parameters'],
+             *_derivation_sources(system['parameters']).values()]
+    for config in configs:
+        model += _version_files(os.path.dirname(config))
+    quoted = set()
+    for path in model:
+        if os.path.isfile(path):
+            quoted.update(re.findall(r'["\']([^"\'\s]+)["\']', _read_text(path)))
+    needed = {name for name in library if name in quoted and name not in elsewhere}
+    todo = list(needed)
+    while todo:
+        for part in re.findall(r'\bunits="([^"]+)"', library[todo.pop()][1]):
+            if part in library and part not in elsewhere and part not in needed:
+                needed.add(part)
+                todo.append(part)
+    keep = {library[name][0] for name in needed}
+    return {relative: source for relative, source in files.items()
+            if relative not in candidates or relative in keep}
 
 
 def _external_home(externals):
@@ -642,7 +915,8 @@ def _derivation_sources(parameters):
 
 def _system_sources(paths, system):
     """``system`` (the study-level block, absolute paths) with what is outside the working dir
-    copied into ``inputs/system/`` as one directory, laid out as generation reads it: the
+    (keeping one copy, outside the working dir that does: only those libraries) copied into
+    ``inputs/system/`` as one directory, laid out as generation reads it: the
     module array and parameters file side by side (with the parameters file's derivations,
     :func:`_derivation_sources`), ``modules/`` (the library versions used, as
     ``module_version_files`` lays them out) and ``external_modules/``."""
@@ -651,7 +925,9 @@ def _system_sources(paths, system):
     externals = [os.path.abspath(d) for d in
                  ([] if not external else [external] if isinstance(external, str) else external)]
     files = (system['module_array'], system['parameters'])
-    outside = [p for p in files + tuple(libraries + externals) if not _inside(p, paths.root)]
+    one_copy = one_copy_root(paths.root) is not None
+    boundary = paths.in_place
+    outside = [p for p in files + tuple(libraries + externals) if not _inside(p, boundary)]
     if not outside:
         return system
     derivations = _derivation_sources(system['parameters'])
@@ -659,20 +935,30 @@ def _system_sources(paths, system):
         (p, os.stat(p).st_mtime_ns, os.stat(p).st_size)
         for p in files + tuple(derivations.values())) + (
         tuple(libraries), tuple(externals))
-    if key in _BROUGHT and os.path.isdir(_BROUGHT[key][0]):
+    if key in _BROUGHT and (_BROUGHT[key][0] is None or os.path.isdir(_BROUGHT[key][0])):
         target, sources = _BROUGHT[key]
     else:
         sources, copied = {}, dict(system)
-        if any(not _inside(p, paths.root) for p in files):
+        if any(not _inside(p, boundary) for p in files):
             for name in SYSTEM_KEYS:
                 sources[os.path.basename(system[name])] = system[name]
                 copied[name] = os.path.basename(system[name])
             sources.update(derivations)
-        if any(not _inside(d, paths.root) for d in libraries):
+        if one_copy:
+            # keeping one copy: only the libraries outside are copied, the rest used in place
+            away = [d for d in libraries if not _inside(d, boundary)]
+            if away:
+                homes, module_files = _module_files(dict(system, module_library_dirs=libraries),
+                                                    away)
+                if module_files:
+                    sources.update(module_files)
+                    home = dict(zip(away, homes))
+                    copied['module_library_dirs'] = [home.get(d, d) for d in libraries]
+        elif any(not _inside(d, paths.root) for d in libraries):
             homes, module_files = _module_files(dict(system, module_library_dirs=libraries))
             sources.update(module_files)
             copied['module_library_dirs'] = homes
-        if any(not _inside(d, paths.root) for d in externals):
+        if any(not _inside(d, boundary) for d in externals):
             homes = _external_home(externals)
             for home, directory in zip(homes, externals):
                 for name in os.listdir(directory) if os.path.isdir(directory) else []:
@@ -680,10 +966,18 @@ def _system_sources(paths, system):
                     if os.path.isfile(path) and not name.startswith('.'):
                         sources[os.path.join(home, name)] = path
             copied['external_modules_dir'] = homes[0] if isinstance(external, str) else homes
-        main = copied['module_array'] if copied['module_array'] in sources else None
-        target = _place(paths.root, 'system', sources, main)
+        if sources:
+            main = copied['module_array'] if copied['module_array'] in sources else None
+            target = _place(paths.in_place, 'system', sources, main,
+                            origin=system['module_array'] if main else None,
+                            slot=None if main else 'libraries')
+        else:
+            # none of the libraries outside holds a file the model needs: named where they are
+            target = None
         sources = copied
         _BROUGHT[key] = (target, sources)
+    if target is None:
+        return dict(sources)
     out = dict(sources)
     for name in ('module_array', 'parameters', 'module_library_dirs', 'external_modules_dir'):
         value = out.get(name)
@@ -701,6 +995,9 @@ class _Paths:
         self.here = study_dir
         self.copy = copies_inputs(inp)
         self.root = working_dir(inp) if self.copy else study_dir
+        #: An input inside it is used where it is, and one from outside is copied into its
+        #: ``inputs/`` (:func:`keep_one_copy`).
+        self.in_place = _in_place_root(self.root) if self.copy else study_dir
         #: Every input path recorded, as it is in the working dir: the versions a run used.
         self.used = []
 
@@ -720,12 +1017,12 @@ class _Paths:
         if not self.copy:
             return _study_path(self.here, value)
         full = os.path.abspath(str(value))
-        if not _inside(full, self.root):
+        if not _inside(full, self.in_place):
             if not os.path.exists(full):
                 print(f'[cuflynx_study] WARNING: {full} does not exist, so it is recorded '
                       f'by absolute path rather than copied into the working dir')
                 return full
-            full = bring_in(self.root, kind, full)
+            full = bring_in(self.in_place, kind, full)
         self.used.append(full)
         return os.path.relpath(full, self.here)
 
@@ -840,15 +1137,25 @@ def _encode(paths, key, value):
 def _encode_system(paths, system):
     """The ``system`` block as stored: copied into ``inputs/system/`` (see
     :func:`_system_sources`) when it has a module array and parameters file, its paths
-    relative."""
+    relative, but for a library outside a one-copy working dir that holds nothing the model
+    needs, named by its absolute path."""
     if paths.copy and system.get('module_array') and system.get('parameters'):
         system = _system_sources(paths, system)
+    one_copy = paths.copy and one_copy_root(paths.root) is not None
+
+    def encode(name, value):
+        if (one_copy and name in MODULE_SOURCE_KEYS
+                and not _inside(os.path.abspath(value), paths.in_place)):
+            # keeping one copy, a library still outside holds nothing the model needs
+            return os.path.abspath(value)
+        return paths.input(value, 'system')
+
     out = {}
     for name, value in system.items():
         if isinstance(value, (list, tuple)):
-            out[name] = [paths.input(v, 'system') for v in value]
+            out[name] = [encode(name, v) for v in value]
         else:
-            out[name] = paths.input(value, 'system')
+            out[name] = encode(name, value)
     return out
 
 
@@ -997,10 +1304,16 @@ def update_study(inp, section=None, entry=None, emulator=None, workflow=None):
                 item['obs_data'] = paths.input(obs, 'obs_data')
             if item.get('method'):
                 item.setdefault('analyses', [item['method']])
+            one_copy = one_copy_root(paths.root) if paths.copy else None
+            if one_copy and item.get('status') in (None, 'running'):
+                # when the run starts: the inputs it reads, as git has them then
+                git = git_record(one_copy, paths.used)
+                if git is not None:
+                    item['git'] = git
             item['updated'] = _now()
             record[section] = _upsert(record.get(section), item)
             if paths.copy:
-                _record_run(paths.root, paths.used, entry['dir'])
+                _record_run(paths.in_place, paths.used, entry['dir'])
 
         if paths.copy:
             _note_yaml_inputs(record, current, inp, paths)

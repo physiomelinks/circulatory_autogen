@@ -8,6 +8,7 @@ that a broken write never fails the run it describes.
 import json
 import os
 import re
+import shutil
 import zipfile
 from datetime import datetime
 
@@ -1117,3 +1118,300 @@ def test_an_archive_system_block_regenerates_from_its_own_files(tmp_path):
     assert inp == {'file_prefix': 'target', 'resources_dir': str(tmp_path),
                    'input_param_file': 'target_parameters.json',
                    'module_library_dirs': [str(tmp_path / 'workflow' / 'modules')]}
+
+
+# -- a working dir keeping one copy per input (keep_one_copy) ------------------------------
+
+def _files_under(directory):
+    return sorted(os.path.relpath(os.path.join(root, name), directory)
+                  for root, _, names in os.walk(directory) for name in names)
+
+
+def test_one_copy_store_input_overwrites_one_file_per_input(tmp_path, clock):
+    """Saving an edited input again overwrites its one copy: no dated folder, one version."""
+    work = tmp_path / 'work'
+    cuflynx_study.keep_one_copy(work)
+    clock(datetime(2026, 10, 31, 9, 0, 0))
+    first = cuflynx_study.store_input(work, 'obs_data', b'{"a": 1}', 'demo_obs_data.json')
+    assert first == os.path.join('inputs', 'obs_data', 'demo_obs_data', 'demo_obs_data.json')
+    clock(datetime(2026, 10, 31, 9, 5, 0))
+    second = cuflynx_study.store_input(work, 'obs_data', b'{"a": 2}', 'demo_obs_data.json')
+    assert second == first
+    assert (work / first).read_bytes() == b'{"a": 2}'
+    assert _files_under(work / 'inputs' / 'obs_data') == [
+        os.path.join('demo_obs_data', 'demo_obs_data.json')]
+    [version] = cuflynx_study.read_index(work)
+    assert version['updated'] == '2026-10-31T09:05:00'
+    assert version['first_used'] == '2026-10-31T09:00:00'
+    assert cuflynx_study.latest_input(work, 'obs_data', 'demo_obs_data.json') == str(work / first)
+
+
+def test_one_copy_is_kept_through_index_writes_and_can_be_turned_off(tmp_path):
+    work = tmp_path / 'work'
+    cuflynx_study.keep_one_copy(work)
+    cuflynx_study.store_input(work, 'obs_data', b'1', 'a.json')
+    assert cuflynx_study.one_copy_root(work / 'inputs' / 'obs_data') == str(work)
+    assert _raw(work / 'inputs' / 'index.json')['copies'] == 'one'
+    cuflynx_study.keep_one_copy(work, on=False)
+    assert cuflynx_study.one_copy_root(work) is None
+    assert len(cuflynx_study.read_index(work)) == 1
+    assert STAMP.match(cuflynx_study.store_input(work, 'obs_data', b'2', 'a.json')
+                       .split(os.sep)[2])
+
+
+def test_one_copy_tells_apart_two_files_of_one_name(tmp_path, monkeypatch):
+    """Two steps' params_for_id.csv from different folders keep a copy each."""
+    monkeypatch.setattr('tempfile.tempdir', str(tmp_path / 'tmp'))
+    work = tmp_path / 'work'
+    cuflynx_study.keep_one_copy(work)
+    for step in ('kir', 'nka'):
+        (tmp_path / step).mkdir()
+        (tmp_path / step / 'params_for_id.csv').write_text(step)
+    kir = cuflynx_study.store_input(work, 'params_for_id', tmp_path / 'kir' / 'params_for_id.csv')
+    nka = cuflynx_study.store_input(work, 'params_for_id', tmp_path / 'nka' / 'params_for_id.csv')
+    assert kir == os.path.join('inputs', 'params_for_id', 'params_for_id', 'params_for_id.csv')
+    assert nka == os.path.join('inputs', 'params_for_id', 'params_for_id_2', 'params_for_id.csv')
+    assert (work / kir).read_text() == 'kir' and (work / nka).read_text() == 'nka'
+    (tmp_path / 'kir' / 'params_for_id.csv').write_text('kir, edited')
+    assert cuflynx_study.store_input(work, 'params_for_id',
+                                     tmp_path / 'kir' / 'params_for_id.csv') == kir
+    assert (work / kir).read_text() == 'kir, edited'
+
+
+def test_one_copy_uses_inputs_inside_the_working_dir_where_they_are(study, tmp_path, clock):
+    """A study nested in a one-copy working dir (a workflow's output inside a git repo) copies
+    nothing that is in the repo; an input outside it has one copy in the repo's ``inputs/``,
+    overwritten when edited, and the study keeps no store of its own."""
+    repo = tmp_path
+    cuflynx_study.keep_one_copy(repo)
+    out = repo / 'system_models' / 'cell' / 'output'
+    study['param_id_output_dir'] = str(out)
+    outside = tmp_path.parent / f'{tmp_path.name}_elsewhere'
+    outside.mkdir()
+    (outside / 'obs.json').write_text('x')
+    study['param_id_obs_path'] = str(outside / 'obs.json')
+    clock(datetime(2026, 10, 31, 9, 0, 0))
+    raw = _raw(cuflynx_study.update_study(study, 'runs', {'dir': str(out / 'run'), 'method': 'm'}))
+    # in the repo: used where it is
+    assert raw['params_for_id'] == os.path.relpath(study['params_for_id_path'], out)
+    assert raw['user_funcs']['operation'] == os.path.relpath(
+        study['operation_funcs_external_path'], out)
+    # outside the repo: one copy, in the repo's inputs
+    assert raw['obs_data'] == os.path.relpath(repo / 'inputs' / 'obs_data' / 'obs' / 'obs.json', out)
+    assert not (out / 'inputs').exists()
+    first = _files_under(repo / 'inputs' / 'obs_data')
+    assert [v['runs'] for v in cuflynx_study.read_index(repo)] == [
+        [os.path.relpath(out / 'run', repo)]]
+
+    (outside / 'obs.json').write_text('edited')
+    (repo / 'inputs' / 'params.csv').write_text('edited')
+    cuflynx_study._BROUGHT.clear()
+    clock(datetime(2026, 11, 2, 8, 0, 0))
+    raw = _raw(cuflynx_study.update_study(study, 'runs', {'dir': str(out / 'run'), 'method': 'm'}))
+    assert _files_under(repo / 'inputs' / 'obs_data') == first
+    assert (out / raw['obs_data']).read_text() == 'edited'
+    assert cuflynx_study.read_study(cuflynx_study.manifest_path(study))['params_for_id'] == \
+        study['params_for_id_path']
+
+
+def test_one_copy_system_copies_only_the_libraries_outside(study, tmp_path, monkeypatch):
+    """The repo's module array and library are used in place; the pinned release outside it is
+    copied once, and an edit in the repo copies nothing."""
+    repo = tmp_path / 'repo'
+    repo.mkdir()
+    cuflynx_study.keep_one_copy(repo)
+    pinned = tmp_path / 'pinned'
+    (pinned / 'm').mkdir(parents=True)
+    (pinned / 'm' / 'm_units.cellml').write_text('<model/>')
+    monkeypatch.setattr('libcuflynx.utilities.library_download.pinned_library_dir',
+                        lambda: str(pinned))
+    own = repo / 'modules'
+    (own / 'cell').mkdir(parents=True)
+    (own / 'cell' / 'cell_units.cellml').write_text('<model/>')
+    resources = repo / 'system'
+    resources.mkdir()
+    (resources / 'demo_module_array.json').write_text('{}')
+    (resources / 'demo_parameters.json').write_text('{}')
+    study.update(param_id_output_dir=str(repo / 'out'),
+                 vessels_csv_abs_path=str(resources / 'demo_module_array.json'),
+                 parameters_csv_abs_path=str(resources / 'demo_parameters.json'),
+                 module_library_dirs=[str(own)])
+    raw = _raw(cuflynx_study.update_study(study))
+    out = repo / 'out'
+    assert raw['system']['module_array'] == os.path.relpath(
+        resources / 'demo_module_array.json', out)
+    assert raw['system']['module_library_dirs'] == [
+        os.path.relpath(own, out),
+        os.path.relpath(repo / 'inputs' / 'system' / 'libraries' / 'modules', out)]
+    assert not (out / 'inputs').exists()
+    assert _files_under(repo / 'inputs' / 'system') == [
+        os.path.join('libraries', 'modules', 'm', 'm_units.cellml')]
+
+    (own / 'cell' / 'cell_units.cellml').write_text('<model>edited</model>')
+    (resources / 'demo_parameters.json').write_text('{"edited": 1}')
+    cuflynx_study._BROUGHT.clear()
+    cuflynx_study.update_study(study)
+    assert _files_under(repo / 'inputs' / 'system') == [
+        os.path.join('libraries', 'modules', 'm', 'm_units.cellml')]
+
+
+def test_one_copy_keeps_two_files_of_one_stem_apart(tmp_path):
+    """A model saved as target.cellml and as target.omex: each is the latest of its name."""
+    work = tmp_path / 'work'
+    cuflynx_study.keep_one_copy(work)
+    cellml = cuflynx_study.store_input(work, 'model', b'<model/>', 'target.cellml')
+    omex = cuflynx_study.store_input(work, 'model', b'PK', 'target.omex')
+    assert cellml == os.path.join('inputs', 'model', 'target', 'target.cellml')
+    assert omex == os.path.join('inputs', 'model', 'target_omex', 'target.omex')
+    assert cuflynx_study.latest_input(work, 'model', 'target.cellml') == str(work / cellml)
+    assert cuflynx_study.store_input(work, 'model', b'<model>2</model>', 'target.cellml') == cellml
+    assert cuflynx_study.latest_input(work, 'model', 'target.omex') == str(work / omex)
+
+
+def test_one_copy_uploads_of_one_name_overwrite_one_copy(tmp_path, monkeypatch):
+    """An app stores each upload from a new temporary folder: that is not a new input."""
+    import tempfile
+    (tmp_path / 'tmp').mkdir()
+    monkeypatch.setattr(tempfile, 'tempdir', str(tmp_path / 'tmp'))
+    work = tmp_path / 'work'
+    cuflynx_study.keep_one_copy(work)
+    stored = set()
+    for content in ('a', 'b'):
+        upload = tempfile.mkdtemp(prefix='cuflynx_uploads_')
+        path = os.path.join(upload, 'katp_obs_data.json')
+        with open(path, 'w') as handle:
+            handle.write(content)
+        stored.add(cuflynx_study.store_input(work, 'obs_data', path))
+    assert stored == {os.path.join('inputs', 'obs_data', 'katp_obs_data', 'katp_obs_data.json')}
+    assert (work / stored.pop()).read_text() == 'b'
+
+
+def test_one_copy_store_input_from_a_nested_dir_keeps_the_copy_in_the_working_dir(tmp_path):
+    """Stored from a folder nested in a one-copy working dir, an input goes into the working
+    dir's ``inputs/``; the path returned and :func:`latest_input` still work from the folder."""
+    cuflynx_study.keep_one_copy(tmp_path)
+    nested = tmp_path / 'system' / 'output'
+    nested.mkdir(parents=True)
+    stored = cuflynx_study.store_input(str(nested), 'obs_data', b'{}', name='obs.json')
+    copy = tmp_path / 'inputs' / 'obs_data' / 'obs' / 'obs.json'
+    assert os.path.normpath(nested / stored) == str(copy)
+    assert not (nested / 'inputs').exists()
+    assert cuflynx_study.latest_input(str(nested), 'obs_data') == str(copy)
+
+
+
+def test_one_copy_copies_only_the_library_units_the_model_needs(tmp_path, monkeypatch):
+    """Of a library's units files, the record keeps those defining a unit the model names and
+    no in-place units file defines, and the units those are built from."""
+    (tmp_path / 'pinned').mkdir()
+    monkeypatch.setattr('libcuflynx.utilities.library_download.pinned_library_dir',
+                        lambda: str(tmp_path / 'pinned'))
+    def units(path, *blocks):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('<model>' + ''.join(blocks) + '</model>')
+        return str(path)
+
+    own, lib = tmp_path / 'own', tmp_path / 'lib'
+    units(own / 'cell' / 'v1' / 'cell_units.cellml', '<units name="J_per_C"/>')
+    (own / 'cell' / 'v1' / 'cell.cellml').write_text(
+        '<variable name="c" units="mM"/><variable name="r" units="J_per_C"/>')
+    config = own / 'cell' / 'v1' / 'cell_modules_config.json'
+    config.write_text('[]')
+    files = {
+        'modules/a/a_units.cellml': units(
+            lib / 'a' / 'a_units.cellml', '<units name="mM"><unit units="mole_per_l"/></units>'),
+        'modules/b/b_units.cellml': units(lib / 'b' / 'b_units.cellml', '<units name="mole_per_l"/>'),
+        'modules/c/c_units.cellml': units(lib / 'c' / 'c_units.cellml', '<units name="unused"/>'),
+        'modules/d/d_units.cellml': units(lib / 'd' / 'd_units.cellml', '<units name="J_per_C"/>'),
+        'modules/v/x/x.cellml': str(config),
+    }
+    (tmp_path / 'array.json').write_text('{}')
+    (tmp_path / 'parameters.json').write_text('{"global": {"k": {"units": "unused_too"}}}')
+    system = {'module_array': str(tmp_path / 'array.json'),
+              'parameters': str(tmp_path / 'parameters.json'),
+              'module_library_dirs': [str(own), str(lib)]}
+    kept = cuflynx_study._units_the_model_needs(system, [str(config)], files, ['modules/v'])
+    assert sorted(kept) == ['modules/a/a_units.cellml', 'modules/b/b_units.cellml',
+                            'modules/v/x/x.cellml']
+
+
+def test_one_copy_names_a_library_the_model_needs_nothing_from_where_it_is(
+        study, tmp_path, monkeypatch):
+    """When no units file of a library outside the working dir is needed, nothing is copied
+    and the manifest names the library where it is."""
+    repo = tmp_path / 'repo'
+    repo.mkdir()
+    cuflynx_study.keep_one_copy(repo)
+    pinned = tmp_path / 'pinned'
+    (pinned / 'm').mkdir(parents=True)
+    (pinned / 'm' / 'm_units.cellml').write_text('<model><units name="unused"/></model>')
+    monkeypatch.setattr('libcuflynx.utilities.library_download.pinned_library_dir',
+                        lambda: str(pinned))
+    monkeypatch.setattr(cuflynx_study, '_module_configs', lambda system: [])
+    resources = repo / 'system'
+    resources.mkdir()
+    (resources / 'demo_module_array.json').write_text('{}')
+    (resources / 'demo_parameters.json').write_text('{}')
+    study.update(param_id_output_dir=str(repo / 'out'),
+                 vessels_csv_abs_path=str(resources / 'demo_module_array.json'),
+                 parameters_csv_abs_path=str(resources / 'demo_parameters.json'))
+    raw = _raw(cuflynx_study.update_study(study))
+    assert raw['system']['module_library_dirs'] == [str(pinned)]
+    assert not (repo / 'inputs' / 'system').exists()
+    assert not [v for v in cuflynx_study.read_index(repo) if v['kind'] == 'system']
+
+
+def _git_repo(path):
+    import subprocess
+    run = lambda *a: subprocess.run(['git', *a], cwd=path, check=True, capture_output=True)
+    run('init', '-q')
+    run('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', '0')
+    return run
+
+
+@pytest.mark.skipif(shutil.which('git') is None, reason='needs git')
+def test_one_copy_runs_record_the_commit_and_the_inputs_that_differ_from_it(study, tmp_path):
+    """In place, a later edit changes what a run's manifest names: each run records, when it
+    starts, the commit and its input files that differ from it."""
+    repo = tmp_path
+    run = _git_repo(repo)
+    cuflynx_study.keep_one_copy(repo)
+    out = repo / 'out'
+    study['param_id_output_dir'] = str(out)
+    run('add', 'inputs')
+    run('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'inputs')
+    head = run('rev-parse', 'HEAD').stdout.decode().strip()
+
+    raw = _raw(cuflynx_study.update_study(
+        study, 'runs', {'dir': str(out / 'run'), 'method': 'm', 'status': 'running'}))
+    # out/ and inputs/index.json are not inputs: only the run's own inputs are checked
+    assert raw['runs'][0]['git'] == {'commit': head, 'dirty': {}}
+
+    (repo / 'inputs' / 'params.csv').write_text('edited')
+    (repo / 'inputs' / 'obs2.json').write_text('new')
+    study['param_id_obs_path'] = str(repo / 'inputs' / 'obs2.json')
+    raw = _raw(cuflynx_study.update_study(
+        study, 'runs', {'dir': str(out / 'run'), 'method': 'm', 'status': 'running'}))
+    git = raw['runs'][0]['git']
+    assert git['commit'] == head
+    assert set(git['dirty']) == {os.path.join('inputs', 'params.csv'),
+                                 os.path.join('inputs', 'obs2.json')}
+    assert git['dirty'][os.path.join('inputs', 'params.csv')] == \
+        cuflynx_study._sha256(repo / 'inputs' / 'params.csv')
+
+    # the end of the run keeps the record its start made
+    (repo / 'inputs' / 'ops.py').write_text('edited mid-run')
+    raw = _raw(cuflynx_study.update_study(
+        study, 'runs', {'dir': str(out / 'run'), 'method': 'm', 'status': 'finished'}))
+    assert raw['runs'][0]['git'] == git
+
+
+def test_runs_record_no_git_outside_a_repository_or_one_copy(study, tmp_path):
+    raw = _raw(cuflynx_study.update_study(
+        study, 'runs', {'dir': study['param_id_output_dir'] + '/run', 'status': 'running'}))
+    assert 'git' not in raw['runs'][0]
+    cuflynx_study.keep_one_copy(tmp_path)
+    raw = _raw(cuflynx_study.update_study(
+        study, 'runs', {'dir': study['param_id_output_dir'] + '/run', 'status': 'running'}))
+    if cuflynx_study._git(str(tmp_path), 'rev-parse', '--show-toplevel') is None:
+        assert 'git' not in raw['runs'][0]

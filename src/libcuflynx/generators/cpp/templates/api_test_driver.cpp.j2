@@ -7,7 +7,7 @@
 // read from a file and set before every step -- e.g. pressures recorded from the 0D-heart model,
 // which the volumes returned here should then reproduce. Without it, each chamber's pressure comes
 // from a simple time-varying elastance law driven by the model's own heart period, coupled
-// implicitly (as lifex does): each step, Newton iterations on the chamber pressures p solve
+// implicitly (as a 3D heart solver does): each step, Newton iterations on the chamber pressures p solve
 // p = E(t) (V(p) - V_0), with V(p) and dV/dp from the volume-extrapolation function.
 // Writes t{% for c in chambers %}, V_{{ c.name }}{% endfor %}{% for c in chambers %}, p_{{ c.name }}{% endfor %} per step.
 #include <cmath>

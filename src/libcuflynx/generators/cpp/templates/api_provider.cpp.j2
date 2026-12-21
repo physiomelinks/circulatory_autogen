@@ -159,7 +159,7 @@ void {{ class_name }}::{{ f.name }}(const double &time_init, const double &time_
 {% elif f.kind == 'step' %}
 void {{ class_name }}::{{ f.name }}()
 {
-    // lifex calls set_time(t_{n+1}) and then solve_time_step(); without a set_time, take one step.
+    // The caller calls set_time(t_{n+1}) and then solve_time_step(); without a set_time, take one step.
     double dt = time_ - model_.voi;
     if (dt <= 1e-12) {
         dt = time_step_;

@@ -7,6 +7,16 @@ next release; add to that section as you land a change.
 
 ### Added
 
+- A working dir tracked by git can keep one copy of each input (`cuflynx_study.keep_one_copy`,
+  recorded as `"copies": "one"` in `inputs/index.json`): an input inside it, or inside a study
+  nested in it, is used where it is, one outside it has one folder `inputs/<kind>/<its name>/`
+  overwritten when it changes, and a calibration workflow inside it is not packed. A rerun after
+  an edit adds no dated folder (#896).
+- In a one-copy working dir inside a git repository, each `runs` and `sensitivity` entry of the
+  study manifest records `git` when the run starts: the `commit` and, in `dirty`, each of its
+  input files that differs from it (path relative to the repository: sha256, or null when
+  deleted). Inputs used in place change with later edits; this tells whether a commit holds the
+  inputs a run read (`cuflynx_study.git_record`).
 - A module-array connection may name the port types it couples:
   `{"name": "aorta", "port_types": ["vessel_port"]}` in `inp_instances`/`out_instances`
   (physiome_schemas module_array). Without them a connection couples every shared port type, as
@@ -288,6 +298,14 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- The image-to-model tutorial pipeline names its inlet, outlet and junction vessels with the module
+  library's types (`artery pv_micro` where it wrote `artery_inlet pv_micro`, as `cuflynx-upgrade
+  junctions` converts them): since the built-in modules were removed, generating its parameters
+  stopped with "No module config defines module_type 'artery_inlet'". With pandas 3 it also
+  stopped setting the open ends' pressures.
+- A coupled 0D-1D run starts the 1D solver with the venv of `python_path` even when that venv is
+  not activated. The coupler had passed `python` as the interpreter's argv[0], so Python looked it
+  up on PATH, found another installation and stopped with `No module named 'numpy'`.
 - The `[aadc]` extra requires aadc-ode 0.16.3. Before it, a `gradient_strategy: vbdf` solve whose
   stored Newton LUs exceeded aadc-ode's `max_lu_bytes` (default 1 GiB: long or tight-tolerance
   solves of the larger models) could get a different forward solution and gradient.
