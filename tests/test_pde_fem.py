@@ -60,7 +60,7 @@ def _fe_error(name, cells, degree, mass, t_end=2.0):
     exact, outputs = REFERENCE_CASES[name](pde)
     system = FiniteElement(pde, cells, degree, mass).discretise()
     values = {pde.symbols[k]: v for k, v in pde.parameters.items()}
-    u = sp.lambdify((X, T), exact['V'].subs(values))
+    u = sp.lambdify((X, T), exact[pde.fields[0]].subs(values))
     x = _state_x(system)
     y = _solve(pde, system, outputs, u(x, 0), t_end)
     return np.max(np.abs(y - u(x, t_end))), system.spaces[0].x[-1] / cells

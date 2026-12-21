@@ -131,6 +131,8 @@ class _UFL:
             raise CAInputError(f'{e} has no value where finite elements need a number.')
         args = [self(a) for a in e.args]
         if isinstance(e, sp.Add):
+            if any(_shape(a) == (1,) for a in args):  # a flux: scalars lie along the segment
+                args = [_along(ufl, a) for a in args]
             return sum(args[1:], args[0])
         if isinstance(e, sp.Mul):
             out = args[0]
@@ -165,6 +167,15 @@ class _UFL:
                 out = v if cond == sp.true else ufl.conditional(self(cond), v, out)
             return out
         raise CAInputError(f'Finite elements cannot assemble {e}.')
+
+
+def _shape(a):
+    return getattr(a, 'ufl_shape', ())
+
+
+def _along(ufl, a):
+    '''``a`` as a vector along the segment: a scalar flux (``v*c``) becomes ``[v*c]``.'''
+    return ufl.as_vector([a]) if _shape(a) == () else a
 
 
 def _scalar(u):
@@ -340,7 +351,7 @@ class FiniteElement:
                         if kind == 'grad':
                             forms.append(c * _scalar(ufl.grad(F)) * v * ufl.dx)
                         else:
-                            forms.append(-ufl.inner(F, ufl.grad(c * v)) * ufl.dx)
+                            forms.append(-ufl.inner(_along(ufl, F), ufl.grad(c * v)) * ufl.dx)
                     if forms:
                         place('operator', i, j, assemble(sum(forms[1:], forms[0])))
                 for kind, coefficient, argument in terms:

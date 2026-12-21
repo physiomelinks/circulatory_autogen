@@ -294,7 +294,7 @@ def _solution_error(pde, exact, outputs, nodes, schemes, grid, t_end):
     '''(max over states of |solution - exact| at t_end, the spacing).'''
     x, y, h = _fd_solution(pde, exact, outputs, nodes, schemes, grid, t_end)
     values = {pde.symbols[k]: v for k, v in pde.parameters.items()}
-    u = sp.lambdify((X, T), exact['V'].subs(values))
+    u = sp.lambdify((X, T), exact[pde.fields[0]].subs(values))
     return np.max(np.abs(y - u(x, t_end))), h
 
 
@@ -312,7 +312,7 @@ def _fd_solution(pde, exact, outputs, nodes, schemes, grid, t_end):
     (grid_,) = system.grids
     x = np.array([float(xi.subs(values)) for xi in grid_.x])
     index = [int(str(s).rsplit('_', 1)[1]) for s in system.states]
-    u = sp.lambdify((X, T), exact['V'].subs(values))
+    u = sp.lambdify((X, T), exact[pde.fields[0]].subs(values))
     sol = solve_ivp(lambda t, y: rates(t, y), (0, t_end), u(x[index], 0), method='DOP853',
                     rtol=1e-12, atol=1e-13)
     assert sol.success
