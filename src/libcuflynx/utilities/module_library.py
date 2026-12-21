@@ -416,27 +416,115 @@ def _canonical_units(block):
     return tuple(sorted(units.attrib.items())), children
 
 
+# CellML's prefixes, by name, as powers of ten
+_PREFIXES = {'yotta': 24, 'zetta': 21, 'exa': 18, 'peta': 15, 'tera': 12, 'giga': 9, 'mega': 6,
+             'kilo': 3, 'hecto': 2, 'deka': 1, 'deca': 1, 'deci': -1, 'centi': -2, 'milli': -3,
+             'micro': -6, 'nano': -9, 'pico': -12, 'femto': -15, 'atto': -18, 'zepto': -21,
+             'yocto': -24}
+_BASE = ('ampere', 'candela', 'kelvin', 'kilogram', 'metre', 'mole', 'second')
+
+
+def _si(scale=1.0, **exponents):
+    return scale, tuple(exponents.get(name, 0) for name in _BASE)
+
+
+# CellML's built-in units: each one's scale and exponents of the SI base units
+_BUILT_IN_UNITS = {
+    'ampere': _si(ampere=1), 'candela': _si(candela=1), 'kelvin': _si(kelvin=1),
+    'kilogram': _si(kilogram=1), 'metre': _si(metre=1), 'mole': _si(mole=1),
+    'second': _si(second=1), 'dimensionless': _si(), 'radian': _si(), 'steradian': _si(),
+    'becquerel': _si(second=-1), 'hertz': _si(second=-1), 'celsius': _si(kelvin=1),
+    'coulomb': _si(ampere=1, second=1),
+    'farad': _si(metre=-2, kilogram=-1, second=4, ampere=2),
+    'gram': _si(1e-3, kilogram=1), 'gray': _si(metre=2, second=-2),
+    'henry': _si(metre=2, kilogram=1, second=-2, ampere=-2),
+    'joule': _si(metre=2, kilogram=1, second=-2), 'katal': _si(mole=1, second=-1),
+    'litre': _si(1e-3, metre=3), 'lumen': _si(candela=1), 'lux': _si(candela=1, metre=-2),
+    'newton': _si(metre=1, kilogram=1, second=-2),
+    'ohm': _si(metre=2, kilogram=1, second=-3, ampere=-2),
+    'pascal': _si(metre=-1, kilogram=1, second=-2),
+    'siemens': _si(metre=-2, kilogram=-1, second=3, ampere=2),
+    'sievert': _si(metre=2, second=-2), 'tesla': _si(kilogram=1, second=-2, ampere=-1),
+    'volt': _si(metre=2, kilogram=1, second=-3, ampere=-1),
+    'watt': _si(metre=2, kilogram=1, second=-3),
+    'weber': _si(metre=2, kilogram=1, second=-2, ampere=-1),
+}
+
+
+def _resolve_units(name, definitions, resolving=()):
+    '''A units name as (scale, exponents of the SI base units), from CellML's built-in units
+    and ``definitions`` (name -> <units> element); None when it can't be resolved.'''
+    name = _UNIT_SPELLINGS.get(name, name)
+    if name in _BUILT_IN_UNITS:
+        return _BUILT_IN_UNITS[name]
+    element = definitions.get(name)
+    if element is None or name in resolving or element.get('base_units') == 'yes':
+        return None
+    scale, exponents = 1.0, [0.0] * len(_BASE)
+    for unit in element:
+        part = _resolve_units(unit.get('units', ''), definitions, resolving + (name,))
+        if part is None:
+            return None
+        try:
+            prefix = unit.get('prefix', '0')
+            power = float(_PREFIXES[prefix]) if prefix in _PREFIXES else float(prefix)
+            exponent = float(unit.get('exponent', 1))
+            multiplier = float(unit.get('multiplier', 1))
+        except ValueError:
+            return None
+        scale *= multiplier * (10 ** power * part[0]) ** exponent
+        exponents = [total + exponent * own for total, own in zip(exponents, part[1])]
+    return scale, tuple(exponents)
+
+
+def _units_elements(text):
+    '''Each <units> element of a units file's text, by name, the first of a name kept.'''
+    elements = {}
+    for match in _UNITS_BLOCK_RE.finditer(text):
+        wrapped = f'<model xmlns="{CELLML_1_1_NS}">{match.group(0)}</model>'
+        elements.setdefault(match.group(1), ET.fromstring(wrapped)[0])
+    return elements
+
+
+def _same_unit(a, b):
+    '''Whether two resolved units are one: the same exponents and scale.'''
+    return (a is not None and b is not None
+            and all(abs(x - y) < 1e-9 for x, y in zip(a[1], b[1]))
+            and abs(a[0] - b[0]) <= 1e-12 * max(abs(a[0]), abs(b[0])))
+
+
 def collect_units(units_files):
     '''
     Reads every <units> definition from ``units_files``, in order.
 
-    Returns a list of (name, raw_text_block). A unit defined identically in more than one
-    file is kept once; a unit defined differently in two files raises ValueError, since
-    silently picking one would change the model's numbers.
+    Returns a list of (name, raw_text_block). A unit defined in more than one file is kept
+    once, as first defined, when the definitions are alike or resolve to the same unit (the
+    same scale of the same SI base units, e.g. ``pico`` ``litre`` and a ``pL``); one defined
+    as different units raises ValueError, since silently picking one would change the
+    model's numbers. Each definition's units are looked up first in its own file.
     '''
     seen = {}
     ordered = []
+    files = []
     for path in units_files:
         with open(path, 'r') as f:
             text = f.read()
+        files.append((path, text, _units_elements(text)))
+    merged = {}
+    for _, _, elements in files:
+        for name, element in elements.items():
+            merged.setdefault(name, element)
+    for path, text, elements in files:
         for match in _UNITS_BLOCK_RE.finditer(text):
             name, block = match.group(1), match.group(0)
             canonical = _canonical_units(block)
             if name in seen:
-                first_path, first_canonical = seen[name]
-                if canonical != first_canonical:
+                first_path, first_canonical, first_elements = seen[name]
+                if canonical != first_canonical and not _same_unit(
+                        _resolve_units(name, {**merged, **first_elements}),
+                        _resolve_units(name, {**merged, **elements})):
                     raise ValueError(f'units "{name}" is defined differently in {first_path} and {path}')
                 continue
-            seen[name] = (path, canonical)
+            seen[name] = (path, canonical, elements)
             ordered.append((name, block))
     return ordered

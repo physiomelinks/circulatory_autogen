@@ -183,6 +183,38 @@ def test_conflicting_units_raise(tmp_path):
         collect_units([os.path.join(a, 'a_units.cellml'), os.path.join(b, 'b_units.cellml')])
 
 
+def _units_file(path, *blocks):
+    path.write_text('<model name="u" xmlns="http://www.cellml.org/cellml/1.1#">'
+                    + ''.join(blocks) + '</model>')
+    return str(path)
+
+
+PICO_PER_S = ('<units name="pL_per_s"><unit units="litre" prefix="pico"/>'
+              '<unit units="second" exponent="-1"/></units>')
+
+
+def test_a_unit_spelled_two_ways_is_written_once_as_first_defined(tmp_path):
+    '''``pico`` ``litre`` per second and a file's own ``pL`` per second are one unit (#906).'''
+    a = _units_file(tmp_path / 'a_units.cellml', PICO_PER_S)
+    b = _units_file(tmp_path / 'b_units.cellml',
+                    '<units name="pL"><unit units="liter" prefix="-12"/></units>',
+                    '<units name="pL_per_s"><unit units="pL"/><unit units="second" exponent="-1"/></units>')
+    assert collect_units([a, b]) == [('pL_per_s', PICO_PER_S),
+                                     ('pL', '<units name="pL"><unit units="liter" prefix="-12"/></units>')]
+
+
+@pytest.mark.parametrize('other', [
+    '<units name="pL_per_s"><unit units="litre" prefix="nano"/><unit units="second" exponent="-1"/></units>',
+    '<units name="pL_per_s"><unit units="litre" prefix="pico"/><unit units="metre" exponent="-1"/></units>',
+    '<units name="pL_per_s"><unit units="nL"/><unit units="second" exponent="-1"/></units>',
+])
+def test_a_unit_spelled_two_ways_as_different_units_or_unresolved_raises(tmp_path, other):
+    a = _units_file(tmp_path / 'a_units.cellml', PICO_PER_S)
+    b = _units_file(tmp_path / 'b_units.cellml', other)
+    with pytest.raises(ValueError, match='pL_per_s'):
+        collect_units([a, b])
+
+
 def test_missing_library_dir_raises(tmp_path):
     with pytest.raises(FileNotFoundError):
         ModuleSources({'external_modules_dir': None, 'module_library_dirs': [str(tmp_path / 'nope')]})
