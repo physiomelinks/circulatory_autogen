@@ -3,10 +3,12 @@ Finite differences: a :class:`~libcuflynx.pde.definition.PDEDefinition` turned i
 nodes of a grid (the method of lines), built symbolically with SymPy so that a solver can print
 them as code and differentiate them.
 
-Each domain gets ``nodes`` equally spaced nodes. On the default vertex grid they lie at both
-its ends (``x_i = i h``, ``h = length / (nodes - 1)``); on the cell grid (``grid='cell'``) the
-domain is split into ``nodes`` equal cells with a node at each centre (``x_i = (i + 1/2) h``,
-``h = length / nodes``), so the end faces lie half a cell beyond the end nodes. The spacing
+Every domain is a ``straight_line`` from ``a`` to ``b`` (a rectangle is for
+:class:`~libcuflynx.pde.fem.FiniteElement`). Each gets ``nodes`` equally spaced nodes. On the
+default vertex grid they lie at both its ends (``x_i = a + i h``, ``h = (b - a) / (nodes - 1)``);
+on the cell grid (``grid='cell'``) the domain is split into ``nodes`` equal cells with a node at
+each centre (``x_i = a + (i + 1/2) h``, ``h = (b - a) / nodes``), so the end faces lie half a cell
+beyond the end nodes. The spacing
 stays an expression in the parameters, so a geometry parameter can be calibrated.
 :meth:`FiniteDifference.from_spacing` picks the counts from a largest spacing.
 
@@ -111,10 +113,13 @@ def _fit(offsets, i, lo, hi):
     return [o + shift for o in offsets]
 
 
-def overlap(regions, lo, hi):
-    '''The fraction of the cell ``[lo, hi]`` inside the union of ``regions`` (intervals
-    assumed not to overlap one another).'''
-    return sp.Add(*[sp.Max(0, sp.Min(hi, r.stop) - sp.Max(lo, r.start)) for r in regions]) / (hi - lo)
+def overlap(shapes, lo, hi):
+    '''The fraction of the cell from corner ``lo`` to corner ``hi`` (a coordinate each per
+    axis) inside the union of ``shapes`` (:class:`~libcuflynx.pde.definition.Shape`, assumed
+    not to overlap one another): per shape, the product of its overlaps on each axis.'''
+    size = sp.Mul(*[h - l for l, h in zip(lo, hi)])
+    return sp.Add(*[sp.Mul(*[sp.Max(0, sp.Min(h, s.upper[k]) - sp.Max(l, s.lower[k]))
+                             for k, (l, h) in enumerate(zip(lo, hi))]) for s in shapes]) / size
 
 
 GRIDS = ('vertex', 'cell')
@@ -145,8 +150,9 @@ class FiniteDifference:
         if grid not in GRIDS:
             raise CAInputError(f'grid is one of {", ".join(GRIDS)}, not {grid!r}.')
         self.grid = grid
-        if any(d.geometry != 'segment' for d in pde.domains):
-            raise CAInputError('The finite-difference discretiser handles segments only.')
+        if any(d.mesh.type != 'straight_line' for d in pde.domains):
+            raise CAInputError('Finite differences handle straight_line domains; discretise a '
+                               'rectangle with FiniteElement.')
         if pde.interfaces:
             raise CAInputError('The finite-difference discretiser does not handle interfaces yet: '
                                'join the domains into one.')
@@ -211,14 +217,15 @@ class FiniteDifference:
         for domain in pde.domains:
             d, n = domain.name, self.nodes[domain.name]
             own = pde.substitutions(d)
+            a = domain.mesh.lower[0].xreplace(own)
             length = domain.length.xreplace(own)
             cell = self.grid == 'cell'
             h = sp.simplify(length / (n if cell else n - 1))
-            xs = [(i + sp.Rational(1, 2)) * h if cell else i * h for i in range(n)]
+            xs = [a + ((i + sp.Rational(1, 2)) * h if cell else i * h) for i in range(n)]
             grid = DomainGrid(d, n, h, xs, {})
-            dirichlet = {(bc.field, bc.end): bc for bc in pde.boundary_conditions
+            dirichlet = {(bc.field, bc.boundary): bc for bc in pde.boundary_conditions
                          if bc.domain == d and bc.type == 'dirichlet'}
-            neumann = {(bc.field, bc.end): bc for bc in pde.boundary_conditions
+            neumann = {(bc.field, bc.boundary): bc for bc in pde.boundary_conditions
                        if bc.domain == d and bc.type == 'neumann'}
             for f in pde.fields:
                 for i in range(n):
@@ -255,11 +262,11 @@ class FiniteDifference:
                 if not mine:
                     return sp.S.Zero
                 if cell:
-                    lo, hi = i * h, (i + 1) * h
+                    lo, hi = a + i * h, a + (i + 1) * h
                 else:
-                    lo, hi = (xs[i] - h / 2 if i else 0), (xs[i] + h / 2 if i < n - 1 else length)
-                return overlap([type(r)(d, r.start.xreplace(own), r.stop.xreplace(own))
-                                for r in mine], lo, hi)
+                    lo = xs[i] - h / 2 if i else a
+                    hi = xs[i] + h / 2 if i < n - 1 else a + length
+                return overlap([r.shape.xreplace(own) for r in mine], (lo,), (hi,))
 
             membranes = pde.membranes_on(d)
             node_outputs[d] = []

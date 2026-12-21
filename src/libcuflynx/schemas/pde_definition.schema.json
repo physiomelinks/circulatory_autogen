@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/physiomelinks/circulatory_autogen/schemas/pde_definition.schema.json",
-  "title": "libcuflynx 1D PDE definition (<name>_pde.json)",
-  "description": "The mathematics of a system of partial differential equations: its fields, equations, domains, boundary and interface conditions, localised terms, the CellML membrane models evaluated at nodes, and the point values other modules can read. It holds no values: as a module of a module_array, its parameters and the domain lengths come from the parameters file, and its module config decides which parameters and point values are on ports.",
+  "title": "libcuflynx PDE definition (<name>_pde.json)",
+  "description": "The mathematics of a system of partial differential equations: its fields, equations, domains, boundary and interface conditions, localised terms, the CellML membrane models evaluated at nodes, and the point values other modules can read. It holds no values: as a module of a module_array, its parameters and the domains' bounds come from the parameters file, and its module config decides which parameters and point values are on ports.",
   "type": "object",
   "required": [
     "pde_definition_version",
@@ -54,28 +54,28 @@
       "items": {
         "$ref": "#/$defs/domain"
       },
-      "description": "The regions of space the fields live on. A segment's x runs from 0 at its start to its length at its end."
+      "description": "The regions of space the fields live on, each a mesh: a straight_line in x or a rectangle in x and y. Every domain of a definition has the same dimension."
     },
     "boundary_conditions": {
       "type": "array",
       "items": {
         "$ref": "#/$defs/boundary_condition"
       },
-      "description": "A condition on a field at a domain end that no interface joins. Every such end needs one for each field whose equation has a second derivative in x."
+      "description": "A condition on a field at a domain boundary that no interface joins. Every such boundary needs one for each field whose equation has a second derivative in space."
     },
     "interfaces": {
       "type": "array",
       "items": {
         "$ref": "#/$defs/interface"
       },
-      "description": "Domain ends joined together: each field is continuous across the join and its fluxes sum to zero (Kirchhoff)."
+      "description": "Straight-line domain boundaries joined together: each field is continuous across the join and its fluxes sum to zero (Kirchhoff). Not in 2D."
     },
     "local_terms": {
       "type": "array",
       "items": {
         "$ref": "#/$defs/local_term"
       },
-      "description": "Named terms that are nonzero only on given regions of given domains (a stimulus). An equation or a membrane input uses the term by its name; it is 0 elsewhere. A discretiser weights each node by the fraction of its cell that lies in the region, so results do not depend on where the nodes fall."
+      "description": "Named terms that are nonzero only on given regions of given domains (a stimulus). An equation or a membrane input uses the term by its name; it is 0 elsewhere. A discretiser weights each node by the fraction of its cell (area in 2D) that lies in the region, so results do not depend on where the nodes fall."
     },
     "membranes": {
       "type": "array",
@@ -89,7 +89,7 @@
       "items": {
         "$ref": "#/$defs/point_value"
       },
-      "description": "Named values of the solution at a point: an expression read at one position of a domain. Its module config may put a point value on a port, for another module to read."
+      "description": "Named values of the solution at a point: an expression read at one point of a domain. Its module config may put a point value on a port, for another module to read."
     },
     "outputs": {
       "type": "array",
@@ -114,7 +114,7 @@
       "description": "A name usable in an expression: a letter, then letters, digits or underscores; not x, y, z or t, which are the coordinates and time."
     },
     "expression": {
-      "description": "A SymPy expression, written as a string, or a number. laplace(V), div(D*grad(V)) and grad(V) are the coordinate-free operators (on a segment, Derivative(V, x, 2), Derivative(D*Derivative(V, x), x) and Derivative(V, x)); Derivative(V, x, 2) may also be written directly. Heaviside, exp, Piecewise and the other SymPy functions are available.",
+      "description": "A SymPy expression, written as a string, or a number. laplace(V), div(D*grad(V)) and grad(V) are the coordinate-free operators (on a straight line, Derivative(V, x, 2), Derivative(D*Derivative(V, x), x) and Derivative(V, x)); in 2D laplace(V) is Derivative(V, x, 2) + Derivative(V, y, 2), and grad appears only inside div as a coefficient times grad of a field. Derivative(V, x, 2) may also be written directly. Heaviside, exp, Piecewise and the other SymPy functions are available.",
       "oneOf": [
         {
           "type": "string",
@@ -175,7 +175,7 @@
           "description": "Units, for reading only (not checked)."
         },
         "initial": {
-          "description": "The field at t = 0: an expression in x and the parameters, or steady_state (the field and the membrane states at which every time derivative is zero).",
+          "description": "The field at t = 0: an expression in the coordinates (x; x and y in 2D) and the parameters, or steady_state (the field and the membrane states at which every time derivative is zero).",
           "anyOf": [
             {
               "$ref": "#/$defs/expression"
@@ -210,7 +210,7 @@
         },
         "rhs": {
           "$ref": "#/$defs/expression",
-          "description": "The right-hand side: may use the operators and derivatives in x of the fields up to second order, the parameters, the local terms and the membranes' outputs."
+          "description": "The right-hand side: may use the operators and derivatives in space of the fields up to second order, the parameters, the local terms and the membranes' outputs."
         },
         "description": {
           "type": "string",
@@ -222,22 +222,15 @@
       "type": "object",
       "required": [
         "name",
-        "length"
+        "mesh"
       ],
       "additionalProperties": false,
       "properties": {
         "name": {
           "$ref": "#/$defs/symbol"
         },
-        "geometry": {
-          "enum": [
-            "segment"
-          ],
-          "description": "The domain's shape: segment (a 1D interval of the given length, with ends start and end). Default segment."
-        },
-        "length": {
-          "$ref": "#/$defs/expression",
-          "description": "A segment's length: an expression in the parameters."
+        "mesh": {
+          "$ref": "#/$defs/mesh"
         },
         "parameters": {
           "type": "object",
@@ -255,32 +248,11 @@
         }
       }
     },
-    "end": {
-      "type": "object",
-      "required": [
-        "domain",
-        "end"
-      ],
-      "additionalProperties": false,
-      "properties": {
-        "domain": {
-          "$ref": "#/$defs/symbol",
-          "description": "The domain."
-        },
-        "end": {
-          "enum": [
-            "start",
-            "end"
-          ],
-          "description": "start is x = 0, end is x = the domain's length."
-        }
-      }
-    },
     "boundary_condition": {
       "type": "object",
       "required": [
         "domain",
-        "end",
+        "boundary",
         "field",
         "type",
         "value"
@@ -291,12 +263,10 @@
           "$ref": "#/$defs/symbol",
           "description": "The domain."
         },
-        "end": {
-          "enum": [
-            "start",
-            "end"
-          ],
-          "description": "start is x = 0, end is x = the domain's length."
+        "boundary": {
+          "type": "string",
+          "pattern": "^[a-z_]+$",
+          "description": "A boundary of the domain's mesh: start or end of a straight_line; left, right, bottom or top of a rectangle."
         },
         "field": {
           "$ref": "#/$defs/symbol",
@@ -307,7 +277,7 @@
             "dirichlet",
             "neumann"
           ],
-          "description": "dirichlet sets the field's value; neumann sets its derivative along the outward normal (d/dx at the end, -d/dx at the start). A sealed cable end is neumann 0."
+          "description": "dirichlet sets the field's value; neumann sets its derivative along the outward normal (d/dx at a straight line's end, -d/dx at its start; on a rectangle, -d/dx left, d/dx right, -d/dy bottom, d/dy top). A sealed cable end is neumann 0."
         },
         "value": {
           "$ref": "#/$defs/expression",
@@ -326,9 +296,9 @@
           "type": "array",
           "minItems": 2,
           "items": {
-            "$ref": "#/$defs/end"
+            "$ref": "#/$defs/domain_boundary"
           },
-          "description": "The domain ends that meet at the join."
+          "description": "The domain boundaries that meet at the join."
         }
       }
     },
@@ -343,16 +313,12 @@
           "$ref": "#/$defs/symbol",
           "description": "The domain."
         },
-        "from": {
-          "$ref": "#/$defs/expression",
-          "description": "Where the region starts on the domain (default 0)."
-        },
-        "to": {
-          "$ref": "#/$defs/expression",
-          "description": "Where it ends (default the domain's length)."
+        "subdomain": {
+          "$ref": "#/$defs/shape",
+          "description": "The part of the domain: a shape of the same type as its mesh (a straight_line on a straight_line, a rectangle on a rectangle). Default the whole domain."
         }
       },
-      "description": "A part of a domain: on a segment, the interval [from, to]."
+      "description": "A part of a domain."
     },
     "local_term": {
       "type": "object",
@@ -368,7 +334,7 @@
         },
         "expression": {
           "$ref": "#/$defs/expression",
-          "description": "Its value on its regions: an expression in x, t, the fields and the parameters."
+          "description": "Its value on its regions: an expression in the coordinates, t, the fields and the parameters."
         },
         "regions": {
           "type": "array",
@@ -388,7 +354,7 @@
       "type": "object",
       "required": [
         "domain",
-        "x"
+        "coordinates"
       ],
       "additionalProperties": false,
       "properties": {
@@ -396,9 +362,14 @@
           "$ref": "#/$defs/symbol",
           "description": "The domain."
         },
-        "x": {
-          "$ref": "#/$defs/expression",
-          "description": "The position on the domain: an expression in the parameters."
+        "coordinates": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 3,
+          "items": {
+            "$ref": "#/$defs/expression"
+          },
+          "description": "The point: one expression in the parameters per coordinate of the domain ([x], or [x, y] in 2D)."
         }
       }
     },
@@ -448,7 +419,7 @@
           "additionalProperties": {
             "$ref": "#/$defs/expression"
           },
-          "description": "CellML variable to the expression that sets it at each node: in the fields, the parameters, x, t and the local terms."
+          "description": "CellML variable to the expression that sets it at each node: in the fields, the parameters, the coordinates, t and the local terms."
         },
         "outputs": {
           "type": "object",
@@ -539,6 +510,105 @@
         "description": {
           "type": "string",
           "description": "What the value is."
+        }
+      }
+    },
+    "straight_line": {
+      "type": "object",
+      "required": [
+        "type",
+        "boundaries"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "dim": {
+          "const": 1,
+          "description": "The dimension: 1."
+        },
+        "type": {
+          "const": "straight_line"
+        },
+        "boundaries": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "$ref": "#/$defs/expression"
+          },
+          "description": "[a, b]: x runs from a (the boundary start) to b (the boundary end), expressions in the parameters."
+        }
+      },
+      "description": "A straight line in x from a to b; its boundaries are start (x = a) and end (x = b)."
+    },
+    "rectangle": {
+      "type": "object",
+      "required": [
+        "type",
+        "corners"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "dim": {
+          "const": 2,
+          "description": "The dimension: 2."
+        },
+        "type": {
+          "const": "rectangle"
+        },
+        "corners": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "items": {
+              "$ref": "#/$defs/expression"
+            }
+          },
+          "description": "[[x0, y0], [x1, y1]]: the lower-left and upper-right corners, expressions in the parameters."
+        }
+      },
+      "description": "A rectangle [x0, x1] x [y0, y1]; its boundaries are left (x = x0), right (x = x1), bottom (y = y0) and top (y = y1)."
+    },
+    "shape": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/straight_line"
+        },
+        {
+          "$ref": "#/$defs/rectangle"
+        }
+      ]
+    },
+    "mesh": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/shape"
+        }
+      ],
+      "required": [
+        "dim"
+      ],
+      "description": "A domain's mesh: its dimension (dim), shape (type) and bounds. Shapes: straight_line (1D), rectangle (2D); more shapes (a box in 3D, a mesh read from a vtk file) can be added as types."
+    },
+    "domain_boundary": {
+      "type": "object",
+      "required": [
+        "domain",
+        "boundary"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "domain": {
+          "$ref": "#/$defs/symbol",
+          "description": "The domain."
+        },
+        "boundary": {
+          "type": "string",
+          "pattern": "^[a-z_]+$",
+          "description": "A boundary of the domain's mesh: start or end of a straight_line; left, right, bottom or top of a rectangle."
         }
       }
     }

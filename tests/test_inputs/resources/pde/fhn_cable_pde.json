@@ -9,13 +9,19 @@
   ],
   "fields": [{"name": "V", "initial": "1/(1 + exp((x - x0)/sqrt(2*D)))"}],
   "equations": [{"field": "V", "lhs": "Derivative(V, t)", "rhs": "D*Derivative(V, x, 2) - I_ion"}],
-  "domains": [{"name": "cable", "length": "L"}],
+  "domains": [{"name": "cable", "mesh": {"dim": 1, "type": "straight_line", "boundaries": [0, "L"]}}],
   "boundary_conditions": [
-    {"domain": "cable", "end": "start", "field": "V", "type": "neumann", "value": 0},
-    {"domain": "cable", "end": "end", "field": "V", "type": "neumann", "value": 0}
+    {"domain": "cable", "boundary": "start", "field": "V", "type": "neumann", "value": 0},
+    {"domain": "cable", "boundary": "end", "field": "V", "type": "neumann", "value": 0}
   ],
-  "membranes": [{"name": "fhn", "cellml": "fhn_membrane.cellml", "domains": ["cable"],
-                 "inputs": {"membrane/V": "V"},
-                 "outputs": {"I_ion": "membrane/I_ion"}}],
-  "outputs": [{"name": "V_mid", "expression": "V", "point": {"domain": "cable", "x": "L/2"}}]
+  "membranes": [
+    {
+      "name": "fhn",
+      "cellml": "fhn_membrane.cellml",
+      "domains": ["cable"],
+      "inputs": {"membrane/V": "V"},
+      "outputs": {"I_ion": "membrane/I_ion"}
+    }
+  ],
+  "outputs": [{"name": "V_mid", "expression": "V", "point": {"domain": "cable", "coordinates": ["L/2"]}}]
 }

@@ -8,8 +8,9 @@ nothing connected it is a parameter, as a CellML boundary_condition is. Every ot
 a ``constant`` or ``global_constant``. A port's variable is an in variable or one of the
 definition's ``point_values``, which the connected module reads. Values come from the parameters
 file (``<var>_<row>``) or the entry's ``default_parameterisation``, as for a CellML module, never
-from the definition. The domain lengths in those values set the node counts. Its ``pde`` block
-says how to discretise::
+from the definition. The domains' bounds in those values set the node counts. Finite differences
+discretise it, so its domains are straight lines; a rectangle (2D) is refused, as finite elements
+are not in the C++ generator. Its ``pde`` block says how to discretise::
 
     "pde": {"method": "finite_difference", "dx": 0.01, "grid": "vertex", "minimum_cells": 3,
             "schemes": {"c:1": {"offsets": [-1, 0]}}}

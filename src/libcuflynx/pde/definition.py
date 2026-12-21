@@ -5,15 +5,21 @@ A PDE definition (``<name>_pde.json``, ``schemas/pde_definition.schema.json``) r
 the file's own names (a parameter called ``S`` or ``E`` stays a symbol, never SymPy's constant)
 and checks what the schema cannot: that names are defined once and used where they are
 available, that derived parameters have no cycles, that each field has one equation of the form
-``c * Derivative(u, t) = rhs``, that every free domain end has its boundary conditions, and that
-the membranes' CellML variables exist. Fields are SymPy functions ``u(x, t)``; everything else
-is a plain symbol.
+``c * Derivative(u, t) = rhs``, that every free domain boundary has its boundary conditions, and
+that the membranes' CellML variables exist.
+
+Each domain is a mesh shape (:data:`SHAPES`): a ``straight_line`` from ``a`` to ``b`` in x
+(boundaries ``start`` and ``end``) or a ``rectangle`` with corners ``(x0, y0)``, ``(x1, y1)``
+(boundaries ``left``, ``right``, ``bottom``, ``top``). Every domain of a definition has the same
+dimension; fields are SymPy functions ``u(x, t)`` in 1D and ``u(x, y, t)`` in 2D, everything else
+a plain symbol. Regions (where a local term or a membrane acts) are shapes of the same kind,
+points are coordinates.
 
 The equations keep the coordinate-free operators ``laplace``, ``grad`` and ``div`` as written
 (:attr:`PDEDefinition.rhs_written`, for a discretiser that works on them, such as finite
-elements); :attr:`PDEDefinition.rhs` has them in x, as every domain is a segment in this
-version. Discretisers read the returned :class:`PDEDefinition`; its parameters stay symbols in
-the equations, so a solver can set those a module config puts on a port at every step.
+elements); :attr:`PDEDefinition.rhs` has them in the coordinates (:func:`in_coordinates`).
+Discretisers read the returned :class:`PDEDefinition`; its parameters stay symbols in the
+equations, so a solver can set those a module config puts on a port at every step.
 '''
 
 import ast
@@ -28,7 +34,13 @@ from libcuflynx.errors import CAInputError
 from libcuflynx.schemas import PDE_DEFINITION_SCHEMA
 from libcuflynx.schemas.validation import SchemaValidationError, validate
 
-X, T = sp.symbols('x t', real=True)
+X, Y, T = sp.symbols('x y t', real=True)
+#: the coordinates, by axis
+COORDINATES = (X, Y)
+#: mesh and region shapes: type -> (dimension, {boundary name: (axis, 0 at the lower end or 1
+#: at the upper)})
+SHAPES = {'straight_line': (1, {'start': (0, 0), 'end': (0, 1)}),
+          'rectangle': (2, {'left': (0, 0), 'right': (0, 1), 'bottom': (1, 0), 'top': (1, 1)})}
 
 #: SymPy functions an expression may call (Derivative is checked separately)
 FUNCTIONS = ('Derivative', 'exp', 'log', 'sqrt', 'sin', 'cos', 'tan', 'sinh', 'cosh', 'tanh',
@@ -39,29 +51,84 @@ OPERATORS = {name: sp.Function(name) for name in ('laplace', 'grad', 'div')}
 CONSTANTS = {'pi': sp.pi}
 
 
-def on_segment(expr):
-    '''``expr`` with the operators written in x: ``grad(u)`` is ``Derivative(u, x)``,
-    ``div(F)`` is ``Derivative(F, x)`` (evaluated, so ``div(D*grad(u))`` with a constant D is
-    ``D*Derivative(u, (x, 2))``) and ``laplace(u)`` is ``div(grad(u))``.'''
-    rules = {'grad': lambda u: sp.Derivative(u, X),
-             'div': lambda F: sp.diff(F, X),
-             'laplace': lambda u: sp.diff(u, X, 2)}
-    return expr.replace(lambda e: isinstance(e, sp.core.function.AppliedUndef)
-                        and str(e.func) in rules, lambda e: rules[str(e.func)](*e.args))
+def _applied(name):
+    return lambda e: isinstance(e, sp.core.function.AppliedUndef) and str(e.func) == name
+
+
+def in_coordinates(expr, dim, where='the equation'):
+    '''``expr`` with the operators written in the first ``dim`` coordinates: ``laplace(u)`` is
+    the sum of ``Derivative(u, (x_i, 2))``; ``div(F)`` the sum of ``Derivative(F_i, x_i)``, with
+    ``F_i`` being ``F`` with each ``grad(u)`` replaced by ``Derivative(u, x_i)`` (evaluated, so
+    ``div(D*grad(u))`` with a constant D is ``D*laplace(u)``). In 1D, ``grad(u)`` is
+    ``Derivative(u, x)`` and a flux in div may be any scalar (``div(D*grad(c) - v*c)``). In 2D
+    a flux must be a sum of coefficients times gradients, and ``grad`` appears only inside
+    ``div`` (a vector velocity is not supported yet).'''
+    xs = COORDINATES[:dim]
+    is_grad = _applied('grad')
+
+    def component(F, x):
+        return F.replace(is_grad, lambda e: sp.Derivative(e.args[0], x))
+
+    def div(F):
+        if dim > 1 and sp.expand(F.replace(is_grad, lambda e: sp.S.Zero)) != 0:
+            raise CAInputError(f'{where}: div({F}) has a flux that is not a coefficient times '
+                               f'grad of a field; in {dim}D only such fluxes are supported.')
+        return sp.Add(*[sp.diff(component(F, x), x) for x in xs])
+
+    def grad(u):
+        if dim > 1:
+            raise CAInputError(f'{where}: grad({u}) is a vector in {dim}D; use it inside div '
+                               f'(div(D*grad({u}))).')
+        return sp.Derivative(u, X)
+
+    out = expr.replace(_applied('laplace'), lambda e: sp.Add(*[sp.diff(e.args[0], x, 2)
+                                                               for x in xs]))
+    out = out.replace(_applied('div'), lambda e: div(e.args[0]))
+    return out.replace(is_grad, lambda e: grad(e.args[0]))
+
+
+@dataclass
+class Shape:
+    '''A mesh or a region: a ``straight_line`` or a ``rectangle`` (:data:`SHAPES`), from its
+    lower corner to its upper corner (expressions in the parameters, one per axis).'''
+    type: str
+    lower: tuple
+    upper: tuple
+
+    @property
+    def dim(self):
+        return len(self.lower)
+
+    @property
+    def boundaries(self):
+        '''``{name: (axis, 0 or 1)}``: the lower (0) or upper (1) side on that axis.'''
+        return SHAPES[self.type][1]
+
+    @property
+    def length(self):
+        return self.upper[0] - self.lower[0]
+
+    def xreplace(self, subs):
+        return Shape(self.type, tuple(sp.sympify(v).xreplace(subs) for v in self.lower),
+                     tuple(sp.sympify(v).xreplace(subs) for v in self.upper))
 
 
 @dataclass
 class Domain:
     name: str
-    length: sp.Expr
+    mesh: Shape
     parameters: dict  # name -> Expr, overriding the defaults on this domain
-    geometry: str = 'segment'
+
+    @property
+    def length(self):
+        '''A straight line's length.'''
+        return self.mesh.length
 
 
 @dataclass
 class BoundaryCondition:
     domain: str
-    end: str  # 'start' or 'end'
+    boundary: str  # a name of the domain's boundaries (start, end; left, right, bottom, top)
     field: str
     type: str  # 'dirichlet' or 'neumann' (outward normal derivative)
     value: sp.Expr
@@ -70,8 +137,7 @@ class BoundaryCondition:
 @dataclass
 class Region:
     domain: str
-    start: sp.Expr
-    stop: sp.Expr
+    shape: Shape
 
 
 @dataclass
@@ -96,7 +162,12 @@ class Output:
     name: str
     expression: sp.Expr
     domain: str
-    x: sp.Expr = None  # None: recorded at every node of the domain (an output only)
+    coordinates: tuple = None  # None: recorded at every node of the domain (an output only)
+
+    @property
+    def x(self):
+        '''The point's x (all of it on a straight line).'''
+        return None if self.coordinates is None else self.coordinates[0]
 
 
 @dataclass
@@ -105,13 +176,13 @@ class PDEDefinition:
     parameters: dict  # name -> value, or None when the definition gives none
     derived: dict  # name -> Expr in the parameters, fully expanded
     fields: list  # field names, in file order
-    initial: dict  # field -> Expr in x and parameters, or 'steady_state'
+    initial: dict  # field -> Expr in the coordinates and parameters, or 'steady_state'
     time_coefficients: dict  # field -> Expr: lhs = coefficient * Derivative(field, t)
-    rhs: dict  # field -> Expr, the operators written in x
+    rhs: dict  # field -> Expr, the operators written in the coordinates
     rhs_written: dict  # field -> Expr, with laplace, grad and div as written
     domains: list
     boundary_conditions: list
-    interfaces: list  # each a list of (domain, end)
+    interfaces: list  # each a list of (domain, boundary)
     local_terms: list
     membranes: list
     point_values: list  # Output, each read at a point
@@ -119,8 +190,16 @@ class PDEDefinition:
     path: str = ''
     symbols: dict = dc_field(default_factory=dict)  # every name -> its SymPy object
 
+    @property
+    def dim(self):
+        return self.domains[0].mesh.dim
+
+    @property
+    def coordinates(self):
+        return COORDINATES[:self.dim]
+
     def function(self, name):
-        '''The SymPy function ``name(x, t)`` of field ``name``.'''
+        '''The SymPy function ``name(x, t)`` (``name(x, y, t)`` in 2D) of field ``name``.'''
         return self.symbols[name]
 
     def domain(self, name):
@@ -176,9 +255,9 @@ class PDEDefinition:
         return [m for m in self.membranes if domain in m.domains]
 
     def max_x_order(self, field):
-        '''The highest derivative in x of ``field`` in any equation.'''
+        '''The highest derivative in the coordinates of ``field`` in any equation.'''
         u = self.function(field)
-        orders = [d.variable_count[0][1] for rhs in self.rhs.values()
+        orders = [d.derivative_count for rhs in self.rhs.values()
                   for d in rhs.atoms(sp.Derivative) if d.expr == u]
         return max(orders, default=0)
 
@@ -204,7 +283,7 @@ class _Parser:
 
     def __call__(self, value, allowed, where):
         '''Parse ``value`` (a string or a number), which may use the names in ``allowed``
-        (plus x and t when listed there).'''
+        (plus the coordinates and t when listed there).'''
         where = f'{self.where_file}: {where}'
         if not isinstance(value, str):
             return sp.sympify(value)
@@ -216,7 +295,7 @@ class _Parser:
                                f'({", ".join(FUNCTIONS + tuple(OPERATORS))}).')
         bad = sorted(n for n in used if n not in allowed and n not in CONSTANTS)
         if bad:
-            known = [n for n in bad if n in self.symbols or n in ('x', 't')]
+            known = [n for n in bad if n in self.symbols or n in ('x', 'y', 'z', 't')]
             if known:
                 raise CAInputError(f'{where}: {value!r} uses {", ".join(known)}, which cannot be '
                                    f'used here; this expression may use: {", ".join(sorted(allowed))}.')
@@ -224,7 +303,7 @@ class _Parser:
                                f'(define it as a parameter, field, local term or membrane '
                                f'output).')
         names = {n: self.symbols[n] for n in used if n in self.symbols}
-        names.update(x=X, t=T, **CONSTANTS)
+        names.update(x=X, y=Y, t=T, **CONSTANTS)
         try:
             return parse_expr(value, local_dict={**self.functions, **names})
         except Exception as err:
@@ -267,13 +346,28 @@ def _cellml_variables(path, where):
     return found
 
 
-def _region(entry, lengths, parse, params, where):
+def _shape(spec, parse, params, where):
+    '''The :class:`Shape` a mesh or subdomain ``spec`` gives, its bounds in ``params``.'''
+    if spec['type'] == 'straight_line':
+        a, b = (parse(v, params, f'{where}, boundaries') for v in spec['boundaries'])
+        return Shape('straight_line', (a,), (b,))
+    lower, upper = (tuple(parse(v, params, f'{where}, corners') for v in corner)
+                    for corner in spec['corners'])
+    return Shape(spec['type'], lower, upper)
+
+
+def _region(entry, meshes, parse, params, where):
+    '''A :class:`Region`: ``entry['subdomain']`` of its domain, or all of it.'''
     domain = entry['domain']
-    if domain not in lengths:
+    if domain not in meshes:
         raise CAInputError(f'{where}: domain {domain!r} is not one of the domains.')
-    start = parse(entry.get('from', 0), params, f'{where}, from')
-    stop = parse(entry['to'], params, f'{where}, to') if 'to' in entry else lengths[domain]
-    return Region(domain, start, stop)
+    if 'subdomain' not in entry:
+        return Region(domain, meshes[domain])
+    shape = _shape(entry['subdomain'], parse, params, f'{where}, subdomain')
+    if shape.type != meshes[domain].type:
+        raise CAInputError(f'{where}: a subdomain of domain {domain!r} is a '
+                           f'{meshes[domain].type}, like its mesh, not a {shape.type}.')
+    return Region(domain, shape)
 
 
 def _derived(doc, parse, params, where):
@@ -312,22 +406,30 @@ def parse_pde_definition(doc, path=''):
     membrane_outputs = [name for m in doc.get('membranes', []) for name in m['outputs']]
     domain_names = [d['name'] for d in doc['domains']]
     _check_unique(domain_names, 'domain', where)
+    dims = {d['mesh']['dim'] for d in doc['domains']}
+    if len(dims) > 1:
+        raise CAInputError(f'{where}: the domains have meshes of dimensions '
+                           f'{", ".join(map(str, sorted(dims)))}; all have the same.')
+    dim = dims.pop()
+    coordinates = COORDINATES[:dim]
+    coordinate_names = {str(x) for x in coordinates}
     _check_unique(parameter_names + fields + local_names
                   + [p['name'] for p in doc.get('point_values', [])]
                   + list(dict.fromkeys(membrane_outputs)), 'name', where)
 
     symbols = {name: sp.Symbol(name, real=True)
                for name in parameter_names + local_names + membrane_outputs}
-    symbols.update({name: sp.Function(name)(X, T) for name in fields})
+    symbols.update({name: sp.Function(name)(*coordinates, T) for name in fields})
     parse = _Parser(symbols, where)
 
     params = set(parameter_names)
     derived = _derived(doc, parse, params, where)
-    state = params | set(fields) | {'x', 't'}
+    state = params | set(fields) | coordinate_names | {'t'}
     with_outputs = state | set(membrane_outputs)
+    at_point = with_outputs - coordinate_names - {'t'}
     everything = with_outputs | set(local_names)
 
-    domains, lengths = [], {}
+    domains, meshes = [], {}
     for d in doc['domains']:
         here = f'domain {d["name"]}'
         own = {}
@@ -335,13 +437,20 @@ def parse_pde_definition(doc, path=''):
             if key not in params:
                 raise CAInputError(f'{where}: {here} sets {key!r}, which is not a parameter.')
             own[key] = parse(value, params, f'{here}, parameter {key}')
-        lengths[d['name']] = parse(d['length'], params, f'{here}, length')
-        domains.append(Domain(d['name'], lengths[d['name']], own, d.get('geometry', 'segment')))
+        meshes[d['name']] = _shape(d['mesh'], parse, params, f'{here}, mesh')
+        domains.append(Domain(d['name'], meshes[d['name']], own))
 
     def check_domain(name, here):
-        if name not in lengths:
+        if name not in meshes:
             raise CAInputError(f'{where}: {here} names domain {name!r}, which is not one of the '
                                f'domains ({", ".join(domain_names)}).')
+
+    def check_boundary(domain, name, here):
+        check_domain(domain, here)
+        if name not in meshes[domain].boundaries:
+            raise CAInputError(f'{where}: {here} names boundary {name!r}; a '
+                               f'{meshes[domain].type} has boundaries '
+                               f'{", ".join(meshes[domain].boundaries)}.')
 
     def check_field(name, here):
         if name not in fields:
@@ -352,7 +461,8 @@ def parse_pde_definition(doc, path=''):
     for f in doc['fields']:
         value = f['initial']
         initial[f['name']] = (value if value == 'steady_state' else
-                              parse(value, params | {'x'}, f'field {f["name"]}, initial'))
+                              parse(value, params | coordinate_names,
+                                    f'field {f["name"]}, initial'))
 
     time_coefficients, rhs, rhs_written = {}, {}, {}
     for eq in doc['equations']:
@@ -371,12 +481,13 @@ def parse_pde_definition(doc, path=''):
                                f'free of derivatives times Derivative({name}, t).')
         written = parse(eq['rhs'], everything, f'{here}, rhs')
         for op in written.atoms(sp.core.function.AppliedUndef):
-            bad = sorted({s.name for s in op.args[0].free_symbols} - params - {'x', 't'})
+            bad = sorted({s.name for s in op.args[0].free_symbols} - params - coordinate_names
+                         - {'t'})
             if str(op.func) == 'div' and bad:
                 raise CAInputError(f'{where}: {here} takes div of {op.args[0]}, which uses '
-                                   f'{", ".join(bad)}; inside div only fields, parameters, x and '
-                                   f't may appear.')
-        right = on_segment(written)
+                                   f'{", ".join(bad)}; inside div only fields, parameters, the '
+                                   f'coordinates and t may appear.')
+        right = in_coordinates(written, dim, f'{where}: {here}')
         for d in right.atoms(sp.Derivative):
             variables = [v for v, _ in d.variable_count]
             if T in variables:
@@ -387,38 +498,42 @@ def parse_pde_definition(doc, path=''):
                                    f'differentiated.')
             if d.derivative_count > 2:
                 raise CAInputError(f'{where}: {here} has a derivative of order '
-                                   f'{d.derivative_count} in x; the highest allowed is 2.')
+                                   f'{d.derivative_count} in space; the highest allowed is 2.')
         time_coefficients[name], rhs[name], rhs_written[name] = coefficient, right, written
     missing = [f for f in fields if f not in rhs]
     if missing:
         raise CAInputError(f'{where}: field(s) {", ".join(missing)} have no equation.')
 
     interfaces, joined = [], set()
+    if dim > 1 and doc.get('interfaces'):
+        raise CAInputError(f'{where}: interfaces join straight_line domains; in {dim}D make the '
+                           f'domains one mesh.')
     for i, entry in enumerate(doc.get('interfaces', [])):
         ends = []
         for e in entry['ends']:
-            check_domain(e['domain'], f'interface {i + 1}')
-            key = (e['domain'], e['end'])
+            check_boundary(e['domain'], e['boundary'], f'interface {i + 1}')
+            key = (e['domain'], e['boundary'])
             if key in joined:
-                raise CAInputError(f'{where}: the {e["end"]} of domain {e["domain"]!r} is in more '
-                                   f'than one interface, or twice in one.')
+                raise CAInputError(f'{where}: the {e["boundary"]} of domain {e["domain"]!r} is in '
+                                   f'more than one interface, or twice in one.')
             joined.add(key)
             ends.append(key)
         interfaces.append(ends)
 
     bcs, seen = [], set()
     for bc in doc['boundary_conditions']:
-        here = f'the boundary condition on {bc["field"]} at the {bc["end"]} of {bc["domain"]}'
-        check_domain(bc['domain'], here)
+        here = (f'the boundary condition on {bc["field"]} at the {bc["boundary"]} of '
+                f'{bc["domain"]}')
+        check_boundary(bc['domain'], bc['boundary'], here)
         check_field(bc['field'], here)
-        key = (bc['domain'], bc['end'], bc['field'])
+        key = (bc['domain'], bc['boundary'], bc['field'])
         if key in seen:
             raise CAInputError(f'{where}: {here} is given more than once.')
         if key[:2] in joined:
-            raise CAInputError(f'{where}: {here} is at an end an interface joins; an interface '
-                               f'sets the conditions there.')
+            raise CAInputError(f'{where}: {here} is at a boundary an interface joins; an '
+                               f'interface sets the conditions there.')
         seen.add(key)
-        bcs.append(BoundaryCondition(bc['domain'], bc['end'], bc['field'], bc['type'],
+        bcs.append(BoundaryCondition(bc['domain'], bc['boundary'], bc['field'], bc['type'],
                                      parse(bc['value'], params | {'t'},
                                            f'{here}, value')))
 
@@ -431,17 +546,17 @@ def parse_pde_definition(doc, path=''):
     for name in fields:
         if definition.max_x_order(name) == 2:
             for d in domain_names:
-                for end in ('start', 'end'):
-                    if (d, end) not in joined and (d, end, name) not in seen:
-                        raise CAInputError(f'{where}: the {end} of domain {d!r} needs a boundary '
-                                           f'condition on {name} (its equation is second order '
-                                           f'in x), or an interface.')
+                for side in meshes[d].boundaries:
+                    if (d, side) not in joined and (d, side, name) not in seen:
+                        raise CAInputError(f'{where}: the {side} of domain {d!r} needs a '
+                                           f'boundary condition on {name} (its equation is '
+                                           f'second order in space), or an interface.')
 
     for term in doc.get('local_terms', []):
         here = f'local term {term["name"]}'
         definition.local_terms.append(LocalTerm(
             term['name'], parse(term['expression'], state, f'{here}, expression'),
-            [_region(r, lengths, parse, params, here) for r in term['regions']]))
+            [_region(r, meshes, parse, params, here) for r in term['regions']]))
 
     gives = {}  # (domain, output) -> the membrane giving it there
     base = os.path.dirname(os.path.abspath(path)) if path else os.getcwd()
@@ -449,7 +564,7 @@ def parse_pde_definition(doc, path=''):
     for i, m in enumerate(doc.get('membranes', [])):
         name = m.get('name', f'membrane{i + 1}')
         here = f'membrane {name}'
-        regions = ([_region(r, lengths, parse, params, here) for r in m['regions']]
+        regions = ([_region(r, meshes, parse, params, here) for r in m['regions']]
                    if 'regions' in m else None)
         on = list(dict.fromkeys(r.domain for r in regions)) if regions else m['domains']
         for d in on:
@@ -471,20 +586,26 @@ def parse_pde_definition(doc, path=''):
             {v: parse(e, inputs_allowed, f'{here}, input {v}') for v, e in m['inputs'].items()},
             dict(m['outputs']), regions))
 
+    def point(spec, here):
+        check_domain(spec['domain'], here)
+        if len(spec['coordinates']) != dim:
+            raise CAInputError(f'{where}: {here} has {len(spec["coordinates"])} coordinates; a '
+                               f'point of a {dim}D domain has {dim}.')
+        return tuple(parse(v, params, f'{here}, coordinates') for v in spec['coordinates'])
+
     for o in doc.get('point_values', []):
         here = f'point value {o["name"]}'
-        check_domain(o['point']['domain'], here)
         definition.point_values.append(Output(
-            o['name'], parse(o['expression'], with_outputs - {'x', 't'}, f'{here}, expression'),
-            o['point']['domain'], parse(o['point']['x'], params, f'{here}, x')))
+            o['name'], parse(o['expression'], at_point, f'{here}, expression'),
+            o['point']['domain'], point(o['point'], here)))
 
     for o in doc.get('outputs', []):
         here = f'output {o["name"]}'
         domain = o['point']['domain'] if 'point' in o else o['domain']
         check_domain(domain, here)
         definition.outputs.append(Output(
-            o['name'], parse(o['expression'], with_outputs - {'x', 't'}, f'{here}, expression'),
-            domain, parse(o['point']['x'], params, f'{here}, x') if 'point' in o else None))
+            o['name'], parse(o['expression'], at_point, f'{here}, expression'),
+            domain, point(o['point'], here) if 'point' in o else None))
 
     for d in domain_names:
         given = {out for m in definition.membranes_on(d) for out in m.outputs}

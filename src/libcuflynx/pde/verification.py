@@ -11,12 +11,12 @@ expected order as the grid is refined.
 import numpy as np
 import sympy as sp
 
-from libcuflynx.pde.definition import X, T
+from libcuflynx.pde.definition import T
 
 
 def residual(pde, exact, domain, membrane_outputs=None):
     '''``{field: lhs - rhs}`` simplified, with each field replaced by ``exact[field]`` (a SymPy
-    expression in ``x`` and ``t``), the parameters by their values on ``domain``, and each
+    expression in the coordinates and ``t``), the parameters by their values on ``domain``, and each
     membrane output by ``membrane_outputs[name]`` (its closed form in the fields). All zero
     when ``exact`` solves the equations.'''
     values = {pde.symbols[k]: v for k, v in pde.domain_parameters(domain).items()}
@@ -31,17 +31,21 @@ def residual(pde, exact, domain, membrane_outputs=None):
 
 
 def boundary_residual(pde, exact):
-    '''``{(domain, end, field): residual}`` of each boundary condition with each field replaced
-    by ``exact[field]``; all zero when ``exact`` meets them.'''
+    '''``{(domain, boundary, field): residual}`` of each boundary condition with each field
+    replaced by ``exact[field]`` (in the coordinates and t), on that boundary; all zero when
+    ``exact`` meets them.'''
     out = {}
     for bc in pde.boundary_conditions:
         values = {pde.symbols[k]: v for k, v in pde.domain_parameters(bc.domain).items()}
+        mesh = pde.domain(bc.domain).mesh
+        axis, upper = mesh.boundaries[bc.boundary]
+        x = pde.coordinates[axis]
         u = exact[bc.field]
         if bc.type == 'neumann':
-            u = sp.diff(u, X) * (1 if bc.end == 'end' else -1)
-        at = pde.domain(bc.domain).length if bc.end == 'end' else 0
-        out[(bc.domain, bc.end, bc.field)] = sp.simplify(
-            (u.subs(X, at) - bc.value).subs(values))
+            u = sp.diff(u, x) * (1 if upper else -1)
+        at = (mesh.upper if upper else mesh.lower)[axis]
+        out[(bc.domain, bc.boundary, bc.field)] = sp.simplify(
+            (u.subs(x, at) - bc.value).subs(values))
     return out
 
 

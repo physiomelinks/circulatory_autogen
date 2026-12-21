@@ -7,17 +7,25 @@
     {"name": "D", "units": "m2_per_s", "description": "diffusivity"},
     {"name": "k", "units": "per_s", "description": "decay rate"},
     {"name": "L", "units": "metre", "description": "tube length"},
-    {"name": "c_in", "units": "mM", "description": "inlet concentration, set by the module upstream"}
+    {
+      "name": "c_in",
+      "units": "mM",
+      "description": "inlet concentration, set by the module upstream"
+    }
   ],
   "fields": [{"name": "c", "units": "mM", "initial": "0", "description": "concentration"}],
   "equations": [{"field": "c", "lhs": "Derivative(c, t)", "rhs": "div(D*grad(c) - v*c) - k*c"}],
-  "domains": [{"name": "tube", "length": "L"}],
+  "domains": [{"name": "tube", "mesh": {"dim": 1, "type": "straight_line", "boundaries": [0, "L"]}}],
   "boundary_conditions": [
-    {"domain": "tube", "end": "start", "field": "c", "type": "dirichlet", "value": "c_in"},
-    {"domain": "tube", "end": "end", "field": "c", "type": "neumann", "value": "0"}
+    {"domain": "tube", "boundary": "start", "field": "c", "type": "dirichlet", "value": "c_in"},
+    {"domain": "tube", "boundary": "end", "field": "c", "type": "neumann", "value": "0"}
   ],
   "point_values": [
-    {"name": "c_out", "expression": "c", "point": {"domain": "tube", "x": "L"},
-     "description": "outlet concentration"}
+    {
+      "name": "c_out",
+      "expression": "c",
+      "point": {"domain": "tube", "coordinates": ["L"]},
+      "description": "outlet concentration"
+    }
   ]
 }

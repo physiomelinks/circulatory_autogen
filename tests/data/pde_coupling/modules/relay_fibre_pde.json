@@ -3,89 +3,28 @@
   "name": "relay_fibre",
   "description": "A sealed FitzHugh-Nagumo fibre (dimensionless) for the relay example: the stimulus I_stim (set by a module connected to it) on its first L_stim, a synaptic current I_syn on its first L_syn through the receptors open in fraction r_syn (set by a synapse module), and its tip's V as the point value V_tip.",
   "parameters": [
-    {
-      "name": "D",
-      "description": "diffusivity"
-    },
-    {
-      "name": "L",
-      "description": "fibre length"
-    },
-    {
-      "name": "eps",
-      "description": "membrane recovery rate (slow, so a pulse propagates)"
-    },
-    {
-      "name": "I_stim",
-      "description": "stimulus current, on the first L_stim"
-    },
-    {
-      "name": "L_stim",
-      "description": "stimulated length"
-    },
-    {
-      "name": "r_syn",
-      "description": "the synapse's open receptor fraction"
-    },
-    {
-      "name": "g_syn",
-      "description": "synaptic conductance"
-    },
-    {
-      "name": "E_syn",
-      "description": "synaptic reversal potential"
-    },
-    {
-      "name": "L_syn",
-      "description": "length of membrane with synapses"
-    }
+    {"name": "D", "description": "diffusivity"},
+    {"name": "L", "description": "fibre length"},
+    {"name": "eps", "description": "membrane recovery rate (slow, so a pulse propagates)"},
+    {"name": "I_stim", "description": "stimulus current, on the first L_stim"},
+    {"name": "L_stim", "description": "stimulated length"},
+    {"name": "r_syn", "description": "the synapse's open receptor fraction"},
+    {"name": "g_syn", "description": "synaptic conductance"},
+    {"name": "E_syn", "description": "synaptic reversal potential"},
+    {"name": "L_syn", "description": "length of membrane with synapses"}
   ],
-  "fields": [
-    {
-      "name": "V",
-      "initial": "0",
-      "description": "membrane potential"
-    }
-  ],
-  "equations": [
-    {
-      "field": "V",
-      "lhs": "Derivative(V, t)",
-      "rhs": "D*Derivative(V, x, 2) - I_ion + stim - I_syn"
-    }
-  ],
-  "domains": [
-    {
-      "name": "fibre",
-      "length": "L"
-    }
-  ],
+  "fields": [{"name": "V", "initial": "0", "description": "membrane potential"}],
+  "equations": [{"field": "V", "lhs": "Derivative(V, t)", "rhs": "D*Derivative(V, x, 2) - I_ion + stim - I_syn"}],
+  "domains": [{"name": "fibre", "mesh": {"dim": 1, "type": "straight_line", "boundaries": [0, "L"]}}],
   "boundary_conditions": [
-    {
-      "domain": "fibre",
-      "end": "start",
-      "field": "V",
-      "type": "neumann",
-      "value": 0
-    },
-    {
-      "domain": "fibre",
-      "end": "end",
-      "field": "V",
-      "type": "neumann",
-      "value": 0
-    }
+    {"domain": "fibre", "boundary": "start", "field": "V", "type": "neumann", "value": 0},
+    {"domain": "fibre", "boundary": "end", "field": "V", "type": "neumann", "value": 0}
   ],
   "local_terms": [
     {
       "name": "stim",
       "expression": "I_stim",
-      "regions": [
-        {
-          "domain": "fibre",
-          "to": "L_stim"
-        }
-      ],
+      "regions": [{"domain": "fibre", "subdomain": {"type": "straight_line", "boundaries": [0, "L_stim"]}}],
       "description": "the stimulus"
     }
   ],
@@ -93,45 +32,28 @@
     {
       "name": "fhn",
       "cellml": "../../../test_inputs/resources/pde/fhn_rest_membrane.cellml",
-      "domains": [
-        "fibre"
-      ],
-      "inputs": {
-        "membrane/V": "V",
-        "membrane/eps": "eps"
-      },
-      "outputs": {
-        "I_ion": "membrane/I_ion"
-      }
+      "domains": ["fibre"],
+      "inputs": {"membrane/V": "V", "membrane/eps": "eps"},
+      "outputs": {"I_ion": "membrane/I_ion"}
     },
     {
       "name": "synapse",
       "cellml": "synapse_current_membrane.cellml",
-      "regions": [
-        {
-          "domain": "fibre",
-          "to": "L_syn"
-        }
-      ],
+      "regions": [{"domain": "fibre", "subdomain": {"type": "straight_line", "boundaries": [0, "L_syn"]}}],
       "inputs": {
         "synapse_current/V": "V",
         "synapse_current/r_syn": "r_syn",
         "synapse_current/g_syn": "g_syn",
         "synapse_current/E_syn": "E_syn"
       },
-      "outputs": {
-        "I_syn": "synapse_current/I_syn"
-      }
+      "outputs": {"I_syn": "synapse_current/I_syn"}
     }
   ],
   "point_values": [
     {
       "name": "V_tip",
       "expression": "V",
-      "point": {
-        "domain": "fibre",
-        "x": "L"
-      },
+      "point": {"domain": "fibre", "coordinates": ["L"]},
       "description": "the tip's V"
     }
   ]
