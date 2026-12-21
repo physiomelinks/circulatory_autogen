@@ -36,11 +36,11 @@ typedef realtype sunrealtype;
 extern const char *PDE_STATE_NAMES[];
 {% for m in pde %}
 
-// The parameters, coefficients, in ports, membrane outputs and out ports of PDE module {{ m.row }}.
+// The parameters, coefficients, in variables, membrane outputs and point values of PDE module {{ m.row }}.
 struct PdeData{{ m.k }}
 {
     double p[{{ m.n_parameters }} + 1], c[{{ m.n_coefficients }} + 1], inp[{{ m.n_in_variables }} + 1];
-    double mo[{{ m.n_outputs }} + 1], out[{{ m.n_out }} + 1], delay[{{ m.n_out }} + 1];
+    double mo[{{ m.n_outputs }} + 1], out[{{ m.n_out }} + 1];
 {% for mb in m.membranes %}
     double v{{ loop.index0 }}[{{ mb.size }} + 1];
 {% endfor %}

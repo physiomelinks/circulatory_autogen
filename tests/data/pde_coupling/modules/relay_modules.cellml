@@ -28,4 +28,20 @@
             </apply>
         </math>
     </component>
+    <!-- A stimulus pulse for the PDE relay test: I_stim = I_stim_amp until t_stim_end, then 0.
+         A relay fibre applies it on its first L_stim. -->
+    <component name="stim_pulse">
+        <variable name="t" public_interface="in" units="second"/>
+        <variable name="I_stim_amp" public_interface="in" units="dimensionless"/>
+        <variable name="t_stim_end" public_interface="in" units="second"/>
+        <variable name="I_stim" public_interface="out" units="dimensionless"/>
+        <math xmlns="http://www.w3.org/1998/Math/MathML" xmlns:cellml="http://www.cellml.org/cellml/1.1#">
+            <apply><eq/><ci>I_stim</ci>
+                <piecewise>
+                    <piece><ci>I_stim_amp</ci><apply><lt/><ci>t</ci><ci>t_stim_end</ci></apply></piece>
+                    <otherwise><cn cellml:units="dimensionless">0</cn></otherwise>
+                </piecewise>
+            </apply>
+        </math>
+    </component>
 </model>

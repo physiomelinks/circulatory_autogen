@@ -206,6 +206,7 @@ class FiniteDifference:
         states, rates, initial, grids, membrane_nodes = [], [], [], [], []
         node_states = set()  # a dirichlet value may itself be a symbol (an in variable)
         node_outputs = {}  # domain -> per node {membrane output Symbol: its node Symbol}
+        defaults = {pde.symbols[k]: v for k, v in pde.parameters.items()}
 
         for domain in pde.domains:
             d, n = domain.name, self.nodes[domain.name]
@@ -271,7 +272,8 @@ class FiniteDifference:
                 out_subs = {}
                 for membrane in membranes:
                     w = sp.S.One if membrane.regions is None else weight(membrane.regions, i)
-                    if w == 0:  # outside its regions: its outputs are 0 here
+                    if not float(w.xreplace(defaults)):  # outside its regions (at the
+                        # parameters' values): its outputs are 0 here
                         out_subs.update({pde.symbols[k]: sp.S.Zero for k in membrane.outputs})
                         continue
                     outs = {name: sp.Symbol(f'{name}__{d}_{i}', real=True)

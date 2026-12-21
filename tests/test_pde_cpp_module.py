@@ -1,17 +1,18 @@
 '''PDE modules (``module_format: pde``) in the C++ generator.
 
 The fixture (tests/data/pde_coupling) is a tank -> tube -> tank model: a draining CellML tank
-sets the tube's inlet concentration (an in variable, the tube's dirichlet start value), the solute is
-carried along the tube (tube_transport_pde.json: advection, diffusion, decay; upwind finite
-differences), and the tube's outlet concentration (an out variable at x = L) feeds a second tank. The
-generated C++ model must give the same solution as scipy on the same discretised system.
+sets the tube's inlet concentration (the parameter c_in, a boundary_condition on the tube's in port
+and its dirichlet start value), the solute is carried along the tube (tube_transport_pde.json:
+advection, diffusion, decay; upwind finite differences), and the tube's outlet concentration (the
+point value c_out at x = L) feeds a second tank. The generated C++ model must give the same
+solution as scipy on the same discretised system.
 
 The relay (also in tests/data/pde_coupling) is two FitzHugh-Nagumo fibres (relay_fibre_pde.json,
-each node's membrane the CellML fhn_rest_membrane) joined by a CellML kinetic synapse: fibre A is
-stimulated, its tip's V reaches the synapse through an out variable delayed by the release delay
-d_rel, and the synapse's open fraction r is fibre B's in variable r_syn, a conductance on B's first
-SYN_LEN. Its reference is scipy on the same discretisation, with the membrane written in SymPy:
-fibre A alone, then the synapse and fibre B driven by A's tip at t - d_rel.'''
+each node's membrane the CellML fhn_rest_membrane) joined by a CellML kinetic synapse. A 0D CellML
+stim_pulse sets fibre A's parameter I_stim, a local term on its first L_stim; A's tip V (the point
+value V_tip) drives the synapse; the synapse's open fraction r sets fibre B's parameter r_syn,
+read by the membrane synapse_current on B's first L_syn (I_syn = g_syn r_syn (V - E_syn)). Its
+reference is scipy on the same discretisation, with the membranes written in SymPy.'''
 
 import json
 import os
@@ -89,7 +90,8 @@ def _modules_with(tmp_path, change):
 
 def test_an_in_port_dirichlet_end_is_not_a_state():
     '''The inlet node's value is the in variable c_in: the states start at the next node.'''
-    system = FiniteDifference.from_spacing(_tube(), 0.25, schemes=UPWIND).discretise()
+    system = FiniteDifference.from_spacing(_tube(), 0.25, schemes=UPWIND).discretise(
+        in_variables=['c_in'])
     assert [str(s) for s in system.states] == [f'c__tube_{i}' for i in range(1, 5)]
     assert sp.Symbol('c_in', real=True) not in system.states
     assert any(r.has(sp.Symbol('c_in', real=True)) for r in system.rates)
@@ -118,13 +120,17 @@ def _rename_c_out(entry):
 
 
 @pytest.mark.parametrize('change, message', [
-    (_rename_c_out, "'c_end' is not a coupling variable of"),
+    (_rename_c_out, "lists 'c_end', which is neither a parameter nor a point value of"),
     (lambda e: e['variables_and_units'].append(['h', 'metre', 'access', 'constant']),
-     "'h', which is neither a coupling variable nor a parameter"),
-    (lambda e: e['variables_and_units'][2].__setitem__(3, 'variable'), "'v' is listed as 'variable'"),
+     "'h', which is neither a parameter nor a point value"),
+    (lambda e: e['variables_and_units'][2].__setitem__(3, 'variable'),
+     "parameter 'v' is listed as 'variable'"),
     (lambda e: e['pde'].update(method='spectral'), 'pde.method is one of finite_difference'),
-    (lambda e: e['variables_and_units'][0].__setitem__(3, 'variable'),
-     "in variable 'c_in' is listed as 'variable'"),
+    # a module sets a parameter through a port only when it is a boundary_condition
+    (lambda e: e['variables_and_units'][0].__setitem__(3, 'constant'),
+     "port variable 'c_in' is a parameter listed as 'constant'"),
+    (lambda e: e['exit_ports'][0]['variables'].append('c_extra'),
+     'the port variable c_extra is not a variable for vessel type: transport_tube'),
 ])
 def test_a_bad_pde_module_config_is_reported(tmp_path, change, message):
     with pytest.raises(CAInputError, match=message):
@@ -148,7 +154,7 @@ def test_a_pde_parameter_without_a_value_is_reported_as_missing(tmp_path):
 def test_a_definition_used_on_its_own_needs_values():
     with pytest.raises(CAInputError, match='v, D, k, L, c_in has no value'):
         FiniteDifference.from_spacing(load_pde_definition(DEFINITION), 0.25)
-    with pytest.raises(CAInputError, match='h is not a parameter or in variable'):
+    with pytest.raises(CAInputError, match='h is not a parameter'):
         load_pde_definition(DEFINITION).with_values({'h': 1.0})
 
 
@@ -160,7 +166,8 @@ def _reference(times):
     '''The same model in scipy: both tanks' ODEs and the tube's rates, c_in the source tank and
     the sink fed by the tube's last node (x = L).'''
     from scipy.integrate import solve_ivp
-    system = FiniteDifference.from_spacing(_tube(), 0.025, schemes=UPWIND).discretise()
+    system = FiniteDifference.from_spacing(_tube(), 0.025, schemes=UPWIND).discretise(
+        in_variables=['c_in'])
     params = dict(zip(system.parameters, system.defaults))
     source, sink = sp.symbols('source sink')
     c_in = sp.Symbol('c_in', real=True)
@@ -196,7 +203,7 @@ def test_the_generated_model_matches_scipy(tank_tube_tank_run):
                           + [s[:, cs[f'tube/{n}']] for n in names])
     assert len(names) == 40
     assert np.max(np.abs(got - ref)) < 1e-6, np.max(np.abs(got - ref), axis=0)
-    # the out variable c_out is the tube's last node, written as a variable
+    # the point value c_out is the tube's last node, written as a variable
     np.testing.assert_allclose(v[:, cv['tube/c_out']], ref[:, -1], atol=1e-6)
     assert ref[-1, 1] > 0.05  # the pulse reached the sink
 
@@ -204,68 +211,83 @@ def test_the_generated_model_matches_scipy(tank_tube_tank_run):
 def test_a_pde_model_solves_with_klu_and_its_in_variable_rows_reach_the_cellml_columns(tmp_path):
     code = (_generate(tmp_path) / 'model0d.cpp').read_text()
     assert 'SUNLinSol_KLU(y, matrix, context)' in code and 'CVodeSetJacFn(solver, cvodeJac)' in code
-    # the tube's in variable (the source tank's concentration) enters its first node's rate only
+    # the tube's c_in (the source tank's concentration) enters its first node's rate only
     rows = re.search(r'inVariableRows\[\] = \{ ([^}]*) \}', code).group(1)
     assert rows == '0, 0'  # row 0, then the arrays' closing 0
 
 
 def test_pde_values_come_from_the_parameters_file_and_the_default_parameterisation(tmp_path):
-    '''Fibre A's in variable r_syn is connected to nothing, so it is a parameter, as an unconnected
-    CellML boundary_condition is: here 0.3 from the model's parameters file. Its other values
-    (L) come from the fibre's default parameterisation; fibre B's r_syn is set by the synapse.'''
+    '''Fibre B's I_stim is a boundary_condition connected to nothing, so it is a parameter, as an
+    unconnected CellML boundary_condition is: here 0.3 from the model's parameters file. Its other
+    values (L) come from the fibre's default parameterisation; fibre A's I_stim is set by the
+    stimulus module and fibre B's r_syn by the synapse.'''
     model = _generate(tmp_path, prefix='relay', sim_time=RELAY_END, parameters=lambda doc: doc[
-        'fibre_A'].__setitem__('r_syn', {'value': 0.3, 'units': 'dimensionless'}))
+        'fibre_B'].__setitem__('I_stim', {'value': 0.3, 'units': 'dimensionless'}))
     parameters = (model / 'relay_parameters.cellml').read_text()
-    assert re.search(r'initial_value="0.3" name="r_syn_fibre_A"', parameters)
+    assert re.search(r'initial_value="0.3" name="I_stim_fibre_B"', parameters)
     assert re.search(r'initial_value="10.0" name="L_fibre_A"', parameters)
-    assert 'r_syn_fibre_B' not in parameters
+    assert 'I_stim_fibre_A' not in parameters and 'r_syn_fibre_B' not in parameters
     code = (model / 'model0d.cpp').read_text()
-    assert 'pde0.inp[0] = v[V_parameters_r_syn_fibre_a];' in code
-    # a constant in variable adds no Jacobian entries in the CellML columns: only fibre B's does
-    assert code.count('static const int inVariableRows[]') == 1
+    assert 'pde1.inp[1] = v[V_parameters_i_stim_fibre_b];' in code
+    # a constant in variable adds no Jacobian entries in the CellML columns: only the connected
+    # ones do (A's I_stim, B's r_syn)
+    assert code.count('static const int inVariableRows[]') == 2
 
 
 FHN = dict(k=1.0, alpha=0.1, gamma=0.5)  # fhn_rest_membrane.cellml's constants
+SYNAPSE = dict(alpha=2.0, beta=0.5, V_th=0.5, sigma=0.05)  # from relay_parameters.json
+STIM = dict(I_stim_amp=1.0, t_stim_end=2.0)
 
 
 def _fibre(values):
-    '''One relay fibre in scipy: (state names, rates(t, y, r_syn), size), y its V states then
-    each node's membrane w.'''
-    pde = load_pde_definition(RELAY_DEFINITION).with_values(RELAY_VALUES)
-    system = FiniteDifference.from_spacing(pde, 0.1).discretise()
+    '''One relay fibre in scipy: (state names, rates(t, y, I_stim, r_syn), size), y its V states
+    then each node's fhn membrane w.'''
+    pde = load_pde_definition(RELAY_DEFINITION).with_values({**RELAY_VALUES, **values})
+    system = FiniteDifference.from_spacing(pde, 0.1).discretise(in_variables=['I_stim', 'r_syn'])
     params = dict(zip(system.parameters, system.defaults))
-    params.update({pde.symbols[k]: v for k, v in values.items()})
-    ws, ion, w_rates = [], {}, []
+    I_stim, r_syn = (s for s, _ in system.in_variables)
+    ws, closed, w_rates = [], {}, []
     for m in system.membrane_nodes:
+        if m.membrane.name == 'synapse':
+            i = m.inputs
+            closed[m.outputs['I_syn']] = (i['synapse_current/g_syn'] * i['synapse_current/r_syn']
+                                          * (i['synapse_current/V'] - i['synapse_current/E_syn']))
+            continue
         w = sp.Symbol(f'w_{m.node}')
         V, eps = m.inputs['membrane/V'], m.inputs['membrane/eps']
         ws.append(w)
-        ion[m.outputs['I_ion']] = -FHN['k'] * V * (1 - V) * (V - FHN['alpha']) + w
+        closed[m.outputs['I_ion']] = -FHN['k'] * V * (1 - V) * (V - FHN['alpha']) + w
         w_rates.append((eps * (V - FHN['gamma'] * w)).xreplace(params))
-    rates = [e.xreplace(ion).xreplace(params) for e in system.rates] + w_rates
-    heaviside = {'Heaviside': lambda x, h=0.5: np.heaviside(x, h)}
-    f = sp.lambdify((T, system.states + ws, sp.Symbol('r_syn', real=True)), rates,
-                    modules=[heaviside, 'numpy'])
+    rates = [e.xreplace(closed).xreplace(params) for e in system.rates] + w_rates
+    f = sp.lambdify((T, system.states + ws, I_stim, r_syn), rates, 'numpy')
     names = [str(s) for s in system.states] + [f'membrane/w__fibre_{m.node}'
-                                               for m in system.membrane_nodes]
-    return names, f, len(names)
+                                               for m in system.membrane_nodes
+                                               if m.membrane.name == 'fhn']
+    return names, f, len(names), system
 
 
-def _relay_reference(times, d_rel=1.0):
+def _relay_reference(times):
+    '''Fibre A, the synapse and fibre B together: A stimulated by the pulse, B through r.'''
     from scipy.integrate import solve_ivp
-    names, fa, n = _fibre({'STIM_AMP': 1.0})
-    a = solve_ivp(lambda t, y: fa(t, y, 0.0), (0, times[-1]), np.zeros(n), method='BDF',
-                  rtol=1e-10, atol=1e-12, dense_output=True)
+    names, fa, n, _ = _fibre({})
+    _, fb, _, _ = _fibre({'g_syn': 1.0})
     tip = names.index('V__fibre_100')
-    _, fb, _ = _fibre({'SYN_G': 1.0})
 
-    def synapse_and_b(t, y):  # the synapse module's constants, from relay_parameters.json
-        transmitter = 1 / (1 + np.exp((0.5 - a.sol(max(t - d_rel, 0.0))[tip]) / 0.05))
-        return np.concatenate([[2.0 * transmitter * (1 - y[0]) - 0.5 * y[0]], fb(t, y[1:], y[0])])
-    b = solve_ivp(synapse_and_b, (0, times[-1]), np.zeros(n + 1), method='BDF', t_eval=times,
-                  rtol=1e-10, atol=1e-12, max_step=0.05)
-    assert a.success and b.success
-    return names, a.sol(times).T, b.y.T
+    def relay(t, y):
+        a, r, b = y[:n], y[n], y[n + 1:]
+        stim = STIM['I_stim_amp'] if t < STIM['t_stim_end'] else 0.0
+        transmitter = 1 / (1 + np.exp((SYNAPSE['V_th'] - a[tip]) / SYNAPSE['sigma']))
+        dr = SYNAPSE['alpha'] * transmitter * (1 - r) - SYNAPSE['beta'] * r
+        return np.concatenate([fa(t, a, stim, 0.0), [dr], fb(t, b, 0.0, r)])
+    pieces, y = [], np.zeros(2 * n + 1)
+    for span in ((0.0, STIM['t_stim_end']), (STIM['t_stim_end'], times[-1])):  # restart as the pulse ends
+        sol = solve_ivp(relay, span, y, method='BDF', rtol=1e-10, atol=1e-12, max_step=0.05,
+                        dense_output=True)
+        assert sol.success
+        pieces.append(sol.sol)
+        y = sol.y[:, -1]
+    ref = np.array([pieces[t > STIM['t_stim_end']](t) for t in times])
+    return names, ref[:, :n], ref[:, n:]
 
 
 def _first_crossing(t, y, level=0.5):
@@ -281,11 +303,8 @@ def test_the_relay_matches_scipy(tmp_path):
     got_a = np.column_stack([s[:, cs[f'fibre_A/{n}']] for n in names])
     got_b = np.column_stack([s[:, cs['synapse/r']]] + [s[:, cs[f'fibre_B/{n}']] for n in names])
     assert np.max(np.abs(got_a - ref_a)) < 2e-6
-    # the delayed out variable is interpolated linearly between steps: 8e-5 at dt_solver 0.1
     assert np.max(np.abs(got_b - ref_b)) < 2e-6
-    # the pulse crossed both fibres, and the out variable is A's tip delayed by d_rel = 1
+    # the pulse crossed both fibres, and the point value is A's tip
     tip_a, tip_b = s[:, cs['fibre_A/V__fibre_100']], s[:, cs['fibre_B/V__fibre_100']]
     assert _first_crossing(t, tip_a) < _first_crossing(t, tip_b) < RELAY_END
-    late = t >= 1.0
-    np.testing.assert_allclose(v[late, cv['fibre_A/V_tip']], np.interp(t[late] - 1.0, t, tip_a),
-                               atol=5e-3)
+    np.testing.assert_allclose(v[:, cv['fibre_A/V_tip']], tip_a, atol=1e-6)

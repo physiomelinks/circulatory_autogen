@@ -651,7 +651,8 @@ class CVS0DCppGenerator(object):
             default_save_time=pre if pre is not None else 0.0,
             cmake_project=''.join(c if c.isalnum() else '_' for c in self._model_name()) or 'model0d',
             extra_targets=[],
-            **pde_modules.context(pdes, len(delays)),
+            n_histories=len(delays),
+            **pde_modules.context(pdes),
         )
 
         files = {

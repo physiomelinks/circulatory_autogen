@@ -17,7 +17,7 @@ from libcuflynx.pde.definition import X, T  # noqa: E402
 from libcuflynx.pde.fd import FiniteDifference  # noqa: E402
 from libcuflynx.pde.fem import FiniteElement  # noqa: E402
 from libcuflynx.pde.verification import observed_orders  # noqa: E402
-from test_pde_definition import (EXAMPLE, REFERENCE_CASES, _cable_with_coupling_variables, _doc,  # noqa: E402
+from test_pde_definition import (CABLE_IN_VARIABLES, EXAMPLE, REFERENCE_CASES, _cable_with_in_variables, _doc,  # noqa: E402
                                  _fd_solution, _path)
 
 
@@ -121,9 +121,9 @@ def test_dirichlet_ends_are_values_and_neumann_ends_are_states():
     assert len(cable.states) == 9
 
 
-def test_fe_weights_regions_in_variables_and_out_variables():
-    pde = _cable_with_coupling_variables()  # r acts on [0, 0.066] of 0.2; I_end everywhere and at the end
-    system = FiniteElement(pde, 10).discretise()
+def test_fe_weights_regions_in_variables_and_point_values():
+    pde = _cable_with_in_variables()  # r acts on [0, 0.066] of 0.2; I_end everywhere and at the end
+    system = FiniteElement(pde, 10).discretise(in_variables=CABLE_IN_VARIABLES)
     values = {pde.symbols[k]: v for k, v in pde.parameters.items()}
     r, I_end = pde.symbols['r'], pde.symbols['I_end']
     g_L = values[pde.symbols['g_L']]
@@ -135,19 +135,19 @@ def test_fe_weights_regions_in_variables_and_out_variables():
     # the neumann value I_end is the flux through the end, a/(2 R_a) I_end
     assert system.load[0] == 0
     assert float(system.load[-1].subs(I_end, 1)) == pytest.approx(1e-4 / 0.2)
-    (tip,) = system.out_variables
+    (tip,) = system.point_values
     assert (tip.x, tip.weights) == (pde.symbols['L'], [0.0] * 10 + [1.0])
     assert tip.values[3] == system.states[3] - system.membrane_nodes[3].outputs['I_ion']
 
 
 @pytest.mark.parametrize('degree', [1, 2])
-def test_an_out_port_between_nodes_interpolates_with_the_basis(degree):
+def test_a_point_value_between_nodes_interpolates_with_the_basis(degree):
     doc = _doc('passive_cable_pde.json')
-    doc['coupling_variables'] = [{'name': 'V_p', 'direction': 'out', 'expression': 'V',
-                     'point': {'domain': 'cable', 'x': '0.27*L'}}]
+    doc['point_values'] = [{'name': 'V_p', 'expression': 'V',
+                            'point': {'domain': 'cable', 'x': '0.27*L'}}]
     pde = parse_pde_definition(doc, _path('passive_cable_pde.json'))
     system = FiniteElement(pde, 10, degree).discretise()
-    (port,) = system.out_variables
+    (port,) = system.point_values
     w, x = np.array(port.weights), np.array(system.spaces[0].x)
     assert w.sum() == pytest.approx(1) and w @ x == pytest.approx(0.27 * 0.2)  # exact on lines
     assert np.count_nonzero(w) == degree + 1  # the nodes of the one cell holding the point

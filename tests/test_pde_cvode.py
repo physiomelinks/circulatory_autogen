@@ -15,7 +15,7 @@ from libcuflynx.pde.definition import X, T
 from libcuflynx.pde.fd import FiniteDifference
 from libcuflynx.pde.verification import observed_orders
 
-from test_pde_definition import REFERENCE_CASES, _cable_with_coupling_variables, _path
+from test_pde_definition import CABLE_IN_VARIABLES, REFERENCE_CASES, _cable_with_in_variables, _path
 
 pytestmark = pytest.mark.skipif(
     shutil.which('cmake') is None or not (shutil.which('cc') or shutil.which('gcc')),
@@ -47,7 +47,7 @@ def _closed_form(system, pde, mol, name):
     rates = [None] * mol.size
     closed = {}
     for m in system.membrane_nodes:
-        base = mol.membrane_states.get((m.domain, m.node))
+        base = mol.membrane_states.get((m.domain, m.node, mol.membrane_of(m)))
         if name == 'fhn':
             I_ion, dw = fhn_outputs(pde)
             w = sp.Symbol(f'w_{base}')
@@ -97,8 +97,8 @@ def test_the_c_rates_equal_the_systems_at_any_parameters(build, case):
 
 
 def test_in_variables_and_region_weights_reach_the_rates(build):
-    pde = _cable_with_coupling_variables()
-    system = FiniteDifference(pde, 11).discretise()
+    pde = _cable_with_in_variables()
+    system = FiniteDifference(pde, 11).discretise(in_variables=CABLE_IN_VARIABLES)
     mol = build(system)
     values = {pde.symbols[k]: v for k, v in pde.parameters.items()}
     ins = {pde.symbols['r']: 0.7, pde.symbols['I_end']: -0.2}
@@ -116,10 +116,10 @@ def test_in_variables_and_region_weights_reach_the_rates(build):
 @pytest.mark.parametrize('case', ['cable with ports', 'fhn cell order 2'])
 def test_the_pattern_holds_every_row_a_state_or_an_in_variable_changes(build, case):
     if case == 'cable with ports':
-        pde, ports = _cable_with_coupling_variables(), {'r': 0.7, 'I_end': -0.2}
+        pde, ports = _cable_with_in_variables(), {'r': 0.7, 'I_end': -0.2}
     else:
         pde, ports = _load(CASES[case][0]), {}
-    system = FiniteDifference(pde, 11).discretise()
+    system = FiniteDifference(pde, 11).discretise(in_variables=list(ports))
     mol = build(system)
     rng = np.random.default_rng(2)
     y = mol.initial_states() + 0.1 * rng.standard_normal(mol.size)
@@ -172,7 +172,7 @@ def test_a_membrane_with_states_runs_with_each_linear_solver_as_scipy_does(build
     mol = build(system)
     mol.set_parameters()
     y0 = mol.initial_states()
-    assert y0[mol.membrane_states[('cable', 0)]] == 0.05  # w's initial value names w_init
+    assert y0[mol.membrane_states[('cable', 0, 0)]] == 0.05  # w's initial value names w_init
     times = [0.0, 5.0, 10.0]
     got = mol.run(times, rtol=1e-9, atol=1e-11, linear_solver=linear_solver)
     f = _closed_form(system, pde, mol, 'fhn')

@@ -221,8 +221,8 @@ class _Parser:
                 raise CAInputError(f'{where}: {value!r} uses {", ".join(known)}, which cannot be '
                                    f'used here; this expression may use: {", ".join(sorted(allowed))}.')
             raise CAInputError(f'{where}: {value!r} uses {", ".join(bad)}, which is not defined '
-                               f'(define it as a parameter, field, local term, in variable or '
-                               f'membrane output).')
+                               f'(define it as a parameter, field, local term or membrane '
+                               f'output).')
         names = {n: self.symbols[n] for n in used if n in self.symbols}
         names.update(x=X, t=T, **CONSTANTS)
         try:

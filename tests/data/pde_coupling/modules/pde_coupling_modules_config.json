@@ -154,7 +154,14 @@
     "module_format": "pde",
     "component_file": "relay_fibre_pde.json",
     "component_type": "relay_fibre_stimulated",
-    "entrance_ports": [],
+    "entrance_ports": [
+      {
+        "port_type": "stimulus_port",
+        "variables": [
+          "I_stim"
+        ]
+      }
+    ],
     "exit_ports": [
       {
         "port_type": "voltage_port",
@@ -166,10 +173,16 @@
     "general_ports": [],
     "variables_and_units": [
       [
-        "r_syn",
+        "I_stim",
         "dimensionless",
         "access",
         "boundary_condition"
+      ],
+      [
+        "r_syn",
+        "dimensionless",
+        "access",
+        "constant"
       ],
       [
         "V_tip",
@@ -196,44 +209,26 @@
         "constant"
       ],
       [
-        "STIM_AMP",
+        "L_stim",
         "dimensionless",
         "access",
         "constant"
       ],
       [
-        "STIM_DUR",
+        "g_syn",
         "dimensionless",
         "access",
         "constant"
       ],
       [
-        "STIM_LEN",
+        "E_syn",
         "dimensionless",
         "access",
         "constant"
       ],
       [
-        "SYN_G",
+        "L_syn",
         "dimensionless",
-        "access",
-        "constant"
-      ],
-      [
-        "SYN_E",
-        "dimensionless",
-        "access",
-        "constant"
-      ],
-      [
-        "SYN_LEN",
-        "dimensionless",
-        "access",
-        "constant"
-      ],
-      [
-        "d_rel",
-        "second",
         "access",
         "constant"
       ]
@@ -269,6 +264,12 @@
         "boundary_condition"
       ],
       [
+        "I_stim",
+        "dimensionless",
+        "access",
+        "boundary_condition"
+      ],
+      [
         "D",
         "dimensionless",
         "access",
@@ -287,44 +288,26 @@
         "constant"
       ],
       [
-        "STIM_AMP",
+        "L_stim",
         "dimensionless",
         "access",
         "constant"
       ],
       [
-        "STIM_DUR",
+        "g_syn",
         "dimensionless",
         "access",
         "constant"
       ],
       [
-        "STIM_LEN",
+        "E_syn",
         "dimensionless",
         "access",
         "constant"
       ],
       [
-        "SYN_G",
+        "L_syn",
         "dimensionless",
-        "access",
-        "constant"
-      ],
-      [
-        "SYN_E",
-        "dimensionless",
-        "access",
-        "constant"
-      ],
-      [
-        "SYN_LEN",
-        "dimensionless",
-        "access",
-        "constant"
-      ],
-      [
-        "d_rel",
-        "second",
         "access",
         "constant"
       ]
@@ -393,6 +376,43 @@
       [
         "sigma",
         "dimensionless",
+        "access",
+        "constant"
+      ]
+    ]
+  },
+  {
+    "module_type": "stim_pulse",
+    "module_subtype": "v1",
+    "module_format": "cellml",
+    "component_file": "relay_modules.cellml",
+    "component_type": "stim_pulse",
+    "entrance_ports": [],
+    "exit_ports": [
+      {
+        "port_type": "stimulus_port",
+        "variables": [
+          "I_stim"
+        ]
+      }
+    ],
+    "general_ports": [],
+    "variables_and_units": [
+      [
+        "I_stim",
+        "dimensionless",
+        "access",
+        "variable"
+      ],
+      [
+        "I_stim_amp",
+        "dimensionless",
+        "access",
+        "constant"
+      ],
+      [
+        "t_stim_end",
+        "second",
         "access",
         "constant"
       ]

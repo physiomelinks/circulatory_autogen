@@ -13,36 +13,28 @@
     "value": 0.01,
     "units": "dimensionless"
   },
-  "STIM_AMP": {
+  "I_stim": {
     "value": 0.0,
     "units": "dimensionless"
   },
-  "STIM_DUR": {
-    "value": 2.0,
-    "units": "dimensionless"
-  },
-  "STIM_LEN": {
+  "L_stim": {
     "value": 3.0,
     "units": "dimensionless"
-  },
-  "SYN_G": {
-    "value": 1.0,
-    "units": "dimensionless"
-  },
-  "SYN_E": {
-    "value": 1.0,
-    "units": "dimensionless"
-  },
-  "SYN_LEN": {
-    "value": 3.0,
-    "units": "dimensionless"
-  },
-  "d_rel": {
-    "value": 1.0,
-    "units": "second"
   },
   "r_syn": {
     "value": 0.0,
+    "units": "dimensionless"
+  },
+  "g_syn": {
+    "value": 0.0,
+    "units": "dimensionless"
+  },
+  "E_syn": {
+    "value": 1.0,
+    "units": "dimensionless"
+  },
+  "L_syn": {
+    "value": 3.0,
     "units": "dimensionless"
   }
 }

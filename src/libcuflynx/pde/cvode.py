@@ -173,10 +173,11 @@ class NodeCode:
     C++ generator's PDE modules print.
 
     ``index`` maps each state Symbol to its place in the state vector; ``membrane_states[(domain,
-    node)]`` is the place of that node's first membrane state. Out variable k's value is
-    ``out[k]``, interpolated linearly between the two nodes around its point (the nodes chosen at
-    the parameters' defaults, the weight computed from the parameters), and its delay
-    ``delay[k]``.'''
+    node, m)]`` is the place of the first state of membrane ``m`` (its index in :attr:`membranes`)
+    at that node. A node holds its fields, then each of its membranes' states: ``node_size[(domain,
+    node)]`` entries. Point value k is ``out[k]``, interpolated linearly between the two nodes
+    around its point (the nodes chosen at the parameters' defaults, the weight computed from the
+    parameters).'''
 
     def __init__(self, system):
         self.system = system
@@ -190,9 +191,8 @@ class NodeCode:
         names = [None] * self.size
         for s, k in self.index.items():
             names[k] = str(s)
-        for (d, i), base in self.membrane_states.items():
-            analysed = self.membranes[self.membrane_of_domain[d]][1]
-            for j, name in enumerate(analysed.state_names):
+        for (d, i, m), base in self.membrane_states.items():
+            for j, name in enumerate(self.membranes[m][1].state_names):
                 names[base + j] = f'{name}__{d}_{i}'
         return names
 
@@ -200,33 +200,38 @@ class NodeCode:
     def _layout(self):
         system = self.system
         states = set(system.states)
-        self.membranes, membrane_of = [], {}
-        for m in system.membrane_nodes:
-            if id(m.membrane) not in membrane_of:
-                membrane_of[id(m.membrane)] = len(self.membranes)
-                self.membranes.append((m.membrane, analyse_membrane(m.membrane)))
-        self.membrane_of_domain = {m.domain: membrane_of[id(m.membrane)] for m in system.membrane_nodes}
-        self.index, self.membrane_states, self.stride = {}, {}, {}
+        self.membranes, self.membrane_index, on_node = [], {}, {}
+        for node in system.membrane_nodes:
+            if id(node.membrane) not in self.membrane_index:
+                self.membrane_index[id(node.membrane)] = len(self.membranes)
+                self.membranes.append((node.membrane, analyse_membrane(node.membrane)))
+            on_node.setdefault((node.domain, node.node), []).append(node)
+        self.index, self.membrane_states, self.node_size = {}, {}, {}
+        self.outputs_index, self.node_outputs, self.first_output = {}, {}, {}
         n = 0
         for grid in system.grids:
             fields = list(dict.fromkeys(f for f, _ in grid.values))
-            m = self.membrane_of_domain.get(grid.name)
-            n_membrane = self.membranes[m][1].n_states if m is not None else 0
-            self.stride[grid.name] = len(fields) + n_membrane
             for i in range(grid.nodes):
+                start, first = n, len(self.outputs_index)
                 for f in fields:
                     if grid.values[(f, i)] in states:
                         self.index[grid.values[(f, i)]] = n
                         n += 1
-                if m is not None:
-                    self.membrane_states[(grid.name, i)] = n
-                    n += n_membrane
+                for node in on_node.get((grid.name, i), ()):
+                    m = self.membrane_of(node)
+                    self.membrane_states[(grid.name, i, m)] = n
+                    self.first_output[(grid.name, i, m)] = len(self.outputs_index)
+                    n += self.membranes[m][1].n_states
+                    for s in node.outputs.values():
+                        self.outputs_index[s] = len(self.outputs_index)
+                self.node_size[(grid.name, i)] = n - start
+                self.node_outputs[(grid.name, i)] = len(self.outputs_index) - first
         self.size = n
-        self.outputs_index = {}
-        for m in system.membrane_nodes:
-            for s in m.outputs.values():
-                self.outputs_index[s] = len(self.outputs_index)
         self.in_variables = [s for s, _ in system.in_variables]
+
+    def membrane_of(self, node):
+        '''The index in :attr:`membranes` of a :class:`~libcuflynx.pde.fd.MembraneNode`'s membrane.'''
+        return self.membrane_index[id(node.membrane)]
 
     # ---- code ---------------------------------------------------------------------------
     def _code(self):
@@ -234,20 +239,16 @@ class NodeCode:
         coefficients = []
         rate_of = dict(zip(system.states, system.rates))
         grids = {g.name: g for g in system.grids}
-        n_out = {d: len(self.membranes[m][0].outputs) for d, m in self.membrane_of_domain.items()}
-        first_output = {}
-        for m in system.membrane_nodes:
-            first_output.setdefault((m.domain, m.node), self.outputs_index[next(iter(m.outputs.values()))]
-                                    if m.outputs else 0)
 
         def template(e, d, i):
             '''``e`` at node ``i`` of domain ``d`` in node-relative C names, coefficients hoisted.'''
             names = {}
             for s in e.free_symbols:
                 if s in self.index:
-                    names[s] = sp.Symbol(_affine('y', self.stride[d], i, self.index[s]))
+                    names[s] = sp.Symbol(_affine('y', self.node_size[(d, i)], i, self.index[s]))
                 elif s in self.outputs_index:
-                    names[s] = sp.Symbol(_affine('mo', n_out[d], i, self.outputs_index[s]))
+                    names[s] = sp.Symbol(_affine('mo', self.node_outputs[(d, i)], i,
+                                                 self.outputs_index[s]))
                 elif s in self.in_variables:
                     names[s] = sp.Symbol(f'inp[{self.in_variables.index(s)}]')
                 elif s == T:
@@ -265,12 +266,14 @@ class NodeCode:
             return [e.xreplace(names) for e in out]
 
         membrane_code, rate_code = [], []
-        for node in system.membrane_nodes:
+        # each membrane's nodes in turn, so a run of nodes has its coefficients at one stride and
+        # becomes one loop
+        for node in sorted(system.membrane_nodes, key=lambda n: (n.domain, self.membrane_of(n), n.node)):
             d, i = node.domain, node.node
-            m = self.membrane_of_domain[d]
+            m = self.membrane_of(node)
             membrane, analysed = self.membranes[m]
-            base = self.membrane_states[(d, i)]
-            stride = self.stride[d]
+            base, first = self.membrane_states[(d, i, m)], self.first_output[(d, i, m)]
+            stride, n_mo = self.node_size[(d, i)], self.node_outputs[(d, i)]
 
             def local(e):
                 if e[0] == 'y':
@@ -283,23 +286,23 @@ class NodeCode:
             inputs = hoisted([node.inputs[name] for name in membrane.inputs], d, i)
             code = [f'v{m}[{k}] = {_c(e)};' for k, e in zip(analysed.inputs, inputs)]
             code += [f'v{m}[{k}] = {batched.c_expression(local(e))};' for k, e in analysed.assignments]
-            code += [f'{_affine("mo", n_out[d], i, first_output[(d, i)] + j)} = v{m}[{k}];'
+            code += [f'{_affine("mo", n_mo, i, first + j)} = v{m}[{k}];'
                      for j, k in enumerate(analysed.outputs)]
             code += [f'{_affine("dy", stride, i, base + j)} = {batched.c_expression(local(e))};'
                      for j, e in enumerate(analysed.rates)]
-            membrane_code.append((d, i, tuple(code)))
+            membrane_code.append(((d, m), i, tuple(code)))
         for grid in system.grids:
             d = grid.name
             fields = list(dict.fromkeys(f for f, _ in grid.values))
             for i in range(grid.nodes):
                 states = [grid.values[(f, i)] for f in fields if grid.values[(f, i)] in rate_of]
                 rates = hoisted([rate_of[s] for s in states], d, i)
-                code = tuple(f'{_affine("dy", self.stride[d], i, self.index[s])} = {_c(r)};'
+                code = tuple(f'{_affine("dy", self.node_size[(d, i)], i, self.index[s])} = {_c(r)};'
                              for s, r in zip(states, rates))
                 if code:
                     rate_code.append((d, i, code))
 
-        out_code = self._out_variables(hoisted, grids)
+        out_code = self._point_values(hoisted, grids)
 
         # coefficients from the parameters: each distinct expression computed once
         params = {s: sp.Symbol(f'p[{k}]') for k, s in enumerate(self.parameters)}
@@ -345,7 +348,7 @@ class NodeCode:
             'sundials_libraries': ['cvodes', 'nvecserial', 'sunmatrixdense', 'sunlinsoldense',
                                    'sunmatrixband', 'sunlinsolband', 'sunmatrixsparse', 'sunlinsolklu'],
         }
-        ctx['out_code'], ctx['n_out'] = out_code, len(system.out_variables)
+        ctx['out_code'], ctx['n_out'] = out_code, len(system.point_values)
         return ctx
 
     def initial_code(self, y='y', p='p'):
@@ -355,26 +358,26 @@ class NodeCode:
         params = {s: sp.Symbol(f'{p}[{k}]') for k, s in enumerate(self.parameters)}
         lines = [f'{y}[{self.index[s]}] = {_c(start.xreplace(params))};'
                  for s, start in zip(self.system.states, self.system.initial)]
-        for (d, _), base in self.membrane_states.items():
-            analysed = self.membranes[self.membrane_of_domain[d]][1]
-            lines += [f'{y}[{base + j}] = {batched.c_literal(v)};' for j, v in enumerate(analysed.initial)]
+        for (_, _, m), base in self.membrane_states.items():
+            lines += [f'{y}[{base + j}] = {batched.c_literal(v)};'
+                      for j, v in enumerate(self.membranes[m][1].initial)]
         return lines
 
-    def _out_variables(self, hoisted, grids):
+    def _point_values(self, hoisted, grids):
         defaults = {s: v for s, v in zip(self.parameters, self.system.defaults)}
         lines = []
-        for k, o in enumerate(self.system.out_variables):
+        for k, o in enumerate(self.system.point_values):
             grid = grids[o.domain]
             xs = [float(x.subs(defaults)) for x in grid.x]
             x = float(o.x.subs(defaults))
             h = xs[1] - xs[0]
             if not xs[0] - h <= x <= xs[-1] + h:
-                raise CAInputError(f'Out variable {o.name} is read at x = {x:g}, outside domain '
+                raise CAInputError(f'Point value {o.name} is read at x = {x:g}, outside domain '
                                    f'{o.domain} (nodes from {xs[0]:g} to {xs[-1]:g}).')
             j = min(max(sum(xk <= x for xk in xs) - 1, 0), grid.nodes - 2)
             w = (o.x - grid.x[j]) / (grid.x[j + 1] - grid.x[j])
-            value, delay = hoisted([(1 - w) * o.values[j] + w * o.values[j + 1], o.delay], o.domain, j)
-            lines.append(f'i = {j};\nout[{k}] = {_c(value)};\ndelay[{k}] = {_c(delay)};')
+            value, = hoisted([(1 - w) * o.values[j] + w * o.values[j + 1]], o.domain, j)
+            lines.append(f'i = {j};\nout[{k}] = {_c(value)};')
         return lines
 
     def _pattern(self):
@@ -384,15 +387,15 @@ class NodeCode:
         rows that read an in variable, the same way.'''
         IN = -1  # the column standing for the in variables
         inputs = {s: k for k, s in enumerate(self.in_variables)}
-        reads = {}  # membrane output Symbol or (domain, node) -> the states its node's membrane reads
+        reads = {}  # membrane output Symbol or (domain, node, membrane) -> the states that membrane reads
         for node in self.system.membrane_nodes:
-            base = self.membrane_states[(node.domain, node.node)]
-            n = self.membranes[self.membrane_of_domain[node.domain]][1].n_states
+            key = (node.domain, node.node, self.membrane_of(node))
+            base, n = self.membrane_states[key], self.membranes[key[2]][1].n_states
             cols = set(range(base, base + n))
             for e in node.inputs.values():
                 cols |= {self.index[s] for s in e.free_symbols if s in self.index}
                 cols |= {IN for s in e.free_symbols if s in inputs}
-            reads[(node.domain, node.node)] = cols
+            reads[key] = cols
             for s in node.outputs.values():
                 reads[s] = cols
         pattern = [set() for _ in range(self.size)]
@@ -406,10 +409,9 @@ class NodeCode:
                     row.add(IN)
                 elif x in reads:
                     row |= reads[x]
-        for node in self.system.membrane_nodes:
-            base = self.membrane_states[(node.domain, node.node)]
-            for j in range(self.membranes[self.membrane_of_domain[node.domain]][1].n_states):
-                pattern[base + j] |= reads[(node.domain, node.node)]
+        for (d, i, m), base in self.membrane_states.items():
+            for j in range(self.membranes[m][1].n_states):
+                pattern[base + j] |= reads[(d, i, m)]
         self.in_variable_rows = [r for r, cols in enumerate(pattern) if IN in cols]
         return [sorted(cols - {IN}) for cols in pattern]
 
@@ -486,8 +488,8 @@ class MethodOfLines(NodeCode):
             self._initial = sp.lambdify(self.parameters, list(self.system.initial), 'numpy')
         y = np.zeros(self.size)
         y[[self.index[s] for s in self.system.states]] = self._initial(*self.p)
-        for (d, _), base in self.membrane_states.items():
-            analysed = self.membranes[self.membrane_of_domain[d]][1]
+        for (_, _, m), base in self.membrane_states.items():
+            analysed = self.membranes[m][1]
             y[base:base + analysed.n_states] = analysed.initial
         return y
 

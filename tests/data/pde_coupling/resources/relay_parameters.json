@@ -1,8 +1,38 @@
 {
   "schema_version": 1,
   "global": {},
-  "fibre_A": {"STIM_AMP": {"value": 1.0, "units": "dimensionless"}, "d_rel": {"value": 1.0, "units": "second"}},
-  "synapse": {"alpha": {"value": 2.0, "units": "per_s"}, "beta": {"value": 0.5, "units": "per_s"},
-              "V_th": {"value": 0.5, "units": "dimensionless"}, "sigma": {"value": 0.05, "units": "dimensionless"}},
-  "fibre_B": {"SYN_G": {"value": 1.0, "units": "dimensionless"}}
+  "stim": {
+    "I_stim_amp": {
+      "value": 1.0,
+      "units": "dimensionless"
+    },
+    "t_stim_end": {
+      "value": 2.0,
+      "units": "second"
+    }
+  },
+  "synapse": {
+    "alpha": {
+      "value": 2.0,
+      "units": "per_s"
+    },
+    "beta": {
+      "value": 0.5,
+      "units": "per_s"
+    },
+    "V_th": {
+      "value": 0.5,
+      "units": "dimensionless"
+    },
+    "sigma": {
+      "value": 0.05,
+      "units": "dimensionless"
+    }
+  },
+  "fibre_B": {
+    "g_syn": {
+      "value": 1.0,
+      "units": "dimensionless"
+    }
+  }
 }

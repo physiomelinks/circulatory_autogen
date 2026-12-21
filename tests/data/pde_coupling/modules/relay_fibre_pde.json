@@ -1,7 +1,7 @@
 {
   "pde_definition_version": 1,
   "name": "relay_fibre",
-  "description": "A sealed FitzHugh-Nagumo fibre (dimensionless) for the relay example: a stimulus on its first STIM_LEN, a synaptic current on its first SYN_LEN set by the in variable r_syn (a synapse's open receptor fraction), and its tip's V, delayed by the release delay d_rel, as the out variable V_tip.",
+  "description": "A sealed FitzHugh-Nagumo fibre (dimensionless) for the relay example: the stimulus I_stim (set by a module connected to it) on its first L_stim, a synaptic current I_syn on its first L_syn through the receptors open in fraction r_syn (set by a synapse module), and its tip's V as the point value V_tip.",
   "parameters": [
     {
       "name": "D",
@@ -16,32 +16,28 @@
       "description": "membrane recovery rate (slow, so a pulse propagates)"
     },
     {
-      "name": "STIM_AMP",
-      "description": "stimulus current"
+      "name": "I_stim",
+      "description": "stimulus current, on the first L_stim"
     },
     {
-      "name": "STIM_DUR",
-      "description": "stimulus duration"
-    },
-    {
-      "name": "STIM_LEN",
+      "name": "L_stim",
       "description": "stimulated length"
     },
     {
-      "name": "SYN_G",
+      "name": "r_syn",
+      "description": "the synapse's open receptor fraction"
+    },
+    {
+      "name": "g_syn",
       "description": "synaptic conductance"
     },
     {
-      "name": "SYN_E",
+      "name": "E_syn",
       "description": "synaptic reversal potential"
     },
     {
-      "name": "SYN_LEN",
+      "name": "L_syn",
       "description": "length of membrane with synapses"
-    },
-    {
-      "name": "d_rel",
-      "description": "release delay"
     }
   ],
   "fields": [
@@ -55,7 +51,7 @@
     {
       "field": "V",
       "lhs": "Derivative(V, t)",
-      "rhs": "D*Derivative(V, x, 2) - I_ion + I_stim - SYN_G*r_syn*(V - SYN_E)"
+      "rhs": "D*Derivative(V, x, 2) - I_ion + stim - I_syn"
     }
   ],
   "domains": [
@@ -82,12 +78,12 @@
   ],
   "local_terms": [
     {
-      "name": "I_stim",
-      "expression": "STIM_AMP*Heaviside(STIM_DUR - t)",
+      "name": "stim",
+      "expression": "I_stim",
       "regions": [
         {
           "domain": "fibre",
-          "to": "STIM_LEN"
+          "to": "L_stim"
         }
       ],
       "description": "the stimulus"
@@ -107,30 +103,36 @@
       "outputs": {
         "I_ion": "membrane/I_ion"
       }
-    }
-  ],
-  "coupling_variables": [
+    },
     {
-      "name": "r_syn",
-      "direction": "in",
+      "name": "synapse",
+      "cellml": "synapse_current_membrane.cellml",
       "regions": [
         {
           "domain": "fibre",
-          "to": "SYN_LEN"
+          "to": "L_syn"
         }
       ],
-      "description": "the synapse's open receptor fraction"
-    },
+      "inputs": {
+        "synapse_current/V": "V",
+        "synapse_current/r_syn": "r_syn",
+        "synapse_current/g_syn": "g_syn",
+        "synapse_current/E_syn": "E_syn"
+      },
+      "outputs": {
+        "I_syn": "synapse_current/I_syn"
+      }
+    }
+  ],
+  "point_values": [
     {
       "name": "V_tip",
-      "direction": "out",
       "expression": "V",
       "point": {
         "domain": "fibre",
         "x": "L"
       },
-      "delay": "d_rel",
-      "description": "the tip's V, delayed by the release delay"
+      "description": "the tip's V"
     }
   ]
 }

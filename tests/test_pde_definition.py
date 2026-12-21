@@ -101,7 +101,7 @@ def test_the_passive_cable_reads_as_sympy():
     assert pde.outputs[0].x == pde.symbols['L'] / 2
 
 
-def test_the_example_reads_with_its_coupling_variables_derived_parameters_and_domain_parameters():
+def test_the_example_reads_with_its_point_value_derived_parameters_and_domain_parameters():
     pde = load_pde_definition(EXAMPLE)
     assert pde.domain_parameters('trunk')['a'] == pytest.approx(0.92e-4)
     assert pde.domain_parameters('branch')['a'] == pytest.approx(1.2e-4)
@@ -109,16 +109,14 @@ def test_the_example_reads_with_its_coupling_variables_derived_parameters_and_do
     assert 'g_L' not in pde.parameters and 'g_L' in pde.derived
     assert pde.interfaces == [[('trunk', 'end'), ('branch', 'start')]]
     assert pde.initial['V'] == 'steady_state'
-    (r_syn,) = pde.in_variables()
-    assert (r_syn.name, r_syn.default) == ('r_syn', None)  # its module's parameters file values it
-    assert r_syn.regions[0].stop == pde.symbols['SYN_LEN'] and r_syn.regions[0].start == 0
-    (tip,) = pde.out_variables()
-    assert (tip.domain, tip.x, tip.delay) == ('branch', pde.symbols['L_TRUNK'] / 2,
-                                              pde.symbols['d_rel'])
-    (stim,) = pde.local_terms
+    assert pde.parameters['r_syn'] is None  # its module's parameters file, or a module, sets it
+    (tip,) = pde.point_values
+    assert (tip.domain, tip.x) == ('branch', pde.symbols['L_TRUNK'] / 2)
+    stim, syn = pde.local_terms
     assert stim.regions[0].stop == pde.symbols['STIM_LEN']
     assert stim.regions[0].domain == 'trunk'
-    assert pde.membrane_on('branch').name == 'leak'
+    assert syn.regions[0].stop == pde.symbols['SYN_LEN'] and syn.regions[0].start == 0
+    assert [m.name for m in pde.membranes_on('branch')] == ['leak']
     assert [(o.name, o.domain, o.x) for o in pde.outputs][1] == ('V_trunk', 'trunk', None)
     # div(a/(2 R_a) grad(V)) is kept as written, and read on a segment as a second derivative
     a, R_a = _symbols(pde, 'a', 'R_a')
@@ -197,7 +195,8 @@ def _set(path, value):
     (_set(('boundary_conditions', 0, 'domain'), 'axon'), "domain 'axon'"),
     (_set(('boundary_conditions', 0, 'value'), 'V'), 'V, which cannot be used here'),
     (lambda d: d['parameters'].append({'name': 'V', 'value': 1}), "name 'V' is defined more"),
-    (lambda d: d['membranes'].append(dict(d['membranes'][0], name='other')), 'has two membranes'),
+    (lambda d: d['membranes'].append(dict(d['membranes'][0], name='other')), 'both give I_ion'),
+    (lambda d: d['membranes'].append(dict(d['membranes'][0], name='other', domains=None)), 'problem'),
     (_set(('membranes', 0, 'outputs'), {'I_ion': 'membrane/I_K'}), 'membrane/I_K not in'),
     (_set(('membranes', 0, 'cellml'), 'missing.cellml'), 'does not exist'),
     (_set(('membranes', 0, 'domains'), ['axon']), "domain 'axon'"),
@@ -212,18 +211,20 @@ def _set(path, value):
     (_set(('equations', 0, 'rhs'), 'div(I_ion*grad(V))'), 'inside div only'),
     (_set(('equations', 0, 'rhs'), 'curl(V)'), 'calls curl'),
     (_set(('equations', 0, 'rhs'), 'y*V'), 'y, which is not defined'),
-    (_set(('coupling_variables',), [{'name': 'Vout', 'direction': 'out', 'expression': 'V'}]), 'problem'),
-    (_set(('coupling_variables',), [{'name': 'g', 'direction': 'in', 'point': {'domain': 'cable', 'x': 0}}]),
-     'problem'),
-    (_set(('coupling_variables',), [{'name': 'Vout', 'direction': 'out', 'expression': 'V*t',
-                        'point': {'domain': 'cable', 'x': 0}}]), 't, which cannot be used here'),
-    (_set(('coupling_variables',), [{'name': 'Vout', 'direction': 'out', 'expression': 'V',
-                        'point': {'domain': 'axon', 'x': 0}}]), "domain 'axon'"),
-    (_set(('coupling_variables',), [{'name': 'V', 'direction': 'in'}]), "name 'V' is defined more"),
-    (lambda d: (d.__setitem__('coupling_variables', [{'name': 'J', 'direction': 'in',
-                                         'regions': [{'domain': 'cable'}]}]),
+    (_set(('point_values',), [{'name': 'Vout', 'expression': 'V'}]), 'problem'),
+    (_set(('point_values',), [{'name': 'Vout', 'expression': 'V', 'delay': 1,
+                               'point': {'domain': 'cable', 'x': 0}}]), 'problem'),
+    (_set(('coupling_variables',), []), 'problem'),
+    (_set(('point_values',), [{'name': 'Vout', 'expression': 'V*t',
+                               'point': {'domain': 'cable', 'x': 0}}]), 't, which cannot be used here'),
+    (_set(('point_values',), [{'name': 'Vout', 'expression': 'V',
+                               'point': {'domain': 'axon', 'x': 0}}]), "domain 'axon'"),
+    (_set(('point_values',), [{'name': 'V', 'expression': 'V',
+                               'point': {'domain': 'cable', 'x': 0}}]), "name 'V' is defined more"),
+    (lambda d: (d.__setitem__('point_values', [{'name': 'J', 'expression': 'V',
+                                                'point': {'domain': 'cable', 'x': 0}}]),
                 d['boundary_conditions'][0].__setitem__('value', 'J')),
-     'J, which cannot be used here'),
+     'J, which is not defined'),
     (_set(('pde_definition_version',), 2), 'problem'),
 ])
 def test_a_malformed_definition_is_refused(edit, message):
@@ -380,17 +381,22 @@ def test_fd_refuses_too_few_nodes_and_interfaces():
         FiniteDifference(load_pde_definition(EXAMPLE), 11)
 
 
-def _cable_with_coupling_variables():
+CABLE_IN_VARIABLES = ['r', 'I_end']
+
+
+def _cable_with_in_variables():
+    '''The passive cable with two parameters a module could set (CABLE_IN_VARIABLES): r acting on
+    its first R_LEN through a local term, and I_end, a source and the end's neumann value; and
+    the point value V_tip.'''
     doc = _doc('passive_cable_pde.json')
     doc['parameters'] += [{'name': 'R_LEN', 'value': 0.066},
-                          {'name': 'g_eff', 'expression': '2*g_L'}]
-    doc['equations'][0]['rhs'] = 'a/(2*R_a)*laplace(V) - I_ion - g_eff*r*V + I_end'
-    doc['coupling_variables'] = [
-        {'name': 'r', 'direction': 'in', 'regions': [{'domain': 'cable', 'to': 'R_LEN'}],
-         'default': 0},
-        {'name': 'I_end', 'direction': 'in', 'default': 0.5},
-        {'name': 'V_tip', 'direction': 'out', 'expression': 'V - I_ion',
-         'point': {'domain': 'cable', 'x': 'L'}, 'delay': 'L/2'}]
+                          {'name': 'g_eff', 'expression': '2*g_L'},
+                          {'name': 'r', 'value': 0}, {'name': 'I_end', 'value': 0.5}]
+    doc['equations'][0]['rhs'] = 'a/(2*R_a)*laplace(V) - I_ion - g_eff*r_on*V + I_end'
+    doc['local_terms'] = [{'name': 'r_on', 'expression': 'r',
+                           'regions': [{'domain': 'cable', 'to': 'R_LEN'}]}]
+    doc['point_values'] = [{'name': 'V_tip', 'expression': 'V - I_ion',
+                            'point': {'domain': 'cable', 'x': 'L'}}]
     doc['boundary_conditions'][1]['value'] = 'I_end'
     doc['outputs'].append({'name': 'V_all', 'expression': 'V', 'domain': 'cable'})
     return parse_pde_definition(doc, _path('passive_cable_pde.json'))
@@ -402,20 +408,20 @@ def test_a_parameter_or_in_port_without_a_value_is_given_one_before_discretising
     doc = _doc('passive_cable_pde.json')
     for p in doc['parameters']:
         p.pop('value', None)
-    doc['coupling_variables'] = [{'name': 'r', 'direction': 'in'}]
+    doc['parameters'].append({'name': 'r'})
     pde = parse_pde_definition(doc, _path('passive_cable_pde.json'))
-    assert set(pde.parameters.values()) == {None} and pde.in_variables()[0].default is None
+    assert set(pde.parameters.values()) == {None}
     with pytest.raises(CAInputError, match=r'has no value: give one with with_values'):
         FiniteDifference(pde, 11)
     full = load_pde_definition(_path('passive_cable_pde.json'))
     given = pde.with_values({**full.parameters, 'r': 0.25})
-    assert given.parameters == full.parameters and given.in_variables()[0].default == 0.25
+    assert given.parameters == {**full.parameters, 'r': 0.25}
     FiniteDifference(given, 11).discretise()
     assert set(pde.parameters.values()) == {None}  # the original is unchanged
 
 
 def test_fd_weights_a_region_by_its_overlap_with_each_cell():
-    pde = _cable_with_coupling_variables()
+    pde = _cable_with_in_variables()
     n = 11
     system = FiniteDifference(pde, n).discretise()
     values = {pde.symbols[k]: v for k, v in pde.parameters.items()}
@@ -430,9 +436,9 @@ def test_fd_weights_a_region_by_its_overlap_with_each_cell():
     assert sum(w * c for w, c in zip(weights, cells)) == pytest.approx(0.066)
 
 
-def test_fd_leaves_in_variables_as_symbols_and_gives_out_variables_and_outputs_at_every_node():
-    pde = _cable_with_coupling_variables()
-    system = FiniteDifference(pde, 6).discretise()
+def test_fd_leaves_in_variables_as_symbols_and_gives_point_values_and_outputs_at_every_node():
+    pde = _cable_with_in_variables()
+    system = FiniteDifference(pde, 6).discretise(in_variables=CABLE_IN_VARIABLES)
     r, I_end = pde.symbols['r'], pde.symbols['I_end']
     assert system.in_variables == [(r, 0.0), (I_end, 0.5)]
     # derived parameters are substituted: the rates use only the parameters with values
@@ -443,9 +449,9 @@ def test_fd_leaves_in_variables_as_symbols_and_gives_out_variables_and_outputs_a
     # I_end is a source everywhere, and at the end also sets the neumann condition (the ghost)
     assert sp.simplify(sp.diff(system.rates[-1], I_end) - sp.diff(system.rates[2], I_end)) != 0
     assert sp.simplify(sp.diff(system.rates[0], I_end) - sp.diff(system.rates[2], I_end)) == 0
-    (tip,) = system.out_variables
-    L = pde.symbols['L']
-    assert (tip.name, tip.domain, tip.x, tip.delay) == ('V_tip', 'cable', L, L / 2)
+    assert r not in system.parameters and pde.symbols['R_LEN'] in system.parameters
+    (tip,) = system.point_values
+    assert (tip.name, tip.domain, tip.x) == ('V_tip', 'cable', pde.symbols['L'])
     assert tip.values[5] == system.states[5] - system.membrane_nodes[5].outputs['I_ion']
     v_all = system.outputs[1]
     assert (v_all.name, v_all.x) == ('V_all', None) and v_all.values == system.states
@@ -468,7 +474,7 @@ def test_the_cell_grid_puts_nodes_at_cell_centres_and_seals_ends_by_zero_face_fl
 
 
 def test_the_cell_grid_weights_a_region_by_its_cells():
-    pde = _cable_with_coupling_variables()  # r acts on [0, 0.066] of a cable of 0.2
+    pde = _cable_with_in_variables()  # r acts on [0, 0.066] of a cable of 0.2
     system = FiniteDifference(pde, 10, grid='cell').discretise()
     values = {pde.symbols[k]: v for k, v in pde.parameters.items()}
     r = pde.symbols['r']

@@ -131,12 +131,6 @@ void Model0d::storeDelays(double t, double *s, double *v)
 {% for d in delays %}
     delayHistories[{{ loop.index0 }}].store(t, {{ d.meta.source.cpp('s', 'v') }}); // {{ d.meta.source.label }}
 {% endfor %}
-{% for m in pde if m.outs|selectattr('history', 'ne', none)|list %}
-    pde{{ m.k }}Out(pde{{ m.k }}, t, s + STATE_COUNT + {{ m.offset }});
-{% for o in m.outs if o.history is not none %}
-    delayHistories[{{ o.history }}].store(t, pde{{ m.k }}.out[{{ o.k }}]); // {{ o.label }}
-{% endfor %}
-{% endfor %}
 }
 
 {% endif %}
