@@ -1,0 +1,166 @@
+'''The method of lines with CVODE (libcuflynx.pde.cvode): the generated C's rates equal the
+discretised system's, and its solutions converge at the schemes' orders, as scipy's do in
+test_pde_definition.py.'''
+
+import shutil
+
+import numpy as np
+import pytest
+import sympy as sp
+
+from libcuflynx.generators.cpp.batched import BatchedBuildError
+from libcuflynx.pde import load_pde_definition
+from libcuflynx.pde.cvode import LINEAR_SOLVERS, MethodOfLines
+from libcuflynx.pde.definition import X, T
+from libcuflynx.pde.fd import FiniteDifference
+from libcuflynx.pde.verification import observed_orders
+
+from test_pde_definition import REFERENCE_CASES, _cable_with_ports, _path
+
+pytestmark = pytest.mark.skipif(
+    shutil.which('cmake') is None or not (shutil.which('cc') or shutil.which('gcc')),
+    reason='needs CMake and a C compiler')
+
+
+@pytest.fixture(scope='module')
+def build(tmp_path_factory):
+    parent = str(tmp_path_factory.mktemp('pde_c'))
+
+    def make(system):
+        try:
+            return MethodOfLines(system, parent=parent)
+        except BatchedBuildError as exc:
+            pytest.skip(f'needs SUNDIALS 6 or later with KLU (set SUNDIALS_DIR): {exc}'[:500])
+    return make
+
+
+def fhn_outputs(pde):
+    '''The FitzHugh-Nagumo membrane of fhn_membrane.cellml in closed form: I_ion and dw/dt.'''
+    V, w = pde.function('V'), sp.Symbol('w')
+    return -V * (1 - V) * (V - sp.Rational(1, 10)) + w, sp.Rational(8, 100) * (V - w / 2)
+
+
+def _closed_form(system, pde, mol, name):
+    '''The system with its membranes in closed form, as ``f(t, y)`` in the solver's state order,
+    at the parameters ``mol`` holds.'''
+    params = dict(zip(system.parameters, mol.p))
+    rates = [None] * mol.size
+    closed = {}
+    for m in system.membrane_nodes:
+        base = mol.membrane_states.get((m.domain, m.node))
+        if name == 'fhn':
+            I_ion, dw = fhn_outputs(pde)
+            w = sp.Symbol(f'w_{base}')
+            V = m.inputs['membrane/V']
+            closed[m.outputs['I_ion']] = I_ion.subs(pde.function('V'), V).subs(sp.Symbol('w'), w)
+            rates[base] = dw.subs(pde.function('V'), V).subs(sp.Symbol('w'), w)
+        else:
+            closed[m.outputs['I_ion']] = REFERENCE_CASES[name](pde)[1]['I_ion'].subs(
+                pde.function('V'), m.inputs['membrane/V'])
+    for s, r in zip(system.states, system.rates):
+        rates[mol.index[s]] = r.xreplace(closed)
+    ins = {s: d for s, d in system.in_ports}
+    y = [None] * mol.size
+    for s, k in mol.index.items():
+        y[k] = s
+    if name == 'fhn':
+        for base in mol.membrane_states.values():
+            y[base] = sp.Symbol(f'w_{base}')
+    return sp.lambdify((T, y), [sp.sympify(r).xreplace(ins).xreplace(params) for r in rates])
+
+
+CASES = {
+    'passive vertex order 2': ('passive_cable_pde.json', 'vertex', 2, {'g_L': 0.3, 'L': 0.25}),
+    'nagumo vertex order 4': ('nagumo_front_pde.json', 'vertex', 4, {'D': 1.5, 'alpha': 0.3}),
+    'nagumo cell order 4': ('nagumo_front_pde.json', 'cell', 4, {'k': 2.0}),
+    'fhn cell order 2': ('fhn_cable_pde.json', 'cell', 2, {'D': 0.7}),
+}
+
+
+def _load(name):
+    return load_pde_definition(_path(name))
+
+
+@pytest.mark.parametrize('case', sorted(CASES))
+def test_the_c_rates_equal_the_systems_at_any_parameters(build, case):
+    name, grid, order, changed = CASES[case]
+    pde = _load(name)
+    system = FiniteDifference(pde, 13, {'default': {'order': order}}, grid).discretise()
+    mol = build(system)
+    rng = np.random.default_rng(1)
+    for values in ({}, changed):  # new values reach the coefficients without a rebuild
+        mol.set_parameters(values)
+        f = _closed_form(system, pde, mol, 'fhn' if 'fhn' in name else name)
+        for t in (0.0, 0.7):
+            y = mol.initial_states() + 0.1 * rng.standard_normal(mol.size)
+            np.testing.assert_allclose(mol.rates(t, y), f(t, y), rtol=1e-11, atol=1e-11)
+
+
+def test_in_ports_and_region_weights_reach_the_rates(build):
+    pde = _cable_with_ports()
+    system = FiniteDifference(pde, 11).discretise()
+    mol = build(system)
+    values = {pde.symbols[k]: v for k, v in pde.parameters.items()}
+    ins = {pde.symbols['r']: 0.7, pde.symbols['I_end']: -0.2}
+    mol.set_in_ports({'r': 0.7, 'I_end': -0.2})
+    y = np.linspace(0.3, 1.1, mol.size)
+    closed = {m.outputs['I_ion']: values[pde.symbols['g_L']] * m.inputs['membrane/V']
+              for m in system.membrane_nodes}
+    subs = dict(zip(system.states, y))
+    expected = [float(r.xreplace(closed).xreplace(ins).xreplace(values).xreplace(subs))
+                for r in system.rates]
+    np.testing.assert_allclose(mol.rates(0.0, y)[[mol.index[s] for s in system.states]], expected,
+                               rtol=1e-12)
+
+
+def _cvode_error(pde, exact, nodes, order, grid, build, t_end=2.0):
+    system = FiniteDifference(pde, nodes, {'default': {'order': order}}, grid).discretise()
+    mol = build(system)
+    values = {pde.symbols[k]: v for k, v in pde.parameters.items()}
+    (g,) = system.grids
+    x = np.array([float(g.x[int(str(s).rsplit('_', 1)[1])].subs(values)) for s in system.states])
+    u = sp.lambdify((X, T), exact['V'].subs(values))
+    index = [mol.index[s] for s in system.states]
+    y0 = np.zeros(mol.size)
+    y0[index] = u(x, 0)
+    y = mol.run([t_end], y0=y0, rtol=1e-11, atol=1e-13)[-1, index]
+    return float(g.spacing.subs(values)), np.max(np.abs(y - u(x, t_end)))
+
+
+@pytest.mark.parametrize('grid', ['vertex', 'cell'])
+@pytest.mark.parametrize('name', sorted(REFERENCE_CASES))
+@pytest.mark.parametrize('order', [2, 4])
+def test_cvode_solutions_converge_at_the_schemes_order(build, name, order, grid):
+    pde = _load(name)
+    exact, _ = REFERENCE_CASES[name](pde)
+    counts = (20, 40, 80) if grid == 'cell' else (21, 41, 81)
+    h, e = zip(*[_cvode_error(pde, exact, n, order, grid, build) for n in counts])
+    orders = observed_orders(h, e)
+    assert min(orders) > order - 0.3, (orders, e)
+
+
+@pytest.mark.parametrize('linear_solver', LINEAR_SOLVERS)
+def test_a_membrane_with_states_runs_with_each_linear_solver_as_scipy_does(build, linear_solver):
+    from scipy.integrate import solve_ivp
+    pde = _load('fhn_cable_pde.json')
+    system = FiniteDifference(pde, 40, {'default': {'order': 2}}, 'cell').discretise()
+    mol = build(system)
+    mol.set_parameters()
+    y0 = mol.initial_states()
+    assert y0[mol.membrane_states[('cable', 0)]] == 0.05  # w's initial value names w_init
+    times = [0.0, 5.0, 10.0]
+    got = mol.run(times, rtol=1e-9, atol=1e-11, linear_solver=linear_solver)
+    f = _closed_form(system, pde, mol, 'fhn')
+    ref = solve_ivp(lambda t, y: f(t, y), (0, 10.0), y0, method='Radau', t_eval=times,
+                    rtol=1e-11, atol=1e-13)
+    np.testing.assert_allclose(got, ref.y.T, atol=1e-6)
+    stats = mol.stats()
+    assert stats['steps'] > 0 and stats['jacobians'] > 0
+    if linear_solver == 'klu':  # a coloured Jacobian takes a few rate evaluations, not one per column
+        assert stats['linear_solver_rate_evaluations'] <= 5 * stats['jacobians']
+
+
+def test_a_second_build_of_the_same_system_is_loaded_not_rebuilt(build):
+    system = FiniteDifference(_load('passive_cable_pde.json'), 9).discretise()
+    build(system)
+    assert build(system).build_seconds == 0.0

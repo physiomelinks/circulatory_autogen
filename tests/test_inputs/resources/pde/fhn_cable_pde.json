@@ -1,0 +1,21 @@
+{
+  "pde_definition_version": 1,
+  "name": "fhn_cable",
+  "description": "A sealed FitzHugh-Nagumo cable: a front started at x0 runs along it while the membrane's recovery variable w (a CellML state) follows.",
+  "parameters": [
+    {"name": "D", "value": 1.0, "description": "diffusivity"},
+    {"name": "L", "value": 20.0, "description": "cable length"},
+    {"name": "x0", "value": 4.0, "description": "front position at t = 0"}
+  ],
+  "fields": [{"name": "V", "initial": "1/(1 + exp((x - x0)/sqrt(2*D)))"}],
+  "equations": [{"field": "V", "lhs": "Derivative(V, t)", "rhs": "D*Derivative(V, x, 2) - I_ion"}],
+  "domains": [{"name": "cable", "length": "L"}],
+  "boundary_conditions": [
+    {"domain": "cable", "end": "start", "field": "V", "type": "neumann", "value": 0},
+    {"domain": "cable", "end": "end", "field": "V", "type": "neumann", "value": 0}
+  ],
+  "membranes": [{"name": "fhn", "cellml": "fhn_membrane.cellml", "domains": ["cable"],
+                 "inputs": {"membrane/V": "V"},
+                 "outputs": {"I_ion": "membrane/I_ion"}}],
+  "outputs": [{"name": "V_mid", "expression": "V", "point": {"domain": "cable", "x": "L/2"}}]
+}

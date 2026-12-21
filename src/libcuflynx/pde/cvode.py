@@ -1,0 +1,460 @@
+'''The method of lines with CVODE: a finite-difference
+:class:`~libcuflynx.pde.fd.SemiDiscreteSystem` printed as C (its rates, and each membrane's CellML
+evaluated at every node) and integrated as one system by CVODE's BDF, with no splitting error.
+
+The state vector holds each domain's nodes in order, and at each node its fields' states (a node
+set by a dirichlet condition has none) then its membrane's states, so each domain's Jacobian is
+banded. Code is generated per node and consecutive nodes whose code is the same up to their index
+become one loop: a node's coefficients (every part of its rates that depends on the parameters
+only: spacings, overlap weights, derived parameters) are hoisted into an array ``c``, computed
+from the parameters when they are set, so the interior nodes of a domain share one loop and a
+new parameter value needs no rebuild.
+
+Linear solvers (``linear_solver``): ``'klu'``, a sparse direct solver on the system's sparsity
+pattern, with a Jacobian by finite differences on coloured columns (one rates evaluation per
+colour); ``'band'``, CVODE's banded solver with its own difference quotients (bandwidths from
+the pattern); ``'dense'``, for small systems. KLU suits couplings between distant nodes, which
+widen the band.
+'''
+
+import ctypes
+import os
+import tempfile
+from dataclasses import dataclass
+
+import numpy as np
+import sympy as sp
+
+from libcuflynx.errors import CAInputError
+from libcuflynx.generators import kernel_ir
+from libcuflynx.generators.cpp import batched
+from libcuflynx.generators.cpp.generator import template_environment
+from libcuflynx.pde.definition import T
+
+TARGET = 'pde_model'
+LINEAR_SOLVERS = ('klu', 'band', 'dense')
+STAT_NAMES = ('steps', 'rate_evaluations', 'jacobians', 'linear_solver_rate_evaluations',
+              'error_test_failures', 'nonlinear_iterations', 'nonlinear_failures')
+
+
+@dataclass
+class AnalysedMembrane:
+    '''A membrane's CellML as one program over its states, its variables array ``v`` and t.'''
+    inputs: list  # one-array index of each input, in the membrane's ``inputs`` order
+    outputs: list  # one-array index of each output, in the membrane's ``outputs`` order
+    assignments: list  # [(one-array index, kernel_ir expression)]
+    rates: list
+    constants: list  # the variables array's starting values (constants; NaN elsewhere)
+    initial: list  # each state's initial value
+
+    @property
+    def n_states(self):
+        return len(self.rates)
+
+
+def analyse_membrane(membrane):
+    externals = [tuple(name.split('/', 1)) for name in membrane.inputs]
+    flat, am = kernel_ir.analyse_cellml(membrane.cellml, externals)
+    variables = kernel_ir._Variables(am)
+    assignments, rates, outputs = kernel_ir.model_program(am, list(membrane.outputs.values()))
+    inputs = [variables.of(flat.component(c, True).variable(v)).index for c, v in externals]
+    values = {}
+    for v in variables.variables:
+        if v.kind == 'constant':
+            values[(v.component, v.name)] = v.initial
+    for _ in range(len(values) + 1):  # constants set by other constants' names
+        values.update({k: values.get((k[0], x)) for k, x in values.items() if isinstance(x, str)})
+
+    def number(component, value, what):
+        if isinstance(value, str):
+            value = values.get((component, value))
+        if not isinstance(value, float):
+            raise CAInputError(f'{membrane.cellml}: {what} has no numeric initial value.')
+        return value
+    constants = [number(v.component, v.initial, f'{v.component}/{v.name}') if v.kind == 'constant'
+                 else float('nan') for v in variables.variables]
+    initial = [number(s.component, s.initial, f'state {s.component}/{s.name}') for s in variables.states]
+    return AnalysedMembrane(inputs, outputs, assignments, rates, constants, initial)
+
+
+def _affine(array, stride, i, index):
+    '''``array[stride*i + offset]``, the C name of entry ``index`` read at node ``i``.'''
+    offset = index - stride * i
+    return f'{array}[{stride}*i {"-" if offset < 0 else "+"} {abs(offset)}]'
+
+
+class _Hoist:
+    '''Replaces the parts of an expression that depend on the parameters only by coefficient
+    slots ``__c0``, ``__c1``, ... in traversal order, collecting their expressions.'''
+
+    def __init__(self, parameters):
+        self.parameters = set(parameters)
+        self.coefficients = []
+
+    def slot(self, e):
+        self.coefficients.append(e)
+        return sp.Symbol(f'__c{len(self.coefficients) - 1}')
+
+    def __call__(self, e):
+        if not (e.free_symbols - self.parameters):
+            return e if e.is_Number else self.slot(e)
+        if e.is_Add or e.is_Mul:
+            static = [a for a in e.args if not (a.free_symbols - self.parameters) and not a.is_Number]
+            parts = [a for a in e.args if a.is_Number]
+            parts += [self.slot(e.func(*static))] if static else []
+            parts += [self(a) for a in e.args if a.free_symbols - self.parameters]
+            return e.func(*parts, evaluate=False)
+        if e.args:
+            return e.func(*[self(a) for a in e.args], evaluate=False)
+        return e
+
+
+def _c(e):
+    return sp.ccode(e, standard='c99')
+
+
+def _loops(nodes):
+    '''C of ``[(group, node, code)]``: consecutive nodes of a group with the same code become
+    one loop over ``i``.'''
+    lines, run = [], []
+
+    def flush():
+        if run:
+            a, b, code = run[0][1], run[-1][1], run[0][2]
+            head = f'i = {a};' if a == b else f'for (i = {a}; i <= {b}; ++i)'
+            lines.append(f'{head} {{\n' + ''.join(f'    {line}\n' for line in code) + '}')
+            run.clear()
+    for group, i, code in nodes:
+        if run and run[-1] != (group, i - 1, code):
+            flush()
+        run.append((group, i, code))
+    flush()
+    return lines
+
+
+def _copies(pairs):
+    '''C copying ``c[source]`` to ``c[target]`` for each ``(target, source)``: a run of targets at
+    one stride with one source becomes a loop.'''
+    lines, run = [], []
+
+    def flush():
+        if len(run) == 1:
+            lines.append(f'c[{run[0][0]}] = c[{run[0][1]}];')
+        elif run:
+            step = run[1][0] - run[0][0]
+            lines.append(f'for (int k = {run[0][0]}; k <= {run[-1][0]}; k += {step}) c[k] = c[{run[0][1]}];')
+        run.clear()
+    for target, source in sorted(pairs, key=lambda p: (p[1], p[0])):
+        if run and (source != run[-1][1] or (len(run) > 1 and target - run[-1][0] != run[1][0] - run[0][0])):
+            flush()
+        run.append((target, source))
+    flush()
+    return lines
+
+
+def _colour(columns_of_row, n):
+    '''A greedy colouring of the Jacobian's columns: no two columns of one colour share a row.'''
+    rows_of_column = [[] for _ in range(n)]
+    for r, cols in enumerate(columns_of_row):
+        for c in cols:
+            rows_of_column[c].append(r)
+    colour = [-1] * n
+    for c in range(n):
+        taken = {colour[k] for r in rows_of_column[c] for k in columns_of_row[r] if k != c}
+        colour[c] = next(k for k in range(n + 1) if k not in taken)
+    return colour
+
+
+class MethodOfLines:
+    '''A :class:`~libcuflynx.pde.fd.SemiDiscreteSystem` built as a C library (under ``parent``,
+    the system temp folder by default, in a folder named after the code's digest) and
+    integrated by CVODE.
+
+    ``index`` maps each state Symbol to its place in the state vector; ``membrane_states[(domain,
+    node)]`` is the place of that node's first membrane state.'''
+
+    def __init__(self, system, parent=None, verbose=False):
+        self.system = system
+        self.parameters = list(system.parameters)
+        self._layout()
+        files = self._sources()
+        parent = parent or os.path.join(tempfile.gettempdir(), 'libcuflynx_pde_c')
+        path, self.build_seconds = batched.build(files, parent, verbose=verbose, target=TARGET)
+        self._load(path)
+        self._h = self._lib.pde_create()
+        self.set_parameters()
+
+    # ---- layout -------------------------------------------------------------------------
+    def _layout(self):
+        system = self.system
+        states = set(system.states)
+        self.membranes, membrane_of = [], {}
+        for m in system.membrane_nodes:
+            if id(m.membrane) not in membrane_of:
+                membrane_of[id(m.membrane)] = len(self.membranes)
+                self.membranes.append((m.membrane, analyse_membrane(m.membrane)))
+        self.membrane_of_domain = {m.domain: membrane_of[id(m.membrane)] for m in system.membrane_nodes}
+        self.index, self.membrane_states, self.stride = {}, {}, {}
+        n = 0
+        for grid in system.grids:
+            fields = list(dict.fromkeys(f for f, _ in grid.values))
+            m = self.membrane_of_domain.get(grid.name)
+            n_membrane = self.membranes[m][1].n_states if m is not None else 0
+            self.stride[grid.name] = len(fields) + n_membrane
+            for i in range(grid.nodes):
+                for f in fields:
+                    if grid.values[(f, i)] in states:
+                        self.index[grid.values[(f, i)]] = n
+                        n += 1
+                if m is not None:
+                    self.membrane_states[(grid.name, i)] = n
+                    n += n_membrane
+        self.size = n
+        self.outputs_index = {}
+        for m in system.membrane_nodes:
+            for s in m.outputs.values():
+                self.outputs_index[s] = len(self.outputs_index)
+        self.in_ports = [s for s, _ in system.in_ports]
+
+    # ---- code ---------------------------------------------------------------------------
+    def _sources(self):
+        system = self.system
+        coefficients = []
+        rate_of = dict(zip(system.states, system.rates))
+        grids = {g.name: g for g in system.grids}
+        n_out = {d: len(self.membranes[m][0].outputs) for d, m in self.membrane_of_domain.items()}
+        first_output = {}
+        for m in system.membrane_nodes:
+            first_output.setdefault((m.domain, m.node), self.outputs_index[next(iter(m.outputs.values()))]
+                                    if m.outputs else 0)
+
+        def template(e, d, i):
+            '''``e`` at node ``i`` of domain ``d`` in node-relative C names, coefficients hoisted.'''
+            names = {}
+            for s in e.free_symbols:
+                if s in self.index:
+                    names[s] = sp.Symbol(_affine('y', self.stride[d], i, self.index[s]))
+                elif s in self.outputs_index:
+                    names[s] = sp.Symbol(_affine('mo', n_out[d], i, self.outputs_index[s]))
+                elif s in self.in_ports:
+                    names[s] = sp.Symbol(f'inp[{self.in_ports.index(s)}]')
+                elif s == T:
+                    names[s] = sp.Symbol('t')
+                elif s not in self.parameters:
+                    raise CAInputError(f'The rates read {s}, which the solver does not set.')
+            return e.xreplace(names)
+
+        def hoisted(exprs, d, i):
+            hoist = _Hoist(self.parameters)
+            out = [hoist(template(e, d, i)) for e in exprs]
+            k, base = len(hoist.coefficients), len(coefficients)
+            names = {sp.Symbol(f'__c{j}'): sp.Symbol(_affine('c', k, i, base + j)) for j in range(k)}
+            coefficients.extend(hoist.coefficients)
+            return [e.xreplace(names) for e in out]
+
+        membrane_code, rate_code = [], []
+        for node in system.membrane_nodes:
+            d, i = node.domain, node.node
+            m = self.membrane_of_domain[d]
+            membrane, analysed = self.membranes[m]
+            base = self.membrane_states[(d, i)]
+            stride = self.stride[d]
+
+            def local(e):
+                if e[0] == 'y':
+                    return ('tmp', _affine('y', stride, i, base + e[1]))
+                if e[0] == 'in':
+                    return ('tmp', f'v{m}[{e[1]}]')
+                if e[0] in ('num', 't', 'tmp'):
+                    return e
+                return (e[0],) + tuple(local(x) for x in e[1:])
+            inputs = hoisted([node.inputs[name] for name in membrane.inputs], d, i)
+            code = [f'v{m}[{k}] = {_c(e)};' for k, e in zip(analysed.inputs, inputs)]
+            code += [f'v{m}[{k}] = {batched.c_expression(local(e))};' for k, e in analysed.assignments]
+            code += [f'{_affine("mo", n_out[d], i, first_output[(d, i)] + j)} = v{m}[{k}];'
+                     for j, k in enumerate(analysed.outputs)]
+            code += [f'{_affine("dy", stride, i, base + j)} = {batched.c_expression(local(e))};'
+                     for j, e in enumerate(analysed.rates)]
+            membrane_code.append((d, i, tuple(code)))
+        for grid in system.grids:
+            d = grid.name
+            fields = list(dict.fromkeys(f for f, _ in grid.values))
+            for i in range(grid.nodes):
+                states = [grid.values[(f, i)] for f in fields if grid.values[(f, i)] in rate_of]
+                rates = hoisted([rate_of[s] for s in states], d, i)
+                code = tuple(f'{_affine("dy", self.stride[d], i, self.index[s])} = {_c(r)};'
+                             for s, r in zip(states, rates))
+                if code:
+                    rate_code.append((d, i, code))
+
+        # coefficients from the parameters: each distinct expression computed once
+        params = {s: sp.Symbol(f'p[{k}]') for k, s in enumerate(self.parameters)}
+        first, unique = {}, []
+        for k, e in enumerate(coefficients):
+            if e not in first:
+                first[e] = k
+                unique.append(k)
+        common, reduced = sp.cse([coefficients[k].xreplace(params) for k in unique],
+                                 symbols=sp.numbered_symbols('q'))
+        coefficient_code = [f'const double {s} = {_c(e)};' for s, e in common]
+        coefficient_code += [f'c[{k}] = {_c(e)};' for k, e in zip(unique, reduced)]
+        coefficient_code += _copies([(k, first[e]) for k, e in enumerate(coefficients) if first[e] != k])
+        self.coefficients = coefficients
+
+        pattern = self._pattern()
+        colour = _colour(pattern, self.size)
+        columns = [[] for _ in range(self.size)]
+        for r, cols in enumerate(pattern):
+            for col in cols:
+                columns[col].append(r)
+        colptr = np.cumsum([0] + [len(c) for c in columns])
+        self.pattern, self.colours = pattern, max(colour, default=-1) + 1
+        by_colour = [[c for c in range(self.size) if colour[c] == k] for k in range(self.colours)]
+        upper = max((c - r for r, cols in enumerate(pattern) for c in cols), default=0)
+        lower = max((r - c for r, cols in enumerate(pattern) for c in cols), default=0)
+
+        def array(values):
+            return ', '.join(str(v) for v in list(values) + [0])
+        ctx = {
+            'target': TARGET, 'n': self.size,
+            'n_parameters': len(self.parameters), 'n_in_ports': len(self.in_ports),
+            'n_outputs': len(self.outputs_index), 'n_coefficients': len(coefficients),
+            'membranes': [{'size': len(a.constants),
+                           'constants': ', '.join(batched.c_literal(v) for v in a.constants)}
+                          for _, a in self.membranes],
+            'membrane_code': _loops(membrane_code), 'rate_code': _loops(rate_code),
+            'coefficient_code': coefficient_code,
+            'nnz': int(colptr[-1]), 'colptr': array(colptr), 'rows': array(r for c in columns for r in c),
+            'n_colours': self.colours, 'colour_ptr': array(np.cumsum([0] + [len(c) for c in by_colour])),
+            'colour_columns': array(c for cols in by_colour for c in cols),
+            'upper': upper, 'lower': lower,
+            'sundials_libraries': ['cvodes', 'nvecserial', 'sunmatrixdense', 'sunlinsoldense',
+                                   'sunmatrixband', 'sunlinsolband', 'sunmatrixsparse', 'sunlinsolklu'],
+        }
+        env = template_environment()
+        return {'pde_model.c': env.get_template('pde_cvode.c.j2').render(**ctx),
+                'CMakeLists.txt': env.get_template('pde_CMakeLists.txt.j2').render(**ctx)}
+
+    def _pattern(self):
+        '''The columns of each row of the Jacobian, structurally: a field rate reads the states in
+        it and, through a membrane output, everything that node's membrane reads; a membrane rate
+        reads its node's membrane states and the states in its inputs.'''
+        reads = {}  # membrane output Symbol or (domain, node) -> the states its node's membrane reads
+        for node in self.system.membrane_nodes:
+            base = self.membrane_states[(node.domain, node.node)]
+            n = self.membranes[self.membrane_of_domain[node.domain]][1].n_states
+            cols = set(range(base, base + n))
+            for e in node.inputs.values():
+                cols |= {self.index[s] for s in e.free_symbols if s in self.index}
+            reads[(node.domain, node.node)] = cols
+            for s in node.outputs.values():
+                reads[s] = cols
+        pattern = [set() for _ in range(self.size)]
+        for s, rate in zip(self.system.states, self.system.rates):
+            row = pattern[self.index[s]]
+            row.add(self.index[s])
+            for x in rate.free_symbols:
+                if x in self.index:
+                    row.add(self.index[x])
+                elif x in reads:
+                    row |= reads[x]
+        for node in self.system.membrane_nodes:
+            base = self.membrane_states[(node.domain, node.node)]
+            for j in range(self.membranes[self.membrane_of_domain[node.domain]][1].n_states):
+                pattern[base + j] |= reads[(node.domain, node.node)]
+        return [sorted(r) for r in pattern]
+
+    # ---- the library --------------------------------------------------------------------
+    def _load(self, path):
+        lib = ctypes.CDLL(path)
+        d, i, l, p = ctypes.c_double, ctypes.c_int, ctypes.c_long, ctypes.c_void_p
+        dp, lp = ctypes.POINTER(d), ctypes.POINTER(l)
+        sigs = {'pde_create': ([], p), 'pde_destroy': ([p], None), 'pde_size': ([], i),
+                'pde_set_parameters': ([p, dp], None), 'pde_set_in_ports': ([p, dp], None),
+                'pde_set_options': ([p, d, d, d, l, i], None), 'pde_rates': ([p, d, dp, dp], None),
+                'pde_membrane_outputs': ([p, dp], None), 'pde_coefficients': ([p, dp], None),
+                'pde_run': ([p, dp, d, i, dp, dp], i), 'pde_stats': ([p, lp], None)}
+        for name, (argtypes, restype) in sigs.items():
+            fn = getattr(lib, name)
+            fn.argtypes, fn.restype = argtypes, restype
+        self._lib = lib
+        if lib.pde_size() != self.size:
+            raise RuntimeError(f'{path} holds a system of {lib.pde_size()} states, not {self.size}')
+
+    def close(self):
+        if getattr(self, '_h', None):
+            self._lib.pde_destroy(self._h)
+            self._h = None
+
+    def __del__(self):
+        self.close()
+
+    # ---- use ----------------------------------------------------------------------------
+    def parameter_values(self, values=None):
+        '''The parameters as an array, defaults updated with ``values`` ({name or Symbol: value}).'''
+        by_name = {str(s): v for s, v in zip(self.parameters, self.system.defaults)}
+        for k, v in (values or {}).items():
+            if str(k) not in by_name:
+                raise CAInputError(f'{k} is not a parameter of the system.')
+            by_name[str(k)] = float(v)
+        return np.array([by_name[str(s)] for s in self.parameters], float)
+
+    def set_parameters(self, values=None):
+        self.p = self.parameter_values(values)
+        self._lib.pde_set_parameters(self._h, batched.ptr(self.p))
+
+    def set_in_ports(self, values):
+        '''The in ports' values, by name or Symbol (the others keep their defaults).'''
+        by_name = {str(s): float(default) for s, default in self.system.in_ports}
+        by_name.update({str(k): float(v) for k, v in values.items()})
+        inp = np.array([by_name[str(s)] for s in self.in_ports] or [0.0])
+        self._lib.pde_set_in_ports(self._h, batched.ptr(inp))
+
+    def initial_states(self):
+        '''The states at t = 0 at the current parameters: the fields' initial values, then each
+        membrane state's CellML initial value.'''
+        if not hasattr(self, '_initial'):
+            if any(isinstance(start, str) for start in self.system.initial):
+                raise CAInputError('A steady-state initial value is not handled by the CVODE solver yet.')
+            self._initial = sp.lambdify(self.parameters, list(self.system.initial), 'numpy')
+        y = np.zeros(self.size)
+        y[[self.index[s] for s in self.system.states]] = self._initial(*self.p)
+        for (d, _), base in self.membrane_states.items():
+            analysed = self.membranes[self.membrane_of_domain[d]][1]
+            y[base:base + analysed.n_states] = analysed.initial
+        return y
+
+    def rates(self, t, y):
+        y = np.ascontiguousarray(y, float)
+        dy = np.zeros(self.size)
+        self._lib.pde_rates(self._h, t, batched.ptr(y), batched.ptr(dy))
+        return dy
+
+    def membrane_outputs(self, t, y):
+        '''Every membrane output at every node at (t, y), in ``outputs_index`` order.'''
+        self.rates(t, y)
+        out = np.zeros(max(len(self.outputs_index), 1))
+        self._lib.pde_membrane_outputs(self._h, batched.ptr(out))
+        return out[:len(self.outputs_index)]
+
+    def run(self, times, y0=None, t0=0.0, rtol=1e-6, atol=1e-8, max_step=0.0, max_steps=100000,
+            linear_solver='klu'):
+        '''The states at each of ``times`` (rows), integrated from ``y0`` (the initial states by
+        default) at ``t0``.'''
+        if linear_solver not in LINEAR_SOLVERS:
+            raise CAInputError(f'linear_solver is one of {", ".join(LINEAR_SOLVERS)}, not {linear_solver!r}.')
+        self._lib.pde_set_options(self._h, rtol, atol, max_step, max_steps,
+                                  LINEAR_SOLVERS.index(linear_solver))
+        y0 = np.ascontiguousarray(self.initial_states() if y0 is None else y0, float)
+        times = np.ascontiguousarray(times, float)
+        out = np.zeros((len(times), self.size))
+        flag = self._lib.pde_run(self._h, batched.ptr(y0), t0, len(times), batched.ptr(times),
+                                 batched.ptr(out))
+        if flag < 0:
+            raise RuntimeError(f'CVODE failed (flag {flag}).')
+        return out
+
+    def stats(self):
+        out = np.zeros(len(STAT_NAMES), dtype=np.int64)
+        self._lib.pde_stats(self._h, batched.ptr(out, ctypes.c_long))
+        return dict(zip(STAT_NAMES, (int(v) for v in out)))

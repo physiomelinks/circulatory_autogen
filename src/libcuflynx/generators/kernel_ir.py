@@ -75,7 +75,7 @@ class ModelVariable:
     name: str
     component: str
     units: str
-    initial: object = None     # a state's initial value: a float, or the name of the variable that sets it
+    initial: object = None     # a state's or constant's initial value: a float, or the name of the variable that sets it
 
     @property
     def qname(self):
@@ -147,7 +147,7 @@ def _model_variable(av, kind, index):
     v = av.variable()
     units = v.units().name() if v.units() is not None else ''
     initial = None
-    if kind == 'state':
+    if kind in ('state', 'constant'):
         init = v.initialValue()
         try:
             initial = float(init)
@@ -703,16 +703,34 @@ def outputs_program(am, outputs):
             raise KernelIRError(f'output {name!r} depends on a rate')
         roots.append(('alg', k))
 
-    def global_(e):
-        op = e[0]
-        if op == 'state':
-            return ('y', e[1])
-        if op in ('var', 'alg'):
-            return ('in', e[1])
-        if op in ('num', 't'):
-            return e
-        return (op,) + tuple(global_(x) for x in e[1:])
-    return [(k, global_(eqs.algebraic[k])) for k in eqs.closure(roots) if variables.variables[k].kind == 'algebraic']
+    return [(k, _global(eqs.algebraic[k])) for k in eqs.closure(roots) if variables.variables[k].kind == 'algebraic']
+
+
+def _global(e):
+    """A model expression over the states ``('y', i)``, the one variables array ``('in', k)`` and time."""
+    op = e[0]
+    if op == 'state':
+        return ('y', e[1])
+    if op in ('var', 'alg'):
+        return ('in', e[1])
+    if op in ('num', 't'):
+        return e
+    return (op,) + tuple(_global(x) for x in e[1:])
+
+
+def model_program(am, outputs=()):
+    """The whole model as one program over the states ``('y', i)``, the one variables array ``('in', k)`` and
+    time, for a caller that sets the constants and external variables in that array itself and evaluates the model
+    at many points (a membrane at each node of a PDE): ``(assignments, rates, output indices)``, where
+    ``assignments`` are ``[(one-array index, expression)]`` in dependency order (every algebraic variable and
+    computed constant the rates and the algebraic variables named in ``outputs`` read), ``rates[i]`` is the rate
+    of state i and the outputs are read from the array at their indices after the assignments."""
+    variables = _Variables(am)
+    eqs = _Equations(am, variables)
+    indices = output_indices(am, outputs)
+    rates = [eqs.ode[i] for i in range(len(variables.states))]
+    order = eqs.closure(rates + [('alg', k) for k in indices])
+    return [(k, _global(eqs.algebraic[k])) for k in order], [_global(e) for e in rates], indices
 
 
 def analyse_cellml(path, external_variables=()):

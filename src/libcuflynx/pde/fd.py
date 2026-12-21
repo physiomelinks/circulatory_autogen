@@ -83,6 +83,7 @@ class SemiDiscreteSystem:
     in_ports: list = field(default_factory=list)  # (Symbol in the rates, default value)
     out_ports: list = field(default_factory=list)  # NodeValues
     outputs: list = field(default_factory=list)  # NodeValues
+    defaults: list = field(default_factory=list)  # each parameter's default value
 
 
 def stencil(derivative, offsets, at=0):
@@ -293,7 +294,8 @@ class FiniteDifference:
             params, states, rates, initial, grids, membrane_nodes,
             in_ports=[(pde.symbols[p.name], p.default) for p in pde.in_ports()],
             out_ports=[node_values(p, p.delay) for p in pde.out_ports()],
-            outputs=[node_values(o) for o in pde.outputs])
+            outputs=[node_values(o) for o in pde.outputs],
+            defaults=[float(v) for v in pde.parameters.values()])
 
     def _derivatives(self, expr, grid, f, i):
         '''``expr`` with each derivative in x replaced by its stencil at node ``i``.'''

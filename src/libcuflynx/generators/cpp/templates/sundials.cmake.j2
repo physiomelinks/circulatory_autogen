@@ -1,0 +1,58 @@
+# SUNDIALS 6 or later: its CMake config, else its headers and libraries under SUNDIALS_DIR.
+# Included by the CMakeLists templates with {{ target }} and {{ sundials_libraries }} set.
+if(SUNDIALS_DIR)
+    list(APPEND CMAKE_PREFIX_PATH "${SUNDIALS_DIR}")
+endif()
+find_package(SUNDIALS 6 CONFIG QUIET)
+set(SUNDIALS_HAS_TARGETS ${SUNDIALS_FOUND})
+foreach(lib{% for lib in sundials_libraries %} {{ lib }}{% endfor %})
+    if(NOT TARGET SUNDIALS::${lib})
+        set(SUNDIALS_HAS_TARGETS OFF)
+    endif()
+endforeach()
+if(SUNDIALS_HAS_TARGETS)
+    target_link_libraries({{ target }} PRIVATE{% for lib in sundials_libraries %} SUNDIALS::{{ lib }}{% endfor %})
+    if(TARGET SUNDIALS::core)
+        target_link_libraries({{ target }} PRIVATE SUNDIALS::core)
+    endif()
+else()
+    find_path(SUNDIALS_INCLUDE_DIR cvodes/cvodes.h HINTS ${SUNDIALS_DIR} PATH_SUFFIXES include)
+    if(NOT SUNDIALS_INCLUDE_DIR)
+        message(FATAL_ERROR "SUNDIALS (CVODES) not found: set SUNDIALS_DIR to SUNDIALS 6 or later")
+    endif()
+    target_include_directories({{ target }} PRIVATE ${SUNDIALS_INCLUDE_DIR})
+    # the libraries of the install whose headers were found
+    get_filename_component(SUNDIALS_PREFIX "${SUNDIALS_INCLUDE_DIR}" DIRECTORY)
+    set(SUNDIALS_LIB_SUFFIXES lib lib64 lib/${CMAKE_LIBRARY_ARCHITECTURE})
+    foreach(lib{% for lib in sundials_libraries %} sundials_{{ lib }}{% endfor %})
+        find_library(${lib}_LIB ${lib} PATHS ${SUNDIALS_PREFIX} PATH_SUFFIXES ${SUNDIALS_LIB_SUFFIXES}
+                     NO_DEFAULT_PATH)
+        if(NOT ${lib}_LIB)
+            message(FATAL_ERROR "SUNDIALS library ${lib} not found under ${SUNDIALS_PREFIX}")
+        endif()
+        target_link_libraries({{ target }} PRIVATE ${${lib}_LIB})
+    endforeach()
+    find_library(sundials_core_LIB sundials_core PATHS ${SUNDIALS_PREFIX} PATH_SUFFIXES ${SUNDIALS_LIB_SUFFIXES}
+                 NO_DEFAULT_PATH)
+    include(CheckLibraryExists)
+    if(sundials_core_LIB)
+        set(CMAKE_REQUIRED_LIBRARIES ${sundials_core_LIB})     # SUNDIALS 7 keeps SUNContext there
+    endif()
+    check_library_exists(${sundials_cvodes_LIB} SUNContext_Create "" SUNDIALS_CVODES_HAS_CONTEXT)
+    unset(CMAKE_REQUIRED_LIBRARIES)
+    if(NOT SUNDIALS_CVODES_HAS_CONTEXT)
+        message(FATAL_ERROR "${sundials_cvodes_LIB} is older than SUNDIALS 6: set SUNDIALS_DIR to SUNDIALS 6 or later")
+    endif()
+    if(sundials_core_LIB)
+        target_link_libraries({{ target }} PRIVATE ${sundials_core_LIB})
+    endif()
+{% if 'sunlinsolklu' in sundials_libraries %}
+    # KLU's own headers (SuiteSparse), which sunlinsol_klu.h includes
+    find_path(KLU_INCLUDE_DIR klu.h PATH_SUFFIXES suitesparse)
+    if(NOT KLU_INCLUDE_DIR)
+        message(FATAL_ERROR "klu.h (SuiteSparse) not found: install SuiteSparse's headers")
+    endif()
+    target_include_directories({{ target }} PRIVATE ${KLU_INCLUDE_DIR})
+{% endif %}
+endif()
+
