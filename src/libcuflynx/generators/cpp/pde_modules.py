@@ -16,7 +16,7 @@ says how to discretise::
 
 Before the CellML model is written each PDE row gets a stub CellML component holding only those
 variables (:func:`write_stubs`), so the CellML generator connects its ports like any module's.
-The C++ model then holds the stub's out variables as external variables, set from the PDE,
+The C++ model then holds the stub's point values as external variables, set from the PDE,
 and the PDE's states after the CellML states, integrated together (:func:`collect`).
 '''
 

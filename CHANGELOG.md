@@ -7,6 +7,13 @@ next release; add to that section as you land a change.
 
 ### Added
 
+- A 1D PDE can be a module of a C++ model (`model_type: cpp`): a module config entry with
+  `"module_format": "pde"` names a PDE definition (`<name>_pde.json`, schema
+  `pde_definition.schema.json`), discretised by finite differences (or, on its own, by finite
+  elements with FEniCSx) and integrated with the 0D model by CVODE. Its values come from the
+  parameters file, as a CellML module's do; a parameter listed as a `boundary_condition` is set
+  by the module connected to it, and its `point_values` are read by the modules connected to
+  them. CellML membranes supply reaction terms on whole domains or on regions of them (#901).
 - A working dir tracked by git can keep one copy of each input (`cuflynx_study.keep_one_copy`,
   recorded as `"copies": "one"` in `inputs/index.json`): an input inside it, or inside a study
   nested in it, is used where it is, one outside it has one folder `inputs/<kind>/<its name>/`

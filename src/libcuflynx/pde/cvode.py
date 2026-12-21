@@ -169,7 +169,7 @@ def _colour(columns_of_row, n):
 
 class NodeCode:
     '''A :class:`~libcuflynx.pde.fd.SemiDiscreteSystem` as C: :attr:`context` holds the code
-    (node loops, coefficients, out variables, the Jacobian's pattern) that ``pde_cvode.c.j2`` and the
+    (node loops, coefficients, point values, the Jacobian's pattern) that ``pde_cvode.c.j2`` and the
     C++ generator's PDE modules print.
 
     ``index`` maps each state Symbol to its place in the state vector; ``membrane_states[(domain,
