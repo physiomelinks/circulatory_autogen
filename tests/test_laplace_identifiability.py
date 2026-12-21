@@ -135,18 +135,31 @@ def test_laplace_invert_flags_indefinite_covariance_with_positive_variances(tmp_
     precision = np.linalg.inv(np.array([[1.0, 2.0], [2.0, 1.0]]))
     cov, _ = ia._invert_precision_normalised(precision, 'FD')
     assert np.all(np.diag(cov) > 0)
-    assert 'not positive definite (1 non-positive eigenvalue(s)' in capsys.readouterr().out
+    assert 'not positive definite (negative curvature along parameter index(es) [0]' in \
+        capsys.readouterr().out
 
 
-def test_negative_curvature_names_the_unconstrained_parameters():
-    from libcuflynx.calibration_workflow.runner import negative_curvature
-    names = ['a', 'b', 'c']
-    assert negative_curvature(np.diag([1e-3, 2e-4, 5e-2]), names) == []
+def test_negative_curvature_finds_the_unconstrained_parameters():
+    from libcuflynx.identifiabilty_analysis.identifiabilityAnalysis import negative_curvature
+    assert negative_curvature(np.diag([1e-3, 2e-4, 5e-2])) == []
     # the CUFLynx SN_simple Laplace step's diagonal
-    assert negative_curvature(np.diag([-1.87e-3, -5.31e-10, 9.52e-9]), names) == ['a', 'b']
+    assert negative_curvature(np.diag([-1.87e-3, -5.31e-10, 9.52e-9])) == [0, 1]
     # positive variances, indefinite along a - c (an eigenvector weighting a most)
     cov = np.array([[1.0, 0.0, 2.0], [0.0, 1.0, 0.0], [2.0, 0.0, 1.5]])
-    assert negative_curvature(cov, names) == ['a']
+    assert negative_curvature(cov) == [0]
+
+
+def test_negative_curvature_accepts_a_valid_covariance_of_widely_spread_scales():
+    # a correlated, well-conditioned correlation matrix, standard deviations over 16 decades
+    # (an SI compliance beside a resistance): its smallest eigenvalue is far below the
+    # roundoff of its largest, so an unscaled eigenvalue check calls it indefinite
+    from libcuflynx.identifiabilty_analysis.identifiabilityAnalysis import negative_curvature
+    correlation = np.array([[1.0, 0.6, 0.3, -0.2], [0.6, 1.0, 0.4, 0.1],
+                            [0.3, 0.4, 1.0, 0.5], [-0.2, 0.1, 0.5, 1.0]])
+    rng = np.random.default_rng(0)
+    for _ in range(50):
+        std = 10.0 ** rng.uniform(-8, 8, size=4)
+        assert negative_curvature(correlation * np.outer(std, std)) == []
 
 
 def test_laplace_invert_raises_on_zero_curvature(tmp_path):

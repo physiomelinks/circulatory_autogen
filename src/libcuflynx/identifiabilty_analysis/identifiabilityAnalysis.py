@@ -44,6 +44,22 @@ import warnings
 warnings.filterwarnings( "ignore", module = "matplotlib/..*" )
 from .ProfileLikelihood import ProfileLikelihood, profile_likelihood_options
 
+
+def negative_curvature(covariance):
+    """The indices of the parameters along which ``covariance`` is not positive definite: for
+    each non-positive eigenvalue, the parameter its eigenvector weights most. Empty for a valid
+    covariance. The eigenvalues are those of the covariance scaled to a unit-magnitude diagonal,
+    which keeps their signs but removes the roundoff a wide spread of parameter scales brings
+    (compliances ~1e-9 beside resistances ~1e8 would otherwise give tiny true eigenvalues as
+    negative)."""
+    covariance = np.atleast_2d(np.asarray(covariance, dtype=float))
+    covariance = (covariance + covariance.T) / 2
+    scale = np.sqrt(np.abs(np.diag(covariance)))
+    scale[scale == 0] = 1.0
+    values, vectors = np.linalg.eigh(covariance / np.outer(scale, scale))
+    return list(dict.fromkeys(int(np.argmax(np.abs(vectors[:, k])))
+                              for k in np.flatnonzero(values <= 0)))
+
 class IdentifiabilityAnalysis():
     """Identifiability analysis for a 0D model.
 
@@ -282,11 +298,11 @@ class IdentifiabilityAnalysis():
         # not positive definite, possibly with every variance positive. That is a real, finite
         # result (the best fit is not a clean minimum), so return it, but flag it; a calibration
         # workflow refuses to store it as a distribution.
-        eigenvalues = np.linalg.eigvalsh((covariance_matrix + covariance_matrix.T) / 2)
-        if np.any(eigenvalues <= 0):
+        unconstrained = negative_curvature(covariance_matrix)
+        if unconstrained:
             neg = [i for i, v in enumerate(np.diag(covariance_matrix)) if v <= 0]
             print(f"warning: the {gradient_source} Laplace covariance is not positive definite "
-                  f"({int(np.sum(eigenvalues <= 0))} non-positive eigenvalue(s); non-positive "
+                  f"(negative curvature along parameter index(es) {unconstrained}; non-positive "
                   f"variance at parameter index(es) {neg}): the Hessian has negative curvature at "
                   "the best fit (not a clean minimum), so treat those uncertainties with caution.")
         return covariance_matrix, cond
