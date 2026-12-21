@@ -22,13 +22,14 @@ compartmental cable. A dirichlet end's node on the vertex grid is not a state: i
 condition.
 
 What the definition leaves to the solver stays as symbols in the rates: each membrane output at
-each node (``I_ion__cable_3``) and each in variable (its own name). A local term or an in variable with
-regions acts at a node in proportion to the overlap of the node's cell (``[x_i - h/2,
-x_i + h/2]``, clipped to the domain on the vertex grid) with its regions, so a region that ends between nodes
-gives a result that converges with the grid instead of jumping as a node crosses its end.
-Derived parameters and each domain's own parameter values are substituted, so the rates are in
-the parameters' defaults only. Out variables and outputs are given as their expression at every
-node of their domain, for the solver to interpolate at their point (and delay).
+each node (``I_ion__cable_3``), the parameters and the in variables (the parameters a solver sets
+at every evaluation). A local term, or a membrane on regions, acts at a node in proportion to the
+overlap of the node's cell (``[x_i - h/2, x_i + h/2]``, clipped to the domain on the vertex grid)
+with its regions, so a region that ends between nodes gives a result that converges with the
+grid instead of jumping as a node crosses its end; a membrane on regions has an instance only at
+the nodes whose cell they overlap, and its outputs are 0 elsewhere. Derived parameters and each
+domain's own parameter values are substituted. Point values and outputs are given as their
+expression at every node of their domain, for the solver to interpolate at their point.
 '''
 
 import math
@@ -62,26 +63,26 @@ class MembraneNode:
 
 @dataclass
 class NodeValues:
-    '''An out variable or output: its expression at each node of its domain.'''
+    '''A point value or output: its expression at each node of its domain.'''
     name: str
     domain: str
     values: list  # Expr in the states, membrane output symbols, parameters and t, per node
     x: sp.Expr = None  # where it is read (the solver interpolates); None: at every node
-    delay: sp.Expr = sp.S.Zero
     weights: list = None  # each node's weight in the value at x, where the discretiser gives it
 
 
 @dataclass
 class SemiDiscreteSystem:
-    '''``d states[k] / dt = rates[k]``, in the parameters ``parameters`` and t.'''
-    parameters: list  # Symbols, in the definition's order
+    '''``d states[k] / dt = rates[k]``, in the parameters ``parameters``, the in variables
+    and t.'''
+    parameters: list  # Symbols, in the definition's order, less the in variables
     states: list  # Symbols: each field at each node that is not set by a dirichlet condition
     rates: list
     initial: list  # Expr per state, or 'steady_state'
     grids: list
     membrane_nodes: list
-    in_variables: list = field(default_factory=list)  # (Symbol in the rates, default value)
-    out_variables: list = field(default_factory=list)  # NodeValues
+    in_variables: list = field(default_factory=list)  # (Symbol in the rates, its value)
+    point_values: list = field(default_factory=list)  # NodeValues
     outputs: list = field(default_factory=list)  # NodeValues
     defaults: list = field(default_factory=list)  # each parameter's default value
 
@@ -194,9 +195,14 @@ class FiniteDifference:
             return 2 if accuracy <= 2 else accuracy + 1
         return accuracy + d.derivative_count
 
-    def discretise(self):
+    def discretise(self, in_variables=()):
+        '''The semi-discrete system. ``in_variables`` names the parameters a solver sets at
+        every evaluation (those on a module's in ports): they stay out of the coefficients.'''
         pde = self.pde
-        params = [pde.symbols[name] for name in pde.parameters]
+        unknown = sorted(set(in_variables) - set(pde.parameters))
+        if unknown:
+            raise CAInputError(f'{", ".join(unknown)} is not a parameter of {pde.name}.')
+        params = [pde.symbols[name] for name in pde.parameters if name not in in_variables]
         states, rates, initial, grids, membrane_nodes = [], [], [], [], []
         node_states = set()  # a dirichlet value may itself be a symbol (an in variable)
         node_outputs = {}  # domain -> per node {membrane output Symbol: its node Symbol}
@@ -254,23 +260,25 @@ class FiniteDifference:
                 return overlap([type(r)(d, r.start.xreplace(own), r.stop.xreplace(own))
                                 for r in mine], lo, hi)
 
-            membrane = pde.membrane_on(d)
+            membranes = pde.membranes_on(d)
             node_outputs[d] = []
             for i in range(n):
                 x_i = xs[i]
                 node = {pde.function(f): grid.values[(f, i)] for f in pde.fields}
-                regional = {pde.symbols[p.name]: weight(p.regions, i) * pde.symbols[p.name]
-                            for p in pde.in_variables() if p.regions is not None}
-                local = {pde.symbols[term.name]: weight(term.regions, i)
-                         * term.expression.xreplace(regional)
+                local = {pde.symbols[term.name]: weight(term.regions, i) * term.expression
                          for term in pde.local_terms}
-                at = dict(node=node, local=local, regional=regional, own=own, x_i=x_i)
-                outs = {}
-                if membrane:
-                    outs = {name: sp.Symbol(f'{name}__{d}_{i}', real=True) for name in membrane.outputs}
+                at = dict(node=node, local=local, own=own, x_i=x_i)
+                out_subs = {}
+                for membrane in membranes:
+                    w = sp.S.One if membrane.regions is None else weight(membrane.regions, i)
+                    if w == 0:  # outside its regions: its outputs are 0 here
+                        out_subs.update({pde.symbols[k]: sp.S.Zero for k in membrane.outputs})
+                        continue
+                    outs = {name: sp.Symbol(f'{name}__{d}_{i}', real=True)
+                            for name in membrane.outputs}
                     inputs = {v: self._at_node(e, **at) for v, e in membrane.inputs.items()}
                     membrane_nodes.append(MembraneNode(membrane, d, i, inputs, outs))
-                out_subs = {pde.symbols[k]: v for k, v in outs.items()}
+                    out_subs.update({pde.symbols[k]: w * v for k, v in outs.items()})
                 node_outputs[d].append(out_subs)
                 for f in pde.fields:
                     u_i = grid.values[(f, i)]
@@ -285,21 +293,21 @@ class FiniteDifference:
                     initial.append(start if start == 'steady_state'
                                    else start.xreplace(own).subs(X, x_i))
 
-        def node_values(o, delay=sp.S.Zero):
+        def node_values(o):
             grid = next(g for g in grids if g.name == o.domain)
             own = pde.substitutions(o.domain)
             values = [o.expression.xreplace(node_outputs[o.domain][i]).xreplace(
                 {pde.function(f): grid.values[(f, i)] for f in pde.fields}).xreplace(own)
                 for i in range(grid.nodes)]
             x = None if o.x is None else o.x.xreplace(own)
-            return NodeValues(o.name, o.domain, values, x, delay.xreplace(own))
+            return NodeValues(o.name, o.domain, values, x)
 
         return SemiDiscreteSystem(
             params, states, rates, initial, grids, membrane_nodes,
-            in_variables=[(pde.symbols[p.name], p.default) for p in pde.in_variables()],
-            out_variables=[node_values(p, p.delay) for p in pde.out_variables()],
+            in_variables=[(pde.symbols[k], float(pde.parameters[k])) for k in in_variables],
+            point_values=[node_values(p) for p in pde.point_values],
             outputs=[node_values(o) for o in pde.outputs],
-            defaults=[float(v) for v in pde.parameters.values()])
+            defaults=[float(v) for k, v in pde.parameters.items() if k not in in_variables])
 
     def _derivatives(self, expr, grid, f, i):
         '''``expr`` with each derivative in x replaced by its stencil at node ``i``.'''
@@ -320,6 +328,5 @@ class FiniteDifference:
                              ) / grid.spacing ** d.derivative_count
         return expr.xreplace(subs)
 
-    def _at_node(self, expr, node, local, regional, own, x_i):
-        # in variables first: a local term's value already has its in variables weighted
-        return expr.xreplace(regional).xreplace(local).xreplace(node).xreplace(own).subs(X, x_i)
+    def _at_node(self, expr, node, local, own, x_i):
+        return expr.xreplace(local).xreplace(node).xreplace(own).subs(X, x_i)

@@ -12,8 +12,8 @@ is a plain symbol.
 The equations keep the coordinate-free operators ``laplace``, ``grad`` and ``div`` as written
 (:attr:`PDEDefinition.rhs_written`, for a discretiser that works on them, such as finite
 elements); :attr:`PDEDefinition.rhs` has them in x, as every domain is a segment in this
-version. Discretisers read the returned :class:`PDEDefinition`; its in variables stay symbols in
-the equations, set by the module they are connected to.
+version. Discretisers read the returned :class:`PDEDefinition`; its parameters stay symbols in
+the equations, so a solver can set those a module config puts on a port at every step.
 '''
 
 import ast
@@ -82,24 +82,13 @@ class LocalTerm:
 
 
 @dataclass
-class CouplingVariable:
-    name: str
-    direction: str  # 'in' or 'out'
-    expression: sp.Expr = None  # out: the value, read at (domain, x)
-    domain: str = None
-    x: sp.Expr = None
-    delay: sp.Expr = sp.S.Zero
-    regions: list = None  # in: where the value acts (weighted by overlap); None: everywhere
-    default: float = None  # in: the value when nothing is connected (None: none given)
-
-
-@dataclass
 class Membrane:
     name: str
     cellml: str  # absolute path
-    domains: list
+    domains: list  # the domains it is on (those of its regions, when it has regions)
     inputs: dict  # 'component/variable' -> Expr
     outputs: dict  # symbol -> 'component/variable'
+    regions: list = None  # Region; None: every node of its domains
 
 
 @dataclass
@@ -107,7 +96,7 @@ class Output:
     name: str
     expression: sp.Expr
     domain: str
-    x: sp.Expr = None  # None: recorded at every node of the domain
+    x: sp.Expr = None  # None: recorded at every node of the domain (an output only)
 
 
 @dataclass
@@ -125,7 +114,7 @@ class PDEDefinition:
     interfaces: list  # each a list of (domain, end)
     local_terms: list
     membranes: list
-    coupling_variables: list  # CouplingVariable, in and out
+    point_values: list  # Output, each read at a point
     outputs: list
     path: str = ''
     symbols: dict = dc_field(default_factory=dict)  # every name -> its SymPy object
@@ -136,12 +125,6 @@ class PDEDefinition:
 
     def domain(self, name):
         return next(d for d in self.domains if d.name == name)
-
-    def in_variables(self):
-        return [p for p in self.coupling_variables if p.direction == 'in']
-
-    def out_variables(self):
-        return [p for p in self.coupling_variables if p.direction == 'out']
 
     def substitutions(self, domain):
         '''``{Symbol: Expr}`` taking every derived parameter, and every parameter domain
@@ -171,29 +154,26 @@ class PDEDefinition:
         return values
 
     def with_values(self, values):
-        '''This definition with ``values`` ({name: number}) for its parameters and in
-        defaults (a PDE module takes them from the model's parameters file).'''
-        unknown = sorted(set(values) - set(self.parameters) - {p.name for p in self.in_variables()})
+        '''This definition with ``values`` ({name: number}) for its parameters (a PDE module
+        takes them from the model's parameters file).'''
+        unknown = sorted(set(values) - set(self.parameters))
         if unknown:
             raise CAInputError(f'{self.path or "the PDE definition"}: {", ".join(unknown)} is not '
-                               f'a parameter or in variable.')
+                               f'a parameter.')
         parameters = {k: float(values[k]) if k in values else v for k, v in self.parameters.items()}
-        coupling = [replace(p, default=float(values[p.name])) if p.name in values else p
-                    for p in self.coupling_variables]
-        return replace(self, parameters=parameters, coupling_variables=coupling)
+        return replace(self, parameters=parameters)
 
     def require_values(self):
-        '''Raise unless every parameter and in variable has a value (discretising needs them).'''
-        lacking = [k for k, v in self.parameters.items() if v is None] + \
-            [p.name for p in self.in_variables() if p.default is None]
+        '''Raise unless every parameter has a value (discretising needs them).'''
+        lacking = [k for k, v in self.parameters.items() if v is None]
         if lacking:
             raise CAInputError(f'{self.path or "the PDE definition"}: {", ".join(lacking)} has no '
                                f'value: give one with with_values (a PDE module takes it from '
                                f'the parameters file).')
         return self
 
-    def membrane_on(self, domain):
-        return next((m for m in self.membranes if domain in m.domains), None)
+    def membranes_on(self, domain):
+        return [m for m in self.membranes if domain in m.domains]
 
     def max_x_order(self, field):
         '''The highest derivative in x of ``field`` in any equation.'''
@@ -329,17 +309,15 @@ def parse_pde_definition(doc, path=''):
                   for p in doc.get('parameters', []) if 'expression' not in p}
     fields = [f['name'] for f in doc['fields']]
     local_names = [term['name'] for term in doc.get('local_terms', [])]
-    coupling = doc.get('coupling_variables', [])
-    in_names = [p['name'] for p in coupling if p['direction'] == 'in']
-    global_in = {p['name'] for p in coupling if p['direction'] == 'in' and 'regions' not in p}
     membrane_outputs = [name for m in doc.get('membranes', []) for name in m['outputs']]
     domain_names = [d['name'] for d in doc['domains']]
     _check_unique(domain_names, 'domain', where)
-    _check_unique(parameter_names + fields + local_names + [p['name'] for p in coupling]
+    _check_unique(parameter_names + fields + local_names
+                  + [p['name'] for p in doc.get('point_values', [])]
                   + list(dict.fromkeys(membrane_outputs)), 'name', where)
 
     symbols = {name: sp.Symbol(name, real=True)
-               for name in parameter_names + local_names + in_names + membrane_outputs}
+               for name in parameter_names + local_names + membrane_outputs}
     symbols.update({name: sp.Function(name)(X, T) for name in fields})
     parse = _Parser(symbols, where)
 
@@ -347,7 +325,7 @@ def parse_pde_definition(doc, path=''):
     derived = _derived(doc, parse, params, where)
     state = params | set(fields) | {'x', 't'}
     with_outputs = state | set(membrane_outputs)
-    everything = with_outputs | set(local_names) | set(in_names)
+    everything = with_outputs | set(local_names)
 
     domains, lengths = [], {}
     for d in doc['domains']:
@@ -441,15 +419,15 @@ def parse_pde_definition(doc, path=''):
                                f'sets the conditions there.')
         seen.add(key)
         bcs.append(BoundaryCondition(bc['domain'], bc['end'], bc['field'], bc['type'],
-                                     parse(bc['value'], params | {'t'} | global_in,
+                                     parse(bc['value'], params | {'t'},
                                            f'{here}, value')))
 
     definition = PDEDefinition(
         name=doc.get('name', os.path.splitext(os.path.basename(path))[0] if path else 'pde'),
         parameters=parameters, derived=derived, fields=fields, initial=initial,
         time_coefficients=time_coefficients, rhs=rhs, rhs_written=rhs_written, domains=domains,
-        boundary_conditions=bcs, interfaces=interfaces, local_terms=[], membranes=[], coupling_variables=[],
-        outputs=[], path=path, symbols=symbols)
+        boundary_conditions=bcs, interfaces=interfaces, local_terms=[], membranes=[],
+        point_values=[], outputs=[], path=path, symbols=symbols)
     for name in fields:
         if definition.max_x_order(name) == 2:
             for d in domain_names:
@@ -462,36 +440,26 @@ def parse_pde_definition(doc, path=''):
     for term in doc.get('local_terms', []):
         here = f'local term {term["name"]}'
         definition.local_terms.append(LocalTerm(
-            term['name'], parse(term['expression'], state | set(in_names), f'{here}, expression'),
+            term['name'], parse(term['expression'], state, f'{here}, expression'),
             [_region(r, lengths, parse, params, here) for r in term['regions']]))
 
-    for p in coupling:
-        here = f'{p["direction"]} variable {p["name"]}'
-        if p['direction'] == 'in':
-            definition.coupling_variables.append(CouplingVariable(
-                p['name'], 'in', regions=[_region(r, lengths, parse, params, here)
-                                          for r in p['regions']] if 'regions' in p else None,
-                default=float(p['default']) if 'default' in p else None))
-            continue
-        check_domain(p['point']['domain'], here)
-        definition.coupling_variables.append(CouplingVariable(
-            p['name'], 'out', parse(p['expression'], with_outputs - {'x', 't'},
-                                    f'{here}, expression'),
-            p['point']['domain'], parse(p['point']['x'], params, f'{here}, x'),
-            parse(p.get('delay', 0), params, f'{here}, delay')))
-
-    on_domain = {}
+    gives = {}  # (domain, output) -> the membrane giving it there
     base = os.path.dirname(os.path.abspath(path)) if path else os.getcwd()
-    inputs_allowed = state | set(local_names) | set(in_names)
+    inputs_allowed = state | set(local_names)
     for i, m in enumerate(doc.get('membranes', [])):
         name = m.get('name', f'membrane{i + 1}')
         here = f'membrane {name}'
-        for d in m['domains']:
+        regions = ([_region(r, lengths, parse, params, here) for r in m['regions']]
+                   if 'regions' in m else None)
+        on = list(dict.fromkeys(r.domain for r in regions)) if regions else m['domains']
+        for d in on:
             check_domain(d, here)
-            if d in on_domain:
-                raise CAInputError(f'{where}: domain {d!r} has two membranes, {on_domain[d]} and '
-                                   f'{name}; a domain has at most one.')
-            on_domain[d] = name
+            for out in m['outputs']:
+                if (d, out) in gives:
+                    raise CAInputError(f'{where}: membranes {gives[(d, out)]} and {name} both give '
+                                       f'{out} on domain {d!r}; a node takes each output from '
+                                       f'one membrane.')
+                gives[(d, out)] = name
         cellml = os.path.join(base, m['cellml'])
         variables = _cellml_variables(cellml, f'{where}: {here}')
         absent = sorted(v for v in list(m['inputs']) + list(m['outputs'].values())
@@ -499,9 +467,16 @@ def parse_pde_definition(doc, path=''):
         if absent:
             raise CAInputError(f'{where}: {here}: {", ".join(absent)} not in {m["cellml"]}.')
         definition.membranes.append(Membrane(
-            name, cellml, list(m['domains']),
+            name, cellml, list(on),
             {v: parse(e, inputs_allowed, f'{here}, input {v}') for v, e in m['inputs'].items()},
-            dict(m['outputs'])))
+            dict(m['outputs']), regions))
+
+    for o in doc.get('point_values', []):
+        here = f'point value {o["name"]}'
+        check_domain(o['point']['domain'], here)
+        definition.point_values.append(Output(
+            o['name'], parse(o['expression'], with_outputs - {'x', 't'}, f'{here}, expression'),
+            o['point']['domain'], parse(o['point']['x'], params, f'{here}, x')))
 
     for o in doc.get('outputs', []):
         here = f'output {o["name"]}'
@@ -512,10 +487,9 @@ def parse_pde_definition(doc, path=''):
             domain, parse(o['point']['x'], params, f'{here}, x') if 'point' in o else None))
 
     for d in domain_names:
-        membrane = definition.membrane_on(d)
-        given = set(membrane.outputs) if membrane else set()
+        given = {out for m in definition.membranes_on(d) for out in m.outputs}
         used = {s.name for e in rhs.values() for s in e.free_symbols}
-        used |= {s.name for o in definition.out_variables() + definition.outputs if o.domain == d
+        used |= {s.name for o in definition.point_values + definition.outputs if o.domain == d
                  for s in o.expression.free_symbols}
         lacking = (used & set(membrane_outputs)) - given
         if lacking:

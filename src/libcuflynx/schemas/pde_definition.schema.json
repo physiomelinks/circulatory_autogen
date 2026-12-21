@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/physiomelinks/circulatory_autogen/schemas/pde_definition.schema.json",
   "title": "libcuflynx 1D PDE definition (<name>_pde.json)",
-  "description": "The mathematics of a system of partial differential equations: its fields, equations, domains, boundary and interface conditions, localised terms, the CellML membrane models evaluated at every node, and the coupling variables through which it joins other modules in a module_array. It says nothing about how the equations are discretised or solved: a discretiser (finite differences, finite elements) and a solver are chosen separately. Domains are segments (1D) in this version; the operators laplace, grad and div keep an equation free of coordinates, so the same definition can later be read on 2D and 3D geometries. Expressions are SymPy expressions in the field names, the parameter names, x (position along a segment, from 0 at its start to its length) and t (time). Paths are relative to this file. Read by libcuflynx.pde (load_pde_definition).",
+  "description": "The mathematics of a system of partial differential equations: its fields, equations, domains, boundary and interface conditions, localised terms, the CellML membrane models evaluated at nodes, and the point values other modules can read. It holds no values: as a module of a module_array, its parameters and the domain lengths come from the parameters file, and its module config decides which parameters and point values are on ports.",
   "type": "object",
   "required": [
     "pde_definition_version",
@@ -84,12 +84,12 @@
       },
       "description": "CellML models with one instance per node on their domains (the ODE part: ion channels, gates, pools). Each takes field values and other symbols as inputs and returns outputs the equations use."
     },
-    "coupling_variables": {
+    "point_values": {
       "type": "array",
       "items": {
-        "$ref": "#/$defs/coupling_variable"
+        "$ref": "#/$defs/point_value"
       },
-      "description": "The scalar values this system exchanges with other modules when it is a module of a module_array (its module config puts these names on its ports, the only ports there are). An out variable is an expression read at a point, optionally delayed; an in variable is a value another module sets, used by its name in the equations, local terms, boundary conditions and membrane inputs."
+      "description": "Named values of the solution at a point: an expression read at one position of a domain. Its module config may put a point value on a port, for another module to read."
     },
     "outputs": {
       "type": "array",
@@ -210,7 +210,7 @@
         },
         "rhs": {
           "$ref": "#/$defs/expression",
-          "description": "The right-hand side: may use the operators and derivatives in x of the fields up to second order, the parameters, the local terms, the in variables and the membranes' outputs."
+          "description": "The right-hand side: may use the operators and derivatives in x of the fields up to second order, the parameters, the local terms and the membranes' outputs."
         },
         "description": {
           "type": "string",
@@ -311,7 +311,7 @@
         },
         "value": {
           "$ref": "#/$defs/expression",
-          "description": "The value: an expression in t, the parameters and the in variables that have no regions."
+          "description": "The value: an expression in t and the parameters."
         }
       }
     },
@@ -368,7 +368,7 @@
         },
         "expression": {
           "$ref": "#/$defs/expression",
-          "description": "Its value on its regions: an expression in x, t, the fields, the parameters and the in variables."
+          "description": "Its value on its regions: an expression in x, t, the fields and the parameters."
         },
         "regions": {
           "type": "array",
@@ -411,7 +411,6 @@
       "type": "object",
       "required": [
         "cellml",
-        "domains",
         "inputs",
         "outputs"
       ],
@@ -431,7 +430,15 @@
           "items": {
             "$ref": "#/$defs/symbol"
           },
-          "description": "The domains with an instance of this model at every node. A domain has at most one membrane."
+          "description": "The domains with an instance of this model at every node."
+        },
+        "regions": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/region"
+          },
+          "description": "In place of domains: the regions with an instance of this model at every node whose cell they overlap. Its outputs there are weighted by the fraction of the node's cell inside the regions, and are 0 at every other node."
         },
         "inputs": {
           "type": "object",
@@ -441,7 +448,7 @@
           "additionalProperties": {
             "$ref": "#/$defs/expression"
           },
-          "description": "CellML variable to the expression that sets it at each node: in the fields, the parameters, x, t, the local terms and the in variables."
+          "description": "CellML variable to the expression that sets it at each node: in the fields, the parameters, x, t and the local terms."
         },
         "outputs": {
           "type": "object",
@@ -453,7 +460,20 @@
           },
           "description": "Symbol the equations use to the CellML variable that gives it at each node (I_ion: membrane/I_ion)."
         }
-      }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "domains"
+          ]
+        },
+        {
+          "required": [
+            "regions"
+          ]
+        }
+      ],
+      "description": "A CellML model evaluated at every node of its domains or regions. Two membranes may share a node when they give different outputs."
     },
     "output": {
       "type": "object",
@@ -492,47 +512,25 @@
         }
       }
     },
-    "coupling_variable": {
+    "point_value": {
       "type": "object",
       "required": [
         "name",
-        "direction"
+        "expression",
+        "point"
       ],
       "additionalProperties": false,
       "properties": {
         "name": {
           "$ref": "#/$defs/symbol"
         },
-        "direction": {
-          "enum": [
-            "in",
-            "out"
-          ],
-          "description": "out: this system gives the value; in: another module sets it."
-        },
         "expression": {
           "$ref": "#/$defs/expression",
-          "description": "An out variable's value: an expression in the fields, the membranes' outputs and the parameters, read at point."
+          "description": "The value: an expression in the fields, the membranes' outputs and the parameters, read at point (interpolated between nodes)."
         },
         "point": {
           "$ref": "#/$defs/point",
-          "description": "Where an out variable is read."
-        },
-        "delay": {
-          "$ref": "#/$defs/expression",
-          "description": "An out variable's delay: the variable gives its expression's value this long ago (the value at t = 0 before then). An expression in the parameters; default 0."
-        },
-        "regions": {
-          "type": "array",
-          "minItems": 1,
-          "items": {
-            "$ref": "#/$defs/region"
-          },
-          "description": "An in variable's support: inside these regions its name stands for the value (weighted by the fraction of each node's cell inside them), and outside them for 0. Without regions an in variable is the same value everywhere (it may then set a boundary condition)."
-        },
-        "default": {
-          "type": "number",
-          "description": "An in variable's value for using the definition on its own (a direct solve). Optional: a PDE module of a module_array ignores it, and an in variable no module is connected to takes its value from the parameters file, as a CellML boundary_condition does."
+          "description": "Where it is read."
         },
         "units": {
           "type": "string",
@@ -540,31 +538,7 @@
         },
         "description": {
           "type": "string",
-          "description": "What the variable carries."
-        }
-      },
-      "if": {
-        "properties": {
-          "direction": {
-            "const": "out"
-          }
-        }
-      },
-      "then": {
-        "required": [
-          "expression",
-          "point"
-        ],
-        "properties": {
-          "regions": false,
-          "default": false
-        }
-      },
-      "else": {
-        "properties": {
-          "expression": false,
-          "point": false,
-          "delay": false
+          "description": "What the value is."
         }
       }
     }

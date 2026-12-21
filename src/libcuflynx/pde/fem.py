@@ -13,7 +13,7 @@ are split into two kinds of term:
   and ``laplace`` are integrated by parts, so a neumann condition enters as the flux through the
   end, in :attr:`load`. These terms must be linear in the fields, and their coefficients may
   depend on x and the parameters but not on t, the fields or the ports.
-* **pointwise terms**, everything else (membrane currents, reactions, local terms, in variables),
+* **pointwise terms**, everything else (membrane currents, reactions, local terms),
   kept as one SymPy expression per degree of freedom, like the finite-difference rates, and
   interpolated in the space (the nodal values times :attr:`source_mass`). The membrane is one
   instance per degree of freedom.
@@ -30,8 +30,8 @@ are banded.
 
 Matrices hold numbers: a parameter in an operator's coefficient, the time coefficient or a
 domain's length takes its value at discretisation (calibrating one means discretising again).
-The pointwise terms and load keep the parameters as symbols. A local term or an in variable with
-regions acts at a degree of freedom in proportion to ``int(f phi_i) / int(phi_i)``, ``f`` the
+The pointwise terms and load keep the parameters as symbols. A local term, or a membrane on
+regions, acts at a degree of freedom in proportion to ``int(f phi_i) / int(phi_i)``, ``f`` the
 fraction of each cell the regions cover.
 '''
 
@@ -64,7 +64,7 @@ class DomainSpace:
 class FiniteElementSystem:
     '''``mass[F, :] u' = operator[F, :] u + load[F] + source_mass[F, :] pointwise`` on the free
     rows ``F`` (:attr:`free`); ``u`` is :attr:`values`, in the parameters and t.'''
-    parameters: list  # Symbols, in the definition's order
+    parameters: list  # Symbols, in the definition's order, less the in variables
     states: list  # Symbols, the free unknowns, in row order
     free: list  # the row of each state
     values: list  # per row: its state Symbol, or its dirichlet Expr in the parameters and t
@@ -72,12 +72,12 @@ class FiniteElementSystem:
     operator: object
     source_mass: object
     load: list  # per row, Expr (neumann fluxes through the ends)
-    pointwise: list  # per row, Expr in the states, membrane outputs, in variables, parameters, t
+    pointwise: list  # per row, Expr in the states, membrane outputs, parameters, t
     initial: list  # Expr per state, or 'steady_state'
     spaces: list
     membrane_nodes: list
-    in_variables: list = field(default_factory=list)  # (Symbol, default value)
-    out_variables: list = field(default_factory=list)  # NodeValues, with the basis weights at x
+    in_variables: list = field(default_factory=list)  # (Symbol, its value)
+    point_values: list = field(default_factory=list)  # NodeValues, with the basis weights at x
     outputs: list = field(default_factory=list)
 
 
@@ -276,11 +276,14 @@ class FiniteElement:
             terms.append((kind, coefficient, argument))
         return terms, pointwise
 
-    def discretise(self):
+    def discretise(self, in_variables=()):
         MPI, dolfinx, ufl = _dolfinx()
         from dolfinx import fem, mesh as dmesh
         pde = self.pde
-        params = [pde.symbols[name] for name in pde.parameters]
+        unknown = sorted(set(in_variables) - set(pde.parameters))
+        if unknown:
+            raise CAInputError(f'{", ".join(unknown)} is not a parameter of {pde.name}.')
+        params = [pde.symbols[name] for name in pde.parameters if name not in in_variables]
         nf = len(pde.fields)
         blocks = {'mass': [], 'operator': [], 'source_mass': []}
         values, load, pointwise, states, free, initial = [], [], [], [], [], []
@@ -367,22 +370,25 @@ class FiniteElement:
 
             # pointwise terms at every degree of freedom
             weights = self._region_weights(fem, ufl, V, order)
-            membrane = pde.membrane_on(d)
+            membranes = pde.membranes_on(d)
             node_outputs[d] = []
             for k in range(ndof):
                 node = {pde.function(f): space.values[(f, k)] for f in pde.fields}
-                regional = {pde.symbols[p.name]: weights(p.regions, d)[k] * pde.symbols[p.name]
-                            for p in pde.in_variables() if p.regions is not None}
-                local = {pde.symbols[t.name]: weights(t.regions, d)[k]
-                         * t.expression.xreplace(regional) for t in pde.local_terms}
-                at = lambda e: (sp.sympify(e).xreplace(regional).xreplace(local)  # noqa: E731
+                local = {pde.symbols[t.name]: weights(t.regions, d)[k] * t.expression
+                         for t in pde.local_terms}
+                at = lambda e: (sp.sympify(e).xreplace(local)  # noqa: E731
                                 .xreplace(node).xreplace(own).subs(X, xs[k]))
-                outs = {}
-                if membrane:
-                    outs = {name: sp.Symbol(f'{name}__{d}_{k}', real=True) for name in membrane.outputs}
+                out_subs = {}
+                for membrane in membranes:
+                    w = sp.S.One if membrane.regions is None else weights(membrane.regions, d)[k]
+                    if w == 0:  # outside its regions: its outputs are 0 here
+                        out_subs.update({pde.symbols[n]: sp.S.Zero for n in membrane.outputs})
+                        continue
+                    outs = {name: sp.Symbol(f'{name}__{d}_{k}', real=True)
+                            for name in membrane.outputs}
                     membrane_nodes.append(MembraneNode(
                         membrane, d, k, {var: at(e) for var, e in membrane.inputs.items()}, outs))
-                out_subs = {pde.symbols[name]: s for name, s in outs.items()}
+                    out_subs.update({pde.symbols[n]: w * s for n, s in outs.items()})
                 node_outputs[d].append(out_subs)
                 for f in pde.fields:
                     row = rows[(f, k)]
@@ -407,23 +413,23 @@ class FiniteElement:
             r, c, x = (np.concatenate(p) for p in zip(*parts))
             return sps.csr_matrix((x, (r, c)), shape=(offset, offset))
 
-        def node_values(o, delay=sp.S.Zero):
+        def node_values(o):
             space = next(s for s in spaces if s.name == o.domain)
             own = pde.substitutions(o.domain)
             vals = [o.expression.xreplace(node_outputs[o.domain][k]).xreplace(
                 {pde.function(f): space.values[(f, k)] for f in pde.fields}).xreplace(own)
                 for k in range(len(space.x))]
             if o.x is None:
-                return NodeValues(o.name, o.domain, vals, None, delay.xreplace(own))
+                return NodeValues(o.name, o.domain, vals, None)
             x = o.x.xreplace(own)
-            return NodeValues(o.name, o.domain, vals, x, delay.xreplace(own), _basis_at(
+            return NodeValues(o.name, o.domain, vals, x, _basis_at(
                 *bases[o.domain], float(self._numbers(x, o.domain))))
 
         return FiniteElementSystem(
             params, states, free, values, matrix('mass'), matrix('operator'),
             matrix('source_mass'), load, pointwise, initial, spaces, membrane_nodes,
-            in_variables=[(pde.symbols[p.name], p.default) for p in pde.in_variables()],
-            out_variables=[node_values(p, p.delay) for p in pde.out_variables()],
+            in_variables=[(pde.symbols[k], float(pde.parameters[k])) for k in in_variables],
+            point_values=[node_values(p) for p in pde.point_values],
             outputs=[node_values(o) for o in pde.outputs])
 
     def _flux(self, coefficient, argument, end, neumann, functions, space, k, length, own):
