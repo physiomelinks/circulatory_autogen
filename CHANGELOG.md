@@ -50,6 +50,15 @@ next release; add to that section as you land a change.
   half cell) is interpolated with the ghost node the boundary condition gives, so it meets the
   condition: a sealed end's face value is its end node's, a dirichlet end's the condition's.
 
+### Fixed
+
+- **A file rewritten during a run is replaced again for up to 2 s when Windows refuses the
+  replace** because another program (often an antivirus or indexing scan) briefly has it open.
+  0.9.0 raised at once, so CMA-ES stopped while it was saving `best_param_vals.npy`. The retry
+  covers the best-so-far `.npy` files, `progress.json`, the calibration workflow's JSON files
+  and step logs, the MCMC chain and Myokit's prepared models
+  (`libcuflynx.utilities.atomic_files.replace`).
+
 ## 0.9.0 — 2026-12-22
 
 The first release since 0.8.0 (0.8.1 was never published; its changes are here). It adds shared fits of

@@ -50,6 +50,7 @@ import glob
 import hashlib
 import json
 import os
+from libcuflynx.utilities import atomic_files
 import shutil
 import tempfile
 import time
@@ -441,7 +442,7 @@ def _write_json(path, obj):
     tmp = path + '.tmp'
     with open(tmp, 'w') as f:
         json.dump(obj, f, indent=1)
-    os.replace(tmp, path)
+    atomic_files.replace(tmp, path)
 
 
 def _read_json(path):
