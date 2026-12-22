@@ -38,3 +38,12 @@ def test_docs_point_to_branches_json_and_name_no_base():
         for stale in ("PRs target `master`", "pull requests target `master`", "targeting its `master`",
                       "base=master"):
             assert stale not in text, f"{name} still says {stale!r}"
+
+
+def test_ci_runs_on_pull_requests_to_every_base():
+    """Every PR's base has CI, so no PR merges on a locally run suite alone."""
+    workflow = (REPO_ROOT / ".github" / "workflows" / "tests.yml").read_text()
+    pr_branches = re.search(r"pull_request:\s*\n\s*branches:\s*\[([^\]]*)\]", workflow).group(1)
+    bases = {name.strip() for name in pr_branches.split(",")}
+    for line in ("fixes", "features"):
+        assert BRANCHES[line]["base"] in bases, line

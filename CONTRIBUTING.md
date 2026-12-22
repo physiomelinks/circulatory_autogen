@@ -9,9 +9,9 @@ The repository is `circulatory_autogen`; the package it builds and publishes is
 - Tests: `./run_pytest.sh` (see `CLAUDE.md` for the MPI/marker details). Every feature and
   bugfix needs a test; a bugfix should include one that fails before the fix.
 - Branches: pull requests go to `physiomelinks/circulatory_autogen`, against the base
-  `branches.json` gives. Fixes to the released line go directly to `fixes.base`; new features,
-  and fixes to those features, merge into `devel` and go to `features.base`. Each line's
-  `next_release` is the version it makes next.
+  `branches.json` gives. Fixes to the released line go directly to `fixes.base`, which is
+  merged into `features.base` after each one; new features, and fixes to those features, go to
+  `features.base`. Each line's `next_release` is the version it makes next.
 
 ## Making a release
 
