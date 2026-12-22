@@ -27,7 +27,7 @@ next release; add to that section as you land a change.
   series's operands may be empty, and its kwargs may be lists of names (#937).
 - Operations for a peak in a time window, `max_between`, `t_at_max_between` and
   `prominence_between`, and `spike_missing`, a derived series that, with `reject_if_true`, rejects
-  a run where a spike fired but never arrived downstream (#PEAKS).
+  a run where a spike fired but never arrived downstream (#939).
 - A 1D PDE can be a module of a C++ model (`model_type: cpp`): a module config entry with
   `"module_format": "pde"` names a PDE definition (`<name>_pde.json`, schema
   `pde_definition.schema.json`), discretised by finite differences (or, on its own, by finite
