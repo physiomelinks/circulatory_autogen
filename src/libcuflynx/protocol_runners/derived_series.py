@@ -13,10 +13,10 @@ operands. An entry's value may be a series or a scalar.
 - **operation** is any operation func (core, shipped, or from ``operation_funcs_external_path``),
   called as ``func(*operands, **kwargs)``.
 - **operation_kwargs** values are passed as given, except a string naming an earlier entry
-  (its value) or a string with ``/`` or ``.`` naming a model variable, in any spelling the
-  solver accepts (its value in this sub-experiment: ``params_to_change``, else the calibrated
-  value, else the model's). Any other string is passed as text; a ``/`` name that is not in the
-  model, or names a state, is refused. Under CasADi ``do_ad`` a calibrated parameter is its
+  (its value) or a string shaped like a model name (``comp/var`` or ``comp.var``) naming a
+  parameter, in any spelling the solver accepts (its value in this sub-experiment:
+  ``params_to_change``, else the calibrated value, else the model's). Any other string is
+  passed as text; a ``comp/var`` name that is not in the model, or names a state, is refused. Under CasADi ``do_ad`` a calibrated parameter is its
   symbol, so the gradient includes it.
 - **reject_if_true**: a truthy value rejects the run; it then counts as a failed simulation
   (an infinite cost in calibration, NaN in Sobol SA).
@@ -30,6 +30,8 @@ from libcuflynx.errors import CAInputError
 from libcuflynx.solver_wrappers.param_grouping import as_name_list, pair_names_with_values
 
 _GLOB_CHARS = set('*?[')
+# A kwarg string read as a model name: identifiers joined by '/' or '.' (comp/var, comp.var).
+_MODEL_NAME = re.compile(r'[A-Za-z_]\w*(?:[/.][A-Za-z_]\w*)+')
 
 
 class RunRejected(Exception):
@@ -169,8 +171,8 @@ class DerivedSeries:
             return val
         if val in values:
             return values[val]
-        if '/' not in val and '.' not in val:
-            return val   # plain text
+        if not _MODEL_NAME.fullmatch(val):
+            return val   # text, such as an expression
         key = self._key(val)
         if key[0] in ('state', 'alg'):
             raise CAInputError(

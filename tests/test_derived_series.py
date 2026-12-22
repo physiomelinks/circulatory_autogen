@@ -357,8 +357,8 @@ def test_kwarg_text_and_patterns_mean_the_same_on_every_solver(lv_helper, solver
     def kwarg(text):
         return _lv_run(sim, [{'name': 'd', 'operation': 'record', 'operands': [_LV + 'x'],
                               'operation_kwargs': {'w': text}}], seen)[0]
-    # Text without '/' or '.' is text, even when it is a model variable's short name.
-    for text in ('x', 'alpha', 'linear'):
+    # Text not shaped like comp/var is text, even a model variable's short name or an expression.
+    for text in ('x', 'alpha', 'linear', 'a / b', 'x*1.5', 'data.csv'):
         assert kwarg(text) == text
     for text, match in (('a/b', 'names no model variable'), (_LV + 'y', 'state')):
         with pytest.raises(CAInputError, match=match):

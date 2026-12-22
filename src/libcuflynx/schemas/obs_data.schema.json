@@ -1538,7 +1538,7 @@
         },
         "operation_kwargs": {
           "type": "object",
-          "description": "Keyword arguments for the operation. A string naming an earlier derived_series is its value; one with '/' or '.' naming a model parameter, in any spelling the solver accepts, is the parameter's value in that sub-experiment (a '/' name not in the model, or naming a state, is refused); any other value, including text without '/' or '.', is passed as it is. Default: none."
+          "description": "Keyword arguments for the operation. A string naming an earlier derived_series is its value; one shaped like a model name ('component/variable' or 'component.variable') naming a parameter, in any spelling the solver accepts, is the parameter's value in that sub-experiment (a 'component/variable' name not in the model, or naming a state, is refused); any other value, including other text, is passed as it is. Default: none."
         },
         "unit": {
           "type": "string",
