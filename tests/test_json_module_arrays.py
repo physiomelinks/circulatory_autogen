@@ -837,6 +837,22 @@ def test_convert_0d_to_1d_keeps_a_json_arrays_supermodule_links(tmp_path, regist
 
 
 @pytest.mark.unit
+def test_convert_0d_to_1d_keeps_a_records_own_pde_block(tmp_path, registry):
+    """A JSON 0D array converts to a JSON hybrid array, so a record's own pde options reach
+    it unchanged."""
+    from libcuflynx.scripts.convert_0d_to_1d import convert_0d_to_1d
+    from libcuflynx.utilities.config_schemas import dump_vessel_records
+    records = read_records(_flowpair_host() + [_rec('A', 'flow_src', out=[])])
+    records = [dict(r, pde={'nx': 49}) if r['name'] == 'pair' else r for r in records]
+    (tmp_path / 'm_0d_module_array.json').write_text(dump_vessel_records(records))
+    write_instance_parameters(str(tmp_path / 'm_0d_module_array.json'), registry)
+    convert_0d_to_1d('m', str(tmp_path), 'm_0d_parameters.json', vess_1d_list=['A'])
+    converted = {r['name']: r for r in
+                 read_module_array_records(str(tmp_path / 'm_hybrid_module_array.json'))}
+    assert converted['pair']['pde'] == {'nx': 49}
+
+
+@pytest.mark.unit
 def test_convert_0d_to_1d_writes_its_coupling_rows_as_vessel_slash_variable(tmp_path):
     """The rows for the 0D neighbours' coupling variables are host rows, so they are
     written <vessel>/<variable>, the only form libcuflynx reads."""

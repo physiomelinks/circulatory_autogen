@@ -137,7 +137,7 @@
     "pde": {
       "method": "finite_difference",
       "grid": "vertex",
-      "dx": 0.025,
+      "nx": 40,
       "schemes": {
         "c:1": {
           "offsets": [
@@ -236,7 +236,7 @@
     "pde": {
       "method": "finite_difference",
       "grid": "vertex",
-      "dx": 0.1
+      "nx": 100
     },
     "default_parameterisation": "relay_fibre"
   },
@@ -315,7 +315,7 @@
     "pde": {
       "method": "finite_difference",
       "grid": "vertex",
-      "dx": 0.1
+      "nx": 100
     },
     "default_parameterisation": "relay_fibre"
   },
@@ -380,6 +380,97 @@
         "constant"
       ]
     ]
+  },
+  {
+    "module_type": "kinetic_synapse",
+    "module_subtype": "delayed",
+    "module_format": "cellml",
+    "component_file": "relay_modules.cellml",
+    "component_type": "kinetic_synapse_delayed",
+    "entrance_ports": [
+      {
+        "port_type": "voltage_port",
+        "variables": [
+          "V_pre"
+        ]
+      }
+    ],
+    "exit_ports": [
+      {
+        "port_type": "fraction_port",
+        "variables": [
+          "r"
+        ]
+      }
+    ],
+    "general_ports": [],
+    "variables_and_units": [
+      [
+        "V_pre",
+        "dimensionless",
+        "access",
+        "variable"
+      ],
+      [
+        "V_pre_delayed",
+        "dimensionless",
+        "access",
+        "variable"
+      ],
+      [
+        "r",
+        "dimensionless",
+        "access",
+        "variable"
+      ],
+      [
+        "delay",
+        "second",
+        "access",
+        "constant"
+      ],
+      [
+        "r_0",
+        "dimensionless",
+        "access",
+        "constant"
+      ],
+      [
+        "alpha",
+        "per_s",
+        "access",
+        "constant"
+      ],
+      [
+        "beta",
+        "per_s",
+        "access",
+        "constant"
+      ],
+      [
+        "V_th",
+        "dimensionless",
+        "access",
+        "constant"
+      ],
+      [
+        "sigma",
+        "dimensionless",
+        "access",
+        "constant"
+      ]
+    ],
+    "delay_info": {
+      "variables_to_delay": [
+        "V_pre"
+      ],
+      "delayed_variables": [
+        "V_pre_delayed"
+      ],
+      "delay_amounts": [
+        "delay"
+      ]
+    }
   },
   {
     "module_type": "stim_pulse",

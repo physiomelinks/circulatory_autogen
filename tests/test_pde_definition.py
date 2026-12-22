@@ -319,7 +319,7 @@ def test_a_missing_or_broken_file_is_refused(tmp_path):
 # finite differences: the discretised rates converge to the exact ones at the scheme's order
 # --------------------------------------------------------------------------------------------
 
-from libcuflynx.pde.fd import FiniteDifference, centred_offsets, stencil  # noqa: E402
+from libcuflynx.pde.fd import FiniteDifference, centred_offsets, line_mesh, stencil  # noqa: E402
 
 
 def _truncation_error(pde, exact, outputs, nodes, schemes, t=0.7, grid='vertex'):
@@ -598,15 +598,23 @@ def test_the_cell_grid_weights_a_region_by_its_cells():
     np.testing.assert_allclose(weights, [1, 1, 1, 0.3] + [0] * 6, atol=1e-12)
 
 
-def test_from_spacing_picks_counts_from_a_largest_spacing():
-    pde = load_pde_definition(_path('passive_cable_pde.json'))  # L = 0.2
-    assert FiniteDifference.from_spacing(pde, 0.03, grid='cell').nodes == {'cable': 7}
-    assert FiniteDifference.from_spacing(pde, 0.02, grid='cell').nodes == {'cable': 10}
-    assert FiniteDifference.from_spacing(pde, 0.02).nodes == {'cable': 11}
-    assert FiniteDifference.from_spacing(pde, 0.1, minimum={'cable': 10},
-                                         grid='cell').nodes == {'cable': 10}
+def test_from_cells_gives_cells_plus_one_vertex_nodes_or_cells_cell_nodes():
+    pde = load_pde_definition(_path('passive_cable_pde.json'))
+    assert FiniteDifference.from_cells(pde, 7, grid='cell').nodes == {'cable': 7}
+    assert FiniteDifference.from_cells(pde, 10).nodes == {'cable': 11}
+    assert FiniteDifference.from_cells(pde, {'cable': 4}).nodes == {'cable': 5}
     with pytest.raises(CAInputError, match='grid is one of'):
         FiniteDifference(pde, 5, grid='staggered')
+
+
+def test_line_mesh_gives_the_spacing_and_node_positions_in_the_parameters():
+    """The mesh is its own step: spacing and positions from the line's start, length (here a
+    symbol, so set at run time) and node count."""
+    a, L = sp.symbols('a L')
+    h, xs = line_mesh(a, L, 5)
+    assert h == L / 4 and xs == [a, a + L / 4, a + L / 2, a + 3 * L / 4, a + L]
+    h, xs = line_mesh(0, L, 4, grid='cell')
+    assert h == L / 4 and xs == [L / 8, 3 * L / 8, 5 * L / 8, 7 * L / 8]
 
 
 def test_the_finite_element_discretiser_says_how_to_get_fenicsx(monkeypatch):

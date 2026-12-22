@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 import sympy as sp
 
+from libcuflynx.errors import CAInputError
 from libcuflynx.generators.cpp.batched import BatchedBuildError
 from libcuflynx.pde import load_pde_definition
 from libcuflynx.pde.cvode import LINEAR_SOLVERS, MethodOfLines, point_value
@@ -233,6 +234,29 @@ def test_a_membrane_on_a_region_ending_between_nodes_converges_with_the_grid(bui
     assert min(orders) > 0.9, (orders, errors)
 
 
+def test_a_length_set_at_run_time_gives_a_fresh_discretisations_rates_unless_it_moves_a_region(build):
+    '''The synapse on the first 0.0737 of the cable (L 0.2, 20 cells): nodes 0-7 carry it, node 8
+    on is left out. L 0.21 keeps that (the rates equal the system discretised at L 0.21); L 0.1
+    would put it on nodes 8-14, so it is refused and the parameters stay.'''
+    pde = _with_synapse('passive_cable_pde.json', 0.0737)
+
+    def discretise(values):
+        return FiniteDifference(pde.with_values(values), 20, {'default': {'order': 2}},
+                                'cell').discretise()
+    mol = build(discretise({}))
+    mol.set_parameters({'L': 0.21})
+    fresh = build(discretise({'L': 0.21}))
+    fresh.set_parameters()
+    assert mol.index == fresh.index
+    y = fresh.initial_states() + 0.1 * np.random.default_rng(5).standard_normal(fresh.size)
+    np.testing.assert_allclose(mol.rates(0.3, y), fresh.rates(0.3, y), rtol=1e-12, atol=1e-12)
+    before = mol.p.copy()
+    with pytest.raises(CAInputError, match='membrane synapse reaches node 8 of domain cable'):
+        mol.set_parameters({'L': 0.1})
+    np.testing.assert_array_equal(mol.p, before)
+    mol.set_parameters({'L': 0.1, 'L_syn': 0.0737 / 2})  # the region scaled with the cable
+
+
 COUPLING_MODULES = os.path.join(os.path.dirname(__file__), 'data', 'pde_coupling', 'modules')
 RELAY_VALUES = {'D': 1.0, 'L': 2.0, 'eps': 0.01, 'I_stim': 0.0, 'L_stim': 0.2, 'r_syn': 0.0,
                 'g_syn': 1.0, 'E_syn': 1.0, 'L_syn': 0.2}
@@ -249,7 +273,7 @@ def _point_at(name, values, nodes, x=None):
     grid = next(g for g in system.grids if g.name == o.domain)
     p = {s: v for s, v in zip(system.parameters, system.defaults)}
     xs = [float(xi.subs(p)) for xi in grid.x]
-    _, value = point_value(o, grid, float(o.x.subs(p)), xs)
+    _, value, _ = point_value(o, grid, float(o.x.subs(p)), xs)
     return value.subs(p), grid, xs
 
 

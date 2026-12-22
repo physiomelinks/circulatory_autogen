@@ -250,7 +250,7 @@ def test_cvode_solver_init_supports_sundials_5_to_7():
     assert 'SUNDIALS_VERSION_MAJOR >= 7' in emitted
     assert 'SUNContext_Create(SUN_COMM_NULL' in emitted
     assert 'CVodeCreate(CV_BDF)' in emitted  # SUNDIALS 5, no context
-    assert 'CVodeSetMaxStep(solver, hmax)' in emitted
+    assert 'applySolverSettings();' in emitted and 'CVodeSetMaxStep(solver, maxStep)' in emitted
 
 
 # ---------------------------------------------------------------------------------------------

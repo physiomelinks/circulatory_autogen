@@ -8,12 +8,17 @@ nothing connected it is a parameter, as a CellML boundary_condition is. Every ot
 a ``constant`` or ``global_constant``. A port's variable is an in variable or one of the
 definition's ``point_values``, which the connected module reads. Values come from the parameters
 file (``<var>_<row>``) or the entry's ``default_parameterisation``, as for a CellML module, never
-from the definition. The domains' bounds in those values set the node counts. Finite differences
-discretise it, so its domains are straight lines; a rectangle (2D) is refused, as finite elements
-are not in the C++ generator. Its ``pde`` block says how to discretise::
+from the definition. Finite differences discretise it, so its domains are straight lines; a
+rectangle (2D) is refused, as finite elements are not in the C++ generator. Its ``pde`` block says
+how to discretise::
 
-    "pde": {"method": "finite_difference", "dx": 0.01, "grid": "vertex", "minimum_cells": 3,
+    "pde": {"method": "finite_difference", "nx": 100, "grid": "vertex",
             "schemes": {"c:1": {"offsets": [-1, 0]}}}
+
+``nx`` is the number of equal cells along each domain (a count, or ``{domain: count}``); the
+spacing follows from the domain's length, so every parameter, a length, a region's bound or a
+point's coordinate included, can be set at run time. A module array record may hold its own
+``pde`` block, whose keys replace its module type's (``{"nx": 49}`` for a longer instance).
 
 Before the CellML model is written each PDE row gets a stub CellML component holding only those
 variables (:func:`write_stubs`), so the CellML generator connects its ports like any module's.
@@ -81,6 +86,17 @@ def _check_row(row, definition):
     method = options.get('method', 'finite_difference')
     if method not in METHODS:
         raise CAInputError(f'{where}: pde.method is one of {", ".join(METHODS)}, not {method!r}.')
+    old = sorted({'dx', 'minimum_cells'} & set(options))
+    if old:
+        raise CAInputError(f'{where}: pde.{" and pde.".join(old)} is replaced by pde.nx, the number '
+                           f'of cells along each domain (a count, or {{domain: count}}).')
+    nx = options.get('nx')
+    domains = [d.name for d in definition.domains]
+    counts = nx if isinstance(nx, dict) else {d: nx for d in domains}
+    if sorted(counts) != sorted(domains) or not all(
+            isinstance(n, int) and not isinstance(n, bool) and n >= 2 for n in counts.values()):
+        raise CAInputError(f'{where}: pde.nx is the number of cells along each domain, 2 or more: '
+                           f'a count, or {{domain: count}} for {", ".join(domains)}; not {nx!r}.')
     return points, listed, options
 
 
@@ -168,9 +184,8 @@ def collect(vessels_df, flat_model, value_of):
             # the module component holds every stub variable, a connected in variable included
             return ModelRef(flat_variable(flat_model, f'{name}_module', var), f'{name}/{var}')
         definition = definition.with_values({v: value_of(ref(v).variable) for v in definition.parameters})
-        discretiser = FiniteDifference.from_spacing(
-            definition, float(options.get('dx', 0.05)), options.get('minimum_cells', 3),
-            options.get('schemes'), options.get('grid', 'vertex'))
+        discretiser = FiniteDifference.from_cells(definition, options['nx'], options.get('schemes'),
+                                                  options.get('grid', 'vertex'))
         code = NodeCode(discretiser.discretise(in_variables=row['pde_in_variables'].split()))
         on_ports = set(_port_variables(row))
         parameters = [ref(str(s)) for s in code.parameters]
