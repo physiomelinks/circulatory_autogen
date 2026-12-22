@@ -1,0 +1,15 @@
+{
+  "description": "Where pull requests to physiomelinks/circulatory_autogen go, and the release each line makes next. When a release is cut, bump its next_release here. 1.0.0 is devel merged into master.",
+  "fixes": {
+    "about": "fixes to the released line",
+    "base": "master",
+    "route": "open the PR directly against base; once it merges, merge master into devel",
+    "next_release": "0.9.2"
+  },
+  "features": {
+    "about": "new features, and fixes to those features",
+    "base": "devel",
+    "route": "open the PR against base",
+    "next_release": "1.0.0"
+  }
+}
