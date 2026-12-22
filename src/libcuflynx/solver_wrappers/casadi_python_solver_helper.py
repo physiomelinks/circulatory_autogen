@@ -798,25 +798,52 @@ class SimulationHelper(ExperimentTimeMixin):
     def state_traj_symb(self):
         """The state trajectory of the last run() as SX in (states_symb, variables_symb)."""
         if self._state_traj_symb is None and self._state_traj_symb_builder is not None:
-            self._state_traj_symb = self._state_traj_symb_builder()
+            self._state_traj_symb = self._freeze(self._state_traj_symb_builder())
         return self._state_traj_symb
 
     @state_traj_symb.setter
     def state_traj_symb(self, value):
-        self._state_traj_symb = value
+        self._state_traj_symb = self._freeze(value)
         self._state_traj_symb_builder = None
 
     @property
     def var_traj_symb(self):
         """The algebraic-variable trajectory of the last run() as SX, over the sim window."""
         if self._var_traj_symb is None and self._var_traj_symb_builder is not None:
-            self._var_traj_symb = self._var_traj_symb_builder()
+            self._var_traj_symb = self._freeze(self._var_traj_symb_builder())
         return self._var_traj_symb
 
     @var_traj_symb.setter
     def var_traj_symb(self, value):
-        self._var_traj_symb = value
+        self._var_traj_symb = self._freeze(value)
         self._var_traj_symb_builder = None
+
+    def _freeze(self, expr):
+        """``expr`` with the constants frozen at the start of this run() (``_run_frozen``)."""
+        frozen = getattr(self, '_run_frozen', None)
+        if frozen is None or expr is None:
+            return expr
+        return ca.substitute(expr, self.variables_symb, frozen)
+
+    def _frozen_variables_symb(self):
+        """``variables_symb`` with every constant this run does not calibrate replaced by its
+        current value.
+
+        Every sub-experiment shares ONE symbolic variable vector, and the cost graph is
+        evaluated once, at the values set last. A sub-experiment's trajectory must therefore
+        carry its own constants (its params_to_change values) as numbers, or it is evaluated
+        at the last sub-experiment's. Calibrated constants stay symbolic, the variables of the
+        gradient, except one that params_to_change sets: no run depends on its calibrated
+        value, so its gradient is zero.
+        """
+        free = set(getattr(self, '_calib_const_positions', None) or [])
+        for name in ((self.protocol_info or {}).get('params_to_change') or {}):
+            kind, idx = self._resolver.resolve(name)
+            if kind == 'var':
+                free.discard(self._var_idx_to_const_pos(idx))
+        return ca.vertcat(*[
+            self.variables_symb[j] if j in free else ca.DM(float(self.variables[j]))
+            for j in range(self.variables_symb.numel())])
 
     # ---- simulation ----
     def _step_segments(self):
@@ -1125,6 +1152,8 @@ class SimulationHelper(ExperimentTimeMixin):
             raise NotImplementedError(
                 f"solver_info method {self.solve_ivp_method!r} cannot drive a variable from a "
                 f"protocol trace; use method 'cvodes' or 'idas'.")
+        # Symbolic trajectories of this run carry this run's constants (see _freeze).
+        self._run_frozen = self._frozen_variables_symb() if self._do_ad else None
         # Integrate full pre_time + sim_time horizon so slicing by pre_steps
         # returns the expected sim-time segment.
         total_steps = int(max(0, len(self.t_eval) - 1))
@@ -1177,27 +1206,10 @@ class SimulationHelper(ExperimentTimeMixin):
         # sees the same state it integrated from.
         self._sub_carry_state = list(self.state_traj_dm[:, -1])
         if self._do_ad:
-            # Symbolic end state. Re-rooting the next sub at this expression composes the
-            # sub-experiments into one graph, so the numeric evaluation point (self.states)
-            # stays the experiment's initial condition and the gradient chains through every
-            # sub.
-            #
-            # Every sub shares ONE symbolic variable vector, and the numeric evaluation
-            # substitutes today's values throughout it. So the carried expression must have
-            # this sub's constants baked in as literals -- otherwise the next sub, which calls
-            # set_param_vals with its own params_to_change values first, would re-evaluate this
-            # sub's segment at *those* values. (Verified: with the same params_to_change value
-            # in both subs the carry matches the forward path exactly; with different values it
-            # does not.) The calibrated parameters are deliberately left symbolic -- they are
-            # what the gradient is taken with respect to, and they do not change between subs.
-            calibrated = set(getattr(self, '_calib_const_positions', None) or [])
-            frozen = ca.vertcat(*[
-                self.variables_symb[j] if j in calibrated
-                else ca.DM(float(self.variables[j]))
-                for j in range(self.variables_symb.numel())
-            ])
-            self._sub_carry_symb = ca.substitute(
-                self.state_traj_symb[:, -1], self.variables_symb, frozen)
+            # Symbolic end state, its constants already frozen (_freeze). Re-rooting the next
+            # sub at it composes the sub-experiments into one graph, so the gradient chains
+            # through every sub.
+            self._sub_carry_symb = self.state_traj_symb[:, -1]
 
         return True
 

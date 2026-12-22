@@ -5,6 +5,14 @@ next release; add to that section as you land a change.
 
 ## Unreleased
 
+### Fixed
+
+- CasADi calibrations (`casadi_python`, with `do_ad` or a gradient optimiser) evaluated every
+  sub-experiment at the last sub-experiment's `params_to_change` values when they differed
+  between sub-experiments, giving a wrong cost and gradient with no warning. Each
+  sub-experiment now uses its own, and a calibrated parameter that `params_to_change` sets
+  gets gradient 0 (#932).
+
 ## 0.9.1 — 2026-12-22
 
 Fixes a calibration that could stop on Windows with `PermissionError: [WinError 5] Access is
