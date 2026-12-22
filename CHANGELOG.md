@@ -7,6 +7,9 @@ next release; add to that section as you land a change.
 
 ### Added
 
+- `calc_spike_count_windowed` takes `min_gap_s`: peaks closer together than that many seconds
+  count as one spike, so noise on a recorded spike's top is not a second spike. Without it
+  every peak counts, as before.
 - obs_data `derived_series`: named values computed once from each sub-experiment's outputs,
   in order, before the items. An entry is `{name, operation, operands, operation_kwargs, unit,
   reject_if_true}`; its value (a series or a scalar) is read by data_items and prediction_items
