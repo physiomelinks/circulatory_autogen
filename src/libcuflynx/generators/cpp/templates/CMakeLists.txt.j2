@@ -29,8 +29,16 @@ if(SUNDIALS_DIR)
     list(APPEND CMAKE_PREFIX_PATH "${SUNDIALS_DIR}")
 endif()
 find_package(SUNDIALS CONFIG QUIET)
-if(SUNDIALS_FOUND AND TARGET SUNDIALS::cvode)
-    target_link_libraries(model0d PUBLIC SUNDIALS::cvode SUNDIALS::nvecserial
+# CVODES where the install has it (the same integrator, with forward sensitivities: CF_CVODES), else
+# CVODE; never both.
+if(SUNDIALS_FOUND AND (TARGET SUNDIALS::cvodes OR TARGET SUNDIALS::cvode))
+    if(TARGET SUNDIALS::cvodes)
+        target_link_libraries(model0d PUBLIC SUNDIALS::cvodes)
+        target_compile_definitions(model0d PUBLIC CF_CVODES)
+    else()
+        target_link_libraries(model0d PUBLIC SUNDIALS::cvode)
+    endif()
+    target_link_libraries(model0d PUBLIC SUNDIALS::nvecserial
                           SUNDIALS::sunmatrixdense SUNDIALS::sunlinsoldense{% if pde %}
 
                           SUNDIALS::sunmatrixsparse SUNDIALS::sunlinsolklu{% endif %})
@@ -47,7 +55,14 @@ else()
                 "midpoint, explEul) need no SUNDIALS.")
     endif()
     target_include_directories(model0d PUBLIC ${SUNDIALS_INCLUDE_DIR})
-    foreach(lib sundials_cvode sundials_nvecserial sundials_sunmatrixdense sundials_sunlinsoldense{% if pde %}
+    find_library(sundials_cvodes_LIB sundials_cvodes HINTS ${SUNDIALS_DIR} PATH_SUFFIXES lib lib64)
+    if(sundials_cvodes_LIB AND EXISTS "${SUNDIALS_INCLUDE_DIR}/cvodes/cvodes.h")
+        set(CF_INTEGRATOR sundials_cvodes)
+        target_compile_definitions(model0d PUBLIC CF_CVODES)
+    else()
+        set(CF_INTEGRATOR sundials_cvode)
+    endif()
+    foreach(lib ${CF_INTEGRATOR} sundials_nvecserial sundials_sunmatrixdense sundials_sunlinsoldense{% if pde %}
 
             sundials_sunmatrixsparse sundials_sunlinsolklu{% endif %})
         find_library(${lib}_LIB ${lib} HINTS ${SUNDIALS_DIR} PATH_SUFFIXES lib lib64 REQUIRED)
