@@ -625,21 +625,24 @@ class CVS0DCppGenerator(object):
         each {'name' (as in its parameters file), 'ref', 'settable'} (not a PDE parameter placing
         nodes); and the states whose initial value is a constant, each (state ref, constant ref),
         to follow it.'''
-        from libcuflynx.utilities.parameter_names import model_name
+        from libcuflynx.utilities.parameter_names import PARAMETER_COMPONENTS
         am = self.analysed_model
         n_constants = len(am.constants())
         params = getattr(self.model, 'parameters_array', None)
         names = getattr(self.model, 'parameter_file_names', {})
-        component = flat_model.component('parameters', True)
-        fixed = {model_name(f'{m.row}/{p}') for m in pdes for p in m.geometry}
+        components = [c for c in (flat_model.component(n, True) for n in PARAMETER_COMPONENTS) if c]
+        # the model variables PDE parameters placing nodes resolve to, a global constant's included
+        fixed = {(self._resolve(r).kind, r.index) for m in pdes for r in m.refs()
+                 if r.label.split('/', 1)[1] in m.geometry}
         constants = []
-        for mn in ([] if params is None or component is None else params['variable_name']):
-            var = component.variable(str(mn))
+        for mn in ([] if params is None else params['variable_name']):
+            var = next((v for v in (c.variable(str(mn)) for c in components) if v is not None), None)
             if var is None:
                 continue
             ref = self._resolve(ext.ModelRef(var, str(names.get(mn, mn))))
             if ref.kind == 'variable' and ref.index < n_constants:
-                constants.append({'name': ref.label, 'ref': ref, 'settable': str(mn) not in fixed})
+                constants.append({'name': ref.label, 'ref': ref,
+                                  'settable': ('variable', ref.index) not in fixed})
         followers = []
         for astate in am.states():
             v = astate.variable()
