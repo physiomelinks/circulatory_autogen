@@ -81,7 +81,7 @@ def _cmake_build(src_dir, build_dir, *extra_args):
         args.append(f"-DSUNDIALS_DIR={os.environ['SUNDIALS_DIR']}")
     cfg = subprocess.run(args, capture_output=True, text=True)
     if cfg.returncode != 0:
-        if 'SUNDIALS' in cfg.stdout + cfg.stderr or 'cvode' in cfg.stdout + cfg.stderr:
+        if 'SUNDIALS (CVODE) was not found' in cfg.stdout + cfg.stderr:  # CMakeLists.txt.j2's message
             pytest.skip('SUNDIALS not found by CMake (set SUNDIALS_DIR)')
         pytest.fail(f'cmake configure failed:\n{cfg.stdout}\n{cfg.stderr}')
     build = subprocess.run(['cmake', '--build', str(build_dir), '-j', '4'], capture_output=True, text=True)
@@ -171,13 +171,16 @@ def _load_output(path):
 _COUPLER_SRC = os.path.join(os.path.dirname(__file__), '..', 'src', 'libcuflynx', 'coupler')
 
 
-def test_a_configure_error_naming_nlohmann_fails_the_test(tmp_path):
-    """Only a failed download skips a coupler build; any other configure error fails."""
+@pytest.mark.parametrize('error', ['FetchContent of nlohmann_json: bad option',
+                                   'SUNDIALS::cvode has no such property'])
+def test_a_configure_error_naming_a_dependency_fails_the_test(tmp_path, error):
+    """Only a missing SUNDIALS or a failed nlohmann/json download skips a build; any other
+    configure error fails, whatever it names."""
     if shutil.which('cmake') is None:
         pytest.skip('cmake not available')
     (tmp_path / 'CMakeLists.txt').write_text(
         'cmake_minimum_required(VERSION 3.16)\nproject(p LANGUAGES NONE)\n'
-        'message(FATAL_ERROR "FetchContent of nlohmann_json: bad option")\n')
+        f'message(FATAL_ERROR "{error}")\n')
     with pytest.raises(BaseException) as outcome:  # a skip is a BaseException too
         _cmake_build(tmp_path, tmp_path / 'build')
     assert outcome.type is pytest.fail.Exception, outcome.value
