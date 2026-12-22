@@ -44,6 +44,22 @@ import warnings
 warnings.filterwarnings( "ignore", module = "matplotlib/..*" )
 from .ProfileLikelihood import ProfileLikelihood, profile_likelihood_options
 
+
+def negative_curvature(covariance):
+    """The indices of the parameters along which ``covariance`` is not positive definite: for
+    each non-positive eigenvalue, the parameter its eigenvector weights most. Empty for a valid
+    covariance. The eigenvalues are those of the covariance scaled to a unit-magnitude diagonal,
+    which keeps their signs but removes the roundoff a wide spread of parameter scales brings
+    (compliances ~1e-9 beside resistances ~1e8 would otherwise give tiny true eigenvalues as
+    negative)."""
+    covariance = np.atleast_2d(np.asarray(covariance, dtype=float))
+    covariance = (covariance + covariance.T) / 2
+    scale = np.sqrt(np.abs(np.diag(covariance)))
+    scale[scale == 0] = 1.0
+    values, vectors = np.linalg.eigh(covariance / np.outer(scale, scale))
+    return list(dict.fromkeys(int(np.argmax(np.abs(vectors[:, k])))
+                              for k in np.flatnonzero(values <= 0)))
+
 class IdentifiabilityAnalysis():
     """Identifiability analysis for a 0D model.
 
@@ -278,16 +294,17 @@ class IdentifiabilityAnalysis():
         covariance_norm = np.linalg.inv(precision_norm)
         covariance_matrix = covariance_norm * outer_scale  # transform back: C = inv(P), exactly
 
-        # A non-positive-definite Hessian (some negative curvature) yields a covariance with a
-        # non-positive variance somewhere. That is a real, finite result (the parameter is poorly
-        # constrained / the best fit is not a clean minimum for it), so return it, but flag it
-        # rather than pass it off as a trustworthy covariance.
-        if np.any(np.diag(covariance_matrix) <= 0):
+        # A non-positive-definite Hessian (some negative curvature) yields a covariance that is
+        # not positive definite, possibly with every variance positive. That is a real, finite
+        # result (the best fit is not a clean minimum), so return it, but flag it; a calibration
+        # workflow refuses to store it as a distribution.
+        unconstrained = negative_curvature(covariance_matrix)
+        if unconstrained:
             neg = [i for i, v in enumerate(np.diag(covariance_matrix)) if v <= 0]
-            print(f"warning: the {gradient_source} Laplace covariance has a non-positive variance "
-                  f"at parameter index(es) {neg}; the Hessian was not positive definite at the best "
-                  "fit (curvature poorly resolved / not a clean minimum), so treat those "
-                  "uncertainties with caution.")
+            print(f"warning: the {gradient_source} Laplace covariance is not positive definite "
+                  f"(negative curvature along parameter index(es) {unconstrained}; non-positive "
+                  f"variance at parameter index(es) {neg}): the Hessian has negative curvature at "
+                  "the best fit (not a clean minimum), so treat those uncertainties with caution.")
         return covariance_matrix, cond
 
     def run_laplace_approximation(self, ia_options):
@@ -305,7 +322,8 @@ class IdentifiabilityAnalysis():
         still ill-conditioned (jointly non-identifiable parameters) or a parameter has literally
         zero curvature (no information). A mildly indefinite finite-difference Hessian -- a small
         negative curvature from FD/optimiser noise at a rough optimum -- still yields a finite
-        covariance (with a logged warning), as the plain inverse always did (issue #293).
+        covariance (with a logged warning), as the plain inverse always did (issue #293); a
+        calibration workflow refuses to store such a covariance as a distribution (#915).
 
         Args:
             ia_options: Options dict; ``gradient_source`` ('FD'|'AD'|'FSA', default 'FD') and,
