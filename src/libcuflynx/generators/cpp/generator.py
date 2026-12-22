@@ -654,7 +654,7 @@ class CVS0DCppGenerator(object):
                 followers.append((state, ref))
         return {'constants': constants, 'state_initialisers': followers}
 
-    def _no_sensitivities(self, pipes, hooks, delays, providers, exchange):
+    def _no_sensitivities(self, pipes, hooks, delays, providers, exchange, pdes=()):
         '''Why the model has no forward sensitivities (C interface cf_run_sensitivities), or ''.'''
         if self.solver != 'CVODE':
             return 'the model was generated without CVODE'
@@ -662,6 +662,10 @@ class CVS0DCppGenerator(object):
             return 'the model has delays, whose sensitivities would need their own histories'
         if pipes or providers or exchange or any(hooks.values()):
             return 'the model exchanges values with external models'
+        lagged = [f'{m.row}/{name}' for m in pdes for name in m.code.lagged_point_values]
+        if lagged:
+            return (f'point value {", ".join(lagged)} reads a membrane output from the previous evaluation '
+                    f'of the rates, which would bias the sensitivities\' difference quotients')
         return ''
 
     def _render_all(self, pipes, hooks, externals, delays, providers, n_conn, n_conn_tot, exchange=(),
@@ -697,7 +701,7 @@ class CVS0DCppGenerator(object):
             cmake_project=''.join(c if c.isalnum() else '_' for c in self._model_name()) or 'model0d',
             extra_targets=[],
             n_histories=len(delays),
-            no_sensitivities=self._no_sensitivities(pipes, hooks, delays, providers, exchange),
+            no_sensitivities=self._no_sensitivities(pipes, hooks, delays, providers, exchange, pdes),
             **pde_modules.context(pdes),
             **(capi or {'constants': [], 'state_initialisers': []}),
         )

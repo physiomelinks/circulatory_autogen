@@ -180,11 +180,14 @@ public:
     // difference quotients take them, with the computed constants and the PDE coefficients recomputed at
     // each perturbed constant.
     std::vector<size_t> sensParams;
+    std::vector<std::string> sensNames; // their names, for messages
     // The initial sensitivities (N_STATES per parameter) by centred differences of the initialisation.
     std::vector<double> initialSensitivities();
     // Call after resetTo: run() then integrates the sensitivities too, from yS0.
     void startSensitivities(const std::vector<double> &yS0);
     void stopSensitivities();
+    // Why the difference step of parameter i to value refused: what (the value set itself runs).
+    std::string sensitivityStepError(size_t i, double value, const std::string &what) const;
     int sensitivityRates(double t, N_Vector yv, N_Vector *yS, N_Vector *ySdot, N_Vector tmp1, N_Vector tmp2);
 #endif
 {% endif %}

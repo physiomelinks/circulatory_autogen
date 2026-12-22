@@ -35,8 +35,10 @@ next release; add to that section as you land a change.
   names constants, and `cf_run_sensitivities` returns `cf_run`'s states and their derivatives by
   those constants, integrated by CVODES (staggered, with error control) with difference-quotient
   right-hand sides, PDE modules included. The model links CVODES in place of CVODE when the
-  SUNDIALS install has it; models with delays or exchanging values with external models have
-  no sensitivities.
+  SUNDIALS install has it; models with delays, exchanging values with external models, or with a
+  PDE point value of a membrane output (read from the last evaluation of the rates) have no
+  sensitivities. A run leaves them off, so `cf_step` integrates the states alone, and a difference
+  step that crosses a region's placement bound fails the run naming the parameter, keeping its value.
 - A PDE point value read between a domain's end node and its end face (the cell grid's last
   half cell) is interpolated with the ghost node the boundary condition gives, so it meets the
   condition: a sealed end's face value is its end node's, a dirichlet end's the condition's.

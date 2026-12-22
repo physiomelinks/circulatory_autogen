@@ -576,8 +576,9 @@ int Model0d::run(const double *times, int nTimes, const int *idx, int nIdx, doub
                 flag = CV_TOO_MUCH_WORK;
             }
             if (flag < 0) {
+                const std::string why = lastError_; // a sensitivity right-hand side's reason
                 lastError_ = "CVODE failed at t = " + std::to_string(voi) + " s with flag " + std::to_string(flag) +
-                             " (" + CVodeGetReturnFlagName(flag) + ")";
+                             " (" + CVodeGetReturnFlagName(flag) + ")" + (why.empty() ? "" : ": " + why);
                 N_VDestroy(yk);
                 return flag;
             }
@@ -641,7 +642,7 @@ std::vector<double> Model0d::initialSensitivities()
     for (size_t i = 0; i < nS; ++i) {
         const double p = variables[sensParams[i]];
         const double h = std::cbrt(DBL_EPSILON) * (p != 0.0 ? std::fabs(p) : 1.0);
-        for (double sign : {1.0, -1.0}) {
+        for (double sign : {1.0, -1.0}) try {
             constantOverrides = saved;
             auto it = std::find_if(constantOverrides.begin(), constantOverrides.end(),
                                    [&](const std::pair<size_t, double> &c) { return c.first == sensParams[i]; });
@@ -658,6 +659,10 @@ std::vector<double> Model0d::initialSensitivities()
                     yS[i * N_STATES + k] = (plus[k] - states[k]) / (2.0 * h);
                 }
             }
+        } catch (const std::exception &e) {
+            constantOverrides = saved;
+            initialiseVariablesAndComputeConstants();
+            throw std::runtime_error(sensitivityStepError(i, p + sign * h, e.what()));
         }
     }
     constantOverrides = saved;
@@ -697,6 +702,16 @@ void Model0d::startSensitivities(const std::vector<double> &yS0)
     sensOn = true;
 }
 
+std::string Model0d::sensitivityStepError(size_t i, double value, const std::string &what) const
+{
+    std::ostringstream msg;
+    msg.precision(10);
+    msg << "the sensitivity to " << (i < sensNames.size() ? sensNames[i] : std::string("a parameter"))
+        << " takes a difference step to " << value << ", where " << what
+        << " (the value set runs, but lies within the step of that bound)";
+    return msg.str();
+}
+
 void Model0d::stopSensitivities()
 {
     if (sensOn) {
@@ -726,13 +741,21 @@ int Model0d::sensitivityRates(double t, N_Vector yv, N_Vector *yS, N_Vector *ySd
             for (size_t k = 0; k < N_STATES; ++k) {
                 yp[k] = ys[k] + d * s[k];
             }
-            setConstant(index, p + d);
-            computeRates(t, 0.0, yp, fp, variables);
-            for (size_t k = 0; k < N_STATES; ++k) {
-                yp[k] = ys[k] - d * s[k];
+            double step = p + d;
+            try {
+                setConstant(index, step);
+                computeRates(t, 0.0, yp, fp, variables);
+                for (size_t k = 0; k < N_STATES; ++k) {
+                    yp[k] = ys[k] - d * s[k];
+                }
+                step = p - d;
+                setConstant(index, step);
+                computeRates(t, 0.0, yp, out, variables);
+            } catch (const std::exception &e) {
+                setConstant(index, p);
+                lastError_ = sensitivityStepError(i, step, e.what());
+                return -1;
             }
-            setConstant(index, p - d);
-            computeRates(t, 0.0, yp, out, variables);
             setConstant(index, p);
             for (size_t k = 0; k < N_STATES; ++k) {
                 out[k] = (fp[k] - out[k]) / (2.0 * d);
