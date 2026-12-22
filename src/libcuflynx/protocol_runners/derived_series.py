@@ -95,6 +95,8 @@ def refuse_derived_operands(pid, what, rejects_too=False):
     """
     protocol_info = getattr(pid, 'protocol_info', None)
     names = {entry['name'] for entry in (protocol_info or {}).get('derived_series') or []}
+    if not names:
+        return
     read = list(dict.fromkeys(v for operands in pid.obs_info['operands'] for v in operands
                               if v in names))
     if read:

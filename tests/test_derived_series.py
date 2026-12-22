@@ -540,3 +540,12 @@ def test_casadi_symbolic_cost_refuses_reject_if_true_and_best_fit_errors_simulat
     assert np.isfinite(made.param_id.get_cost_from_params(p))
     paths = made.save_best_fit_errors(p)
     assert paths and all(os.path.isfile(path) for path in paths.values())
+
+
+@pytest.mark.unit
+def test_refuse_derived_operands_needs_nothing_without_derived_series():
+    """A protocol with no derived_series is not checked, so a stand-in without obs_info passes."""
+    from types import SimpleNamespace
+    from libcuflynx.protocol_runners.derived_series import refuse_derived_operands
+    refuse_derived_operands(SimpleNamespace(protocol_info={}), 'AADC', rejects_too=True)
+    refuse_derived_operands(SimpleNamespace(), 'AADC')
