@@ -74,7 +74,7 @@ void Model0d::pdeInVariables(double *s, double *v)
 {% endfor %}
 }
 
-void Model0d::pdeInit(double voiLoc, double *s, double *v)
+void Model0d::pdeParameters(double *v)
 {
 {% for m in pde %}
     {
@@ -91,6 +91,16 @@ void Model0d::pdeInit(double voiLoc, double *s, double *v)
         }
 {% endfor %}
         pde{{ m.k }}Coefficients(M);
+    }
+{% endfor %}
+}
+
+void Model0d::pdeInit(double voiLoc, double *s, double *v)
+{
+    pdeParameters(v);
+{% for m in pde %}
+    {
+        PdeData{{ m.k }} &M = pde{{ m.k }};
 {% for mb in m.membranes %}
         std::copy(pde{{ m.k }}_v{{ loop.index0 }}_start, pde{{ m.k }}_v{{ loop.index0 }}_start + {{ mb.size }}, M.v{{ loop.index0 }});
 {% endfor %}
