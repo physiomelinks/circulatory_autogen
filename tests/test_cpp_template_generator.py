@@ -13,6 +13,8 @@ import re
 import shutil
 import signal
 import subprocess
+import sys
+import tempfile
 
 import numpy as np
 import pytest
@@ -70,33 +72,68 @@ def _generation_inputs(user_inputs_dir, resources_src, tmp_path, file_prefix, so
     return d
 
 
-def _cmake_build(src_dir, build_dir):
-    """Configure and build; skip the test if CMake or a dependency is missing."""
+def _cmake_build(src_dir, build_dir, *extra_args):
+    """Configure and build; skip the test if CMake or SUNDIALS is missing."""
     if shutil.which('cmake') is None:
         pytest.skip('cmake not available')
-    args = ['cmake', '-S', str(src_dir), '-B', str(build_dir)]
+    args = ['cmake', '-S', str(src_dir), '-B', str(build_dir), *extra_args]
     if os.environ.get('SUNDIALS_DIR'):
         args.append(f"-DSUNDIALS_DIR={os.environ['SUNDIALS_DIR']}")
     cfg = subprocess.run(args, capture_output=True, text=True)
     if cfg.returncode != 0:
-        if 'SUNDIALS' in cfg.stdout + cfg.stderr or 'cvode' in cfg.stdout + cfg.stderr:
+        if 'SUNDIALS (CVODE) was not found' in cfg.stdout + cfg.stderr:  # CMakeLists.txt.j2's message
             pytest.skip('SUNDIALS not found by CMake (set SUNDIALS_DIR)')
-        if 'nlohmann' in cfg.stdout + cfg.stderr or 'FetchContent' in cfg.stdout + cfg.stderr:
-            pytest.skip('nlohmann_json not available and could not be downloaded')
         pytest.fail(f'cmake configure failed:\n{cfg.stdout}\n{cfg.stderr}')
     build = subprocess.run(['cmake', '--build', str(build_dir), '-j', '4'], capture_output=True, text=True)
     assert build.returncode == 0, f'build failed:\n{build.stdout}\n{build.stderr}'
     assert 'warning' not in build.stdout.lower(), build.stdout
 
 
+def _nlohmann_json_source(coupler_src):
+    """The nlohmann/json sources the coupler's CMakeLists.txt downloads (its URL and SHA256),
+    downloaded once into ``$XDG_CACHE_HOME/libcuflynx-tests`` (default ``~/.cache``) and
+    extracted there; the test is skipped only when that download fails."""
+    import hashlib
+    import tarfile
+    import urllib.request
+    cmake = open(os.path.join(coupler_src, 'CMakeLists.txt')).read()
+    url = re.search(r'URL (\S+)', cmake).group(1)
+    sha256 = re.search(r'URL_HASH SHA256=(\w+)', cmake).group(1)
+    cache = os.path.join(os.environ.get('XDG_CACHE_HOME') or os.path.expanduser('~/.cache'),
+                         'libcuflynx-tests', f'nlohmann_json-{sha256[:12]}')
+    source = os.path.join(cache, 'json')
+    if os.path.isfile(os.path.join(source, 'CMakeLists.txt')):
+        return source
+    os.makedirs(cache, exist_ok=True)
+    try:
+        with urllib.request.urlopen(url, timeout=60) as response:
+            data = response.read()
+    except OSError as e:  # URLError, timeouts, no network
+        pytest.skip(f'nlohmann_json could not be downloaded from {url}: {e}')
+    assert hashlib.sha256(data).hexdigest() == sha256, f'{url} does not match its SHA256'
+    staging = tempfile.mkdtemp(dir=cache)
+    archive = os.path.join(staging, 'json.tar.xz')
+    with open(archive, 'wb') as f:
+        f.write(data)
+    with tarfile.open(archive) as tar:
+        tar.extractall(staging)
+    try:
+        os.replace(os.path.join(staging, 'json'), source)
+    except OSError:  # another process extracted it first
+        pass
+    shutil.rmtree(staging, ignore_errors=True)
+    return source
+
+
 def _run_coupled(cpp_dir, tmp_path, timeout=900):
     """Build the generated 0D model and the coupler, then run the coupler with the generated
     coupler_config.json (it launches main0d and the FV 1D solver). Returns the coupler's log."""
     _cmake_build(cpp_dir, cpp_dir / 'build')
-    coupler_src = os.path.join(os.path.dirname(__file__), '..', 'src', 'libcuflynx', 'coupler')
+    coupler_src = _COUPLER_SRC
     if not os.path.isfile(os.path.join(coupler_src, 'coupler.cpp')):
         pytest.skip('coupler sources need a source checkout')
-    _cmake_build(coupler_src, tmp_path / 'coupler_build')
+    _cmake_build(coupler_src, tmp_path / 'coupler_build',
+                 f'-DFETCHCONTENT_SOURCE_DIR_NLOHMANN_JSON={_nlohmann_json_source(coupler_src)}')
     # The 0D model on its own first, so a solver/build problem is reported as such rather than
     # as a hung coupler (which waits on its pipes for ever if a child process dies).
     alone = subprocess.run([str(cpp_dir / 'build' / 'main0d'), '-tEnd', '0.1', '-tSave', '0',
@@ -129,6 +166,41 @@ def _load_output(path):
         if ':' in item:
             cols[item.split(':', 1)[1].split('[')[0].strip()] = i
     return cols, np.loadtxt(path, ndmin=2)
+
+
+_COUPLER_SRC = os.path.join(os.path.dirname(__file__), '..', 'src', 'libcuflynx', 'coupler')
+
+
+@pytest.mark.parametrize('error', ['FetchContent of nlohmann_json: bad option',
+                                   'SUNDIALS::cvode has no such property'])
+def test_a_configure_error_naming_a_dependency_fails_the_test(tmp_path, error):
+    """Only a missing SUNDIALS or a failed nlohmann/json download skips a build; any other
+    configure error fails, whatever it names."""
+    if shutil.which('cmake') is None:
+        pytest.skip('cmake not available')
+    (tmp_path / 'CMakeLists.txt').write_text(
+        'cmake_minimum_required(VERSION 3.16)\nproject(p LANGUAGES NONE)\n'
+        f'message(FATAL_ERROR "{error}")\n')
+    with pytest.raises(BaseException) as outcome:  # a skip is a BaseException too
+        _cmake_build(tmp_path, tmp_path / 'build')
+    assert outcome.type is pytest.fail.Exception, outcome.value
+
+
+def test_nlohmann_json_download_failure_skips_and_a_cached_copy_is_reused(tmp_path, monkeypatch):
+    import urllib.error
+    import urllib.request
+
+    def offline(*args, **kwargs):
+        raise urllib.error.URLError('offline')
+    monkeypatch.setenv('XDG_CACHE_HOME', str(tmp_path))
+    monkeypatch.setattr(urllib.request, 'urlopen', offline)
+    with pytest.raises(pytest.skip.Exception, match='could not be downloaded'):
+        _nlohmann_json_source(_COUPLER_SRC)
+    sha = re.search(r'SHA256=(\w+)', open(os.path.join(_COUPLER_SRC, 'CMakeLists.txt')).read())
+    cached = tmp_path / 'libcuflynx-tests' / f'nlohmann_json-{sha.group(1)[:12]}' / 'json'
+    cached.mkdir(parents=True)
+    (cached / 'CMakeLists.txt').write_text('')
+    assert _nlohmann_json_source(_COUPLER_SRC) == str(cached)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -510,6 +582,37 @@ def test_coupler_stops_when_a_solver_fails(user_inputs_dir, resources_dir, tmp_p
     message = str(failed.value)
     assert 'timed out' not in message
     assert 'the 1D solver failed (exit status 1); stopping the 0D solver' in message
+
+
+@pytest.mark.integration
+@pytest.mark.slow
+def test_coupler_runs_the_1d_solver_in_the_configured_venv(user_inputs_dir, resources_dir, tmp_path,
+                                                           monkeypatch):
+    """The 1D solver runs with python_path's environment even when another python comes first on
+    PATH: a venv's python is a symlink, and Python finds its venv from the argv[0] it is given."""
+    import venv
+    from libcuflynx.scripts.script_generate_with_new_architecture import generate_with_new_architecture
+    cpp_dir = tmp_path / 'gen' / 'cpp'
+    ini = tmp_path / '1d' / 'run000' / 'input.ini'
+    inp = _generation_inputs(user_inputs_dir, resources_dir, tmp_path, 'aortic_bif_hybrid_V1', 'CVODE',
+                             couple_to_1d=True, create_main_0d=True, generate_1d=True, solver_1d_type='py',
+                             cpp_generated_models_dir=str(cpp_dir), cpp_1d_model_config_path=str(ini),
+                             dt=0.01, pre_time=0.0, sim_time=1.1, coupler_pipe_dir=str(tmp_path / 'pipes'))
+    assert generate_with_new_architecture(False, inp)
+    env_dir = tmp_path / 'solver_venv'
+    venv.EnvBuilder(symlinks=True, with_pip=False).create(env_dir)
+    decoy = tmp_path / 'decoy_bin'
+    decoy.mkdir()
+    (decoy / 'python').symlink_to(os.path.realpath(sys.executable))
+    monkeypatch.setenv('PATH', f"{decoy}{os.pathsep}{os.environ['PATH']}")
+    prefix_file = tmp_path / 'solver_prefix.txt'
+    fake_solver = tmp_path / 'record_prefix.py'
+    fake_solver.write_text(f'import sys\nopen({str(prefix_file)!r}, "w").write(sys.prefix)\nsys.exit(1)\n')
+    _short_coupled_run(cpp_dir, t0=0.05, python_path=str(env_dir / 'bin' / 'python'),
+                       solver1d_path=str(fake_solver))
+    with pytest.raises(AssertionError):
+        _run_coupled(cpp_dir, tmp_path, timeout=120)
+    assert os.path.realpath(prefix_file.read_text()) == os.path.realpath(env_dir)
 
 
 @pytest.mark.integration
