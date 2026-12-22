@@ -241,6 +241,7 @@ class _Moving:
             return integrand
         from ufl.algorithms.apply_algebra_lowering import apply_algebra_lowering
         from ufl.algorithms.apply_derivatives import apply_derivatives
+        integrand = self.ufl.as_ufl(integrand)  # a plain number when it is in neither x nor t
         return apply_derivatives(self.ufl.diff(apply_algebra_lowering(integrand), self.t))
 
 
@@ -712,18 +713,22 @@ def _overlap_rates(shapes, own, base, p, lo, hi, velocity):
 
 
 def _basis_gradient_at(mesh, V, order, point, step=1e-6):
-    '''Each basis function's gradient at ``point``, by position (central differences of
-    :func:`_basis_at`, ``step`` times the cell's size along each axis; exact for degree 2 and
-    below, and the mean of the two sides on a cell's face).'''
+    '''Each basis function's gradient at ``point``, by position: central differences of
+    :func:`_basis_at`, ``step`` times the cell's size along each axis (the mean of the two sides
+    on a cell's face), or second-order one-sided ones on the mesh's edge; exact for degree 2
+    and below.'''
     corners = mesh.geometry.x[:, :len(point)][mesh.geometry.dofmap]
     h = (corners.max(axis=1) - corners.min(axis=1)).min(axis=0) * step
+    lowest, highest = corners.min(axis=(0, 1)), corners.max(axis=(0, 1))
+    at = lambda a, s: np.array(_basis_at(mesh, V, order, [  # noqa: E731
+        c + s * h[a] if b == a else c for b, c in enumerate(point)]))
     out = []
     for a in range(len(point)):
-        up, down = list(point), list(point)
-        up[a] += h[a]
-        down[a] -= h[a]
-        out.append((np.array(_basis_at(mesh, V, order, up))
-                    - np.array(_basis_at(mesh, V, order, down))) / (2 * h[a]))
+        if point[a] - h[a] < lowest[a] or point[a] + h[a] > highest[a]:
+            s = 1.0 if point[a] - h[a] < lowest[a] else -1.0  # step inwards
+            out.append(s * (-3 * at(a, 0) + 4 * at(a, s) - at(a, 2 * s)) / (2 * h[a]))
+        else:
+            out.append((at(a, 1) - at(a, -1)) / (2 * h[a]))
     return np.array(out).T.tolist()
 
 

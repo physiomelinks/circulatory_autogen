@@ -392,6 +392,44 @@ def test_fe_derivatives_by_lengths_and_coefficients_on_a_rectangle(degree):
     _check_derivatives(pde, lambda p: FiniteElement(p, (5, 3), degree), ['Lx', 'Ly', 'D', 'g'])
 
 
+@pytest.mark.parametrize('degree', [1, 2])
+@pytest.mark.parametrize('name', ['advection_diffusion_pde.json', 'diffusion_2d_pde.json',
+                                  'fhn_cable_pde.json', 'nagumo_front_pde.json',
+                                  'passive_cable_pde.json'])
+def test_fe_derivatives_of_every_example_by_each_parameter(name, degree):
+    '''Each example definition as written (constant neumann fluxes, outputs on the mesh's
+    edge), plus a point value at the rectangle's far corner, by each parameter alone.'''
+    doc = _doc(name)
+    if name == 'diffusion_2d_pde.json':
+        doc['outputs'].append({'name': 'u_corner', 'expression': 'u', 'point': {
+            'domain': 'sheet', 'coordinates': ['Lx', 'Ly']}})
+    pde = parse_pde_definition(doc, _path(name))
+    for parameter in pde.parameters:
+        _check_derivatives(pde, lambda p: FiniteElement(p, (5, 3) if p.dim == 2 else 7, degree),
+                           [parameter])
+
+
+@pytest.mark.parametrize('degree', [1, 2])
+def test_fe_derivative_of_a_region_bound_on_a_cell_face_is_the_mean_of_its_sides(degree):
+    '''A local term's region ends at q*L, exactly on a cell face: the pointwise rows'
+    derivative by q is the mean of the one-sided differences.'''
+    doc = _doc('passive_cable_pde.json')
+    doc['parameters'] += [{'name': 'q', 'value': 0.5}, {'name': 'r', 'value': 2.0}]
+    doc['equations'][0]['rhs'] = 'a/(2*R_a)*laplace(V) - I_ion + r_on'
+    doc['local_terms'] = [{'name': 'r_on', 'expression': 'r*V', 'regions': [{
+        'domain': 'cable',
+        'subdomain': {'type': 'straight_line', 'boundaries': ['0.21*L', 'q*L']}}]}]
+    pde = parse_pde_definition(doc, _path('passive_cable_pde.json'))
+    rows = lambda p, **kw: _evaluated(p, FiniteElement(p, 8, degree).discretise(**kw))  # noqa: E731
+    h = 1e-6
+    base, up, down = (rows(pde.with_values({'q': 0.5 + s}))['pointwise'] for s in (0, h, -h))
+    system = FiniteElement(pde, 8, degree).discretise(sensitivities=['q'])
+    exact = _evaluated(pde, system.derivatives[pde.symbols['q']])['pointwise']
+    above, below = (up - base) / h, (base - down) / h
+    assert np.abs(above - below).max() > 1e-3  # the bound is on a face: the sides differ
+    np.testing.assert_allclose(exact, (above + below) / 2, rtol=0, atol=1e-6)
+
+
 def test_fe_derivatives_refuse_an_unknown_parameter():
     pde = load_pde_definition(_path('passive_cable_pde.json'))
     with pytest.raises(CAInputError, match='nope is not a parameter'):
