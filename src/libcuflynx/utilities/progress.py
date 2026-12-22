@@ -27,6 +27,7 @@ once a second, and rank 0 receives them between its own items.
 import datetime
 import json
 import os
+from libcuflynx.utilities import atomic_files
 import time
 import warnings
 
@@ -56,7 +57,7 @@ def write_atomic(path, write):
     stem, ext = os.path.splitext(path)
     tmp = f'{stem}.tmp{os.getpid()}{ext}'
     write(tmp)
-    os.replace(tmp, path)
+    atomic_files.replace(tmp, path)
 
 
 def write_json_atomic(path, document):
