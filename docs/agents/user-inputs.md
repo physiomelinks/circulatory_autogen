@@ -41,6 +41,7 @@ Agent reference, linked from `CLAUDE.md`. Read the section you need.
 }
 ```
 `input_items` (`{data_item_name, value, unit, std, data_reference, ...}`; `source` is refused, naming `data_reference`) are numbers only parameter derivations read (`libcuflynx.derivations`, `cuflynx-derive`): `parse_obs_data_json` returns them under `"input_items"` and nothing that scores, plots or validates reads them.
+`derived_series` (`{name, operation, operands, operation_kwargs, unit, reject_if_true}`) are values computed once per sub-experiment from its outputs (`protocol_runners/derived_series.py`). The parser puts them in `protocol_info['derived_series']`, and `ProtocolExecutor.run_protocol` computes them after each successful sub-experiment and serves their names to `get_results` like model variables. Every `run_protocol` caller (ParamID, Sobol, predictions, the saved all-outputs) sees them with no wiring of its own; give the executor the caller's `operation_funcs_dict`. A true `reject_if_true` entry makes the sub-experiment a failed one. Emulators skip them (they predict the items' features directly).
 `protocol_info` with `pre_times` and `sim_times` is required; a bare list of data items is refused (`cuflynx-upgrade obs-data`).
 A `params_to_change` value is a **float** (constant) or a **string** (trace key into `protocol_traces`). Series entries currently must have a `std` set (single-likelihood assumption — see commit history).
 

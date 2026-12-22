@@ -2332,7 +2332,7 @@ class ParamID():
         self.emulates_features = bool(getattr(self.sim_helper, 'emulates_features', False))
         if self.emulates_features:
             self._configure_emulator()
-        self._protocol_executor = ProtocolExecutor(self.sim_helper)
+        self._protocol_executor = ProtocolExecutor(self.sim_helper, self.operation_funcs_dict)
 
         # Resolve modifier baselines here and nowhere else: the helper exists and nothing has
         # written a parameter yet. Deriving them later would read values the optimiser had
