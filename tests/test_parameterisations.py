@@ -1199,6 +1199,18 @@ def test_0d_1d_split_accepts_records_with_extra_keys(tmp_path):
     assert extra == plain
 
 
+def test_0d_1d_split_refuses_a_records_own_pde_block(tmp_path):
+    """The 0D part of a model with 1D vessels is written as CSV, which cannot hold a record's
+    own pde options: the split refuses them rather than giving that module its type's grid."""
+    from libcuflynx.errors import CAInputError
+    from libcuflynx.utilities.config_schemas import read_module_array_records
+    records = read_module_array_records(os.path.join(RESOURCES_DIR, 'aortic_bif_1d_module_array.csv'))
+    named = next(r['name'] for r in records if r['module_type'] != 'FV1D_vessel')
+    records = [dict(r, pde={'nx': 49}) if r['name'] == named else r for r in records]
+    with pytest.raises(CAInputError, match=rf"\['{named}'\] set their own pde options"):
+        _generate_cpp_1d(str(tmp_path), 'aortic_bif_1d_module_array.json', records)
+
+
 def test_an_empty_optional_csv_cell_is_not_set(tmp_path):
     '''An empty "parameterisation" cell in a CSV module array (e.g. the 0D part libcuflynx
     writes itself for the 1D split, where appended rows have none) leaves the key unset rather

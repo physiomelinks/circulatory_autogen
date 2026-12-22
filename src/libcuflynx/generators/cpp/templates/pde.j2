@@ -82,6 +82,14 @@ void Model0d::pdeInit(double voiLoc, double *s, double *v)
 {% for value in m.parameters %}
         M.p[{{ loop.index0 }}] = {{ value }};
 {% endfor %}
+        const double *p = M.p;
+        (void)p;
+{% for check in m.placement %}
+        if (!(({{ check.code }}) <= 1e-9)) {
+            throw std::runtime_error("{{ m.row }}: {{ check.message }}: regenerate the model at these "
+                                     "parameters, or write the bound as a fraction of the domain's length");
+        }
+{% endfor %}
         pde{{ m.k }}Coefficients(M);
 {% for mb in m.membranes %}
         std::copy(pde{{ m.k }}_v{{ loop.index0 }}_start, pde{{ m.k }}_v{{ loop.index0 }}_start + {{ mb.size }}, M.v{{ loop.index0 }});

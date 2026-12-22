@@ -232,18 +232,6 @@ class PDEDefinition:
             values[s.name] = float(e.xreplace(defaults))
         return values
 
-    def geometry_parameters(self):
-        '''The parameters that place things: in a domain's or region's bounds or a point's
-        coordinates, derived parameters and domain values followed. A discretisation's nodes,
-        and the nodes its regions reach, are fixed by their values.'''
-        placed = [(d.name, d.mesh.lower + d.mesh.upper) for d in self.domains]
-        for item in self.local_terms + self.membranes:
-            placed += [(r.domain, r.shape.lower + r.shape.upper) for r in item.regions or []]
-        placed += [(o.domain, o.coordinates) for o in self.point_values + self.outputs if o.coordinates]
-        return {s.name for domain, exprs in placed for e in exprs
-                for s in sp.sympify(e).xreplace(self.substitutions(domain)).free_symbols
-                if s.name in self.parameters}
-
     def with_values(self, values):
         '''This definition with ``values`` ({name: number}) for its parameters (a PDE module
         takes them from the model's parameters file).'''

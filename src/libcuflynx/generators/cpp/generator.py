@@ -330,7 +330,7 @@ class CVS0DCppGenerator(object):
         self._write_core(am)
         self._render_all(pipes, hooks, externals, delays, providers, len(connections),
                          len(connections) + len(volume_specs), exchange, pdes,
-                         self._capi_constants(flat_model, pdes))
+                         self._capi_constants(flat_model))
         if exchange:
             self._write_external_models(python_externals, exchange)
         if process_api is not None:
@@ -620,20 +620,16 @@ class CVS0DCppGenerator(object):
         # next to the generated C++ model, coupled to 1D or not
         return os.path.join(os.path.abspath(self.cpp_generated_models_dir), 'simulation_outputs_cpp', '')
 
-    def _capi_constants(self, flat_model, pdes):
+    def _capi_constants(self, flat_model):
         '''What the C interface sets by name: the model's parameters that are CellML constants,
-        each {'name' (as in its parameters file), 'ref', 'settable'} (not a PDE parameter placing
-        nodes); and the states whose initial value is a constant, each (state ref, constant ref),
-        to follow it.'''
+        each {'name' (as in its parameters file), 'ref'}; and the states whose initial value is a
+        constant, each (state ref, constant ref), to follow it.'''
         from libcuflynx.utilities.parameter_names import PARAMETER_COMPONENTS
         am = self.analysed_model
         n_constants = len(am.constants())
         params = getattr(self.model, 'parameters_array', None)
         names = getattr(self.model, 'parameter_file_names', {})
         components = [c for c in (flat_model.component(n, True) for n in PARAMETER_COMPONENTS) if c]
-        # the model variables PDE parameters placing nodes resolve to, a global constant's included
-        fixed = {(self._resolve(r).kind, r.index) for m in pdes for r in m.refs()
-                 if r.label.split('/', 1)[1] in m.geometry}
         constants = []
         for mn in ([] if params is None else params['variable_name']):
             var = next((v for v in (c.variable(str(mn)) for c in components) if v is not None), None)
@@ -641,8 +637,7 @@ class CVS0DCppGenerator(object):
                 continue
             ref = self._resolve(ext.ModelRef(var, str(names.get(mn, mn))))
             if ref.kind == 'variable' and ref.index < n_constants:
-                constants.append({'name': ref.label, 'ref': ref,
-                                  'settable': ('variable', ref.index) not in fixed})
+                constants.append({'name': ref.label, 'ref': ref})
         followers = []
         for astate in am.states():
             v = astate.variable()

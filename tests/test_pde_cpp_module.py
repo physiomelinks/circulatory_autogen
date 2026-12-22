@@ -14,6 +14,7 @@ value V_tip) drives the synapse; the synapse's open fraction r sets fibre B's pa
 read by the membrane synapse_current on B's first L_syn (I_syn = g_syn r_syn (V - E_syn)). Its
 reference is scipy on the same discretisation, with the membranes written in SymPy.'''
 
+import csv
 import json
 import os
 import re
@@ -52,9 +53,11 @@ def _tube():
     return load_pde_definition(DEFINITION).with_values(TUBE_VALUES)
 
 
-def _generate(tmp_path, modules=MODULES, prefix=PREFIX, parameters=None, array=None, **extra):
+def _generate(tmp_path, modules=MODULES, prefix=PREFIX, parameters=None, array=None, records=None,
+              **extra):
     '''Generate the model; ``parameters`` edits its parameters file (a dict) and ``array`` its
-    module array (the text) first.'''
+    module array (the text) first; ``records`` edits the array read as JSON records (a list),
+    which replaces the CSV.'''
     from libcuflynx.scripts.script_generate_with_new_architecture import generate_with_new_architecture
     resources = tmp_path / 'resources'
     shutil.copytree(os.path.join(DATA, 'resources'), resources, dirs_exist_ok=True)
@@ -66,6 +69,13 @@ def _generate(tmp_path, modules=MODULES, prefix=PREFIX, parameters=None, array=N
     if array:
         path = resources / f'{prefix}_module_array.csv'
         path.write_text(array(path.read_text()))
+    if records:
+        path = resources / f'{prefix}_module_array.csv'
+        rows = [{k: v.split() if k.endswith('instances') else v for k, v in row.items() if v}
+                for row in csv.DictReader(path.read_text().splitlines())]
+        records(rows)
+        path.unlink()
+        path.with_suffix('.json').write_text(json.dumps(rows))
     inp = dict(file_prefix=prefix, input_param_file=f'{prefix}_parameters.json', model_type='cpp',
                resources_dir=str(resources), generated_models_dir=str(tmp_path / 'gen'), pre_time=0.0,
                sim_time=T_END, dt=0.01, DEBUG=False, couple_to_1d=False,
@@ -94,7 +104,7 @@ def _modules_with(tmp_path, change):
 
 def test_an_in_port_dirichlet_end_is_not_a_state():
     '''The inlet node's value is the in variable c_in: the states start at the next node.'''
-    system = FiniteDifference.from_spacing(_tube(), 0.25, schemes=UPWIND).discretise(
+    system = FiniteDifference.from_cells(_tube(), 4, schemes=UPWIND).discretise(
         in_variables=['c_in'])
     assert [str(s) for s in system.states] == [f'c__tube_{i}' for i in range(1, 5)]
     assert sp.Symbol('c_in', real=True) not in system.states
@@ -121,6 +131,45 @@ def _drop(name):
 def _rename_c_out(entry):
     entry['exit_ports'][0]['variables'] = ['c_end']
     entry['variables_and_units'][1][0] = 'c_end'
+
+
+def _relay_modules_with(tmp_path, change):
+    '''A copy of the fixture's modules whose relay_fibre config entries ``change`` edits.'''
+    modules = tmp_path / 'modules'
+    shutil.copytree(MODULES, modules)
+    path = modules / 'pde_coupling_modules_config.json'
+    entries = json.loads(path.read_text())
+    for entry in entries:
+        if entry['module_type'] == 'relay_fibre':
+            change(entry)
+    path.write_text(json.dumps(entries))
+    path = modules / 'relay_fibre_pde.json'  # its membrane's CellML path is relative to MODULES
+    doc = json.loads(path.read_text())
+    for membrane in doc['membranes']:
+        membrane['cellml'] = os.path.normpath(os.path.join(MODULES, membrane['cellml']))
+    path.write_text(json.dumps(doc))
+    return modules
+
+
+@pytest.mark.parametrize('change, message', [
+    (lambda e: e['pde'].update(dx=0.1), r'pde.dx is replaced by pde.nx, the number of cells'),
+    (lambda e: e['pde'].update(nx=1), r'pde.nx is the number of cells along each domain, 2 or more'),
+    (lambda e: e['pde'].update(nx={'cable': 10}), r'for fibre; not \{'),
+])
+def test_a_bad_pde_cell_count_is_reported(tmp_path, change, message):
+    with pytest.raises(CAInputError, match=message):
+        _generate(tmp_path, modules=_relay_modules_with(tmp_path, change), prefix='relay',
+                  sim_time=RELAY_END, dt=0.1)
+
+
+def test_a_records_own_pde_block_sets_its_cell_count(tmp_path):
+    '''fibre_A's record gives nx 50 over its type's 100; fibre_B keeps 100.'''
+    def records(rows):
+        next(r for r in rows if r['name'] == 'fibre_A')['pde'] = {'nx': 50}
+    model = _generate(tmp_path, prefix='relay', sim_time=RELAY_END, dt=0.1, records=records)
+    code = (model / 'model0d.cpp').read_text()
+    assert '"fibre_A/V__fibre_50"' in code and '"fibre_A/V__fibre_51"' not in code
+    assert '"fibre_B/V__fibre_100"' in code
 
 
 @pytest.mark.parametrize('change, message', [
@@ -157,7 +206,7 @@ def test_a_pde_parameter_without_a_value_is_reported_as_missing(tmp_path):
 
 def test_a_definition_used_on_its_own_needs_values():
     with pytest.raises(CAInputError, match='v, D, k, L, c_in has no value'):
-        FiniteDifference.from_spacing(load_pde_definition(DEFINITION), 0.25)
+        FiniteDifference.from_cells(load_pde_definition(DEFINITION), 4)
     with pytest.raises(CAInputError, match='h is not a parameter'):
         load_pde_definition(DEFINITION).with_values({'h': 1.0})
 
@@ -170,7 +219,7 @@ def _reference(times):
     '''The same model in scipy: both tanks' ODEs and the tube's rates, c_in the source tank and
     the sink fed by the tube's last node (x = L).'''
     from scipy.integrate import solve_ivp
-    system = FiniteDifference.from_spacing(_tube(), 0.025, schemes=UPWIND).discretise(
+    system = FiniteDifference.from_cells(_tube(), 40, schemes=UPWIND).discretise(
         in_variables=['c_in'])
     params = dict(zip(system.parameters, system.defaults))
     source, sink = sp.symbols('source sink')
@@ -247,7 +296,7 @@ def _fibre(values):
     '''One relay fibre in scipy: (state names, rates(t, y, I_stim, r_syn), size), y its V states
     then each node's fhn membrane w.'''
     pde = load_pde_definition(RELAY_DEFINITION).with_values({**RELAY_VALUES, **values})
-    system = FiniteDifference.from_spacing(pde, 0.1).discretise(in_variables=['I_stim', 'r_syn'])
+    system = FiniteDifference.from_cells(pde, 100).discretise(in_variables=['I_stim', 'r_syn'])
     params = dict(zip(system.parameters, system.defaults))
     I_stim, r_syn = (s for s, _ in system.in_variables)
     ws, closed, w_rates = [], {}, []

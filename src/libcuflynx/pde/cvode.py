@@ -171,7 +171,7 @@ def point_value(o, grid, x, xs):
     """Point value ``o`` at ``x`` (``xs``: the node positions at the parameters' defaults),
     interpolated linearly between the two nodes around it, or between an end node and its ghost
     node past the last node where the boundary condition gives one. Returns the node the value
-    is written at and the expression."""
+    is written at, the expression and the two positions it lies between (expressions)."""
     n, ghosts = grid.nodes, o.ghosts or {}
     if x < xs[0] and -1 in ghosts:
         j, xa, xb, va, vb = 0, grid.x[0] - grid.spacing, grid.x[0], ghosts[-1], o.values[0]
@@ -181,7 +181,7 @@ def point_value(o, grid, x, xs):
         j = min(max(sum(xk <= x for xk in xs) - 1, 0), n - 2)
         xa, xb, va, vb = grid.x[j], grid.x[j + 1], o.values[j], o.values[j + 1]
     w = (o.x - xa) / (xb - xa)
-    return j, (1 - w) * va + w * vb
+    return j, (1 - w) * va + w * vb, (xa, xb)
 
 
 class NodeCode:
@@ -320,6 +320,7 @@ class NodeCode:
                 if code:
                     rate_code.append((d, i, code))
 
+        self.placement = list(system.placement)
         out_code = self._point_values(hoisted, grids)
 
         # coefficients from the parameters: each distinct expression computed once
@@ -335,6 +336,9 @@ class NodeCode:
         coefficient_code += [f'c[{k}] = {_c(e)};' for k, e in zip(unique, reduced)]
         coefficient_code += _copies([(k, first[e]) for k, e in enumerate(coefficients) if first[e] != k])
         self.coefficients = coefficients
+        # the placement conditions that can fail (each must stay <= 0, to rounding)
+        self.placement = [(e, what) for e, what in self.placement if e.free_symbols]
+        placement_code = [{'code': _c(e.xreplace(params)), 'message': what} for e, what in self.placement]
 
         pattern = self._pattern()
         colour = _colour(pattern, self.size)
@@ -367,6 +371,7 @@ class NodeCode:
                                    'sunmatrixband', 'sunlinsolband', 'sunmatrixsparse', 'sunlinsolklu'],
         }
         ctx['out_code'], ctx['n_out'] = out_code, len(system.point_values)
+        ctx['placement'] = placement_code
         return ctx
 
     def initial_code(self, y='y', p='p'):
@@ -392,9 +397,11 @@ class NodeCode:
             if not xs[0] - h <= x <= xs[-1] + h:
                 raise CAInputError(f'Point value {o.name} is read at x = {x:g}, outside domain '
                                    f'{o.domain} (nodes from {xs[0]:g} to {xs[-1]:g}).')
-            j, interpolated = point_value(o, grid, x, xs)
+            j, interpolated, (xa, xb) = point_value(o, grid, x, xs)
             value, = hoisted([interpolated], o.domain, j)
             lines.append(f'i = {j};\nout[{k}] = {_c(value)};')
+            where = f'point value {o.name} leaves the nodes it was placed between when generated'
+            self.placement += [((xa - o.x) / grid.spacing, where), ((o.x - xb) / grid.spacing, where)]
         return lines
 
     def _pattern(self):
@@ -456,7 +463,7 @@ class MethodOfLines(NodeCode):
         d, i, l, p = ctypes.c_double, ctypes.c_int, ctypes.c_long, ctypes.c_void_p
         dp, lp = ctypes.POINTER(d), ctypes.POINTER(l)
         sigs = {'pde_create': ([], p), 'pde_destroy': ([p], None), 'pde_size': ([], i),
-                'pde_set_parameters': ([p, dp], None), 'pde_set_in_variables': ([p, dp], None),
+                'pde_set_parameters': ([p, dp], ctypes.c_int), 'pde_set_in_variables': ([p, dp], None),
                 'pde_set_options': ([p, d, d, d, l, i], None), 'pde_rates': ([p, d, dp, dp], None),
                 'pde_membrane_outputs': ([p, dp], None), 'pde_coefficients': ([p, dp], None),
                 'pde_run': ([p, dp, d, i, dp, dp], i), 'pde_stats': ([p, lp], None)}
@@ -486,8 +493,14 @@ class MethodOfLines(NodeCode):
         return np.array([by_name[str(s)] for s in self.parameters], float)
 
     def set_parameters(self, values=None):
-        self.p = self.parameter_values(values)
-        self._lib.pde_set_parameters(self._h, batched.ptr(self.p))
+        '''Set the parameters (defaults updated with ``values``). Raises CAInputError when they
+        move a membrane's region onto a node it was left out of, or a point value off the two
+        nodes it was placed between: regenerate the system then.'''
+        p = self.parameter_values(values)
+        failed = self._lib.pde_set_parameters(self._h, batched.ptr(p))
+        if failed:
+            raise CAInputError(f'{self.placement[failed - 1][1]}: discretise again at these parameters.')
+        self.p = p
 
     def set_in_variables(self, values):
         '''The in variables' values, by name or Symbol (the others keep their defaults).'''

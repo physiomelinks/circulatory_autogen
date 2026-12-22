@@ -137,7 +137,7 @@
     "pde": {
       "method": "finite_difference",
       "grid": "vertex",
-      "dx": 0.025,
+      "nx": 40,
       "schemes": {
         "c:1": {
           "offsets": [
@@ -236,7 +236,7 @@
     "pde": {
       "method": "finite_difference",
       "grid": "vertex",
-      "dx": 0.1
+      "nx": 100
     },
     "default_parameterisation": "relay_fibre"
   },
@@ -315,7 +315,7 @@
     "pde": {
       "method": "finite_difference",
       "grid": "vertex",
-      "dx": 0.1
+      "nx": 100
     },
     "default_parameterisation": "relay_fibre"
   },

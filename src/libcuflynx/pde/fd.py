@@ -8,9 +8,11 @@ Every domain is a ``straight_line`` from ``a`` to ``b`` (a rectangle is for
 default vertex grid they lie at both its ends (``x_i = a + i h``, ``h = (b - a) / (nodes - 1)``);
 on the cell grid (``grid='cell'``) the domain is split into ``nodes`` equal cells with a node at
 each centre (``x_i = a + (i + 1/2) h``, ``h = (b - a) / nodes``), so the end faces lie half a cell
-beyond the end nodes. The spacing
-stays an expression in the parameters, so a geometry parameter can be calibrated.
-:meth:`FiniteDifference.from_spacing` picks the counts from a largest spacing.
+beyond the end nodes. The node counts are fixed; the spacing, the stencils' weights, the regions'
+weights and the point values' weights stay expressions in the parameters, so a length, a
+region's bound or a point can be set at run time. Membrane nodes outside a region at the
+parameters' values are left out, and :attr:`SemiDiscreteSystem.placement` holds the conditions
+under which they stay out. :meth:`FiniteDifference.from_cells` takes the cell counts.
 
 Each derivative in x is replaced by a stencil the user chooses per term (``schemes``):
 ``{'order': p}``, a centred stencil accurate to order p, or ``{'offsets': [...]}``, the node
@@ -36,7 +38,6 @@ at each ghost node, so a point between an end node and its face is read using th
 condition (a sealed end's face value on the cell grid is the end node's).
 '''
 
-import math
 from dataclasses import dataclass, field
 
 import sympy as sp
@@ -93,6 +94,18 @@ class SemiDiscreteSystem:
     point_values: list = field(default_factory=list)  # NodeValues
     outputs: list = field(default_factory=list)  # NodeValues
     defaults: list = field(default_factory=list)  # each parameter's default value
+    # (Expr in the parameters, what it means): each must stay <= 0 for the nodes chosen at the
+    # defaults to hold (a membrane node left out, a point value's node pair)
+    placement: list = field(default_factory=list)
+
+
+def line_mesh(start, length, nodes, grid='vertex'):
+    '''The mesh of a straight line from ``start`` of ``length`` with ``nodes`` equally spaced
+    nodes: ``(spacing, positions)``, expressions in the parameters. On the vertex grid the nodes
+    lie at both ends; on the cell grid at the centres of ``nodes`` equal cells.'''
+    cell = grid == 'cell'
+    h = sp.simplify(length / (nodes if cell else nodes - 1))
+    return h, [start + ((i + sp.Rational(1, 2)) * h if cell else i * h) for i in range(nodes)]
 
 
 def stencil(derivative, offsets, at=0):
@@ -139,18 +152,11 @@ class FiniteDifference:
     ``'vertex'`` (nodes at the ends) or ``'cell'`` (nodes at cell centres).'''
 
     @classmethod
-    def from_spacing(cls, pde, dx, minimum=3, schemes=None, grid='vertex'):
-        '''A discretiser whose spacing on each domain is at most ``dx`` (at the parameters'
-        defaults), with at least ``minimum`` cells (a count, or ``{domain: count}``).'''
-        pde.require_values()
-        nodes = {}
-        for d in pde.domains:
-            defaults = {pde.symbols[k]: v for k, v in pde.parameters.items()}
-            length = float(pde.resolve(d.length, d.name).xreplace(defaults))
-            least = minimum[d.name] if isinstance(minimum, dict) else minimum
-            cells = max(int(least), int(math.ceil(length / dx - 1e-9)))
-            nodes[d.name] = cells if grid == 'cell' else cells + 1
-        return cls(pde, nodes, schemes, grid)
+    def from_cells(cls, pde, cells, schemes=None, grid='vertex'):
+        '''A discretiser with ``cells`` equal cells along each domain (a count, or
+        ``{domain: count}``): ``cells + 1`` nodes on the vertex grid, ``cells`` on the cell grid.'''
+        per = {d.name: int(cells[d.name] if isinstance(cells, dict) else cells) for d in pde.domains}
+        return cls(pde, {d: n if grid == 'cell' else n + 1 for d, n in per.items()}, schemes, grid)
 
     def __init__(self, pde, nodes, schemes=None, grid='vertex'):
         if grid not in GRIDS:
@@ -219,15 +225,15 @@ class FiniteDifference:
         node_states = set()  # a dirichlet value may itself be a symbol (an in variable)
         node_outputs = {}  # domain -> per node {membrane output Symbol: its node Symbol}
         defaults = {pde.symbols[k]: v for k, v in pde.parameters.items()}
+        placement = []
 
         for domain in pde.domains:
             d, n = domain.name, self.nodes[domain.name]
             own = pde.substitutions(d)
             a = domain.mesh.lower[0].xreplace(own)
-            length = domain.length.xreplace(own)
             cell = self.grid == 'cell'
-            h = sp.simplify(length / (n if cell else n - 1))
-            xs = [a + ((i + sp.Rational(1, 2)) * h if cell else i * h) for i in range(n)]
+            length = domain.length.xreplace(own)
+            h, xs = line_mesh(a, length, n, self.grid)
             grid = DomainGrid(d, n, h, xs, {})
             dirichlet = {(bc.field, bc.boundary): bc for bc in pde.boundary_conditions
                          if bc.domain == d and bc.type == 'dirichlet'}
@@ -286,8 +292,11 @@ class FiniteDifference:
                 for membrane in membranes:
                     w = sp.S.One if membrane.regions is None else weight(membrane.regions, i)
                     if not float(w.xreplace(defaults)):  # outside its regions (at the
-                        # parameters' values): its outputs are 0 here
+                        # parameters' values): its outputs are 0 here, while w stays 0
                         out_subs.update({pde.symbols[k]: sp.S.Zero for k in membrane.outputs})
+                        if w.free_symbols:
+                            placement.append((w, f'membrane {membrane.name} reaches node {i} of '
+                                                 f'domain {d}, outside its regions when generated'))
                         continue
                     outs = {name: sp.Symbol(f'{name}__{d}_{i}', real=True)
                             for name in membrane.outputs}
@@ -327,7 +336,8 @@ class FiniteDifference:
             in_variables=[(pde.symbols[k], float(pde.parameters[k])) for k in in_variables],
             point_values=[node_values(p) for p in pde.point_values],
             outputs=[node_values(o) for o in pde.outputs],
-            defaults=[float(v) for k, v in pde.parameters.items() if k not in in_variables])
+            defaults=[float(v) for k, v in pde.parameters.items() if k not in in_variables],
+            placement=placement)
 
     def _derivatives(self, expr, grid, f, i):
         '''``expr`` with each derivative in x replaced by its stencil at node ``i``.'''

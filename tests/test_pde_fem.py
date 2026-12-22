@@ -178,12 +178,6 @@ def test_fe_refuses_bad_options_and_interfaces():
         FiniteElement(load_pde_definition(EXAMPLE), 5)
 
 
-def test_fe_from_spacing():
-    pde = load_pde_definition(_path('passive_cable_pde.json'))  # L = 0.2
-    assert FiniteElement.from_spacing(pde, 0.03).cells == {'cable': (7,)}
-    assert FiniteElement.from_spacing(pde, 0.1, minimum={'cable': 10}, degree=2).cells == {'cable': (10,)}
-
-
 def test_each_domain_is_its_own_block_with_its_own_parameters():
     doc = _doc('passive_cable_pde.json')
     doc['domains'].append({'name': 'thin', 'parameters': {'a': '0.5*a'}, 'mesh': {
@@ -257,7 +251,6 @@ def test_a_rectangles_dofs_run_by_y_then_x_and_dirichlet_sides_hold_the_corners(
         (0.0, 0.0), (2.0, 0.0), (0.0, 0.5), (2.0, 0.5), (0.0, 1.0), (2.0, 1.0)]
     assert system.mass.sum() == pytest.approx(2.0)  # the area
     np.testing.assert_allclose(system.operator.sum(axis=1), 0, atol=1e-12)
-    assert FiniteElement.from_spacing(pde, 0.3).cells == {'sheet': (7, 4)}
     with pytest.raises(CAInputError, match='needs 2 cell count'):
         FiniteElement(pde, (4, 2, 1))
 
