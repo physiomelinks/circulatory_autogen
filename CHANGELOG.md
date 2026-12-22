@@ -24,6 +24,9 @@ next release; add to that section as you land a change.
   (`cf_constant_index`, `cf_set_constant`; a PDE parameter that places nodes can't be set),
   initial states (`cf_default_states`, `cf_set_initial_states`; a state whose initial value names
   a constant follows it) and solver tolerances (`cf_set_tolerances`).
+- A PDE point value read between a domain's end node and its end face (the cell grid's last
+  half cell) is interpolated with the ghost node the boundary condition gives, so it meets the
+  condition: a sealed end's face value is its end node's, a dirichlet end's the condition's.
 - A working dir tracked by git can keep one copy of each input (`cuflynx_study.keep_one_copy`,
   recorded as `"copies": "one"` in `inputs/index.json`): an input inside it, or inside a study
   nested in it, is used where it is, one outside it has one folder `inputs/<kind>/<its name>/`
