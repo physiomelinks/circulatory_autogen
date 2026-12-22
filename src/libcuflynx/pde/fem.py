@@ -561,7 +561,9 @@ class FiniteElement:
                 out_subs = {}
                 for membrane in membranes:
                     w = sp.S.One if membrane.regions is None else weights(membrane.regions, d)[k]
-                    if sp.sympify(w).subs(tau, 0) == 0:  # outside its regions: outputs 0 here
+                    if membrane.regions is not None and not weights.touches(membrane.regions,
+                                                                            d)[k]:
+                        # no cell of this node meets its regions: its outputs are 0 here
                         out_subs.update({pde.symbols[n]: sp.S.Zero for n in membrane.outputs})
                         continue
                     outs = {name: sp.Symbol(f'{name}__{d}_{k}', real=True)
@@ -663,7 +665,8 @@ class FiniteElement:
         '''``weights(regions, domain)``: per position, ``int(f phi_k) / int(phi_k)``, ``f``
         each cell's covered fraction (at the parameters' values); with ``p`` to first order in
         its change (``first(weight, its rate)``), the cells' corners moving at ``velocity``.
-        The rate is ``int(f' phi_k) / int(phi_k)``: the mesh's stretch scales both integrals.'''
+        The rate is ``int(f' phi_k) / int(phi_k)``: the mesh's stretch scales both integrals.
+        ``weights.touches(regions, domain)``: per position, whether its cells meet the regions.'''
         mesh, dim = V.mesh, self.pde.dim
         DG = fem.functionspace(mesh, ('DG', 0))
         corners = mesh.geometry.x[:, :dim][mesh.geometry.dofmap]  # cell, vertex, axis
@@ -694,6 +697,23 @@ class FiniteElement:
                                        hi, velocity)))]
                 cache[key] = w
             return cache[key]
+
+        def touches(regions, domain):
+            '''Per position, whether a cell it lies on meets ``regions``, a face included: the
+            positions where the weight or its rate can be nonzero.'''
+            key = ('touches', id(regions))
+            if key not in cache:
+                values = {self.pde.symbols[k]: x
+                          for k, x in self.pde.domain_parameters(domain).items()}
+                mine = [r.shape.xreplace(values) for r in regions if r.domain == domain]
+                grow = 1e-9 * (hi - lo)
+                met = fem.Function(DG)
+                met.x.array[DG.dofmap.list[:, 0]] = [
+                    float(bool(mine) and float(overlap(mine, tuple(a), tuple(b))) > 0)
+                    for a, b in zip(lo - grow, hi + grow)]
+                cache[key] = fem.assemble_vector(fem.form(met * v * ufl.dx)).array[order] > 0
+            return cache[key]
+        weights.touches = touches
         return weights
 
 

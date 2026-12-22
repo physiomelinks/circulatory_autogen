@@ -430,6 +430,57 @@ def test_fe_derivative_of_a_region_bound_on_a_cell_face_is_the_mean_of_its_sides
     np.testing.assert_allclose(exact, (above + below) / 2, rtol=0, atol=1e-6)
 
 
+def _membrane_on(bound):
+    '''The cable with its membrane on [0, bound] only.'''
+    doc = _doc('passive_cable_pde.json')
+    doc['parameters'].append({'name': 'q', 'value': 0.5})
+    doc['membranes'][0].pop('domains')
+    doc['membranes'][0]['regions'] = [{'domain': 'cable', 'subdomain': {
+        'type': 'straight_line', 'boundaries': [0, bound]}}]
+    return parse_pde_definition(doc, _path('passive_cable_pde.json'))
+
+
+@pytest.mark.parametrize('degree', [1, 2])
+def test_fe_membrane_on_a_region_has_nodes_only_where_its_cells_meet_it(degree):
+    '''A membrane on [0, 0.45 L], 8 cells: instances only at the nodes of the cells it covers
+    (0.45 L is inside cell 3), the same in the system and its derivative, outputs 0 elsewhere.'''
+    pde = _membrane_on('0.45*L')
+    system = FiniteElement(pde, 8, degree).discretise(sensitivities=['L'])
+    nodes = [m.node for m in system.membrane_nodes]
+    assert nodes == list(range(4 * degree + 1))
+    assert [m.node for m in system.derivatives[pde.symbols['L']].membrane_nodes] == nodes
+    assert all(not sp.sympify(e).free_symbols & {o for m in system.membrane_nodes
+                                                 for o in m.outputs.values()}
+               for e in system.pointwise[len(nodes):])
+
+
+@pytest.mark.parametrize('degree', [1, 2])
+def test_fe_derivative_of_a_membrane_region_bound_on_a_cell_face_is_the_mean_of_its_sides(
+        degree):
+    '''A membrane's region ends at q*L, exactly on a cell face: the node past the face keeps
+    an instance (weight 0, rate not), and the pointwise rows' derivative by q, every membrane
+    output 1, is the mean of the one-sided differences.'''
+    pde = _membrane_on('q*L')
+    states = np.random.default_rng(0).uniform(-1, 1, 8 * degree + 1)
+
+    def rows(system, q):
+        held = {o: 1.0 for m in system.membrane_nodes for o in m.outputs.values()}
+        held.update(zip(system.states, states))
+        held.update({pde.symbols[k]: v for k, v in pde.parameters.items()})
+        held[pde.symbols['q']] = q
+        return np.array([float(sp.sympify(e).xreplace(held)) for e in system.pointwise])
+    h = 1e-6
+    base, up, down = (rows(FiniteElement(pde.with_values({'q': 0.5 + s}), 8, degree)
+                           .discretise(), 0.5 + s) for s in (0, h, -h))
+    system = FiniteElement(pde, 8, degree).discretise(sensitivities=['q'])
+    derivative = system.derivatives[pde.symbols['q']]
+    assert [m.node for m in derivative.membrane_nodes] == \
+        [m.node for m in system.membrane_nodes] == list(range(5 * degree + 1))
+    above, below = (up - base) / h, (base - down) / h
+    assert np.abs(above - below).max() > 1e-3  # the bound is on a face: the sides differ
+    np.testing.assert_allclose(rows(derivative, 0.5), (above + below) / 2, rtol=0, atol=1e-5)
+
+
 def test_fe_derivatives_refuse_an_unknown_parameter():
     pde = load_pde_definition(_path('passive_cable_pde.json'))
     with pytest.raises(CAInputError, match='nope is not a parameter'):
