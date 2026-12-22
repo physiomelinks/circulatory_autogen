@@ -526,7 +526,8 @@
           "description": "The dimension: 1."
         },
         "type": {
-          "const": "straight_line"
+          "const": "straight_line",
+          "description": "The shape: straight_line."
         },
         "boundaries": {
           "type": "array",
@@ -553,7 +554,8 @@
           "description": "The dimension: 2."
         },
         "type": {
-          "const": "rectangle"
+          "const": "rectangle",
+          "description": "The shape: rectangle."
         },
         "corners": {
           "type": "array",

@@ -13,12 +13,12 @@ from scipy.sparse.linalg import splu  # noqa: E402
 
 from libcuflynx.errors import CAInputError  # noqa: E402
 from libcuflynx.pde import load_pde_definition, parse_pde_definition  # noqa: E402
-from libcuflynx.pde.definition import X, T  # noqa: E402
+from libcuflynx.pde.definition import X, Y, T  # noqa: E402
 from libcuflynx.pde.fd import FiniteDifference  # noqa: E402
 from libcuflynx.pde.fem import FiniteElement  # noqa: E402
 from libcuflynx.pde.verification import observed_orders  # noqa: E402
 from test_pde_definition import (CABLE_IN_VARIABLES, EXAMPLE, REFERENCE_CASES, _cable_with_in_variables, _doc,  # noqa: E402
-                                 _fd_solution, _path)
+                                 _fd_solution, _path, diffusion_2d_exact)
 
 
 def _solve(pde, system, outputs, initial, t_end, in_variables=None):
@@ -144,7 +144,7 @@ def test_fe_weights_regions_in_variables_and_point_values():
 def test_a_point_value_between_nodes_interpolates_with_the_basis(degree):
     doc = _doc('passive_cable_pde.json')
     doc['point_values'] = [{'name': 'V_p', 'expression': 'V',
-                            'point': {'domain': 'cable', 'x': '0.27*L'}}]
+                            'point': {'domain': 'cable', 'coordinates': ['0.27*L']}}]
     pde = parse_pde_definition(doc, _path('passive_cable_pde.json'))
     system = FiniteElement(pde, 10, degree).discretise()
     (port,) = system.point_values
@@ -180,13 +180,14 @@ def test_fe_refuses_bad_options_and_interfaces():
 
 def test_fe_from_spacing():
     pde = load_pde_definition(_path('passive_cable_pde.json'))  # L = 0.2
-    assert FiniteElement.from_spacing(pde, 0.03).cells == {'cable': 7}
-    assert FiniteElement.from_spacing(pde, 0.1, minimum={'cable': 10}, degree=2).cells == {'cable': 10}
+    assert FiniteElement.from_spacing(pde, 0.03).cells == {'cable': (7,)}
+    assert FiniteElement.from_spacing(pde, 0.1, minimum={'cable': 10}, degree=2).cells == {'cable': (10,)}
 
 
 def test_each_domain_is_its_own_block_with_its_own_parameters():
     doc = _doc('passive_cable_pde.json')
-    doc['domains'].append({'name': 'thin', 'length': 'L/2', 'parameters': {'a': '0.5*a'}})
+    doc['domains'].append({'name': 'thin', 'parameters': {'a': '0.5*a'}, 'mesh': {
+        'dim': 1, 'type': 'straight_line', 'boundaries': [0, 'L/2']}})
     doc['boundary_conditions'] += [dict(bc, domain='thin') for bc in doc['boundary_conditions']]
     doc['membranes'][0]['domains'].append('thin')
     pde = parse_pde_definition(doc, _path('passive_cable_pde.json'))
@@ -208,3 +209,104 @@ def test_a_gradient_outside_div_is_assembled_as_it_stands():
     # on V = x the diffusion's interior rows vanish and the advection is -b int(phi_k)
     expected = -3.0 * np.asarray(system.source_mass.sum(axis=1)).ravel()
     np.testing.assert_allclose((system.operator @ x)[1:-1], expected[1:-1], atol=1e-12)
+
+
+# --------------------------------------------------------------------------------------------
+# a rectangle (diffusion_2d_pde.json): quadrilaterals, named boundaries, subdomains, points
+# --------------------------------------------------------------------------------------------
+
+def _linear_solution(system, initial, t_end):
+    '''The free states at t_end of a system with no pointwise terms and constant dirichlet
+    values: ``u_F(t) = expm(t M_FF^-1 A_FF) u_F(0)`` plus the constant part.'''
+    from scipy.linalg import expm, solve
+    F = system.free
+    fixed = np.array([0.0 if isinstance(v, sp.Symbol) else float(v) for v in system.values])
+    M, A = system.mass[F][:, F].toarray(), system.operator[F][:, F].toarray()
+    assert not fixed.any() and not any(system.pointwise) and not any(system.load)
+    return expm(t_end * solve(M, A)) @ np.asarray(initial, float)
+
+
+def _points(system):
+    return np.concatenate([s.points for s in system.spaces])[system.free]
+
+
+def test_fe_solutions_on_a_rectangle_converge_at_order_2():
+    pde = load_pde_definition(_path('diffusion_2d_pde.json'))
+    values = {pde.symbols[k]: v for k, v in pde.parameters.items()}
+    u = sp.lambdify((X, Y, T), diffusion_2d_exact(pde)['u'].subs(values))
+    errors, spacings = [], []
+    for n in (8, 16, 32):
+        system = FiniteElement(pde, n).discretise()
+        xy = _points(system)
+        assert np.allclose([float(i.subs(values)) for i in system.initial], u(*xy.T, 0))
+        y = _linear_solution(system, [float(i.subs(values)) for i in system.initial], 1.0)
+        errors.append(np.max(np.abs(y - u(*xy.T, 1.0))))
+        spacings.append(1.0 / n)
+    orders = observed_orders(spacings, errors)
+    assert min(orders) > 1.8, (orders, errors)
+
+
+def test_a_rectangles_dofs_run_by_y_then_x_and_dirichlet_sides_hold_the_corners():
+    pde = load_pde_definition(_path('diffusion_2d_pde.json'))  # 2 x 1
+    system = FiniteElement(pde, (4, 2)).discretise()
+    (space,) = system.spaces
+    assert space.cells == (4, 2) and len(space.points) == 15
+    assert space.points == sorted(space.points, key=lambda p: (p[1], p[0]))
+    # left and right are dirichlet, bottom and top neumann: the corners are left or right
+    assert [space.points[k] for k in range(15) if (system.free.count(k) == 0)] == [
+        (0.0, 0.0), (2.0, 0.0), (0.0, 0.5), (2.0, 0.5), (0.0, 1.0), (2.0, 1.0)]
+    assert system.mass.sum() == pytest.approx(2.0)  # the area
+    np.testing.assert_allclose(system.operator.sum(axis=1), 0, atol=1e-12)
+    assert FiniteElement.from_spacing(pde, 0.3).cells == {'sheet': (7, 4)}
+    with pytest.raises(CAInputError, match='needs 2 cell count'):
+        FiniteElement(pde, (4, 2, 1))
+
+
+def test_a_neumann_value_on_a_side_is_its_flux_spread_along_it():
+    doc = _doc('diffusion_2d_pde.json')
+    doc['parameters'].append({'name': 'g', 'value': 0.0})
+    doc['boundary_conditions'][3]['value'] = 'g'  # top: du/dn = g
+    pde = parse_pde_definition(doc, _path('diffusion_2d_pde.json'))
+    system = FiniteElement(pde, (4, 2), degree=2).discretise(in_variables=['g'])
+    g = pde.symbols['g']
+    flux = np.array([float(ld.subs(g, 1)) for ld in system.load])
+    (space,) = system.spaces
+    top = [k for k, p in enumerate(space.points) if p[1] == 1.0]
+    assert flux.sum() == pytest.approx(0.1 * 2.0)  # D g times the top's length
+    assert set(np.flatnonzero(flux)) <= set(top)
+
+
+def test_a_local_term_on_a_rectangle_acts_by_its_overlap_and_integrates_to_its_area():
+    doc = _doc('diffusion_2d_pde.json')
+    doc['parameters'].append({'name': 'r', 'value': 0.0})
+    doc['equations'][0]['rhs'] = 'div(D*grad(u)) + r_on'
+    doc['local_terms'] = [{'name': 'r_on', 'expression': 'r', 'regions': [{
+        'domain': 'sheet', 'subdomain': {'type': 'rectangle', 'corners': [[0.3, 0.2], [1.1, 0.7]]}}]}]
+    pde = parse_pde_definition(doc, _path('diffusion_2d_pde.json'))
+    for degree in (1, 2):
+        system = FiniteElement(pde, (8, 4), degree).discretise(in_variables=['r'])
+        r = pde.symbols['r']
+        weights = np.array([float(sp.diff(p, r)) for p in system.pointwise])
+        assert weights.min() == 0 and weights.max() <= 1 + 1e-12
+        integral = np.asarray(system.source_mass.sum(axis=1)).ravel()  # int(phi_k)
+        assert weights @ integral == pytest.approx(0.8 * 0.5)
+
+
+@pytest.mark.parametrize('degree', [1, 2])
+def test_a_point_on_a_rectangle_interpolates_with_the_basis(degree):
+    pde = load_pde_definition(_path('diffusion_2d_pde.json'))
+    system = FiniteElement(pde, (5, 3), degree).discretise()
+    centre, every = system.outputs
+    assert centre.x == (pde.symbols['Lx'] / 2, pde.symbols['Ly'] / 4) and every.x is None
+    w, (x, y) = np.array(centre.weights), np.array(system.spaces[0].points).T
+    assert w.sum() == pytest.approx(1)
+    assert (w @ x, w @ y, w @ (x * y)) == pytest.approx((1.0, 0.25, 0.25))  # exact on bilinears
+    assert np.count_nonzero(np.abs(w) > 1e-14) <= (degree + 1) ** 2
+
+
+def test_fe_refuses_a_derivative_in_the_coordinates_in_2d():
+    doc = _doc('diffusion_2d_pde.json')
+    doc['equations'][0]['rhs'] = 'D*Derivative(u, x, 2) + D*Derivative(u, y, 2)'
+    pde = parse_pde_definition(doc, _path('diffusion_2d_pde.json'))
+    with pytest.raises(CAInputError, match='laplace or div'):
+        FiniteElement(pde, 4).discretise()

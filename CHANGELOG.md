@@ -14,6 +14,10 @@ next release; add to that section as you land a change.
   parameters file, as a CellML module's do; a parameter listed as a `boundary_condition` is set
   by the module connected to it, and its `point_values` are read by the modules connected to
   them. CellML membranes supply reaction terms on whole domains or on regions of them (#901).
+- A PDE definition's domain is a mesh: a `straight_line` from a to b in x (boundaries `start`,
+  `end`) or a 2D `rectangle` (boundaries `left`, `right`, `bottom`, `top`); regions are
+  subdomains of the same shape and points are coordinates. A 2D definition is discretised by
+  finite elements on quadrilaterals, on its own (not yet as a module of a C++ model) (#901).
 - A working dir tracked by git can keep one copy of each input (`cuflynx_study.keep_one_copy`,
   recorded as `"copies": "one"` in `inputs/index.json`): an input inside it, or inside a study
   nested in it, is used where it is, one outside it has one folder `inputs/<kind>/<its name>/`

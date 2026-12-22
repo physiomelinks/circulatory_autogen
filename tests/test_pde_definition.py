@@ -11,7 +11,7 @@ import sympy as sp
 
 from libcuflynx.errors import CAInputError
 from libcuflynx.pde import load_pde_definition, parse_pde_definition
-from libcuflynx.pde.definition import X, T
+from libcuflynx.pde.definition import X, Y, T
 from libcuflynx.pde.verification import (boundary_residual, convergence_study, observed_orders,
                                          residual)
 
@@ -93,7 +93,7 @@ def test_the_passive_cable_reads_as_sympy():
     assert pde.fields == ['V'] and pde.max_x_order('V') == 2
     assert pde.time_coefficients['V'] == Cm
     assert sp.simplify(pde.rhs['V'] - (a / (2 * R_a) * sp.Derivative(V, (X, 2)) - I_ion)) == 0
-    assert [(b.end, b.type) for b in pde.boundary_conditions] == [('start', 'neumann'),
+    assert [(b.boundary, b.type) for b in pde.boundary_conditions] == [('start', 'neumann'),
                                                                    ('end', 'neumann')]
     (m,) = pde.membranes
     assert m.cellml == _path('passive_membrane.cellml') and m.outputs == {'I_ion': 'membrane/I_ion'}
@@ -113,9 +113,9 @@ def test_the_example_reads_with_its_point_value_derived_parameters_and_domain_pa
     (tip,) = pde.point_values
     assert (tip.domain, tip.x) == ('branch', pde.symbols['L_TRUNK'] / 2)
     stim, syn = pde.local_terms
-    assert stim.regions[0].stop == pde.symbols['STIM_LEN']
+    assert stim.regions[0].shape.upper == (pde.symbols['STIM_LEN'],)
     assert stim.regions[0].domain == 'trunk'
-    assert syn.regions[0].stop == pde.symbols['SYN_LEN'] and syn.regions[0].start == 0
+    assert syn.regions[0].shape.upper == (pde.symbols['SYN_LEN'],) and syn.regions[0].shape.lower == (0,)
     assert [m.name for m in pde.membranes_on('branch')] == ['leak']
     assert [(o.name, o.domain, o.x) for o in pde.outputs][1] == ('V_trunk', 'trunk', None)
     # div(a/(2 R_a) grad(V)) is kept as written, and read on a segment as a second derivative
@@ -188,7 +188,7 @@ def _set(path, value):
     (_set(('equations', 0, 'rhs'), 'Derivative(I_ion, x)'), 'only fields may be differentiated'),
     (_set(('equations', 0, 'field'), 'W'), "field 'W'"),
     (_set(('fields', 0, 'initial'), 'V0*t'), 't, which cannot be used here'),
-    (_set(('domains', 0, 'length'), 'x'), 'x, which cannot be used here'),
+    (_set(('domains', 0, 'mesh', 'boundaries', 1), 'x'), 'x, which cannot be used here'),
     (_set(('domains', 0, 'parameters'), {'b': 1}), "'b', which is not a parameter"),
     (lambda d: d['boundary_conditions'].pop(), 'the end of domain .cable. needs a boundary'),
     (lambda d: d['boundary_conditions'].append(d['boundary_conditions'][0]), 'more than once'),
@@ -210,19 +210,19 @@ def _set(path, value):
      'p, which cannot be used here'),
     (_set(('equations', 0, 'rhs'), 'div(I_ion*grad(V))'), 'inside div only'),
     (_set(('equations', 0, 'rhs'), 'curl(V)'), 'calls curl'),
-    (_set(('equations', 0, 'rhs'), 'y*V'), 'y, which is not defined'),
+    (_set(('equations', 0, 'rhs'), 'y*V'), 'y, which cannot be used here.*may use: .*x\\.$'),
     (_set(('point_values',), [{'name': 'Vout', 'expression': 'V'}]), 'problem'),
     (_set(('point_values',), [{'name': 'Vout', 'expression': 'V', 'delay': 1,
-                               'point': {'domain': 'cable', 'x': 0}}]), 'problem'),
+                               'point': {'domain': 'cable', 'coordinates': [0]}}]), 'problem'),
     (_set(('coupling_variables',), []), 'problem'),
     (_set(('point_values',), [{'name': 'Vout', 'expression': 'V*t',
-                               'point': {'domain': 'cable', 'x': 0}}]), 't, which cannot be used here'),
+                               'point': {'domain': 'cable', 'coordinates': [0]}}]), 't, which cannot be used here'),
     (_set(('point_values',), [{'name': 'Vout', 'expression': 'V',
-                               'point': {'domain': 'axon', 'x': 0}}]), "domain 'axon'"),
+                               'point': {'domain': 'axon', 'coordinates': [0]}}]), "domain 'axon'"),
     (_set(('point_values',), [{'name': 'V', 'expression': 'V',
-                               'point': {'domain': 'cable', 'x': 0}}]), "name 'V' is defined more"),
+                               'point': {'domain': 'cable', 'coordinates': [0]}}]), "name 'V' is defined more"),
     (lambda d: (d.__setitem__('point_values', [{'name': 'J', 'expression': 'V',
-                                                'point': {'domain': 'cable', 'x': 0}}]),
+                                                'point': {'domain': 'cable', 'coordinates': [0]}}]),
                 d['boundary_conditions'][0].__setitem__('value', 'J')),
      'J, which is not defined'),
     (_set(('pde_definition_version',), 2), 'problem'),
@@ -233,19 +233,19 @@ def test_a_malformed_definition_is_refused(edit, message):
 
 def test_an_equation_using_a_membrane_output_needs_a_membrane_on_every_domain():
     def edit(doc):
-        doc['domains'].append({'name': 'bare', 'length': 'L'})
+        doc['domains'].append({'name': 'bare', 'mesh': {'dim': 1, 'type': 'straight_line', 'boundaries': [0, 'L']}})
         doc['boundary_conditions'] += [
-            {'domain': 'bare', 'end': e, 'field': 'V', 'type': 'neumann', 'value': 0}
+            {'domain': 'bare', 'boundary': e, 'field': 'V', 'type': 'neumann', 'value': 0}
             for e in ('start', 'end')]
     _refused(edit, "I_ion is used on domain 'bare', but no membrane there")
 
 
 def test_an_interface_end_takes_no_boundary_condition():
     def edit(doc):
-        doc['domains'].append({'name': 'b', 'length': 'L'})
+        doc['domains'].append({'name': 'b', 'mesh': {'dim': 1, 'type': 'straight_line', 'boundaries': [0, 'L']}})
         doc['membranes'][0]['domains'].append('b')
-        doc['interfaces'] = [{'ends': [{'domain': 'cable', 'end': 'end'},
-                                       {'domain': 'b', 'end': 'start'}]}]
+        doc['interfaces'] = [{'ends': [{'domain': 'cable', 'boundary': 'end'},
+                                       {'domain': 'b', 'boundary': 'start'}]}]
     _refused(edit, 'an interface sets the conditions there')
 
     def joined_twice(doc):
@@ -253,6 +253,57 @@ def test_an_interface_end_takes_no_boundary_condition():
         doc['boundary_conditions'].pop()
         doc['interfaces'].append(doc['interfaces'][0])
     _refused(joined_twice, 'more than one interface')
+
+
+def diffusion_2d_exact(pde):
+    D, Lx, Ly, u0 = _symbols(pde, 'D', 'Lx', 'Ly', 'u0')
+    rate = D * sp.pi ** 2 * (1 / Lx ** 2 + 1 / Ly ** 2)
+    return {'u': u0 * sp.sin(sp.pi * X / Lx) * sp.cos(sp.pi * Y / Ly) * sp.exp(-rate * T)}
+
+
+def test_the_2d_example_reads_on_a_rectangle_and_its_solution_solves_it():
+    pde = load_pde_definition(_path('diffusion_2d_pde.json'))
+    D, Lx, Ly = _symbols(pde, 'D', 'Lx', 'Ly')
+    u = pde.function('u')
+    assert pde.dim == 2 and pde.coordinates == (X, Y) and u.args == (X, Y, T)
+    assert pde.domains[0].mesh.type == 'rectangle' and pde.domains[0].mesh.upper == (Lx, Ly)
+    assert pde.rhs['u'] == D * sp.Derivative(u, (X, 2)) + D * sp.Derivative(u, (Y, 2))
+    assert pde.outputs[0].coordinates == (Lx / 2, Ly / 4)
+    exact = diffusion_2d_exact(pde)
+    assert residual(pde, exact, 'sheet') == {'u': 0}
+    assert boundary_residual(pde, exact) == {('sheet', b, 'u'): 0
+                                             for b in ('left', 'right', 'bottom', 'top')}
+    with pytest.raises(CAInputError, match='discretise a rectangle with FiniteElement'):
+        FiniteDifference(pde, 5)
+
+
+@pytest.mark.parametrize('edit, message', [
+    (_set(('domains', 0, 'mesh', 'dim'), 1), 'problem'),  # a rectangle is 2D
+    (_set(('domains', 0, 'mesh', 'type'), 'box'), 'problem'),
+    (_set(('domains', 0, 'mesh', 'corners'), [[0, 0, 0], [1, 1, 1]]), 'problem'),
+    (lambda d: d['domains'].append({'name': 'line', 'mesh': {
+        'dim': 1, 'type': 'straight_line', 'boundaries': [0, 1]}}), 'dimensions 1, 2'),
+    (_set(('boundary_conditions', 0, 'boundary'), 'start'), "boundary 'start'; a rectangle has"),
+    (lambda d: d['boundary_conditions'].pop(), 'the top of domain .sheet. needs a boundary'),
+    (_set(('outputs', 0, 'point', 'coordinates'), [0]), 'has 1 coordinates; a point of a 2D'),
+    (_set(('equations', 0, 'rhs'), 'D*laplace(u) - grad(u)'), 'grad.* is a vector in 2D'),
+    (_set(('equations', 0, 'rhs'), 'div(D*grad(u) - u)'), 'not a coefficient times grad'),
+    (lambda d: d.__setitem__('local_terms', [{'name': 's', 'expression': 'u', 'regions': [
+        {'domain': 'sheet', 'subdomain': {'type': 'straight_line', 'boundaries': [0, 1]}}]}]),
+     'a subdomain of domain .sheet. is a rectangle, like its mesh, not a straight_line'),
+    (lambda d: d.__setitem__('interfaces', [{'ends': [{'domain': 'sheet', 'boundary': 'left'},
+                                                      {'domain': 'sheet', 'boundary': 'right'}]}]),
+     'in 2D make the domains one mesh'),
+])
+def test_a_malformed_2d_definition_is_refused(edit, message):
+    _refused(edit, message, 'diffusion_2d_pde.json')
+
+
+def test_a_straight_line_needs_its_one_coordinate_and_start_and_end():
+    _refused(_set(('outputs', 0, 'point', 'coordinates'), [0, 0]), 'has 2 coordinates; a point of')
+    _refused(_set(('boundary_conditions', 0, 'boundary'), 'left'), "boundary 'left'; a "
+             'straight_line has boundaries start, end')
+    _refused(_set(('domains', 0, 'mesh', 'dim'), 2), 'problem')  # a straight_line is 1D
 
 
 def test_a_missing_or_broken_file_is_refused(tmp_path):
@@ -394,12 +445,29 @@ def _cable_with_in_variables():
                           {'name': 'r', 'value': 0}, {'name': 'I_end', 'value': 0.5}]
     doc['equations'][0]['rhs'] = 'a/(2*R_a)*laplace(V) - I_ion - g_eff*r_on*V + I_end'
     doc['local_terms'] = [{'name': 'r_on', 'expression': 'r',
-                           'regions': [{'domain': 'cable', 'to': 'R_LEN'}]}]
+                           'regions': [{'domain': 'cable', 'subdomain': {
+                               'type': 'straight_line', 'boundaries': [0, 'R_LEN']}}]}]
     doc['point_values'] = [{'name': 'V_tip', 'expression': 'V - I_ion',
-                            'point': {'domain': 'cable', 'x': 'L'}}]
+                            'point': {'domain': 'cable', 'coordinates': ['L']}}]
     doc['boundary_conditions'][1]['value'] = 'I_end'
     doc['outputs'].append({'name': 'V_all', 'expression': 'V', 'domain': 'cable'})
     return parse_pde_definition(doc, _path('passive_cable_pde.json'))
+
+
+def test_fd_on_a_shifted_line_gives_the_same_solution_shifted():
+    pde = load_pde_definition(_path('passive_cable_pde.json'))
+    exact, outputs = passive_cable_exact(pde)
+    doc = _doc('passive_cable_pde.json')
+    doc['parameters'].append({'name': 's', 'value': 0.3})
+    doc['domains'][0]['mesh']['boundaries'] = ['s', 's + L']
+    doc['fields'][0]['initial'] = 'V0*cos(pi*(x - s)/L)'
+    doc['outputs'] = []
+    shifted = parse_pde_definition(doc, _path('passive_cable_pde.json'))
+    moved = {'V': exact['V'].xreplace({X: X - shifted.symbols['s']})}
+    x, y, _ = _fd_solution(pde, exact, outputs, 11, None, 'vertex', 0.5)
+    x_s, y_s, _ = _fd_solution(shifted, moved, outputs, 11, None, 'vertex', 0.5)
+    np.testing.assert_allclose(x_s, x + 0.3, atol=1e-12)
+    np.testing.assert_allclose(y_s, y, rtol=1e-9, atol=1e-12)
 
 
 def test_a_parameter_or_in_port_without_a_value_is_given_one_before_discretising():
@@ -451,14 +519,16 @@ def _with_synapse(name, L_syn, membrane_to=None):
     doc['equations'][0]['rhs'] += ' - I_syn'
     doc['membranes'].append({
         'name': 'synapse', 'cellml': SYNAPSE_CELLML,
-        'regions': [{'domain': domain, 'to': 'L_syn'}],
+        'regions': [{'domain': domain, 'subdomain': {'type': 'straight_line',
+                                                    'boundaries': [0, 'L_syn']}}],
         'inputs': {f'synapse_current/{v}': v for v in ('V', 'r_syn', 'g_syn', 'E_syn')},
         'outputs': {'I_syn': 'synapse_current/I_syn'}})
     if membrane_to is not None:
         doc['parameters'].append({'name': 'L_mem', 'value': membrane_to})
         own = doc['membranes'][0]
         own.pop('domains')
-        own['regions'] = [{'domain': domain, 'to': 'L_mem'}]
+        own['regions'] = [{'domain': domain, 'subdomain': {'type': 'straight_line',
+                                                       'boundaries': [0, 'L_mem']}}]
     return parse_pde_definition(doc, _path(name))
 
 
