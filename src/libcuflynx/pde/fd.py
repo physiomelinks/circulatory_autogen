@@ -99,6 +99,15 @@ class SemiDiscreteSystem:
     placement: list = field(default_factory=list)
 
 
+def line_mesh(start, length, nodes, grid='vertex'):
+    '''The mesh of a straight line from ``start`` of ``length`` with ``nodes`` equally spaced
+    nodes: ``(spacing, positions)``, expressions in the parameters. On the vertex grid the nodes
+    lie at both ends; on the cell grid at the centres of ``nodes`` equal cells.'''
+    cell = grid == 'cell'
+    h = sp.simplify(length / (nodes if cell else nodes - 1))
+    return h, [start + ((i + sp.Rational(1, 2)) * h if cell else i * h) for i in range(nodes)]
+
+
 def stencil(derivative, offsets, at=0):
     '''The weights of the ``derivative``-th derivative (0: interpolation) at ``at`` on nodes
     ``offsets`` (unit spacing): exact rationals.'''
@@ -222,10 +231,9 @@ class FiniteDifference:
             d, n = domain.name, self.nodes[domain.name]
             own = pde.substitutions(d)
             a = domain.mesh.lower[0].xreplace(own)
-            length = domain.length.xreplace(own)
             cell = self.grid == 'cell'
-            h = sp.simplify(length / (n if cell else n - 1))
-            xs = [a + ((i + sp.Rational(1, 2)) * h if cell else i * h) for i in range(n)]
+            length = domain.length.xreplace(own)
+            h, xs = line_mesh(a, length, n, self.grid)
             grid = DomainGrid(d, n, h, xs, {})
             dirichlet = {(bc.field, bc.boundary): bc for bc in pde.boundary_conditions
                          if bc.domain == d and bc.type == 'dirichlet'}

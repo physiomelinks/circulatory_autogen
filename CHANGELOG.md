@@ -17,7 +17,8 @@ next release; add to that section as you land a change.
   The module config's `pde` block gives the cell count `nx` along each domain (a count, or
   `{domain: count}`); the spacing is the domain's length over it, so a length changes the
   spacing, not the count. A module-array record's own `pde` block (JSON arrays) replaces its
-  module's keys one by one, e.g. `"pde": {"nx": 49}` for one instance.
+  module's keys one by one, e.g. `"pde": {"nx": 49}` for one instance; a model with 1D
+  vessels refuses it, since its 0D part is written as CSV.
 - A PDE definition's domain is a mesh: a `straight_line` from a to b in x (boundaries `start`,
   `end`) or a 2D `rectangle` (boundaries `left`, `right`, `bottom`, `top`); regions are
   subdomains of the same shape and points are coordinates. A 2D definition is discretised by
