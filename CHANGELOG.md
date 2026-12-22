@@ -50,6 +50,11 @@ next release; add to that section as you land a change.
   half cell) is interpolated with the ghost node the boundary condition gives, so it meets the
   condition: a sealed end's face value is its end node's, a dirichlet end's the condition's.
 
+## 0.9.1 — 2026-12-22
+
+Fixes a calibration that could stop on Windows with `PermissionError: [WinError 5] Access is
+denied`. No input format or result changes; nothing changes on Mac or Linux.
+
 ### Fixed
 
 - **A file rewritten during a run is replaced again for up to 2 s when Windows refuses the
