@@ -88,6 +88,9 @@ dependencies = [
     # Every reader validates its file against the shipped JSON Schema (libcuflynx.schemas):
     # the schemas own the input files' structure.
     "jsonschema>=4.0",
+    # libcuflynx.pde reads a PDE definition's equations as SymPy expressions and builds
+    # discretised equations from them.
+    "sympy>=1.9",
 ]
 
 [project.scripts]

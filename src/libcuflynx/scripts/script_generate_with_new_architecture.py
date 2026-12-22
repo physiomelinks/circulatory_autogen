@@ -66,6 +66,18 @@ def _refuse_delays_outside_cpp(model, model_type):
             f'or remove the delay from those modules.')
 
 
+def _refuse_pde_outside_cpp(model, model_type):
+    """Only the C++ generator builds PDE modules (module_format "pde"); the others would leave
+    them out of the model."""
+    if model_type == 'cpp' or 'module_format' not in model.vessels_df.columns:
+        return
+    rows = [row.name for row in model.vessels_df.itertuples() if row.module_format == 'pde']
+    if rows:
+        names = ', '.join('"%s"' % name for name in rows)
+        raise CAInputError(f'PDE modules (module_format "pde") are only generated for model_type: '
+                           f'cpp; the modules {names} are PDE modules.')
+
+
 def generate_with_new_architecture(do_generation_with_fit_parameters=False,
                                    inp_data_dict=None):
     """Generate a model from its module array and parameters file.
@@ -143,6 +155,7 @@ def generate_with_new_architecture(do_generation_with_fit_parameters=False,
 
     model = parser.load_model()
     _refuse_delays_outside_cpp(model, inp_data_dict['model_type'])
+    _refuse_pde_outside_cpp(model, inp_data_dict['model_type'])
 
     if DEBUG:
         print("Check point 0")

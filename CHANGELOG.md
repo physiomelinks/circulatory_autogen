@@ -5,6 +5,26 @@ next release; add to that section as you land a change.
 
 ## Unreleased
 
+### Added
+
+- A 1D PDE can be a module of a C++ model (`model_type: cpp`): a module config entry with
+  `"module_format": "pde"` names a PDE definition (`<name>_pde.json`, schema
+  `pde_definition.schema.json`), discretised by finite differences (or, on its own, by finite
+  elements with FEniCSx) and integrated with the 0D model by CVODE. Its values come from the
+  parameters file, as a CellML module's do; a parameter listed as a `boundary_condition` is set
+  by the module connected to it, and its `point_values` are read by the modules connected to
+  them. CellML membranes supply reaction terms on whole domains or on regions of them (#901).
+- A PDE definition's domain is a mesh: a `straight_line` from a to b in x (boundaries `start`,
+  `end`) or a 2D `rectangle` (boundaries `left`, `right`, `bottom`, `top`); regions are
+  subdomains of the same shape and points are coordinates. A 2D definition is discretised by
+  finite elements on quadrilaterals, on its own (not yet as a module of a C++ model) (#901).
+- Every C++ model gets a C interface, version 2 (`model0d_capi`, built on demand), for
+  calibrating it from other programs: whole runs (`cf_run`: states or variables at given
+  output times from a start time and initial states), the parameters-file constants by name
+  (`cf_constant_index`, `cf_set_constant`; a PDE parameter that places nodes can't be set),
+  initial states (`cf_default_states`, `cf_set_initial_states`; a state whose initial value names
+  a constant follows it) and solver tolerances (`cf_set_tolerances`).
+
 ## 0.9.0 — 2026-12-22
 
 The first release since 0.8.0 (0.8.1 was never published; its changes are here). It adds shared fits of

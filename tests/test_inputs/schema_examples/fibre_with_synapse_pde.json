@@ -1,0 +1,108 @@
+{
+  "pde_definition_version": 1,
+  "name": "fibre_with_synapse",
+  "description": "A fibre that branches at its end, as one module of a module_array: a stimulus near its start, a synaptic conductance on its first SYN_LEN set by the parameter r_syn (the receptor fraction, which a CellML synapse module sets when connected to it), and its branch tip's V as the point value V_tip (for the next synapse to read). Two of these and a synapse module make a two-fibre relay.",
+  "parameters": [
+    {"name": "Cm", "value": 1.0, "units": "uF/cm2", "description": "membrane capacitance"},
+    {"name": "a", "value": 0.0001, "units": "cm", "description": "fibre radius (set per domain)"},
+    {"name": "a_trunk", "value": 9.2e-05, "units": "cm", "description": "trunk radius"},
+    {"name": "a_branch", "value": 0.00012, "units": "cm", "description": "branch radius"},
+    {"name": "R_a", "value": 0.0345, "units": "kOhm.cm", "description": "axial resistivity"},
+    {
+      "name": "g_L_ref",
+      "value": 0.35,
+      "units": "mS/cm2",
+      "description": "leak conductance at T_ref"
+    },
+    {"name": "Q10", "value": 3.0, "description": "temperature scaling of the leak"},
+    {"name": "T_C", "value": 37.0, "units": "C", "description": "temperature"},
+    {"name": "T_ref", "value": 22.0, "units": "C", "description": "reference temperature"},
+    {
+      "name": "g_L",
+      "expression": "g_L_ref*Q10**((T_C - T_ref)/10)",
+      "units": "mS/cm2",
+      "description": "leak conductance at T_C (derived)"
+    },
+    {"name": "L_TRUNK", "value": 0.16, "units": "cm", "description": "trunk length"},
+    {"name": "STIM_AMP", "value": 100.0, "units": "uA/cm2", "description": "stimulus current"},
+    {"name": "STIM_DUR", "value": 0.5, "units": "ms", "description": "stimulus duration"},
+    {"name": "STIM_LEN", "value": 0.05, "units": "cm", "description": "stimulated length"},
+    {"name": "SYN_G", "value": 4.0, "units": "mS/cm2", "description": "synaptic conductance"},
+    {"name": "SYN_E", "value": 0.0, "units": "mV", "description": "synaptic reversal potential"},
+    {
+      "name": "SYN_LEN",
+      "value": 0.025,
+      "units": "cm",
+      "description": "length of membrane with synapses"
+    },
+    {
+      "name": "r_syn",
+      "description": "the synapse's open receptor fraction, set by the synapse module connected to it"
+    }
+  ],
+  "fields": [{"name": "V", "units": "mV", "initial": "steady_state", "description": "membrane potential"}],
+  "equations": [
+    {
+      "field": "V",
+      "lhs": "Cm*Derivative(V, t)",
+      "rhs": "div(a/(2*R_a)*grad(V)) - I_ion + I_stim - SYN_G*r_on*(V - SYN_E)"
+    }
+  ],
+  "domains": [
+    {
+      "name": "trunk",
+      "mesh": {"dim": 1, "type": "straight_line", "boundaries": [0, "L_TRUNK"]},
+      "parameters": {"a": "a_trunk"}
+    },
+    {
+      "name": "branch",
+      "mesh": {"dim": 1, "type": "straight_line", "boundaries": [0, "L_TRUNK/2"]},
+      "parameters": {"a": "a_branch"}
+    }
+  ],
+  "boundary_conditions": [
+    {"domain": "trunk", "boundary": "start", "field": "V", "type": "neumann", "value": 0},
+    {"domain": "branch", "boundary": "end", "field": "V", "type": "neumann", "value": 0}
+  ],
+  "interfaces": [{"ends": [{"domain": "trunk", "boundary": "end"}, {"domain": "branch", "boundary": "start"}]}],
+  "local_terms": [
+    {
+      "name": "I_stim",
+      "expression": "STIM_AMP*Heaviside(STIM_DUR - t)",
+      "regions": [{"domain": "trunk", "subdomain": {"type": "straight_line", "boundaries": [0, "STIM_LEN"]}}],
+      "description": "the stimulus"
+    },
+    {
+      "name": "r_on",
+      "expression": "r_syn",
+      "regions": [{"domain": "trunk", "subdomain": {"type": "straight_line", "boundaries": [0, "SYN_LEN"]}}],
+      "description": "r_syn, acting on the first SYN_LEN of the trunk"
+    }
+  ],
+  "membranes": [
+    {
+      "name": "leak",
+      "cellml": "../resources/pde/passive_membrane.cellml",
+      "domains": ["trunk", "branch"],
+      "inputs": {"membrane/V": "V", "membrane/g_L": "g_L"},
+      "outputs": {"I_ion": "membrane/I_ion"}
+    }
+  ],
+  "point_values": [
+    {
+      "name": "V_tip",
+      "expression": "V",
+      "point": {"domain": "branch", "coordinates": ["L_TRUNK/2"]},
+      "units": "mV",
+      "description": "the branch tip's V"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "V_far",
+      "expression": "V",
+      "point": {"domain": "branch", "coordinates": ["L_TRUNK/2"]}
+    },
+    {"name": "V_trunk", "expression": "V", "domain": "trunk"}
+  ]
+}

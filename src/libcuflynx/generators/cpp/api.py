@@ -30,7 +30,7 @@ import copy
 import os
 
 # Version of the C interface (templates/model0d_capi.cpp.j2) that libcuflynx.coupling loads.
-CAPI_VERSION = 1
+CAPI_VERSION = 2
 
 API_ROLES = ('consumer', 'provider', 'process')
 PROCESS_COORDINATORS = ('coupler',)

@@ -1,0 +1,512 @@
+[
+  {
+    "module_type": "draining_tank",
+    "module_subtype": "v1",
+    "module_format": "cellml",
+    "component_file": "tanks_modules.cellml",
+    "component_type": "draining_tank",
+    "entrance_ports": [],
+    "exit_ports": [
+      {
+        "port_type": "concentration_port",
+        "variables": [
+          "C"
+        ]
+      }
+    ],
+    "general_ports": [],
+    "variables_and_units": [
+      [
+        "C",
+        "mM",
+        "access",
+        "variable"
+      ],
+      [
+        "C0",
+        "mM",
+        "access",
+        "constant"
+      ],
+      [
+        "tau",
+        "second",
+        "access",
+        "constant"
+      ]
+    ]
+  },
+  {
+    "module_type": "fed_tank",
+    "module_subtype": "v1",
+    "module_format": "cellml",
+    "component_file": "tanks_modules.cellml",
+    "component_type": "fed_tank",
+    "entrance_ports": [
+      {
+        "port_type": "concentration_port",
+        "variables": [
+          "C_in"
+        ]
+      }
+    ],
+    "exit_ports": [],
+    "general_ports": [],
+    "variables_and_units": [
+      [
+        "C",
+        "mM",
+        "access",
+        "variable"
+      ],
+      [
+        "C_in",
+        "mM",
+        "access",
+        "variable"
+      ],
+      [
+        "tau",
+        "second",
+        "access",
+        "constant"
+      ]
+    ]
+  },
+  {
+    "module_type": "transport_tube",
+    "module_subtype": "fd_upwind",
+    "module_format": "pde",
+    "component_file": "tube_transport_pde.json",
+    "component_type": "transport_tube",
+    "entrance_ports": [
+      {
+        "port_type": "concentration_port",
+        "variables": [
+          "c_in"
+        ]
+      }
+    ],
+    "exit_ports": [
+      {
+        "port_type": "concentration_port",
+        "variables": [
+          "c_out"
+        ]
+      }
+    ],
+    "general_ports": [],
+    "variables_and_units": [
+      [
+        "c_in",
+        "mM",
+        "access",
+        "boundary_condition"
+      ],
+      [
+        "c_out",
+        "mM",
+        "access",
+        "variable"
+      ],
+      [
+        "v",
+        "m_per_s",
+        "access",
+        "constant"
+      ],
+      [
+        "D",
+        "m2_per_s",
+        "access",
+        "constant"
+      ],
+      [
+        "k",
+        "per_s",
+        "access",
+        "constant"
+      ],
+      [
+        "L",
+        "metre",
+        "access",
+        "constant"
+      ]
+    ],
+    "pde": {
+      "method": "finite_difference",
+      "grid": "vertex",
+      "dx": 0.025,
+      "schemes": {
+        "c:1": {
+          "offsets": [
+            -1,
+            0
+          ]
+        }
+      }
+    }
+  },
+  {
+    "module_type": "relay_fibre",
+    "module_subtype": "stimulated",
+    "module_format": "pde",
+    "component_file": "relay_fibre_pde.json",
+    "component_type": "relay_fibre_stimulated",
+    "entrance_ports": [
+      {
+        "port_type": "stimulus_port",
+        "variables": [
+          "I_stim"
+        ]
+      }
+    ],
+    "exit_ports": [
+      {
+        "port_type": "voltage_port",
+        "variables": [
+          "V_tip"
+        ]
+      }
+    ],
+    "general_ports": [],
+    "variables_and_units": [
+      [
+        "I_stim",
+        "dimensionless",
+        "access",
+        "boundary_condition"
+      ],
+      [
+        "r_syn",
+        "dimensionless",
+        "access",
+        "constant"
+      ],
+      [
+        "V_tip",
+        "dimensionless",
+        "access",
+        "variable"
+      ],
+      [
+        "D",
+        "dimensionless",
+        "access",
+        "constant"
+      ],
+      [
+        "L",
+        "dimensionless",
+        "access",
+        "constant"
+      ],
+      [
+        "eps",
+        "dimensionless",
+        "access",
+        "constant"
+      ],
+      [
+        "L_stim",
+        "dimensionless",
+        "access",
+        "constant"
+      ],
+      [
+        "g_syn",
+        "dimensionless",
+        "access",
+        "constant"
+      ],
+      [
+        "E_syn",
+        "dimensionless",
+        "access",
+        "constant"
+      ],
+      [
+        "L_syn",
+        "dimensionless",
+        "access",
+        "constant"
+      ]
+    ],
+    "pde": {
+      "method": "finite_difference",
+      "grid": "vertex",
+      "dx": 0.1
+    },
+    "default_parameterisation": "relay_fibre"
+  },
+  {
+    "module_type": "relay_fibre",
+    "module_subtype": "postsynaptic",
+    "module_format": "pde",
+    "component_file": "relay_fibre_pde.json",
+    "component_type": "relay_fibre_postsynaptic",
+    "entrance_ports": [
+      {
+        "port_type": "fraction_port",
+        "variables": [
+          "r_syn"
+        ]
+      }
+    ],
+    "exit_ports": [],
+    "general_ports": [],
+    "variables_and_units": [
+      [
+        "r_syn",
+        "dimensionless",
+        "access",
+        "boundary_condition"
+      ],
+      [
+        "I_stim",
+        "dimensionless",
+        "access",
+        "boundary_condition"
+      ],
+      [
+        "D",
+        "dimensionless",
+        "access",
+        "constant"
+      ],
+      [
+        "L",
+        "dimensionless",
+        "access",
+        "constant"
+      ],
+      [
+        "eps",
+        "dimensionless",
+        "access",
+        "constant"
+      ],
+      [
+        "L_stim",
+        "dimensionless",
+        "access",
+        "constant"
+      ],
+      [
+        "g_syn",
+        "dimensionless",
+        "access",
+        "constant"
+      ],
+      [
+        "E_syn",
+        "dimensionless",
+        "access",
+        "constant"
+      ],
+      [
+        "L_syn",
+        "dimensionless",
+        "access",
+        "constant"
+      ]
+    ],
+    "pde": {
+      "method": "finite_difference",
+      "grid": "vertex",
+      "dx": 0.1
+    },
+    "default_parameterisation": "relay_fibre"
+  },
+  {
+    "module_type": "kinetic_synapse",
+    "module_subtype": "v1",
+    "module_format": "cellml",
+    "component_file": "relay_modules.cellml",
+    "component_type": "kinetic_synapse",
+    "entrance_ports": [
+      {
+        "port_type": "voltage_port",
+        "variables": [
+          "V_pre"
+        ]
+      }
+    ],
+    "exit_ports": [
+      {
+        "port_type": "fraction_port",
+        "variables": [
+          "r"
+        ]
+      }
+    ],
+    "general_ports": [],
+    "variables_and_units": [
+      [
+        "V_pre",
+        "dimensionless",
+        "access",
+        "variable"
+      ],
+      [
+        "r",
+        "dimensionless",
+        "access",
+        "variable"
+      ],
+      [
+        "alpha",
+        "per_s",
+        "access",
+        "constant"
+      ],
+      [
+        "beta",
+        "per_s",
+        "access",
+        "constant"
+      ],
+      [
+        "V_th",
+        "dimensionless",
+        "access",
+        "constant"
+      ],
+      [
+        "sigma",
+        "dimensionless",
+        "access",
+        "constant"
+      ]
+    ]
+  },
+  {
+    "module_type": "kinetic_synapse",
+    "module_subtype": "delayed",
+    "module_format": "cellml",
+    "component_file": "relay_modules.cellml",
+    "component_type": "kinetic_synapse_delayed",
+    "entrance_ports": [
+      {
+        "port_type": "voltage_port",
+        "variables": [
+          "V_pre"
+        ]
+      }
+    ],
+    "exit_ports": [
+      {
+        "port_type": "fraction_port",
+        "variables": [
+          "r"
+        ]
+      }
+    ],
+    "general_ports": [],
+    "variables_and_units": [
+      [
+        "V_pre",
+        "dimensionless",
+        "access",
+        "variable"
+      ],
+      [
+        "V_pre_delayed",
+        "dimensionless",
+        "access",
+        "variable"
+      ],
+      [
+        "r",
+        "dimensionless",
+        "access",
+        "variable"
+      ],
+      [
+        "delay",
+        "second",
+        "access",
+        "constant"
+      ],
+      [
+        "r_0",
+        "dimensionless",
+        "access",
+        "constant"
+      ],
+      [
+        "alpha",
+        "per_s",
+        "access",
+        "constant"
+      ],
+      [
+        "beta",
+        "per_s",
+        "access",
+        "constant"
+      ],
+      [
+        "V_th",
+        "dimensionless",
+        "access",
+        "constant"
+      ],
+      [
+        "sigma",
+        "dimensionless",
+        "access",
+        "constant"
+      ]
+    ],
+    "delay_info": {
+      "variables_to_delay": [
+        "V_pre"
+      ],
+      "delayed_variables": [
+        "V_pre_delayed"
+      ],
+      "delay_amounts": [
+        "delay"
+      ]
+    }
+  },
+  {
+    "module_type": "stim_pulse",
+    "module_subtype": "v1",
+    "module_format": "cellml",
+    "component_file": "relay_modules.cellml",
+    "component_type": "stim_pulse",
+    "entrance_ports": [],
+    "exit_ports": [
+      {
+        "port_type": "stimulus_port",
+        "variables": [
+          "I_stim"
+        ]
+      }
+    ],
+    "general_ports": [],
+    "variables_and_units": [
+      [
+        "I_stim",
+        "dimensionless",
+        "access",
+        "variable"
+      ],
+      [
+        "I_stim_amp",
+        "dimensionless",
+        "access",
+        "constant"
+      ],
+      [
+        "t_stim_end",
+        "second",
+        "access",
+        "constant"
+      ]
+    ]
+  }
+]

@@ -1,0 +1,29 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<model name="tanks_modules" xmlns="http://www.cellml.org/cellml/1.1#" xmlns:cellml="http://www.cellml.org/cellml/1.1#">
+    <!-- Well-mixed tanks for the PDE coupling tests: a source that drains (dC/dt = -C/tau) and a
+         sink fed from its inlet (dC/dt = (C_in - C)/tau). -->
+    <component name="draining_tank">
+        <variable name="t" public_interface="in" units="second"/>
+        <variable name="C0" public_interface="in" units="mM"/>
+        <variable name="tau" public_interface="in" units="second"/>
+        <variable initial_value="C0" name="C" public_interface="out" units="mM"/>
+        <math xmlns="http://www.w3.org/1998/Math/MathML" xmlns:cellml="http://www.cellml.org/cellml/1.1#">
+            <apply><eq/>
+                <apply><diff/><bvar><ci>t</ci></bvar><ci>C</ci></apply>
+                <apply><minus/><apply><divide/><ci>C</ci><ci>tau</ci></apply></apply>
+            </apply>
+        </math>
+    </component>
+    <component name="fed_tank">
+        <variable name="t" public_interface="in" units="second"/>
+        <variable name="C_in" public_interface="in" units="mM"/>
+        <variable name="tau" public_interface="in" units="second"/>
+        <variable initial_value="0" name="C" public_interface="out" units="mM"/>
+        <math xmlns="http://www.w3.org/1998/Math/MathML" xmlns:cellml="http://www.cellml.org/cellml/1.1#">
+            <apply><eq/>
+                <apply><diff/><bvar><ci>t</ci></bvar><ci>C</ci></apply>
+                <apply><divide/><apply><minus/><ci>C_in</ci><ci>C</ci></apply><ci>tau</ci></apply>
+            </apply>
+        </math>
+    </component>
+</model>

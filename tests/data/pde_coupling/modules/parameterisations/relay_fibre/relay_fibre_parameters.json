@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "global": {},
+  "D": {
+    "value": 1.0,
+    "units": "dimensionless"
+  },
+  "L": {
+    "value": 10.0,
+    "units": "dimensionless"
+  },
+  "eps": {
+    "value": 0.01,
+    "units": "dimensionless"
+  },
+  "I_stim": {
+    "value": 0.0,
+    "units": "dimensionless"
+  },
+  "L_stim": {
+    "value": 3.0,
+    "units": "dimensionless"
+  },
+  "r_syn": {
+    "value": 0.0,
+    "units": "dimensionless"
+  },
+  "g_syn": {
+    "value": 0.0,
+    "units": "dimensionless"
+  },
+  "E_syn": {
+    "value": 1.0,
+    "units": "dimensionless"
+  },
+  "L_syn": {
+    "value": 3.0,
+    "units": "dimensionless"
+  }
+}
