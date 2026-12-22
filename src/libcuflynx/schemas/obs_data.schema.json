@@ -1520,7 +1520,7 @@
         "name": {
           "type": "string",
           "pattern": "\\S",
-          "description": "Required. The name items and later entries use for this value; unique across the obs_data."
+          "description": "Required. The name items and later entries use for this value; unique across the obs_data and not the name of a model variable or parameter."
         },
         "operation": {
           "type": "string",

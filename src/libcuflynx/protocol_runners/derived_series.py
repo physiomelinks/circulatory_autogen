@@ -71,7 +71,12 @@ class DerivedSeries:
         self.entries = entries
         self.names = [entry['name'] for entry in entries]
         self._sim_helper = sim_helper
-        variable_names = None
+        variable_names = [_slash(n) for n in sim_helper.get_all_variable_names()] + ['time']
+        for idx, name in enumerate(self.names):
+            if _slash(name) in variable_names:
+                raise CAInputError(
+                    f"derived_series[{idx}] ({name!r}): the name is a model variable or "
+                    f"parameter, which it would hide; give the entry another name.")
         self._operands = []   # per entry: list of ('derived'|'model'|'stack', name or names)
         model_names = []
         for idx, entry in enumerate(entries):
@@ -84,8 +89,6 @@ class DerivedSeries:
                 if operand in self.names[:idx]:
                     operands.append(('derived', operand))
                 elif _GLOB_CHARS & set(operand):
-                    if variable_names is None:
-                        variable_names = [_slash(n) for n in sim_helper.get_all_variable_names()]
                     matched = sorted(fnmatch.filter(variable_names, _slash(operand)),
                                      key=_natural_key)
                     if not matched:

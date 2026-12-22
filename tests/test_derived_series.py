@@ -169,11 +169,13 @@ def test_without_derived_series_results_are_untouched(setup):
     assert ok and calls == [] and by_sub[(0, 0)][0][0][-1] == pytest.approx(2.0)
 
 
-def test_unknown_operation_and_unmatched_pattern_are_refused(setup):
+def test_unknown_operation_unmatched_pattern_and_variable_names_are_refused(setup):
     sim, funcs, _ = setup
     for entry, match in [({'name': 'x', 'operation': 'nope', 'operands': ['cab/far']}, 'nope'),
                          ({'name': 'x', 'operation': 'first_column', 'operands': ['cab/U_*']},
-                          'no model variable')]:
+                          'no model variable'),
+                         *[({'name': name, 'operation': 'slope', 'operands': ['cab/far', 'time']},
+                            'is a model variable') for name in ('cab/far', 'cab.w', 'time')]]:
         with pytest.raises(CAInputError, match=match):
             ProtocolExecutor(sim, funcs).run_protocol(_protocol([entry]),
                                                       result_variables=[['cab/far']])
