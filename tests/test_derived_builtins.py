@@ -126,7 +126,7 @@ _MODEL = '''
 
     class Cable:
         parameters = {"ax/slope": 12.0, "ax/L": 1.0, "ax/count": 50.0, "ax/gain": 0.02,
-                      "ax/frac": 0.25}
+                      "ax/frac": 0.25, "ax/thresh": 0.0}
         output_names = ["ax/V__cable_%d" % i for i in range(40)]
 
         def init_solver(self, config):
@@ -195,3 +195,70 @@ def test_a_cap_chain_through_the_executor(cable):
         a = U.gaussian_delay_convolution(v0, t, [delay], [0.1])
         b = U.gaussian_delay_convolution(v0, t, [delay, 1.0], [0.1, 0.3])
         np.testing.assert_allclose(cap, count * a + coll * b)
+
+
+# ---------------------------------------------------------------------------
+# Peak features in a time window, and the missed-spike check
+# ---------------------------------------------------------------------------
+def _two_peaks():
+    """Peaks of 1 at t = 2 and 3 at t = 6 on a base of 0, with a dip to 0.5 at t = 4."""
+    t = np.arange(0.0, 10.0001, 0.5)
+    x = np.interp(t, [0, 2, 4, 6, 8, 10], [0, 1, 0.5, 3, 0, 0])
+    return t, x
+
+
+def test_peak_features_in_a_window():
+    t, x = _two_peaks()
+    assert U.max_between(t, x) == 3.0
+    assert U.t_at_max_between(t, x) == 6.0
+    assert U.prominence_between(t, x) == 3.0                    # down to 0 on both sides
+    # Only the first peak: both ends of the window are included.
+    assert U.max_between(t, x, t_start=0.0, t_end=4.0) == 1.0
+    assert U.t_at_max_between(t, x, t_start=0.0, t_end=4.0) == 2.0
+    assert U.prominence_between(t, x, t_start=0.0, t_end=4.0) == 0.5   # above the dip at 4
+    # A window where x only rises has its maximum at an end: no peak inside.
+    assert U.prominence_between(t, x, t_start=4.0, t_end=5.0) == 0.0
+    assert U.max_between(t, x, t_start=4.0, t_end=5.0) == pytest.approx(1.75)
+    with pytest.raises(CAInputError, match="No sample"):
+        U.max_between(t, x, t_start=20.0, t_end=30.0)
+
+
+def test_spike_missing():
+    t = np.arange(0.0, 20.0001, 0.1)
+    trigger = np.where((t > 2.0) & (t < 3.0), 10.0, -70.0)
+    assert U.spike_missing(trigger, t, slope=np.nan, delay=1.0, window=5.0)
+    assert not U.spike_missing(trigger, t, slope=0.5, delay=1.0, window=5.0)     # it arrived
+    assert not U.spike_missing(trigger, t, slope=np.nan, delay=10.0, window=8.0)  # too late to see
+    assert not U.spike_missing(trigger, t, slope=np.nan, threshold=20.0)          # never triggered
+    with pytest.raises(CAInputError, match="slope"):
+        U.spike_missing(trigger, t)
+
+
+def test_the_new_operations_are_registered():
+    funcs = get_operation_funcs_dict_for_mode("numpy")
+    for name in ("max_between", "t_at_max_between", "prominence_between", "spike_missing"):
+        assert name in funcs
+
+
+def test_a_spike_that_never_arrives_rejects_the_run(cable):
+    """Sub-experiment 1 raises arrival_slope's threshold above every cell's peak, so the slope is
+    NaN while cell 0 still fired: spike_missing is true and that sub-experiment is rejected."""
+    derived = [
+        {"name": "slope", "operation": "arrival_slope", "operands": ["ax/V__cable_*", "time"],
+         "operation_kwargs": {"dx": 0.025, "threshold": "ax/thresh"}},
+        {"name": "no_relay", "operation": "spike_missing", "operands": ["ax/V__cable_0", "time"],
+         "operation_kwargs": {"slope": "slope", "delay": 1.0, "window": 5.0},
+         "reject_if_true": True},
+    ]
+    protocol = {"pre_times": [0.0, 0.0], "sim_times": [[20.0], [20.0]],
+                "params_to_change": {"ax/thresh": [[0.0], [200.0]]}, "derived_series": derived}
+    variables = [["slope", "ax/V__cable_0"]]
+    ok, _, _, _ = cable.run_protocol(protocol, result_variables=variables)
+    assert not ok
+    ok, by_sub, _, _ = cable.run_protocol(protocol, result_variables=variables,
+                                          continue_on_failure=True)
+    assert by_sub[(0, 0)] is not None and by_sub[(1, 0)] is None
+    slope, v0 = by_sub[(0, 0)][0]
+    assert slope == pytest.approx(12.0, rel=1e-4)
+    t = np.arange(len(v0)) * 0.01
+    assert U.t_at_max_between(t, v0, t_start=1.0, t_end=4.0) == pytest.approx(2.0 + 12.0 * 0.0125)

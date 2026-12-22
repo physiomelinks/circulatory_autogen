@@ -62,7 +62,8 @@ SAME_SCALE_OPERATIONS = frozenset((
     'steady_state_avg', 'steady_state_min', 'max_minus_min', 'max_minus_min_in_range',
     'max_minus_mean_in_range', 'mean_in_range_minus_initial', 'abs_diff_start_to_last_quarter',
     'addition', 'subtraction', 'V_plateau', 'mean_AP_threshold', 'calc_min_peak',
-    'min_between_first_two_spikes', 'AHP_minus_steady_state_min'))
+    'min_between_first_two_spikes', 'AHP_minus_steady_state_min', 'max_between',
+    'prominence_between'))
 
 
 def plot_type_list(plot_type):

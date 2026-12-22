@@ -540,6 +540,15 @@ Any operation can be used. These built-ins are made for it:
   faster than zero conduction time), legs in series, on `x`'s uniform time grid. A NaN delay
   makes the result NaN, or with `if_nan_delay: "unspread"` leaves that leg out.
 - `weighted_sum(*xs, weights)`: `sum_k weights[k] * xs[k]`.
+- `spike_missing(trigger, t, slope, threshold=0, delay=0, window=0)`: true when `trigger` first
+  exceeds `threshold` more than `delay + window` before the end of the run and `slope` (an
+  `arrival_slope` entry downstream) is NaN: a spike should have arrived but none did. Give it
+  `reject_if_true`.
+
+For data items, `max_between`, `t_at_max_between` and `prominence_between` (operands `["time",
+<trace>]`, kwargs `t_start`, `t_end` in the units of time, both ends included) give a peak's
+height, time and prominence in a time window. The prominence is how far the maximum stands above
+the higher of the minima on either side of it in the window: 0 when the maximum is at an end.
 
 ### prediction items (optional)
 
