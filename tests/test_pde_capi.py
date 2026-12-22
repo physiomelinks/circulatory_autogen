@@ -8,13 +8,16 @@ synapse reads fibre A's tip V (a PDE point value) delay ago, and its r starts at
 both set at run time.'''
 
 import ctypes
+import json
+import os
+import shutil
 import subprocess
 
 import numpy as np
 import pytest
 
 from test_external_coupling import _build, _load
-from test_pde_cpp_module import RELAY_END, _first_crossing, _generate
+from test_pde_cpp_module import MODULES, RELAY_END, _first_crossing, _generate
 
 pytestmark = [pytest.mark.integration, pytest.mark.slow]
 
@@ -188,3 +191,48 @@ def test_a_delay_and_a_state_starting_at_a_constant_set_at_run_time_match_a_rege
     # the delay moved the transmitter release, so fibre B fires about 1 later
     shift = _first_crossing(TIMES, later[:, 2]) - _first_crossing(TIMES, short[:, 2])
     assert 0.8 < shift < 1.2, shift
+
+
+def _global_relay(tmp_path, D):
+    '''The relay with both fibres' D and L global constants (``D``, and L 10) instead of each
+    fibre's own.'''
+    modules = tmp_path / 'modules'
+    shutil.copytree(MODULES, modules)
+    path = modules / 'pde_coupling_modules_config.json'
+    entries = json.loads(path.read_text())
+    for entry in entries:
+        if entry['module_type'] == 'relay_fibre':
+            for var in entry['variables_and_units']:
+                if var[0] in ('D', 'L'):
+                    var[3] = 'global_constant'
+    path.write_text(json.dumps(entries))
+    path = modules / 'parameterisations' / 'relay_fibre' / 'relay_fibre_parameters.json'
+    doc = json.loads(path.read_text())
+    doc['global'] = {n: doc.pop(n) for n in ('D', 'L')}
+    path.write_text(json.dumps(doc))
+    path = modules / 'relay_fibre_pde.json'  # its membrane's CellML path is relative to MODULES
+    doc = json.loads(path.read_text())
+    for membrane in doc['membranes']:
+        membrane['cellml'] = os.path.normpath(os.path.join(MODULES, membrane['cellml']))
+    path.write_text(json.dumps(doc))
+
+    def parameters(doc):
+        doc['global'].update({'D': {'value': D, 'units': 'dimensionless'},
+                              'L': {'value': 10.0, 'units': 'dimensionless'}})
+    model = _generate(tmp_path / 'gen', modules=modules, prefix='relay', sim_time=RELAY_END, dt=0.1,
+                      solver_info=SOLVER, parameters=parameters)
+    _build(model)
+    return Capi(model)
+
+
+def test_a_global_constant_is_set_at_run_time_unless_it_places_nodes(tmp_path):
+    capi = _global_relay(tmp_path / 'default', 1.0)
+    D, L = (next(c for c in capi.constants if c.split('/')[-1] == n and not c.startswith('fibre'))
+            for n in ('D', 'L'))
+    assert not capi.lib.cf_constant_settable(capi.constants.index(L))
+    assert capi.lib.cf_set_constant(capi.h, capi.constants.index(L), 12.0) < 0
+    assert 'regenerate' in capi.error()
+    assert capi.lib.cf_constant_settable(capi.constants.index(D))
+    capi.set(**{D: 0.8})
+    want = _global_relay(tmp_path / 'regenerated', 0.8).run(TIMES, WATCH)
+    assert np.max(np.abs(capi.run(TIMES, WATCH) - want)) < 1e-9
