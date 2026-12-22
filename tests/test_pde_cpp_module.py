@@ -52,8 +52,9 @@ def _tube():
     return load_pde_definition(DEFINITION).with_values(TUBE_VALUES)
 
 
-def _generate(tmp_path, modules=MODULES, prefix=PREFIX, parameters=None, **extra):
-    '''Generate the model; ``parameters`` edits its parameters file (a dict) first.'''
+def _generate(tmp_path, modules=MODULES, prefix=PREFIX, parameters=None, array=None, **extra):
+    '''Generate the model; ``parameters`` edits its parameters file (a dict) and ``array`` its
+    module array (the text) first.'''
     from libcuflynx.scripts.script_generate_with_new_architecture import generate_with_new_architecture
     resources = tmp_path / 'resources'
     shutil.copytree(os.path.join(DATA, 'resources'), resources, dirs_exist_ok=True)
@@ -62,6 +63,9 @@ def _generate(tmp_path, modules=MODULES, prefix=PREFIX, parameters=None, **extra
         doc = json.loads(path.read_text())
         parameters(doc)
         path.write_text(json.dumps(doc))
+    if array:
+        path = resources / f'{prefix}_module_array.csv'
+        path.write_text(array(path.read_text()))
     inp = dict(file_prefix=prefix, input_param_file=f'{prefix}_parameters.json', model_type='cpp',
                resources_dir=str(resources), generated_models_dir=str(tmp_path / 'gen'), pre_time=0.0,
                sim_time=T_END, dt=0.01, DEBUG=False, couple_to_1d=False,

@@ -147,6 +147,7 @@ class PdeModule:
     parameters: list  # ModelRef per parameter of the system
     in_variables: list  # ModelRef per in variable of the system
     out_specs: list  # ExternalSpec or None, per point value of the system
+    geometry: set  # the names of its parameters that place nodes (fixed by the generation)
 
     def refs(self):
         return self.parameters + self.in_variables
@@ -177,7 +178,8 @@ def collect(vessels_df, flat_model, value_of):
         inputs = [ref(str(s)) for s, _ in code.system.in_variables]
         out_specs = [ExternalSpec(ref(o.name), 'pde', initial=None, meta={'row': name})
                      if o.name in on_ports else None for o in code.system.point_values]
-        modules.append(PdeModule(name, code, offset, parameters, inputs, out_specs))
+        modules.append(PdeModule(name, code, offset, parameters, inputs, out_specs,
+                                 definition.geometry_parameters()))
         offset += code.size
     return modules
 

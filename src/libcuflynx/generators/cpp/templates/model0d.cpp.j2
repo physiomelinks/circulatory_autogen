@@ -266,6 +266,14 @@ void Model0d::initialiseVariablesAndComputeConstants()
 {
     gCurrentModel = this;
     initialise(voi, states, rates, variables, initStatesPath, initVarsPath, false);
+    if (!constantOverrides.empty()) {
+        for (const auto &c : constantOverrides) {
+            variables[c.first] = c.second;
+        }
+{% for state, constant in state_initialisers %}
+        states[{{ state.name }}] = variables[{{ constant.name }}]; // {{ state.label }} starts at {{ constant.label }}
+{% endfor %}
+    }
     computeComputedConstants(voi, states, rates, variables);
     hookInit();
 {% if pde %}
@@ -413,6 +421,11 @@ int Model0d::solveOneStep(double dtLoc)
     tOld = voi;
 {% endif %}
     dt = dtRequested;
+    return checkStates();
+}
+
+int Model0d::checkStates()
+{
     for (size_t i = 0; i < N_STATES; ++i) {
         if (!std::isfinite(states[i])) {
 {% if pde %}
@@ -424,6 +437,107 @@ int Model0d::solveOneStep(double dtLoc)
                          " is not finite at t = " + std::to_string(voi) + " s";
 {% endif %}
             return -2;
+        }
+    }
+    return 0;
+}
+
+void Model0d::resetTo(double t0, const double *y)
+{
+    gCurrentModel = this;
+    voi = t0;
+    std::copy(y, y + N_STATES, states);
+    computeVariables(voi, states, rates, variables);
+{% if pde %}
+    // the membrane outputs at these states, then the point values they give
+    pdeRates(voi, states, rates, variables);
+    hookRhsStart(voi, 0.0, states, variables);
+    computeVariables(voi, states, rates, variables);
+{% endif %}
+{% if n_histories %}
+    for (auto &h : delayHistories) {
+        h.clear();
+    }
+    storeDelays(voi, states, variables);
+    hookRhsStart(voi, 0.0, states, variables); // the delayed values: their sources at t0
+    computeVariables(voi, states, rates, variables);
+{% endif %}
+    reinitialiseSolver();
+}
+
+int Model0d::run(const double *times, int nTimes, const int *idx, int nIdx, double *out)
+{
+    gCurrentModel = this;
+    lastError_.clear();
+    auto record = [&](int k, const double *s) {
+        for (int j = 0; j < nIdx; ++j) {
+            out[k * nIdx + j] = s[idx[j]];
+        }
+    };
+    int k = 0;
+    for (; k < nTimes && times[k] <= voi + tolTime; ++k) {
+        record(k, states);
+    }
+    if (k == nTimes) {
+        return 0;
+    }
+{% if solver == 'CVODE' %}
+    if (solver_0d == "CVODE") {
+        const sunrealtype tEnd = times[nTimes - 1];
+        CVodeSetStopTime(solver, tEnd);
+        N_Vector yk = N_VClone(y);
+        long int steps = 0;
+        int retries = 0;
+        int flag = 0;
+        while (k < nTimes) {
+            sunrealtype tReached = voi;
+            flag = CVode(solver, tEnd, y, &tReached, CV_ONE_STEP);
+            voi = tReached;
+            if ((flag == CV_ERR_FAILURE || flag == CV_CONV_FAILURE) && retries < 2) {
+                // as in solveOneStep: restart at the last good time (order 1, small step)
+                ++retries;
+                CVodeReInit(solver, voi, y);
+                resetStepReport();
+                CVodeSetStopTime(solver, tEnd);
+                continue;
+            }
+            if (flag >= 0 && ++steps > maxNumSteps) {
+                flag = CV_TOO_MUCH_WORK;
+            }
+            if (flag < 0) {
+                lastError_ = "CVODE failed at t = " + std::to_string(voi) + " s with flag " + std::to_string(flag) +
+                             " (" + CVodeGetReturnFlagName(flag) + ")";
+                N_VDestroy(yk);
+                return flag;
+            }
+            retries = 0;
+            computeVariables(voi, states, rates, variables);
+{% if n_histories %}
+            storeDelays(voi, states, variables);
+{% endif %}
+            if (checkStates() != 0) {
+                N_VDestroy(yk);
+                return -2;
+            }
+            for (; k < nTimes && times[k] <= voi + tolTime; ++k) {
+                CVodeGetDky(solver, std::min<sunrealtype>(times[k], voi), 0, yk);
+                record(k, N_VGetArrayPointer_Serial(yk));
+                steps = 0;
+            }
+        }
+        N_VDestroy(yk);
+        tOld = voi;
+        return 0;
+    }
+{% endif %}
+    while (k < nTimes) {
+        if (times[k] - voi <= tolTime) {
+            record(k++, states);
+            continue;
+        }
+        int flag = solveOneStep(std::min(maxStep, times[k] - voi));
+        if (flag != 0) {
+            return flag;
         }
     }
     return 0;
