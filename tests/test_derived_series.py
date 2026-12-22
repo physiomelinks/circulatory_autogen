@@ -15,6 +15,7 @@ import pytest
 from libcuflynx.errors import CAInputError
 from libcuflynx.param_id.operation_funcs import get_operation_funcs_dict_for_mode
 from libcuflynx.parsers.PrimitiveParsers import ObsAndParamDataParser
+from libcuflynx.protocol_runners.derived_series import DerivedSeries
 from libcuflynx.protocol_runners.protocol_executor import ProtocolExecutor
 from libcuflynx.solver_wrappers.external_simulation_helper import SimulationHelper
 
@@ -108,6 +109,13 @@ def test_a_pattern_stacks_by_number_and_entries_chain(setup):
     np.testing.assert_allclose(v0, np.arange(12))
     assert speed == pytest.approx(2.0)                 # a scalar, used by a later entry
     np.testing.assert_allclose(by_speed, 2.0 * far)
+
+
+def test_a_pattern_matches_model_variables_not_time(setup):
+    sim, funcs, _ = setup
+    derived = DerivedSeries([{'name': 'all', 'operation': 'first_column', 'operands': ['*']}],
+                            sim, funcs)
+    assert 'time' not in derived.model_names and 'cab/far' in derived.model_names
 
 
 def test_a_kwarg_naming_a_parameter_reads_its_value_in_each_experiment(setup):

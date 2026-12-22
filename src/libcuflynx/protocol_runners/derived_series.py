@@ -71,9 +71,10 @@ class DerivedSeries:
         self.entries = entries
         self.names = [entry['name'] for entry in entries]
         self._sim_helper = sim_helper
-        variable_names = [_slash(n) for n in sim_helper.get_all_variable_names()] + ['time']
+        variable_names = [n for n in map(_slash, sim_helper.get_all_variable_names())
+                          if n != 'time']
         for idx, name in enumerate(self.names):
-            if _slash(name) in variable_names:
+            if _slash(name) in variable_names or name == 'time':
                 raise CAInputError(
                     f"derived_series[{idx}] ({name!r}): the name is a model variable or "
                     f"parameter, which it would hide; give the entry another name.")
