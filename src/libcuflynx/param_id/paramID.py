@@ -5,6 +5,7 @@
 import contextlib
 import numpy as np
 import os
+from libcuflynx.utilities import atomic_files
 import sys
 import math as math
 import time
@@ -4606,7 +4607,7 @@ def save_chain_atomically(path, samples):
     tmp_path = f'{path}.tmp'
     with open(tmp_path, 'wb') as tmp_file:
         np.save(tmp_file, samples)
-    os.replace(tmp_path, path)
+    atomic_files.replace(tmp_path, path)
 
 
 def sample_with_checkpoints(sampler, initial_state, num_steps, save_chain, save_every,
