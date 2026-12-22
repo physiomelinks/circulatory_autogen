@@ -812,6 +812,25 @@ def test_laplace_samples_are_the_prior_of_a_later_calibration(lv, tmp_path):
 
 
 @pytest.mark.integration
+def test_a_laplace_covariance_that_is_not_positive_definite_is_not_stored(lv, tmp_path,
+                                                                          monkeypatch):
+    from libcuflynx.calibration_workflow.runner import WorkflowStepError
+    from libcuflynx.identifiabilty_analysis.identifiabilityAnalysis import IdentifiabilityAnalysis
+    # positive variances, one negative eigenvalue (a Hessian with negative curvature)
+    monkeypatch.setattr(IdentifiabilityAnalysis, '_invert_precision_normalised',
+                        lambda self, precision, source: (np.array([[1e-3, 2e-3],
+                                                                   [2e-3, 1e-3]]), 1.0))
+    out = str(tmp_path / 'run')
+    settings = dict(_FAST, ia_options={'method': 'Laplace'})
+    raw = _raw([_fit(), _uq('laplace', method='laplace', result_from='fit')], settings)
+    with pytest.raises(WorkflowStepError, match='not positive definite'):
+        run_calibration_workflow(_write(lv, raw), output_dir=out)
+    assert not os.path.exists(os.path.join(out, 'laplace', 'distribution'))
+    result = os.path.join(out, 'laplace', 'step_result.json')
+    assert not os.path.isfile(result) or _read_json(result).get('status') != 'done'
+
+
+@pytest.mark.integration
 def test_do_uq_with_the_laplace_method_runs_it_after_the_fit(lv, tmp_path):
     from libcuflynx.calibration_workflow.runner import _get_comm, _Run
     from libcuflynx.scripts.param_id_run_script import run_param_id

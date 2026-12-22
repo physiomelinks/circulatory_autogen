@@ -205,40 +205,46 @@ def test_parameters_csv_unit_mismatch_is_refused(tmp_path):
 # ---------------------------------------------------------------------------
 # #398 -- solver_info rtol/atol reach the generated C++
 # ---------------------------------------------------------------------------
-def _cpp_solver_init(solver, reltol=1e-7, abstol=1e-9):
+def _cpp_solver_init(solver):
     """The emitted set_ode_solver body, built without generating a whole model."""
     from libcuflynx.generators.cpp.generator import CVS0DCppGenerator
 
     gen = CVS0DCppGenerator.__new__(CVS0DCppGenerator)
     gen.solver = solver
-    gen.reltol = reltol
-    gen.abstol = abstol
     gen.dtSolver = 1e-4
     gen.nMaxSteps = 5000
     return gen._build_solver_init_function()
 
 
-@pytest.mark.parametrize('solver', ['CVODE'])
-def test_cpp_generator_emits_the_configured_tolerances(solver):
+def _cpp_solver_settings(user_inputs_dir, resources_dir, tmp_path, **tolerances):
+    """The solver settings of a generated CVODE model's header (model0d.h), where solver_info's
+    rtol and atol become the defaults the C interface can change at run time."""
+    from test_cpp_template_generator import _generation_inputs
+    from libcuflynx.scripts.script_generate_with_new_architecture import generate_with_new_architecture
+    inp = _generation_inputs(user_inputs_dir, resources_dir, tmp_path, '3compartment', 'CVODE')
+    inp['solver_info'].update(tolerances)
+    assert generate_with_new_architecture(False, inp)
+    header = (tmp_path / 'generated_models' / '3compartment' / 'model0d.h').read_text()
+    return header[header.index('    // Solver settings'):header.index('void applySolverSettings')]
+
+
+def test_cpp_generator_emits_the_configured_tolerances(user_inputs_dir, resources_dir, tmp_path):
     """The two tolerance literals in the emitted C++ carried a standing
     'TODO get this from user_inputs.yaml too'; a cpp user could only change the accuracy of a run
     by hand-editing generated code."""
-    emitted = _cpp_solver_init(solver, reltol=1.5e-9, abstol=2.5e-11)
-    assert 'reltol = 1.5e-09' in emitted, emitted
-    assert 'abstol = 2.5e-11' in emitted, emitted
-    # the values that used to be baked in are gone unless the user asks for them
-    assert 'reltol = 1e-7' not in emitted
-    assert 'abstol = 1e-9' not in emitted
-    assert 'TODO get this from user_inputs' not in emitted
+    emitted = _cpp_solver_settings(user_inputs_dir, resources_dir, tmp_path, rtol=1.5e-9,
+                                   atol=2.5e-11)
+    assert 'rtol = 1.5e-09;' in emitted, emitted
+    assert 'atol = 2.5e-11;' in emitted, emitted
 
 
-@pytest.mark.parametrize('solver', ['CVODE'])
-def test_cpp_generator_defaults_reproduce_the_previous_output(solver):
+def test_cpp_generator_defaults_reproduce_the_previous_output(user_inputs_dir, resources_dir,
+                                                              tmp_path):
     """A config that sets neither tolerance must generate exactly what it did before, so wiring
     the settings up does not silently change anybody's existing model."""
-    emitted = _cpp_solver_init(solver)
-    assert 'reltol = 1e-07' in emitted, emitted
-    assert 'abstol = 1e-09' in emitted, emitted
+    emitted = _cpp_solver_settings(user_inputs_dir, resources_dir, tmp_path)
+    assert 'rtol = 1e-07;' in emitted, emitted
+    assert 'atol = 1e-09;' in emitted, emitted
 
 
 def test_cpp_rk4_has_no_tolerances_to_configure():

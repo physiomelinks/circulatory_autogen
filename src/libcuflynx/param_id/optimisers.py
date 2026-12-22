@@ -17,6 +17,7 @@ from libcuflynx.utilities.mpi_utils import get_MPI as _get_MPI
 MPI = _get_MPI()
 import math
 import os
+from libcuflynx.utilities import atomic_files
 import csv
 import time
 import warnings
@@ -31,14 +32,14 @@ def save_npy_atomic(path, values):
     """``np.save(path, values)``, but a reader (or a run killed mid-save) only ever sees the
     old file or the new one, never a half-written one: the run rewrites its best so far on
     every improvement, and a stopped run's best is read back from that file. Writes a temp
-    file in the same folder and ``os.replace``s it over ``path`` (``.npy`` added as
-    ``np.save`` does)."""
+    file in the same folder and renames it over ``path`` with ``atomic_files.replace`` (``.npy``
+    added as ``np.save`` does)."""
     if not str(path).endswith('.npy'):
         path = f'{path}.npy'
     tmp = f'{path}.{os.getpid()}.tmp'
     with open(tmp, 'wb') as f:
         np.save(f, values)
-    os.replace(tmp, path)
+    atomic_files.replace(tmp, path)
 
 
 try:
