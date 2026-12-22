@@ -255,6 +255,15 @@ def test_a_rectangles_dofs_run_by_y_then_x_and_dirichlet_sides_hold_the_corners(
         FiniteElement(pde, (4, 2, 1))
 
 
+@pytest.mark.parametrize('width', [2.0, 2.000002, 1.999998])
+def test_a_rectangles_rows_hold_one_y_whatever_its_width(width):
+    '''Coordinates differing in their last bits are one: each row of dofs has one y.'''
+    pde = load_pde_definition(_path('diffusion_2d_pde.json')).with_values({'Lx': width})
+    (space,) = FiniteElement(pde, (5, 3)).discretise().spaces
+    assert space.points == sorted(space.points, key=lambda p: (p[1], p[0]))
+    assert len({y for _, y in space.points}) == 4 and space.points[-1] == (width, 1.0)
+
+
 def test_a_neumann_value_on_a_side_is_its_flux_spread_along_it():
     doc = _doc('diffusion_2d_pde.json')
     doc['parameters'].append({'name': 'g', 'value': 0.0})
@@ -303,3 +312,87 @@ def test_fe_refuses_a_derivative_in_the_coordinates_in_2d():
     pde = parse_pde_definition(doc, _path('diffusion_2d_pde.json'))
     with pytest.raises(CAInputError, match='laplace or div'):
         FiniteElement(pde, 4).discretise()
+
+
+# --------------------------------------------------------------------------------------------
+# derivatives by a parameter (discretise(sensitivities=...)): against central differences
+# --------------------------------------------------------------------------------------------
+
+def _evaluated(pde, system, seed=0, t=0.3):
+    '''Every part of ``system`` as numbers, at the definition's values, random states and
+    membrane outputs, and t.'''
+    rng = np.random.default_rng(seed)
+    outs = sorted({s for m in system.membrane_nodes for s in m.outputs.values()}, key=str)
+    held = {s: sp.Float(x) for s, x in zip(system.states + outs,
+                                           rng.uniform(-1, 1, len(system.states) + len(outs)))}
+    held[T] = sp.Float(t)
+    values = {pde.symbols[k]: v for k, v in pde.parameters.items()}
+    num = lambda e: float(sp.sympify(e).xreplace(held).xreplace(values))  # noqa: E731
+    points = system.point_values + system.outputs
+    return {
+        **{m: getattr(system, m).toarray() for m in ('mass', 'operator', 'source_mass')},
+        **{e: np.array([num(x) for x in getattr(system, e)]) for e in ('values', 'load',
+                                                                       'pointwise', 'initial')},
+        'membrane inputs': np.array([num(x) for m in system.membrane_nodes
+                                     for x in m.inputs.values()]),
+        'point values': np.array([num(x) for o in points for x in o.values]),
+        'basis weights': np.array([w for o in points for w in (o.weights or [])])}
+
+
+def _check_derivatives(pde, discretiser, names, rel=1e-6):
+    system = discretiser(pde).discretise(sensitivities=names)
+    for name in names:
+        exact = _evaluated(pde, system.derivatives[pde.symbols[name]])
+        v, h = pde.parameters[name], rel * abs(pde.parameters[name])
+        up, down = (_evaluated(moved, discretiser(moved).discretise()) for moved in
+                    (pde.with_values({name: v + s}) for s in (h, -h)))
+        for part, d in exact.items():
+            assert d.shape == up[part].shape, (name, part)
+            difference = (up[part] - down[part]) / (2 * h)
+            scale = max(np.abs(difference).max(initial=0), 1e-3 * np.abs(up[part]).max(initial=0))
+            np.testing.assert_allclose(d, difference, rtol=0, atol=1e-5 * scale + 1e-9,
+                                       err_msg=f'd {part} / d {name}')
+
+
+@pytest.mark.parametrize('degree', [1, 2])
+def test_fe_derivatives_by_a_length_and_coefficients_on_a_line(degree):
+    '''The cable with an x-varying diffusion, an advection, a local term on a region (its bound
+    in L), a neumann flux, a membrane, a point value at L/2 and one still: by the length,
+    coefficients in the operator and time terms, the region's bound and the flux.'''
+    doc = _doc('passive_cable_pde.json')
+    doc['parameters'] += [{'name': 'b', 'value': 3.0}, {'name': 'r', 'value': 2.0},
+                          {'name': 'q', 'value': 0.37}, {'name': 'g', 'value': 0.5}]
+    doc['equations'][0]['rhs'] = 'a/(2*R_a)*(1 + x/L)*laplace(V) - b*grad(V) - I_ion + r_on'
+    doc['local_terms'] = [{'name': 'r_on', 'expression': 'r*V', 'regions': [{
+        'domain': 'cable',
+        'subdomain': {'type': 'straight_line', 'boundaries': ['0.21*L', 'q*L']}}]}]
+    doc['boundary_conditions'][1]['value'] = 'g'
+    doc['outputs'].append({'name': 'V_fixed', 'expression': 'V', 'point': {
+        'domain': 'cable', 'coordinates': ['0.077']}})  # still while the mesh moves
+    pde = parse_pde_definition(doc, _path('passive_cable_pde.json'))
+    _check_derivatives(pde, lambda p: FiniteElement(p, 7, degree),
+                       ['L', 'a', 'Cm', 'b', 'r', 'q', 'g', 'V0'])
+
+
+@pytest.mark.parametrize('degree', [1, 2])
+def test_fe_derivatives_by_lengths_and_coefficients_on_a_rectangle(degree):
+    '''The rectangle with an x- and y-varying diffusion, a neumann flux on its top, a local
+    term on a subdomain whose corner is in Lx, and points between nodes: by both lengths, the
+    diffusivity and the corner.'''
+    doc = _doc('diffusion_2d_pde.json')
+    doc['parameters'] += [{'name': 'g', 'value': 0.4}, {'name': 'r', 'value': 2.0}]
+    doc['equations'][0]['rhs'] = 'div(D*(1 + x*y)*grad(u)) + r_on'
+    doc['boundary_conditions'][3]['value'] = 'g'
+    doc['local_terms'] = [{'name': 'r_on', 'expression': 'r', 'regions': [{
+        'domain': 'sheet', 'subdomain': {'type': 'rectangle',
+                                         'corners': [[0.3, 0.2], ['0.57*Lx', 0.7]]}}]}]
+    doc['outputs'].append({'name': 'u_fixed', 'expression': 'u', 'point': {
+        'domain': 'sheet', 'coordinates': ['0.71', '0.29']}})
+    pde = parse_pde_definition(doc, _path('diffusion_2d_pde.json'))
+    _check_derivatives(pde, lambda p: FiniteElement(p, (5, 3), degree), ['Lx', 'Ly', 'D', 'g'])
+
+
+def test_fe_derivatives_refuse_an_unknown_parameter():
+    pde = load_pde_definition(_path('passive_cable_pde.json'))
+    with pytest.raises(CAInputError, match='nope is not a parameter'):
+        FiniteElement(pde, 4).discretise(sensitivities=['nope'])
