@@ -55,6 +55,10 @@ physiome-modules release libcuflynx pins. It changes input formats and some resu
 
 ### Results that change
 
+- **A Laplace uq step whose covariance is not positive definite fails** and names the parameters
+  along which the best fit is not a minimum. Before, it stored the distribution and its samples,
+  which a later step could take as a prior. The Laplace warning now checks the eigenvalues, not
+  only the variances (#915).
 - **CMA-ES on several ranks** rounds its population up to a multiple of the rank count (16
   ranks: 17 candidates a generation, now 32) (#837).
 - **The `*_in_range` and windowed operations** include their window's end sample: a feature can
