@@ -31,6 +31,12 @@ next release; add to that section as you land a change.
   was left off when generated, or a point value off its two nodes),
   initial states (`cf_default_states`, `cf_set_initial_states`; a state whose initial value names
   a constant follows it) and solver tolerances (`cf_set_tolerances`).
+- The C interface, now version 3, gives forward sensitivities: `cf_set_sensitivity_parameters`
+  names constants, and `cf_run_sensitivities` returns `cf_run`'s states and their derivatives by
+  those constants, integrated by CVODES (staggered, with error control) with difference-quotient
+  right-hand sides, PDE modules included. The model links CVODES in place of CVODE when the
+  SUNDIALS install has it; models with delays or exchanging values with external models have
+  no sensitivities.
 - A PDE point value read between a domain's end node and its end face (the cell grid's last
   half cell) is interpolated with the ghost node the boundary condition gives, so it meets the
   condition: a sealed end's face value is its end node's, a dirichlet end's the condition's.

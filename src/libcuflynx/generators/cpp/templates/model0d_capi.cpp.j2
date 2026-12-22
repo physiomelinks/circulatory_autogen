@@ -9,7 +9,9 @@
 //   values are read from the 0D model, "from_external" values are set into it (as libCellML
 //   external variables). A variable connected to several 0D modules has one value per module.
 // - whole runs for calibration (cf_set_constant, cf_set_initial_states, cf_set_tolerances,
-//   cf_run): set constants and initial states, run over output times, read the chosen states.
+//   cf_run): set constants and initial states, run over output times, read the chosen states;
+//   with cf_set_sensitivity_parameters and cf_run_sensitivities (CVODES), their derivatives with
+//   respect to some of the constants too.
 //
 // Every function returns 0 on success (or a value), and a negative number on failure with the
 // message in cf_last_error(); no C++ exception crosses this interface.
@@ -74,6 +76,7 @@ struct Handle
     std::vector<double> defaults;     // the initial states at the current constants
     std::vector<double> initial;      // the states cf_run starts from
     bool initialSet = false;          // set by cf_set_initial_states since the last constant
+    std::vector<size_t> sensParams;   // cf_set_sensitivity_parameters' constants, as variables indices
 };
 
 int fail(const std::string &message)
@@ -453,25 +456,54 @@ CF_EXPORT int cf_set_tolerances(void *handle, double rtol, double atol, double m
     return 0;
 }
 
-CF_EXPORT int cf_run(void *handle, double t0, const double *times, int n_times, const int *state_idx, int n_idx,
-                     double *out)
+namespace
 {
-    Handle *h = static_cast<Handle *>(handle);
+
+// cf_run, with the sensitivities to h->sensParams in outS when it is given.
+int runFrom(Handle *h, const char *name, double t0, const double *times, int n_times, const int *state_idx,
+            int n_idx, double *out, double *outS)
+{
     for (int k = 0; k < n_times; ++k) {
         if (!(times[k] >= (k ? times[k - 1] : t0))) {
-            return fail("cf_run: times must be increasing and from t0");
+            return fail(std::string(name) + ": times must be increasing and from t0");
         }
     }
     for (int j = 0; j < n_idx; ++j) {
         if (state_idx[j] < 0 || state_idx[j] >= static_cast<int>(N_STATES)) {
-            return fail("cf_run: bad state index");
+            return fail(std::string(name) + ": bad state index");
         }
     }
     try {
         prepare(h);
+{% if sensitivities %}
+#ifdef CF_CVODES
+        std::vector<double> yS0;
+        if (outS != nullptr) {
+            if (h->model.solver_0d != "CVODE") {
+                return fail(std::string(name) + ": sensitivities need the CVODE solver, not " + h->model.solver_0d);
+            }
+            if (h->sensParams.empty()) {
+                return fail(std::string(name) + ": no parameters (cf_set_sensitivity_parameters)");
+            }
+            h->model.sensParams = h->sensParams;
+            // initial states set by the caller do not depend on the constants
+            yS0 = h->initialSet ? std::vector<double>(h->sensParams.size() * N_STATES, 0.0)
+                                : h->model.initialSensitivities();
+        }
         h->model.resetTo(t0, h->initial.data());
+        if (outS != nullptr) {
+            h->model.startSensitivities(yS0);
+        } else if (h->model.solver_0d == "CVODE") {
+            h->model.stopSensitivities();
+        }
+#else
+        h->model.resetTo(t0, h->initial.data());
+#endif
+{% else %}
+        h->model.resetTo(t0, h->initial.data());
+{% endif %}
         h->inputsChanged = false;
-        int flag = h->model.run(times, n_times, state_idx, n_idx, out);
+        int flag = h->model.run(times, n_times, state_idx, n_idx, out, outS);
         refresh(h);
         if (flag != 0) {
             gLastError = h->model.lastError();
@@ -479,6 +511,67 @@ CF_EXPORT int cf_run(void *handle, double t0, const double *times, int n_times, 
         }
         return 0;
     } catch (const std::exception &e) {
-        return fail(std::string("cf_run: ") + e.what());
+        return fail(std::string(name) + ": " + e.what());
     }
+}
+
+} // namespace
+
+CF_EXPORT int cf_run(void *handle, double t0, const double *times, int n_times, const int *state_idx, int n_idx,
+                     double *out)
+{
+    return runFrom(static_cast<Handle *>(handle), "cf_run", t0, times, n_times, state_idx, n_idx, out, nullptr);
+}
+
+// The constants (cf_constant_index) cf_run_sensitivities differentiates by, n of them.
+CF_EXPORT int cf_set_sensitivity_parameters(void *handle, const int *constant_idx, int n)
+{
+{% if sensitivities %}
+#ifdef CF_CVODES
+    Handle *h = static_cast<Handle *>(handle);
+    if (n <= 0) {
+        return fail("cf_set_sensitivity_parameters: n must be positive");
+    }
+    std::vector<size_t> params;
+    for (int i = 0; i < n; ++i) {
+        if (constant_idx[i] < 0 || constant_idx[i] >= N_CONSTANTS) {
+            return fail("cf_set_sensitivity_parameters: bad constant index");
+        }
+        params.push_back(CONSTANTS[constant_idx[i]].index);
+    }
+    h->sensParams = params;
+    return 0;
+#else
+    (void)handle;
+    (void)constant_idx;
+    (void)n;
+    return fail("cf_set_sensitivity_parameters: this model was built without SUNDIALS' CVODES library");
+#endif
+{% else %}
+    (void)handle;
+    (void)constant_idx;
+    (void)n;
+    return fail("cf_set_sensitivity_parameters: no sensitivities, as {{ no_sensitivities }}");
+{% endif %}
+}
+
+// cf_run, and out_s[(k * n_params + i) * n_idx + j] = d(state state_idx[j])/d(parameter i) at times[k], for the
+// parameters of cf_set_sensitivity_parameters (n_params of them). Initial states set by cf_set_initial_states
+// count as independent of the constants; the default ones are differentiated. Needs the CVODE solver; models
+// with delays or exchanging values with external models have none.
+CF_EXPORT int cf_run_sensitivities(void *handle, double t0, const double *times, int n_times, const int *state_idx,
+                                   int n_idx, double *out, double *out_s)
+{
+{% if sensitivities %}
+#ifdef CF_CVODES
+    return runFrom(static_cast<Handle *>(handle), "cf_run_sensitivities", t0, times, n_times, state_idx, n_idx,
+                   out, out_s);
+#else
+    (void)handle; (void)t0; (void)times; (void)n_times; (void)state_idx; (void)n_idx; (void)out; (void)out_s;
+    return fail("cf_run_sensitivities: this model was built without SUNDIALS' CVODES library");
+#endif
+{% else %}
+    (void)handle; (void)t0; (void)times; (void)n_times; (void)state_idx; (void)n_idx; (void)out; (void)out_s;
+    return fail("cf_run_sensitivities: no sensitivities, as {{ no_sensitivities }}");
+{% endif %}
 }

@@ -46,9 +46,12 @@ class Capi:
                 ('cf_set_initial_states', [c.c_void_p, c.c_void_p, c.c_int], c.c_int),
                 ('cf_set_tolerances', [c.c_void_p, c.c_double, c.c_double, c.c_double, c.c_long], c.c_int),
                 ('cf_run', [c.c_void_p, c.c_double, c.c_void_p, c.c_int, c.c_void_p, c.c_int, c.c_void_p],
-                 c.c_int)]:
+                 c.c_int),
+                ('cf_set_sensitivity_parameters', [c.c_void_p, c.c_void_p, c.c_int], c.c_int),
+                ('cf_run_sensitivities', [c.c_void_p, c.c_double, c.c_void_p, c.c_int, c.c_void_p, c.c_int,
+                                          c.c_void_p, c.c_void_p], c.c_int)]:
             getattr(lib, name).argtypes, getattr(lib, name).restype = args, res
-        assert lib.cf_api_version() == 2
+        assert lib.cf_api_version() == 3
         self.h = lib.cf_create(b'')
         assert self.h, lib.cf_last_error()
         self.n = lib.cf_n_states()
@@ -81,6 +84,44 @@ class Capi:
                                out.ctypes.data)
         assert flag == 0 or not check, self.error()
         return (flag, out) if not check else out
+
+
+    def sensitivities(self, times, parameters, names=None, t0=0.0, check=True):
+        '''(flag, the states ``names`` at ``times``, their derivatives by the constants ``parameters``:
+        one row per time, then one per parameter).'''
+        idx = np.array([self.states.index(n) for n in names] if names else range(self.n), dtype=np.intc)
+        params = np.array([self.constants.index(p) for p in parameters], dtype=np.intc)
+        flag = self.lib.cf_set_sensitivity_parameters(self.h, params.ctypes.data, len(params))
+        if flag == 0:
+            times = np.ascontiguousarray(times, dtype=float)
+            out = np.full((len(times), len(idx)), np.nan)
+            out_s = np.full((len(times), len(params), len(idx)), np.nan)
+            flag = self.lib.cf_run_sensitivities(self.h, t0, times.ctypes.data, len(times), idx.ctypes.data,
+                                                 len(idx), out.ctypes.data, out_s.ctypes.data)
+        assert flag == 0 or not check, self.error()
+        return (flag, None, None) if flag else (flag, out, out_s)
+
+
+def assert_sensitivities_match_differences(capi, times, parameters, names, tolerance):
+    '''cf_run_sensitivities against central differences of cf_run (step 1e-4 of each value), relative to
+    each parameter's largest difference (the differences' own error is about 1e-5 at rtol 1e-10); a plain
+    cf_run afterwards is unchanged.'''
+    before = capi.run(times, names)
+    _, y, S = capi.sensitivities(times, parameters, names)
+    assert np.max(np.abs(y - before)) < 1e-6
+    for i, p in enumerate(parameters):
+        v = capi.lib.cf_get_constant(capi.h, capi.constants.index(p))
+        h = 1e-4 * abs(v)
+        capi.set(**{p: v + h})
+        up = capi.run(times, names)
+        capi.set(**{p: v - h})
+        down = capi.run(times, names)
+        capi.set(**{p: v})
+        fd = (up - down) / (2 * h)
+        assert np.max(np.abs(fd)) > 0, p
+        assert np.max(np.abs(S[:, i] - fd)) < tolerance * np.max(np.abs(fd)), p
+    assert np.array_equal(capi.run(times, names), before)
+    return S
 
 
 def _relay(tmp_path, delayed=False, **values):
@@ -188,12 +229,45 @@ def test_runs_on_one_handle_are_independent_of_each_other_and_of_failures(capi):
     assert np.array_equal(capi.run(TIMES, WATCH), first)
 
 
+def test_sensitivities_to_a_0d_constant_a_pde_coefficient_a_length_and_a_region_bound_match_differences(relay):
+    '''synapse/alpha (CellML), fibre_A/D and eps (PDE coefficients), fibre_A/L (a length: the spacing) and
+    fibre_B/L_syn (a region bound: the membrane weights), through the synapse in both directions.'''
+    capi = Capi(relay)
+    assert capi.lib.cf_set_tolerances(capi.h, 1e-10, 1e-12, 0.02, 500000) == 0
+    S = assert_sensitivities_match_differences(
+        capi, TIMES, ['synapse/alpha', 'fibre_A/D', 'fibre_A/eps', 'fibre_A/L', 'fibre_B/L_syn'], WATCH, 1e-4)
+    assert np.all(S[0] == 0.0)  # no initial state depends on them
+    # after initial states set by the caller, which count as independent of the constants
+    capi.start_from(capi.defaults())
+    assert np.all(capi.sensitivities(TIMES[:3], ['fibre_A/D'], WATCH)[2][0] == 0.0)
+
+
+def test_sensitivities_are_refused_without_cvode_or_parameters(relay):
+    capi = Capi(relay)
+    out = np.zeros((len(TIMES), 1))
+    one = np.zeros(1, dtype=np.intc)
+    flag = capi.lib.cf_run_sensitivities(capi.h, 0.0, TIMES.ctypes.data, len(TIMES), one.ctypes.data, 1,
+                                         out.ctypes.data, out.ctypes.data)
+    assert flag < 0 and 'no parameters (cf_set_sensitivity_parameters)' in capi.error()
+    assert capi.sensitivities(TIMES, [], WATCH, check=False)[0] < 0
+    assert 'n must be positive' in capi.error()
+    rk4 = capi.lib.cf_create(b'RK4')
+    params = np.array([capi.constants.index('fibre_A/D')], dtype=np.intc)
+    assert capi.lib.cf_set_sensitivity_parameters(rk4, params.ctypes.data, 1) == 0
+    flag = capi.lib.cf_run_sensitivities(rk4, 0.0, TIMES.ctypes.data, len(TIMES), one.ctypes.data, 1,
+                                         out.ctypes.data, out.ctypes.data)
+    assert flag < 0 and 'need the CVODE solver, not RK4' in capi.error()
+    capi.lib.cf_destroy(rk4)
+
+
 def test_a_delay_and_a_state_starting_at_a_constant_set_at_run_time_match_a_regenerated_model(tmp_path):
     '''The synapse reads fibre A's tip V (a PDE point value) delay ago; r starts at r_0.'''
     model = _relay(tmp_path / 'default', delayed=True)
     assert 'states[S_synapse_module_r] = variables[V_parameters_r_0_synapse];' in \
         (model / 'model0d.cpp').read_text()
     capi = Capi(model)
+    assert capi.sensitivities(TIMES, ['synapse/delay'], WATCH, check=False)[0] < 0
+    assert 'no sensitivities, as the model has delays' in capi.error()
     short = capi.run(TIMES, WATCH)
     capi.set(**{'synapse/delay': 1.5})
     later = capi.run(TIMES, WATCH)

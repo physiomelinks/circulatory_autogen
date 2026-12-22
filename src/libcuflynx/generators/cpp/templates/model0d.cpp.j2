@@ -79,6 +79,18 @@ static int cvodeRhs(sunrealtype voi_, N_Vector y, N_Vector yDot, void *userData)
                         model->variables);
     return 0;
 }
+{% if sensitivities %}
+#ifdef CF_CVODES
+
+static int cvodeSensRhs(int ns, sunrealtype t, N_Vector y, N_Vector yDot, N_Vector *yS, N_Vector *ySDot,
+                        void *userData, N_Vector tmp1, N_Vector tmp2)
+{
+    (void)ns;
+    (void)yDot;
+    return static_cast<Model0d *>(userData)->sensitivityRates(t, y, yS, ySDot, tmp1, tmp2);
+}
+#endif
+{% endif %}
 {% if pde %}
 
 static int cvodeJac(sunrealtype t, N_Vector y, N_Vector fy, SUNMatrix J, void *userData, N_Vector tmp1,
@@ -163,6 +175,16 @@ Model0d::Model0d()
 Model0d::~Model0d()
 {
 {% if solver == 'CVODE' %}
+{% if sensitivities %}
+#ifdef CF_CVODES
+    if (sensVectors != nullptr) {
+        N_VDestroyVectorArray(sensVectors, sensCount);
+    }
+    if (sensEwt != nullptr) {
+        N_VDestroy(sensEwt);
+    }
+#endif
+{% endif %}
     if (solver != nullptr) {
         CVodeFree(&solver);
     }
@@ -466,7 +488,7 @@ void Model0d::resetTo(double t0, const double *y)
     reinitialiseSolver();
 }
 
-int Model0d::run(const double *times, int nTimes, const int *idx, int nIdx, double *out)
+int Model0d::run(const double *times, int nTimes, const int *idx, int nIdx, double *out, double *outS)
 {
     gCurrentModel = this;
     lastError_.clear();
@@ -475,9 +497,43 @@ int Model0d::run(const double *times, int nTimes, const int *idx, int nIdx, doub
             out[k * nIdx + j] = s[idx[j]];
         }
     };
+{% if sensitivities %}
+#ifdef CF_CVODES
+    const int nS = outS != nullptr ? static_cast<int>(sensParams.size()) : 0;
+    if (outS != nullptr && (!sensOn || solver_0d != "CVODE")) {
+        lastError_ = "sensitivities need CVODE and startSensitivities after resetTo";
+        return -1;
+    }
+    auto recordS = [&](int k, N_Vector *vs) {
+        for (int i = 0; i < nS; ++i) {
+            const double *s = N_VGetArrayPointer_Serial(vs[i]);
+            for (int j = 0; j < nIdx; ++j) {
+                outS[(k * nS + i) * nIdx + j] = s[idx[j]];
+            }
+        }
+    };
+#else
+    if (outS != nullptr) {
+        lastError_ = "sensitivities need SUNDIALS' CVODES, which this model was not built with";
+        return -1;
+    }
+#endif
+{% else %}
+    if (outS != nullptr) {
+        lastError_ = "this model has no sensitivities";
+        return -1;
+    }
+{% endif %}
     int k = 0;
     for (; k < nTimes && times[k] <= voi + tolTime; ++k) {
         record(k, states);
+{% if sensitivities %}
+#ifdef CF_CVODES
+        if (nS) {
+            recordS(k, sensVectors);
+        }
+#endif
+{% endif %}
     }
     if (k == nTimes) {
         return 0;
@@ -487,6 +543,12 @@ int Model0d::run(const double *times, int nTimes, const int *idx, int nIdx, doub
         const sunrealtype tEnd = times[nTimes - 1];
         CVodeSetStopTime(solver, tEnd);
         N_Vector yk = N_VClone(y);
+{% if sensitivities %}
+#ifdef CF_CVODES
+        // sensVectors is CVodeSensInit's yS0, free to reuse for the output sensitivities
+        N_Vector *ykS = sensVectors;
+#endif
+{% endif %}
         long int steps = 0;
         int retries = 0;
         int flag = 0;
@@ -498,6 +560,14 @@ int Model0d::run(const double *times, int nTimes, const int *idx, int nIdx, doub
                 // as in solveOneStep: restart at the last good time (order 1, small step)
                 ++retries;
                 CVodeReInit(solver, voi, y);
+{% if sensitivities %}
+#ifdef CF_CVODES
+                if (nS) {
+                    CVodeGetSensDky(solver, voi, 0, ykS);
+                    CVodeSensReInit(solver, CV_STAGGERED, ykS);
+                }
+#endif
+{% endif %}
                 resetStepReport();
                 CVodeSetStopTime(solver, tEnd);
                 continue;
@@ -523,6 +593,14 @@ int Model0d::run(const double *times, int nTimes, const int *idx, int nIdx, doub
             for (; k < nTimes && times[k] <= voi + tolTime; ++k) {
                 CVodeGetDky(solver, std::min<sunrealtype>(times[k], voi), 0, yk);
                 record(k, N_VGetArrayPointer_Serial(yk));
+{% if sensitivities %}
+#ifdef CF_CVODES
+                if (nS) {
+                    CVodeGetSensDky(solver, std::min<sunrealtype>(times[k], voi), 0, ykS);
+                    recordS(k, ykS);
+                }
+#endif
+{% endif %}
                 steps = 0;
             }
         }
@@ -544,6 +622,131 @@ int Model0d::run(const double *times, int nTimes, const int *idx, int nIdx, doub
     return 0;
 }
 
+{% if sensitivities %}
+#ifdef CF_CVODES
+void Model0d::setConstant(size_t index, double value)
+{
+    variables[index] = value;
+    computeComputedConstants(voi, states, rates, variables);
+{% if pde %}
+    pdeParameters(variables);
+{% endif %}
+}
+
+std::vector<double> Model0d::initialSensitivities()
+{
+    const auto saved = constantOverrides;
+    const size_t nS = sensParams.size();
+    std::vector<double> yS(nS * N_STATES), plus(N_STATES);
+    for (size_t i = 0; i < nS; ++i) {
+        const double p = variables[sensParams[i]];
+        const double h = std::cbrt(DBL_EPSILON) * (p != 0.0 ? std::fabs(p) : 1.0);
+        for (double sign : {1.0, -1.0}) {
+            constantOverrides = saved;
+            auto it = std::find_if(constantOverrides.begin(), constantOverrides.end(),
+                                   [&](const std::pair<size_t, double> &c) { return c.first == sensParams[i]; });
+            if (it != constantOverrides.end()) {
+                it->second = p + sign * h;
+            } else {
+                constantOverrides.emplace_back(sensParams[i], p + sign * h);
+            }
+            initialiseVariablesAndComputeConstants();
+            for (size_t k = 0; k < N_STATES; ++k) {
+                if (sign > 0.0) {
+                    plus[k] = states[k];
+                } else {
+                    yS[i * N_STATES + k] = (plus[k] - states[k]) / (2.0 * h);
+                }
+            }
+        }
+    }
+    constantOverrides = saved;
+    initialiseVariablesAndComputeConstants();
+    return yS;
+}
+
+void Model0d::startSensitivities(const std::vector<double> &yS0)
+{
+    const int nS = static_cast<int>(sensParams.size());
+    if (sensEwt == nullptr) {
+        sensEwt = N_VClone(y);
+    }
+    const bool fresh = nS != sensCount;
+    if (fresh) {
+        if (sensVectors != nullptr) {
+            CVodeSensFree(solver);
+            N_VDestroyVectorArray(sensVectors, sensCount);
+        }
+        sensVectors = N_VCloneVectorArray(nS, y);
+        sensCount = nS;
+    }
+    sensPbar.resize(nS);
+    for (int i = 0; i < nS; ++i) {
+        std::copy(yS0.begin() + i * N_STATES, yS0.begin() + (i + 1) * N_STATES, N_VGetArrayPointer_Serial(sensVectors[i]));
+        const double p = variables[sensParams[i]];
+        sensPbar[i] = p != 0.0 ? std::fabs(p) : 1.0;
+    }
+    if (fresh) {
+        CVodeSensInit(solver, nS, CV_STAGGERED, cvodeSensRhs, sensVectors);
+    } else {
+        CVodeSensReInit(solver, CV_STAGGERED, sensVectors);
+    }
+    CVodeSensEEtolerances(solver);
+    CVodeSetSensErrCon(solver, SUNTRUE);
+    CVodeSetSensParams(solver, nullptr, sensPbar.data(), nullptr);
+    sensOn = true;
+}
+
+void Model0d::stopSensitivities()
+{
+    if (sensOn) {
+        CVodeSensToggleOff(solver);
+        sensOn = false;
+    }
+}
+
+int Model0d::sensitivityRates(double t, N_Vector yv, N_Vector *yS, N_Vector *ySdot, N_Vector tmp1, N_Vector tmp2)
+{
+    // A centred simultaneous difference quotient: one increment d for the states (along yS_i) and the constant,
+    // moving each by about cbrt(eps) relatively (the states measured as CVODE's error weights scale them, with
+    // atol / rtol the scale of a state near zero). CVODES' own increment moves the states by one error weight,
+    // where rounding swamps the quotient at tight tolerances and its steps collapse.
+    try {
+        const double *ys = N_VGetArrayPointer_Serial(yv);
+        double *yp = N_VGetArrayPointer_Serial(tmp1), *fp = N_VGetArrayPointer_Serial(tmp2);
+        CVodeGetErrWeights(solver, sensEwt);
+        const double delta = std::cbrt(DBL_EPSILON);
+        for (size_t i = 0; i < sensParams.size(); ++i) {
+            const size_t index = sensParams[i];
+            const double p = variables[index], pbar = sensPbar[i];
+            const double norm = N_VWrmsNorm(yS[i], sensEwt) * rtol; // yS_i relative to the states
+            const double d = norm > 0.0 ? std::fmin(delta / norm, pbar * delta) : pbar * delta;
+            const double *s = N_VGetArrayPointer_Serial(yS[i]);
+            double *out = N_VGetArrayPointer_Serial(ySdot[i]);
+            for (size_t k = 0; k < N_STATES; ++k) {
+                yp[k] = ys[k] + d * s[k];
+            }
+            setConstant(index, p + d);
+            computeRates(t, 0.0, yp, fp, variables);
+            for (size_t k = 0; k < N_STATES; ++k) {
+                yp[k] = ys[k] - d * s[k];
+            }
+            setConstant(index, p - d);
+            computeRates(t, 0.0, yp, out, variables);
+            setConstant(index, p);
+            for (size_t k = 0; k < N_STATES; ++k) {
+                out[k] = (fp[k] - out[k]) / (2.0 * d);
+            }
+        }
+    } catch (const std::exception &e) {
+        lastError_ = std::string("sensitivities: ") + e.what();
+        return -1;
+    }
+    return 0;
+}
+#endif
+
+{% endif %}
 // ---------------------------------------------------------------------------------------------
 // External-variable hooks (generated from the model's delays and api blocks)
 // ---------------------------------------------------------------------------------------------
