@@ -7,6 +7,11 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- CasADi calibrations (`casadi_python`, with `do_ad` or a gradient optimiser) evaluated every
+  sub-experiment at the last sub-experiment's `params_to_change` values when they differed
+  between sub-experiments, giving a wrong cost and gradient with no warning. Each
+  sub-experiment now uses its own, and a calibrated parameter that `params_to_change` sets
+  gets gradient 0 (#932).
 - **A model CA generated and PhLynx sent back resolves its instance parameters again.** PhLynx keeps
   CA's names (`C_aortic_root`) in its `instance_parameters` component; `aortic_root/C` now finds
   them, before a bare `C` that belongs to another instance. Before, setting or calibrating such a

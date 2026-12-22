@@ -1,0 +1,67 @@
+"""CasADi AD with params_to_change differing between sub-experiments (#932).
+
+Every sub-experiment's trajectory must carry its own params_to_change values: the cost graph
+is evaluated once, at the values set last, so it used to evaluate every sub-experiment at the
+last sub-experiment's gamma (cost 340.2 against 194.2 by simulation on this case)."""
+import json
+import os
+
+import numpy as np
+import pytest
+
+from libcuflynx.param_id.paramID import CVS0DParamID
+
+_INPUTS = os.path.join(os.path.dirname(__file__), 'test_inputs')
+_LV = 'Lotka_Volterra_module/'
+
+
+def _param_id(out, model, do_ad, method, calibrated):
+    obs = {'protocol_info': {'pre_times': [0.0], 'sim_times': [[1.0, 1.0]],
+                             'params_to_change': {_LV + 'gamma': [[3.0, 4.5]]}},
+           'data_items': [{'data_item_name': f'b{sub}', 'data_type': 'constant',
+                           'operation': 'mean', 'operands': [_LV + 'x'],
+                           'unit': 'dimensionless', 'weight': 1.0, 'value': 12.0, 'std': 0.5,
+                           'experiment_idx': 0, 'subexperiment_idx': sub,
+                           'plot_type': 'horizontal'} for sub in (0, 1)]}
+    obs_path = os.path.join(out, 'obs.json')
+    with open(obs_path, 'w') as f:
+        json.dump(obs, f)
+    with open(os.path.join(_INPUTS, 'Lotka_Volterra_forced_params_for_id.json')) as f:
+        params = json.load(f)
+    params['params'] = [row for row in params['params']
+                        if row['targets'][0].rpartition('/')[2] in calibrated]
+    params_path = os.path.join(out, 'params.json')
+    with open(params_path, 'w') as f:
+        json.dump(params, f)
+    return CVS0DParamID(
+        model, 'casadi_python', 'genetic_algorithm', False, 'Lotka_Volterra_forced',
+        params_for_id_path=params_path, param_id_obs_path=obs_path, sim_time=2.0,
+        pre_time=0.0, solver_info={'solver': 'casadi_integrator', 'method': method,
+                                   'max_step_size': 0.05},
+        dt=0.01, optimiser_options=None, do_ad=do_ad, DEBUG=False,
+        param_id_output_dir=out, resources_dir=_INPUTS).param_id
+
+
+@pytest.mark.integration
+@pytest.mark.solver
+@pytest.mark.parametrize('method', ['cvodes', 'bdf', 'semi_implicit_euler'])
+@pytest.mark.parametrize('calibrated', [('beta', 'delta'), ('beta', 'delta', 'gamma')],
+                         ids=['plain', 'gamma-overridden'])
+def test_each_sub_experiment_uses_its_own_params_to_change(method, calibrated, tmp_path):
+    pytest.importorskip('casadi')
+    from libcuflynx.generators.PythonGenerator import PythonGenerator
+    out = str(tmp_path)
+    model = PythonGenerator(os.path.join(_INPUTS, 'Lotka_Volterra_forced.cellml'),
+                            output_dir=out, module_name='lv_ptc', casadi_compat=True).generate()
+    numeric = _param_id(out, model, False, method, calibrated)
+    ad = _param_id(out, model, True, method, calibrated)
+    p = np.array([{'beta': 0.2, 'delta': 0.2, 'gamma': 3.0}[c] for c in calibrated])
+    assert float(np.asarray(ad.get_cost_ca(p)).ravel()[0]) == pytest.approx(
+        numeric.get_cost_from_params(p), rel=1e-6)
+    h = 1e-4
+    differences = [(numeric.get_cost_from_params(p + h * e)
+                    - numeric.get_cost_from_params(p - h * e)) / (2 * h)
+                   for e in np.eye(len(p))]
+    gradient = np.asarray(ad.get_gradient(p), dtype=float).ravel()
+    # gamma, set by params_to_change in every sub-experiment, moves no run: gradient 0
+    np.testing.assert_allclose(gradient, differences, rtol=1e-3, atol=1e-6)
