@@ -2,6 +2,9 @@
 discretised system's, and its solutions converge at the schemes' orders, as scipy's do in
 test_pde_definition.py.'''
 
+import dataclasses
+import math
+import os
 import shutil
 
 import numpy as np
@@ -10,7 +13,7 @@ import sympy as sp
 
 from libcuflynx.generators.cpp.batched import BatchedBuildError
 from libcuflynx.pde import load_pde_definition
-from libcuflynx.pde.cvode import LINEAR_SOLVERS, MethodOfLines
+from libcuflynx.pde.cvode import LINEAR_SOLVERS, MethodOfLines, point_value
 from libcuflynx.pde.definition import X, T
 from libcuflynx.pde.fd import FiniteDifference
 from libcuflynx.pde.verification import observed_orders
@@ -228,3 +231,44 @@ def test_a_membrane_on_a_region_ending_between_nodes_converges_with_the_grid(bui
     errors = np.abs(np.array(charge[:-1]) - charge[-1])
     orders = observed_orders([0.2 / n for n in counts[:-1]], errors)
     assert min(orders) > 0.9, (orders, errors)
+
+
+COUPLING_MODULES = os.path.join(os.path.dirname(__file__), 'data', 'pde_coupling', 'modules')
+RELAY_VALUES = {'D': 1.0, 'L': 2.0, 'eps': 0.01, 'I_stim': 0.0, 'L_stim': 0.2, 'r_syn': 0.0,
+                'g_syn': 1.0, 'E_syn': 1.0, 'L_syn': 0.2}
+
+
+def _point_at(name, values, nodes, x=None):
+    '''The point value of definition ``name`` on a cell grid of ``nodes`` nodes, read at ``x``
+    (default: its point), and the grid.'''
+    pde = load_pde_definition(os.path.join(COUPLING_MODULES, name)).with_values(values)
+    system = FiniteDifference(pde, nodes, {'default': {'order': 2}}, 'cell').discretise()
+    o = system.point_values[0]
+    if x is not None:
+        o = dataclasses.replace(o, x=sp.sympify(x))
+    grid = next(g for g in system.grids if g.name == o.domain)
+    p = {s: v for s, v in zip(system.parameters, system.defaults)}
+    xs = [float(xi.subs(p)) for xi in grid.x]
+    _, value = point_value(o, grid, float(o.x.subs(p)), xs)
+    return value.subs(p), grid, xs
+
+
+def test_a_point_value_between_an_end_node_and_its_face_meets_the_boundary_condition():
+    # a sealed end: the face value is the end node's, not extrapolated from the two last nodes
+    value, grid, _ = _point_at('relay_fibre_pde.json', RELAY_VALUES, 10)
+    assert sp.simplify(value - grid.values[('V', 9)]) == 0
+    value, grid, _ = _point_at('relay_fibre_pde.json', RELAY_VALUES, 10, x=0)
+    assert sp.simplify(value - grid.values[('V', 0)]) == 0
+    # a dirichlet end: the face value is the condition's
+    tube = {'v': 1.0, 'D': 0.1, 'k': 0.5, 'L': 1.0, 'c_in': 0.7}
+    value, _, _ = _point_at('tube_transport_pde.json', tube, 8, x=0)
+    assert float(value) == pytest.approx(0.7)
+    # past the last node, a smooth sealed field is read to second order
+    errors, spacings = [], []
+    for n in (10, 20, 40):
+        x = 2.0 - 2.0 / n / 4
+        value, grid, xs = _point_at('relay_fibre_pde.json', RELAY_VALUES, n, x=x)
+        nodes = {grid.values[('V', i)]: math.cos(math.pi * xi / 2.0) for i, xi in enumerate(xs)}
+        errors.append(abs(float(value.subs(nodes)) - math.cos(math.pi * x / 2.0)))
+        spacings.append(2.0 / n)
+    assert min(observed_orders(spacings, errors)) > 1.7, errors

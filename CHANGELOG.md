@@ -18,6 +18,9 @@ next release; add to that section as you land a change.
   `end`) or a 2D `rectangle` (boundaries `left`, `right`, `bottom`, `top`); regions are
   subdomains of the same shape and points are coordinates. A 2D definition is discretised by
   finite elements on quadrilaterals, on its own (not yet as a module of a C++ model) (#901).
+- A PDE point value read between a domain's end node and its end face (the cell grid's last
+  half cell) is interpolated with the ghost node the boundary condition gives, so it meets the
+  condition: a sealed end's face value is its end node's, a dirichlet end's the condition's.
 - A working dir tracked by git can keep one copy of each input (`cuflynx_study.keep_one_copy`,
   recorded as `"copies": "one"` in `inputs/index.json`): an input inside it, or inside a study
   nested in it, is used where it is, one outside it has one folder `inputs/<kind>/<its name>/`
