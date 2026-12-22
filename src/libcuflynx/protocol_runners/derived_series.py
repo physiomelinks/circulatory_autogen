@@ -8,12 +8,16 @@ operands. An entry's value may be a series or a scalar.
 
 - **operands** name model variables (``'time'`` included), earlier entries, or a glob pattern
   (``axon/V__cable_*``), which becomes one 2D array (one row per matching variable, ordered by
-  the number in the name, not as text).
+  the number in the name, not as text). A pattern matches a component written with or without
+  ``_module``, and never a variable named ``time``.
 - **operation** is any operation func (core, shipped, or from ``operation_funcs_external_path``),
   called as ``func(*operands, **kwargs)``.
 - **operation_kwargs** values are passed as given, except a string naming an earlier entry
-  (its value) or a parameter (its value in this sub-experiment: ``params_to_change``, else the
-  calibrated value, else the model's).
+  (its value) or a string with ``/`` or ``.`` naming a model variable, in any spelling the
+  solver accepts (its value in this sub-experiment: ``params_to_change``, else the calibrated
+  value, else the model's). Any other string is passed as text; a ``/`` name that is not in the
+  model, or names a state, is refused. Under CasADi ``do_ad`` a calibrated parameter is its
+  symbol, so the gradient includes it.
 - **reject_if_true**: a truthy value rejects the run; it then counts as a failed simulation
   (an infinite cost in calibration, NaN in Sobol SA).
 """
@@ -38,6 +42,16 @@ def _natural_key(name):
 
 def _slash(name):
     return name.replace('.', '/')
+
+
+def _spellings(name):
+    """``name`` with its component written with and without ``_module``, so a pattern matches
+    whichever spelling a solver lists."""
+    comp, sep, var = name.partition('/')
+    if not sep:
+        return [name]
+    bare = comp[:-len('_module')] if comp.endswith('_module') else comp
+    return [name, f'{bare}/{var}', f'{bare}_module/{var}']
 
 
 def check_derived_series(entries, item_names=()):
@@ -71,10 +85,12 @@ class DerivedSeries:
         self.entries = entries
         self.names = [entry['name'] for entry in entries]
         self._sim_helper = sim_helper
+        self._resolve = getattr(sim_helper, '_resolve_name', None)
+        self._keys = {}
         variable_names = [n for n in map(_slash, sim_helper.get_all_variable_names())
                           if n != 'time']
         for idx, name in enumerate(self.names):
-            if _slash(name) in variable_names or name == 'time':
+            if name == 'time' or _slash(name) in variable_names or self._resolves(name):
                 raise CAInputError(
                     f"derived_series[{idx}] ({name!r}): the name is a model variable or "
                     f"parameter, which it would hide; give the entry another name.")
@@ -90,8 +106,11 @@ class DerivedSeries:
                 if operand in self.names[:idx]:
                     operands.append(('derived', operand))
                 elif _GLOB_CHARS & set(operand):
-                    matched = sorted(fnmatch.filter(variable_names, _slash(operand)),
-                                     key=_natural_key)
+                    matched = sorted(
+                        (n for n in variable_names if n.rpartition('/')[2] != 'time'
+                         and any(fnmatch.fnmatchcase(each, _slash(operand))
+                                 for each in _spellings(n))),
+                        key=_natural_key)
                     if not matched:
                         raise CAInputError(
                             f"derived_series[{idx}] ({entry['name']!r}): no model variable "
@@ -134,33 +153,65 @@ class DerivedSeries:
             values[entry['name']] = value
         return values
 
+    def _resolves(self, name):
+        return self._resolve is not None and self._key(name)[0] is not None
+
+    def _key(self, name):
+        """The solver's (kind, id) of a model name, the same for all its spellings; (None, name)
+        when it does not resolve."""
+        if name not in self._keys:
+            key = self._resolve(name) if self._resolve is not None else (None, None)
+            self._keys[name] = key if key[0] is not None else (None, name)
+        return self._keys[name]
+
     def _kwarg(self, entry, val, values, param_values):
         if not isinstance(val, str):
             return val
         if val in values:
             return values[val]
-        if val in param_values:
-            value = param_values[val]
+        if '/' not in val and '.' not in val:
+            return val   # plain text
+        key = self._key(val)
+        if key[0] in ('state', 'alg'):
+            raise CAInputError(
+                f"derived series {entry['name']!r}: kwarg {val!r} is a state or a computed "
+                f"variable, which has no single value; pass it as an operand instead.")
+        by_key = {self._key(name): value for name, value in param_values.items()}
+        if key in by_key:
+            value = by_key[key]
         else:
             try:
                 value = self._sim_helper.get_init_param_vals([val])[0]
             except (ValueError, KeyError):
-                return val   # a plain string kwarg
+                if '/' in val:
+                    raise CAInputError(
+                        f"derived series {entry['name']!r}: kwarg {val!r} names no model "
+                        f"variable or parameter.") from None
+                return val   # text with a '.', such as a file name
         if isinstance(value, str):
             raise CAInputError(
                 f"derived series {entry['name']!r}: kwarg parameter {val!r} follows the protocol "
                 f"trace {value!r} here, so it has no single value.")
-        return value
+        if not isinstance(value, (list, tuple, np.ndarray, int, float, np.number)):
+            return value   # a symbol (CasADi do_ad)
+        value = np.asarray(value)
+        return value.item() if value.size == 1 else value
 
 
 def current_param_values(protocol_info, exp_idx, sub_idx, id_param_names=None,
-                         id_param_vals=None):
+                         id_param_vals=None, symbol_of=None):
     """``{name: value}`` of the parameters a sub-experiment sets: the calibrated ones, then its
-    ``params_to_change`` (which win, as they are set after)."""
+    ``params_to_change`` (which win, as they are set after).
+
+    ``symbol_of(name)``, when given, is a calibrated parameter's symbol (CasADi ``do_ad``) or
+    None; a symbol stands in for the number so the gradient includes it.
+    """
     values = {}
     for names, val in zip(id_param_names or [], id_param_vals if id_param_vals is not None
                           else []):
-        values.update(pair_names_with_values(names, val))
+        for name, number in pair_names_with_values(names, val):
+            symbol = symbol_of(name) if symbol_of is not None else None
+            values[name] = number if symbol is None else symbol
     for name, per_exp in (protocol_info.get('params_to_change') or {}).items():
         for each in as_name_list(name):
             values[each] = per_exp[exp_idx][sub_idx]

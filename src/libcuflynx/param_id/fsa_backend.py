@@ -22,6 +22,7 @@ import warnings
 
 import numpy as np
 
+from libcuflynx.errors import CAInputError
 from libcuflynx.param_id.operation_funcs import resolve_operation_kwargs
 from libcuflynx.parsers.PrimitiveParsers import modifier_weights_by_index, param_entry_labels
 
@@ -267,6 +268,13 @@ def ensure_setup(pid):
         for v in operands:
             if v not in dep_names:
                 dep_names.append(v)
+    derived = [n for n in dep_names
+               if n in {e['name'] for e in (pid.protocol_info or {}).get('derived_series') or []}]
+    if derived:
+        raise CAInputError(
+            f"CVODES forward sensitivities (CVODE_myokit with do_ad) cannot differentiate "
+            f"through the derived series {derived} the data items read. Set do_ad to false "
+            f"(finite differences), or use model_type casadi_python.")
     pid._fsa_dependent_names = dep_names
 
     # enable_fsa rebuilds the Simulation; preserve any offline warmup default state.

@@ -13,8 +13,10 @@ next release; add to that section as you land a change.
   as an operand and saved with the model outputs, in calibration, sensitivity analysis and
   predictions alike. Operands are model variables, `time`, earlier entries, or a glob pattern
   (`axon/V__cable_*`) passed as one 2D array ordered by the number in each name; a string
-  kwarg naming an earlier entry or a parameter is its value in that sub-experiment. A true
-  `reject_if_true` entry fails the run (infinite cost) (#931).
+  kwarg naming an earlier entry, or a parameter in any spelling (`comp/var`, `comp.var`, with
+  or without `_module`), is its value in that sub-experiment, and is differentiated under
+  CasADi `do_ad`. A true `reject_if_true` entry fails the run (infinite cost). Myokit forward
+  sensitivities refuse a cost that reads a derived series (#931).
 - A 1D PDE can be a module of a C++ model (`model_type: cpp`): a module config entry with
   `"module_format": "pde"` names a PDE definition (`<name>_pde.json`, schema
   `pde_definition.schema.json`), discretised by finite differences (or, on its own, by finite

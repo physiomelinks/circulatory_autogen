@@ -1534,11 +1534,11 @@
             "type": "string",
             "pattern": "\\S"
           },
-          "description": "Required. Model variables ('component/variable', or 'time'), earlier derived_series names, or a glob pattern ('axon/V__cable_*') passed as one 2D array with a row per matching variable, ordered by the number in its name."
+          "description": "Required. Model variables ('component/variable', or 'time'), earlier derived_series names, or a glob pattern ('axon/V__cable_*') passed as one 2D array with a row per matching variable, ordered by the number in its name. A pattern matches a component written with or without '_module', and never a variable named time."
         },
         "operation_kwargs": {
           "type": "object",
-          "description": "Keyword arguments for the operation. A string naming an earlier derived_series is its value, one naming a parameter is the parameter's value in that sub-experiment; any other value is passed as it is. Default: none."
+          "description": "Keyword arguments for the operation. A string naming an earlier derived_series is its value; one with '/' or '.' naming a model parameter, in any spelling the solver accepts, is the parameter's value in that sub-experiment (a '/' name not in the model, or naming a state, is refused); any other value, including text without '/' or '.', is passed as it is. Default: none."
         },
         "unit": {
           "type": "string",

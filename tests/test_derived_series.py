@@ -275,3 +275,182 @@ def test_a_rejected_run_has_an_infinite_cost(temp_output_dir):
                 'operands': ['Lotka_Volterra_module/x'], 'reject_if_true': True}]
     pid, mid = _lv_param_id(temp_output_dir, derived)
     assert pid.get_cost_from_params(mid) == np.inf
+
+
+# ---------------------------------------------------------------------------
+# Names across solvers (Lotka-Volterra): every spelling of a model name means the same thing
+# ---------------------------------------------------------------------------
+_LV = 'Lotka_Volterra_module/'
+_GAMMA_SPELLINGS = (_LV + 'gamma', 'Lotka_Volterra_module.gamma', 'Lotka_Volterra/gamma')
+_SOLVERS = ['CVODE_myokit', 'BE_batched_c', 'casadi_integrator', 'solve_ivp',
+            pytest.param('CVODE_libopencor', marks=pytest.mark.need_libopencor)]
+
+
+@pytest.fixture(scope='module')
+def lv_helper(request, tmp_path_factory):
+    """A function giving a fresh Lotka-Volterra helper for the solver named."""
+    from libcuflynx.solver_wrappers import get_simulation_helper
+    cellml = os.path.join(_INPUTS, 'Lotka_Volterra_forced.cellml')
+    info = {'MaximumStep': 0.05, 'MaximumNumberOfSteps': 50000}
+    generated = {}
+
+    def make(solver):
+        if solver in ('casadi_integrator', 'solve_ivp'):
+            from libcuflynx.generators.PythonGenerator import PythonGenerator
+            model_type = 'casadi_python' if solver == 'casadi_integrator' else 'python'
+            if model_type not in generated:
+                generated[model_type] = PythonGenerator(
+                    cellml, output_dir=str(tmp_path_factory.mktemp(model_type)),
+                    module_name='lv_' + model_type,
+                    casadi_compat=model_type == 'casadi_python').generate()
+            return get_simulation_helper(
+                generated[model_type], solver, model_type, 0.01, 1.0,
+                {'solver': solver, 'method': 'cvodes' if solver == 'casadi_integrator'
+                 else 'RK45', **(info if solver == 'casadi_integrator' else {})})
+        return get_simulation_helper(cellml, solver, 'cellml', 0.01, 1.0,
+                                     {**info, 'solver': solver})
+    return make
+
+
+def _lv_funcs(seen):
+    def record(x, w=None):
+        seen.append(w)
+        return np.asarray(x, dtype=float)
+
+    def rows(V):
+        seen.append(np.shape(V))
+        return V[0]
+    return {**get_operation_funcs_dict_for_mode('numpy'), 'record': record, 'rows': rows}
+
+
+def _lv_run(sim, entries, seen, **kwargs):
+    seen.clear()
+    protocol = {'pre_times': [0.0], 'sim_times': [[1.0]],
+                'params_to_change': kwargs.pop('params_to_change', {}), 'derived_series': entries}
+    ok, _, _, _ = ProtocolExecutor(sim, _lv_funcs(seen)).run_protocol(
+        protocol, result_variables=[[_LV + 'x']], **kwargs)
+    assert ok
+    return seen
+
+
+@pytest.mark.integration
+@pytest.mark.solver
+@pytest.mark.parametrize('solver', _SOLVERS)
+def test_a_kwarg_reads_a_parameter_in_any_spelling_on_every_solver(lv_helper, solver):
+    seen = []
+    for spelling in _GAMMA_SPELLINGS:
+        entry = [{'name': 'd', 'operation': 'record', 'operands': [_LV + 'x'],
+                  'operation_kwargs': {'w': spelling}}]
+        for kwargs, want in [({}, 3.0),
+                             ({'id_param_names': [[_LV + 'gamma']], 'id_param_vals': [4.0]}, 4.0),
+                             ({'params_to_change': {_LV + 'gamma': [[5.0]]}}, 5.0)]:
+            value = _lv_run(lv_helper(solver), copy.deepcopy(entry), seen, **kwargs)[0]
+            assert isinstance(value, float) and value == pytest.approx(want), (spelling, kwargs)
+
+
+@pytest.mark.integration
+@pytest.mark.solver
+@pytest.mark.parametrize('solver', _SOLVERS)
+def test_kwarg_text_and_patterns_mean_the_same_on_every_solver(lv_helper, solver):
+    sim, seen = lv_helper(solver), []
+
+    def kwarg(text):
+        return _lv_run(sim, [{'name': 'd', 'operation': 'record', 'operands': [_LV + 'x'],
+                              'operation_kwargs': {'w': text}}], seen)[0]
+    # Text without '/' or '.' is text, even when it is a model variable's short name.
+    for text in ('x', 'alpha', 'linear'):
+        assert kwarg(text) == text
+    for text, match in (('a/b', 'names no model variable'), (_LV + 'y', 'state')):
+        with pytest.raises(CAInputError, match=match):
+            kwarg(text)
+    # A pattern matches either spelling of the component, and never time.
+    for pattern in (_LV + '?', 'Lotka_Volterra/?'):
+        assert _lv_run(sim, [{'name': 'd', 'operation': 'rows', 'operands': [pattern]}],
+                       seen) == [(2, 101)], pattern
+    with pytest.raises(CAInputError, match='no model variable'):
+        _lv_run(sim, [{'name': 'd', 'operation': 'rows', 'operands': ['*time*']}], seen)
+
+
+@pytest.mark.integration
+@pytest.mark.solver
+@pytest.mark.parametrize('solver', _SOLVERS)
+def test_an_entry_named_like_a_model_variable_in_any_spelling_is_refused(lv_helper, solver):
+    sim = lv_helper(solver)
+    for name in ('Lotka_Volterra_module/x', 'Lotka_Volterra_module.x', 'Lotka_Volterra/x',
+                 'Lotka_Volterra_module/alpha', 'Lotka_Volterra_module.alpha',
+                 'Lotka_Volterra/alpha', 'time'):
+        with pytest.raises(CAInputError, match='is a model variable'):
+            _lv_run(sim, [{'name': name, 'operation': 'max', 'operands': [_LV + 'x']}], [])
+
+
+# ---------------------------------------------------------------------------
+# Gradients
+# ---------------------------------------------------------------------------
+def _lv_kwarg_param_id(output_dir, model, model_type, solver_info, do_ad):
+    """Lotka-Volterra calibrated on mean(2 gamma x), gamma being a calibrated parameter."""
+    from libcuflynx.param_id.paramID import CVS0DParamID
+    funcs = os.path.join(str(output_dir), 'funcs.py')
+    with open(funcs, 'w') as f:
+        f.write('def scaled(x, w):\n    return 2 * w * x\n')
+    obs = {'protocol_info': {'pre_times': [0.0], 'sim_times': [[2.0]], 'params_to_change': {}},
+           'derived_series': [{'name': 'dx', 'operation': 'scaled', 'operands': [_LV + 'x'],
+                               'operation_kwargs': {'w': 'Lotka_Volterra/gamma'}}],
+           'data_items': [{'data_item_name': name, 'data_type': 'constant', 'operation': 'mean',
+                           'operands': [operand], 'unit': 'dimensionless', 'weight': 1.0,
+                           'value': 12.0, 'std': 0.5, 'experiment_idx': 0,
+                           'subexperiment_idx': 0, 'plot_type': 'horizontal'}
+                          for name, operand in (('a', _LV + 'x'), ('b', 'dx'))]}
+    obs_path = os.path.join(str(output_dir), f'obs_{model_type}.json')
+    with open(obs_path, 'w') as f:
+        json.dump(obs, f)
+    return CVS0DParamID(
+        model, model_type, 'genetic_algorithm', False, 'Lotka_Volterra_forced',
+        params_for_id_path=os.path.join(_INPUTS, 'Lotka_Volterra_forced_params_for_id.json'),
+        param_id_obs_path=obs_path, sim_time=2.0, pre_time=0.0, solver_info=solver_info,
+        dt=0.01, optimiser_options=None, do_ad=do_ad, DEBUG=False,
+        param_id_output_dir=str(output_dir), resources_dir=_INPUTS,
+        operation_funcs_external_path=funcs).param_id
+
+
+@pytest.mark.integration
+@pytest.mark.solver
+def test_casadi_ad_differentiates_a_kwarg_naming_a_calibrated_parameter(temp_output_dir):
+    from libcuflynx.generators.PythonGenerator import PythonGenerator
+    model = PythonGenerator(os.path.join(_INPUTS, 'Lotka_Volterra_forced.cellml'),
+                            output_dir=str(temp_output_dir), module_name='lv_ad',
+                            casadi_compat=True).generate()
+    info = {'solver': 'casadi_integrator', 'method': 'cvodes', 'max_step_size': 0.05}
+    ad = _lv_kwarg_param_id(temp_output_dir, model, 'casadi_python', info, True)
+    numeric = _lv_kwarg_param_id(temp_output_dir, model, 'casadi_python', info, False)
+    h = 1e-4
+    # The graph is built at gamma 3, then evaluated at 4: gamma is a symbol in it, not 3.
+    for gamma in (3.0, 4.0):
+        p = np.array([5.0, 0.2, 0.2, gamma])
+        gradient = np.asarray(ad.get_gradient(p), dtype=float).ravel()
+        assert float(np.asarray(ad.get_cost_ca(p)).ravel()[0]) == pytest.approx(
+            numeric.get_cost_from_params(p), rel=1e-6)
+        differences = [(numeric.get_cost_from_params(p + h * e)
+                        - numeric.get_cost_from_params(p - h * e)) / (2 * h) for e in np.eye(4)]
+        np.testing.assert_allclose(gradient, differences, rtol=1e-3)
+
+
+@pytest.mark.integration
+@pytest.mark.solver
+def test_myokit_fsa_refuses_a_derived_series_in_the_cost(temp_output_dir):
+    pid = _lv_kwarg_param_id(
+        temp_output_dir, os.path.join(_INPUTS, 'Lotka_Volterra_forced.cellml'), 'cellml',
+        {'solver': 'CVODE_myokit', 'MaximumStep': 0.05, 'MaximumNumberOfSteps': 50000}, True)
+    with pytest.raises(CAInputError, match="derived series \\['dx'\\]"):
+        pid.get_gradient(np.array([5.0, 0.2, 0.2, 3.0]))
+
+
+def test_the_casadi_graph_is_rebuilt_when_the_derived_series_change():
+    from types import SimpleNamespace
+    from libcuflynx.param_id.casadi_backend import functions_cache_key
+    entry = {'name': 'd', 'operation': 'scaled', 'operands': ['a/x'],
+             'operation_kwargs': {'w': 2.0}}
+    pid = SimpleNamespace(protocol_info={'derived_series': [entry]}, obs_info={}, cost_type='mse',
+                          dt=0.01, solver_info={})
+    before = functions_cache_key(pid, ['a/b'], False)
+    entry['operation_kwargs']['w'] = 3.0
+    assert functions_cache_key(pid, ['a/b'], False) != before
