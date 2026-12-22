@@ -18,7 +18,9 @@ next release; add to that section as you land a change.
   CasADi `do_ad`. A true `reject_if_true` entry fails the run (infinite cost), except in
   CasADi's symbolic cost (gradient optimisers, `do_ad`) and AADC gradients, which refuse a
   `reject_if_true` entry with an error: calibrate those with CMA-ES or the genetic algorithm.
-  Myokit forward sensitivities and AADC refuse a cost that reads a derived series (#931).
+  Myokit forward sensitivities and AADC refuse a cost that reads a derived series. Emulators
+  learn items that read derived series like any other (training simulates the model); they
+  cannot apply `reject_if_true`, and training warns when an entry has it (#931).
 - Built-in operations for derived series: `expression` (arithmetic on parameters and earlier
   entries), `arrival_slope` (1 / conduction velocity along a cable), `gaussian_delay_convolution`
   (a signal spread by Gaussian conduction delays, legs in series) and `weighted_sum`. A derived

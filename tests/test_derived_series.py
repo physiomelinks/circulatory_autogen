@@ -231,11 +231,13 @@ def test_the_parser_refuses_bad_entries(change, match):
 _INPUTS = os.path.join(os.path.dirname(__file__), 'test_inputs')
 
 
-def _lv_param_id(output_dir, derived, extra_items=(), do_ad=False):
+def _lv_param_id(output_dir, derived, extra_items=(), do_ad=False, keep_items=None):
     from libcuflynx.param_id.paramID import CVS0DParamID
     with open(os.path.join(_INPUTS, 'Lotka_Volterra_forced_cross_exp_obs_data.json')) as f:
         obs = json.load(f)
     obs['derived_series'] = derived
+    if keep_items is not None:
+        obs['data_items'] = [i for i in obs['data_items'] if i['data_item_name'] in keep_items]
     obs['data_items'] += list(extra_items)
     obs_path = os.path.join(str(output_dir), 'obs_data.json')
     with open(obs_path, 'w') as f:
@@ -551,3 +553,39 @@ def test_refuse_derived_operands_needs_nothing_without_derived_series():
     from libcuflynx.protocol_runners.derived_series import refuse_derived_operands
     refuse_derived_operands(SimpleNamespace(protocol_info={}), 'AADC', rejects_too=True)
     refuse_derived_operands(SimpleNamespace(), 'AADC')
+
+
+
+# ---------------------------------------------------------------------------
+# Emulators: trained on the simulated features, derived items included
+# ---------------------------------------------------------------------------
+@pytest.mark.integration
+@pytest.mark.solver
+def test_an_emulator_trains_on_items_that_read_a_derived_series(temp_output_dir):
+    """The training targets are the cost's features, so an item reading a derived series is
+    learned like any other; the trained emulator predicts it without computing the series."""
+    from libcuflynx.param_id.fd_backend import observable_features
+    from libcuflynx.param_id.paramID import emulated_feature_labels
+    derived = [{'name': 'prey_peak', 'operation': 'max',
+                'operands': ['Lotka_Volterra_module/x']}]
+    item = {'data_item_name': 'peak prey from derived', 'data_type': 'constant',
+            'operation': 'max', 'operands': ['prey_peak'], 'unit': 'dimensionless',
+            'weight': 1.0, 'value': 21.6, 'std': 0.5, 'experiment_idx': 1,
+            'subexperiment_idx': 0, 'plot_type': 'horizontal'}
+    pid, mid = _lv_param_id(temp_output_dir, derived, [item], keep_items={'peak prey, forced'})
+    features = dict(zip(emulated_feature_labels(pid.obs_info), observable_features(pid, mid)))
+    assert features['peak prey from derived'] == pytest.approx(features['peak prey, forced'])
+
+
+@pytest.mark.integration
+@pytest.mark.solver
+def test_emulator_training_warns_that_it_cannot_reject_and_drops_rejected_samples(
+        temp_output_dir):
+    from libcuflynx.emulators.emulator_trainer import EmulatorTrainer
+    from libcuflynx.param_id.fd_backend import observable_features
+    derived = [{'name': 'prey_alive', 'operation': 'max',
+                'operands': ['Lotka_Volterra_module/x'], 'reject_if_true': True}]
+    pid, mid = _lv_param_id(temp_output_dir, derived)
+    with pytest.warns(UserWarning, match="cannot reject a run itself"):
+        EmulatorTrainer(pid, {})
+    assert observable_features(pid, mid) is None
