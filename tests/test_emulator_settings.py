@@ -174,6 +174,20 @@ _FINGERPRINT_INPUTS = (
 )
 
 
+def test_fingerprint_changes_with_derived_series_and_not_without_them():
+    """An edited derived series changes what an item reading it means; a protocol without
+    derived series keeps the digest bundles were trained with."""
+    param_id_info, obs_info, protocol_info = _FINGERPRINT_INPUTS
+    base = fingerprint(param_id_info, obs_info, protocol_info)
+    assert fingerprint(param_id_info, obs_info, dict(protocol_info, derived_series=[])) == base
+    peak = [{'name': 'peak', 'operation': 'max', 'operands': ['comp/x']}]
+    with_peak = fingerprint(param_id_info, obs_info, dict(protocol_info, derived_series=peak))
+    assert with_peak != base
+    trough = [dict(peak[0], operation='min')]
+    assert fingerprint(param_id_info, obs_info,
+                       dict(protocol_info, derived_series=trough)) != with_peak
+
+
 def _generated_python_model(tmp_path, prefix):
     from libcuflynx.generators.PythonGenerator import PythonGenerator
     cellml = os.path.join(os.path.dirname(__file__), 'test_inputs', 'scaling_native.cellml')

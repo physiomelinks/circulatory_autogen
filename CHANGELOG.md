@@ -18,7 +18,9 @@ next release; add to that section as you land a change.
   CasADi `do_ad`. A true `reject_if_true` entry fails the run (infinite cost), except in
   CasADi's symbolic cost (gradient optimisers, `do_ad`) and AADC gradients, which refuse a
   `reject_if_true` entry with an error: calibrate those with CMA-ES or the genetic algorithm.
-  Myokit forward sensitivities and AADC refuse a cost that reads a derived series (#931).
+  Myokit forward sensitivities and AADC refuse a cost that reads a derived series. Emulators
+  learn items that read derived series like any other (training simulates the model); they
+  cannot apply `reject_if_true`, and training warns when an entry has it (#931).
 - A 1D PDE can be a module of a C++ model (`model_type: cpp`): a module config entry with
   `"module_format": "pde"` names a PDE definition (`<name>_pde.json`, schema
   `pde_definition.schema.json`), discretised by finite differences (or, on its own, by finite
