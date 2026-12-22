@@ -23,6 +23,8 @@ import hashlib
 
 import numpy as np
 
+from libcuflynx.protocol_runners.derived_series import refuse_symbolic_rejects
+
 try:
     import casadi as ca
 except ImportError:
@@ -203,6 +205,7 @@ def fold_entry_rows(matrix, entry_map, n_entries):
 
 def build_functions(pid, param_names, param_vals=None, get_all_series=False):
     require_casadi()
+    refuse_symbolic_rejects(getattr(pid, 'protocol_info', None))
     # Flat member names + expanded values: a modifier's theta becomes fn(theta, baseline_i)
     # per target, exactly as the numeric protocol run does (expand_modifier_param_vals), so
     # the symbolic evaluation point and the simulated one are the same point.

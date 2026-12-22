@@ -12,6 +12,7 @@ import re
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 from libcuflynx.errors import CAInputError
+from libcuflynx.protocol_runners.derived_series import rejecting_entries
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -249,7 +250,8 @@ class ParamIDPlotOutputs:
         model_type = self.client.model_type
         best = param_id.best_param_vals
 
-        if model_type == "casadi_python":
+        # The symbolic graph cannot apply reject_if_true; the simulated path below can.
+        if model_type == "casadi_python" and not rejecting_entries(self.client.protocol_info):
             _cost = param_id.get_cost_ca(best)
             return param_id.get_obs_ca(best, get_all_series=True)
 

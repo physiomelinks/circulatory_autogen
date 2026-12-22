@@ -386,15 +386,22 @@ def test_an_entry_named_like_a_model_variable_in_any_spelling_is_refused(lv_help
 # ---------------------------------------------------------------------------
 # Gradients
 # ---------------------------------------------------------------------------
-def _lv_kwarg_param_id(output_dir, model, model_type, solver_info, do_ad):
-    """Lotka-Volterra calibrated on mean(2 gamma x), gamma being a calibrated parameter."""
+def _lv_kwarg_param_id(output_dir, model, model_type, solver_info, do_ad, reject=False,
+                       outer=False):
+    """Lotka-Volterra calibrated on mean(2 gamma x), gamma being a calibrated parameter; with
+    ``reject`` an entry ``x > 1e6`` with reject_if_true is added. ``outer`` returns the
+    CVS0DParamID, else its param_id."""
     from libcuflynx.param_id.paramID import CVS0DParamID
     funcs = os.path.join(str(output_dir), 'funcs.py')
     with open(funcs, 'w') as f:
-        f.write('def scaled(x, w):\n    return 2 * w * x\n')
+        f.write('def scaled(x, w):\n    return 2 * w * x\n\n\n'
+                'def above(x, limit):\n    return max(x) > limit\n')
     obs = {'protocol_info': {'pre_times': [0.0], 'sim_times': [[2.0]], 'params_to_change': {}},
            'derived_series': [{'name': 'dx', 'operation': 'scaled', 'operands': [_LV + 'x'],
-                               'operation_kwargs': {'w': 'Lotka_Volterra/gamma'}}],
+                               'operation_kwargs': {'w': 'Lotka_Volterra/gamma'}}]
+           + ([{'name': 'blown_up', 'operation': 'above', 'operands': [_LV + 'x'],
+                'operation_kwargs': {'limit': 1e6}, 'reject_if_true': True}]
+              if reject else []),
            'data_items': [{'data_item_name': name, 'data_type': 'constant', 'operation': 'mean',
                            'operands': [operand], 'unit': 'dimensionless', 'weight': 1.0,
                            'value': 12.0, 'std': 0.5, 'experiment_idx': 0,
@@ -403,13 +410,14 @@ def _lv_kwarg_param_id(output_dir, model, model_type, solver_info, do_ad):
     obs_path = os.path.join(str(output_dir), f'obs_{model_type}.json')
     with open(obs_path, 'w') as f:
         json.dump(obs, f)
-    return CVS0DParamID(
+    made = CVS0DParamID(
         model, model_type, 'genetic_algorithm', False, 'Lotka_Volterra_forced',
         params_for_id_path=os.path.join(_INPUTS, 'Lotka_Volterra_forced_params_for_id.json'),
         param_id_obs_path=obs_path, sim_time=2.0, pre_time=0.0, solver_info=solver_info,
         dt=0.01, optimiser_options=None, do_ad=do_ad, DEBUG=False,
         param_id_output_dir=str(output_dir), resources_dir=_INPUTS,
-        operation_funcs_external_path=funcs).param_id
+        operation_funcs_external_path=funcs)
+    return made if outer else made.param_id
 
 
 @pytest.mark.integration
@@ -481,7 +489,7 @@ def _aadc_derived_obs(resources_dir, out_dir, derived, read):
     ([{'name': 'peak', 'operation': 'max', 'operands': ['Lotka_Volterra/x']}], 'peak',
      "derived series \\['peak'\\] the data items read"),
     ([{'name': 'big', 'operation': 'max', 'operands': ['Lotka_Volterra/x'],
-       'reject_if_true': True}], None, "derived series \\['big'\\] with reject_if_true"),
+       'reject_if_true': True}], None, "reject_if_true of the derived series \\['big'\\]"),
 ], ids=['operand', 'reject'])
 def test_aadc_refuses_a_derived_series_it_cannot_see(
         solver_info, derived, read, cause, aadc_licensed, base_user_inputs, resources_dir,
@@ -494,8 +502,10 @@ def test_aadc_refuses_a_derived_series_it_cannot_see(
     inner = _init_aadc_param_id(config, resources_dir)
     p0 = np.asarray(inner.param_init, dtype=float)
     for call in (inner.get_cost_aadc, inner.get_gradient):
-        with pytest.raises(CAInputError, match=cause):
+        with pytest.raises(CAInputError, match=cause) as err:
             call(p0)
+        # casadi_python cannot apply reject_if_true either, so it is not suggested for it
+        assert ('casadi_python' in str(err.value)) == (read is not None)
 
 
 @pytest.mark.integration
@@ -507,3 +517,26 @@ def test_myokit_fsa_gives_an_infinite_cost_for_a_rejected_run(temp_output_dir):
     cost, grad = pid.get_jac_cost_fsa(mid, return_cost=True)
     assert cost == np.inf
     assert np.isnan(grad).all()
+
+
+@pytest.mark.integration
+@pytest.mark.solver
+def test_casadi_symbolic_cost_refuses_reject_if_true_and_best_fit_errors_simulate(
+        temp_output_dir):
+    """The entry never fires here, yet the symbolic cost refuses it by name (its graph could
+    not apply it at other parameter values); the best fit's error vectors are simulated."""
+    from libcuflynx.generators.PythonGenerator import PythonGenerator
+    model = PythonGenerator(os.path.join(_INPUTS, 'Lotka_Volterra_forced.cellml'),
+                            output_dir=str(temp_output_dir), module_name='lv_reject',
+                            casadi_compat=True).generate()
+    info = {'solver': 'casadi_integrator', 'method': 'cvodes', 'max_step_size': 0.05}
+    made = _lv_kwarg_param_id(temp_output_dir, model, 'casadi_python', info, False,
+                              reject=True, outer=True)
+    p = np.array([5.0, 0.2, 0.2, 3.0])
+    for call in (made.param_id.get_cost_ca, made.param_id.get_jac_cost_ca):
+        with pytest.raises(CAInputError, match="reject_if_true of the derived series "
+                                               "\\['blown_up'\\]"):
+            call(p)
+    assert np.isfinite(made.param_id.get_cost_from_params(p))
+    paths = made.save_best_fit_errors(p)
+    assert paths and all(os.path.isfile(path) for path in paths.values())

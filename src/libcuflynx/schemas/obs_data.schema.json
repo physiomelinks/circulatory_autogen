@@ -1546,7 +1546,7 @@
         },
         "reject_if_true": {
           "type": "boolean",
-          "description": "A true (non-zero) value rejects the run, which then counts as a failed simulation. Default: false."
+          "description": "A true (non-zero) value rejects the run, which then counts as a failed simulation. CasADi's symbolic cost (gradient optimisers, do_ad) and AADC gradients refuse it: calibrate with CMA-ES or genetic_algorithm, which also suit a best fit that may lie on the rejection limit. Default: false."
         },
         "comment": {
           "type": "string",

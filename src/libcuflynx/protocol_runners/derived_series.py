@@ -80,6 +80,12 @@ def check_derived_series(entries, item_names=()):
     return entries
 
 
+def rejecting_entries(protocol_info):
+    """Names of the ``derived_series`` entries with ``reject_if_true``."""
+    return [entry['name'] for entry in (protocol_info or {}).get('derived_series') or []
+            if entry.get('reject_if_true')]
+
+
 def refuse_derived_operands(pid, what, rejects_too=False):
     """Raise CAInputError when a gradient backend that cannot see derived series meets one.
 
@@ -87,18 +93,30 @@ def refuse_derived_operands(pid, what, rejects_too=False):
     with ``rejects_too`` an entry with ``reject_if_true`` (a backend computing its own cost would
     give a finite cost for a rejected run). ``what`` names the backend in the message.
     """
-    entries = (getattr(pid, 'protocol_info', None) or {}).get('derived_series') or []
-    names = {entry['name'] for entry in entries}
+    protocol_info = getattr(pid, 'protocol_info', None)
+    names = {entry['name'] for entry in (protocol_info or {}).get('derived_series') or []}
     read = list(dict.fromkeys(v for operands in pid.obs_info['operands'] for v in operands
                               if v in names))
-    rejects = [entry['name'] for entry in entries if entry.get('reject_if_true')] \
-        if rejects_too else []
-    if read or rejects:
-        cause = (f"the derived series {read} the data items read" if read else
-                 f"the derived series {rejects} with reject_if_true")
+    if read:
         raise CAInputError(
-            f"{what} cannot differentiate through {cause}. Set do_ad to false (finite "
-            f"differences), or use model_type casadi_python.")
+            f"{what} cannot differentiate through the derived series {read} the data items "
+            f"read. Set do_ad to false (finite differences), or use model_type casadi_python.")
+    rejects = rejecting_entries(protocol_info) if rejects_too else []
+    if rejects:
+        raise CAInputError(
+            f"{what} cannot apply reject_if_true of the derived series {rejects}. Set do_ad "
+            f"to false (finite differences).")
+
+
+def refuse_symbolic_rejects(protocol_info):
+    """Raise CAInputError for a ``reject_if_true`` entry in CasADi's symbolic cost: its graph
+    is built once and evaluated at other parameter values, so it cannot reject a run."""
+    rejects = rejecting_entries(protocol_info)
+    if rejects:
+        raise CAInputError(
+            f"CasADi's symbolic cost (gradient optimisers such as sp_minimize, and do_ad) cannot "
+            f"apply reject_if_true of the derived series {rejects}. Use a gradient-free "
+            f"optimiser (CMA-ES, genetic_algorithm), or a cellml model with do_ad false.")
 
 
 class DerivedSeries:
