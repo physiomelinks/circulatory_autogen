@@ -126,10 +126,12 @@ def test_phlynx_parameter_components_are_found_by_their_id(dropped):
 
 @pytest.mark.unit
 def test_without_phlynx_ids_components_are_found_by_name():
+    """With both C_aortic_root and C there, C_aortic_root is aortic_root's; C is another
+    instance's."""
     text = PHLYNX_CLASH.replace(' id="phlynx_autogen_instance_parameters_0001"', '').replace(
         ' id="phlynx_autogen_global_parameters_0001"', '')
     _, report = substitute_parameter_values(text, {'aortic_root/C': 5.0, 'global/R': 9.0})
-    assert report['resolved'] == {'aortic_root/C': 'instance_parameters/C',
+    assert report['resolved'] == {'aortic_root/C': 'instance_parameters/C_aortic_root',
                                   'global/R': 'global_parameters/R'}
 
 
