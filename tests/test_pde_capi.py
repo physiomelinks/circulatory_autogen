@@ -242,6 +242,27 @@ def test_sensitivities_to_a_0d_constant_a_pde_coefficient_a_length_and_a_region_
     assert np.all(capi.sensitivities(TIMES[:3], ['fibre_A/D'], WATCH)[2][0] == 0.0)
 
 
+def test_a_sensitivity_step_across_a_region_bound_is_refused_and_leaves_the_value_set(relay):
+    '''fibre_B/L_syn 3.05 lies on the bound where the synapse region reaches node 31: the value runs, but the
+    sensitivity's difference step past it is refused, naming the parameter, in the initialisation's step and
+    (initial states set by the caller) in the rates' step. Either way the value set stays, and the handle runs on.'''
+    capi = Capi(relay)
+    index = capi.constants.index('fibre_B/L_syn')
+    capi.set(**{'fibre_B/L_syn': 3.05})
+    plain = capi.run(TIMES, WATCH)
+    for given_initial_states in (False, True):
+        if given_initial_states:
+            capi.start_from(capi.defaults())
+        flag, _, _ = capi.sensitivities(TIMES, ['fibre_B/L_syn'], WATCH, check=False)
+        error = capi.error()
+        assert flag < 0 and 'the sensitivity to fibre_B/L_syn takes a difference step to 3.05' in error, error
+        assert 'reaches node' in error and 'the value set runs' in error, error
+        assert capi.lib.cf_get_constant(capi.h, index) == 3.05
+        assert np.array_equal(capi.run(TIMES, WATCH), plain)
+    capi.set(**{'fibre_A/D': 0.9})
+    assert np.all(np.isfinite(capi.run(TIMES, WATCH)))
+
+
 def test_sensitivities_are_refused_without_cvode_or_parameters(relay):
     capi = Capi(relay)
     out = np.zeros((len(TIMES), 1))
