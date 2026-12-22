@@ -13,8 +13,12 @@ next release; add to that section as you land a change.
   as an operand and saved with the model outputs, in calibration, sensitivity analysis and
   predictions alike. Operands are model variables, `time`, earlier entries, or a glob pattern
   (`axon/V__cable_*`) passed as one 2D array ordered by the number in each name; a string
-  kwarg naming an earlier entry or a parameter is its value in that sub-experiment. A true
-  `reject_if_true` entry fails the run (infinite cost).
+  kwarg naming an earlier entry, or a parameter in any spelling (`comp/var`, `comp.var`, with
+  or without `_module`), is its value in that sub-experiment, and is differentiated under
+  CasADi `do_ad`. A true `reject_if_true` entry fails the run (infinite cost), except in
+  CasADi's symbolic cost (gradient optimisers, `do_ad`) and AADC gradients, which refuse a
+  `reject_if_true` entry with an error: calibrate those with CMA-ES or the genetic algorithm.
+  Myokit forward sensitivities and AADC refuse a cost that reads a derived series (#931).
 - Built-in operations for derived series: `expression` (arithmetic on parameters and earlier
   entries), `arrival_slope` (1 / conduction velocity along a cable), `gaussian_delay_convolution`
   (a signal spread by Gaussian conduction delays, legs in series) and `weighted_sum`. A derived

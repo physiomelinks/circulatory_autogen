@@ -22,8 +22,10 @@ import warnings
 
 import numpy as np
 
+from libcuflynx.errors import CAInputError
 from libcuflynx.param_id.operation_funcs import resolve_operation_kwargs
 from libcuflynx.parsers.PrimitiveParsers import modifier_weights_by_index, param_entry_labels
+from libcuflynx.protocol_runners.derived_series import refuse_derived_operands
 
 # Dict key under which a combined (per-entry) sensitivity is handed to
 # perturb_operands_along_sensitivity -- the perturbation machinery is unchanged and looks the
@@ -267,6 +269,7 @@ def ensure_setup(pid):
         for v in operands:
             if v not in dep_names:
                 dep_names.append(v)
+    refuse_derived_operands(pid, "CVODES forward sensitivities (CVODE_myokit with do_ad)")
     pid._fsa_dependent_names = dep_names
 
     # enable_fsa rebuilds the Simulation; preserve any offline warmup default state.

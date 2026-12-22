@@ -25,6 +25,7 @@ from libcuflynx.utilities.utility_funcs import Normalise_class
 from libcuflynx.utilities.paths import default_param_id_output_dir, default_resources_dir
 from libcuflynx.solver_wrappers import get_simulation_helper
 from libcuflynx.protocol_runners.protocol_executor import ProtocolExecutor
+from libcuflynx.protocol_runners.derived_series import rejecting_entries
 from libcuflynx.parsers.PrimitiveParsers import scriptFunctionParser, cost_experiment_idxs
 from libcuflynx.param_id.held_entries import HeldEntries
 from libcuflynx.param_id import validation
@@ -4436,7 +4437,8 @@ A caller that steps through the segments in order does so inside
             #     obs_dicts.append(obs_dict)
             #     obs_arrays.append(None)
 
-        if self.model_type == 'casadi_python':
+        # The symbolic graph cannot apply reject_if_true; keep the simulated values then.
+        if self.model_type == 'casadi_python' and not rejecting_entries(self.protocol_info):
             cost_check = self.get_cost_ca(param_vals)
             obs_dicts = self.get_obs_ca(param_vals)
 
