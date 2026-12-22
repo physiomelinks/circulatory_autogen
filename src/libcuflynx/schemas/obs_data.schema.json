@@ -1529,16 +1529,15 @@
         },
         "operands": {
           "type": "array",
-          "minItems": 1,
           "items": {
             "type": "string",
             "pattern": "\\S"
           },
-          "description": "Required. Model variables ('component/variable', or 'time'), earlier derived_series names, or a glob pattern ('axon/V__cable_*') passed as one 2D array with a row per matching variable, ordered by the number in its name."
+          "description": "Required (may be empty, for an operation that takes only operation_kwargs, such as 'expression'). Model variables ('component/variable', or 'time'), earlier derived_series names, or a glob pattern ('axon/V__cable_*') passed as one 2D array with a row per matching variable, ordered by the number in its name."
         },
         "operation_kwargs": {
           "type": "object",
-          "description": "Keyword arguments for the operation. A string naming an earlier derived_series is its value, one naming a parameter is the parameter's value in that sub-experiment; any other value is passed as it is. Default: none."
+          "description": "Keyword arguments for the operation. A string, alone or in a list, naming an earlier derived_series is its value, one naming a parameter is the parameter's value in that sub-experiment; any other value is passed as it is. Default: none."
         },
         "unit": {
           "type": "string",

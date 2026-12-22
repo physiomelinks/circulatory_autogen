@@ -15,6 +15,10 @@ next release; add to that section as you land a change.
   (`axon/V__cable_*`) passed as one 2D array ordered by the number in each name; a string
   kwarg naming an earlier entry or a parameter is its value in that sub-experiment. A true
   `reject_if_true` entry fails the run (infinite cost).
+- Built-in operations for derived series: `expression` (arithmetic on parameters and earlier
+  entries), `arrival_slope` (1 / conduction velocity along a cable), `gaussian_delay_convolution`
+  (a signal spread by Gaussian conduction delays, legs in series) and `weighted_sum`. A derived
+  series's operands may be empty, and its kwargs may be lists of names.
 - A 1D PDE can be a module of a C++ model (`model_type: cpp`): a module config entry with
   `"module_format": "pde"` names a PDE definition (`<name>_pde.json`, schema
   `pde_definition.schema.json`), discretised by finite differences (or, on its own, by finite

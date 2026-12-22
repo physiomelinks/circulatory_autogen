@@ -501,6 +501,46 @@ and the `data_item` names it in `operation` with one `operation_kwargs` entry pe
     "no kwargs" and raises a descriptive `ValueError` (naming the data item, the operation and the
     accepted keys) for a key the operation func does not accept.
 
+### Derived series (`derived_series`)
+
+A top-level `derived_series` list in obs_data.json defines named values computed once from each
+sub-experiment's outputs, in order, before the items. Data items and prediction items name them
+as operands, like model variables, and they are saved with the model outputs.
+
+```json
+"derived_series": [
+  {"name": "slope", "operation": "arrival_slope", "operands": ["axon/V__cable_*", "time"],
+   "operation_kwargs": {"dx": 0.01}},
+  {"name": "delay", "operation": "expression", "operands": [],
+   "operation_kwargs": {"expr": "L * slope", "L": "geometry/L", "slope": "slope"}},
+  {"name": "cap", "operation": "gaussian_delay_convolution", "operands": ["axon/V_end", "time"],
+   "operation_kwargs": {"delays": ["delay"], "cvs": [0.2]}},
+  {"name": "cap_total", "operation": "weighted_sum", "operands": ["cap"],
+   "operation_kwargs": {"weights": ["axon/N_fibres"]}}
+]
+```
+
+- **operands**: model variables, `time`, earlier entries, or a glob pattern (`axon/V__cable_*`)
+  passed as one 2D array with a row per matching variable, ordered by the number in its name.
+  May be empty when the operation takes only `operation_kwargs`.
+- **operation_kwargs**: a string, alone or in a list, naming an earlier entry is its value; one
+  naming a parameter is the parameter's value in that sub-experiment (`params_to_change`, else
+  the calibrated value, else the model's).
+- **reject_if_true**: a true value fails the run (an infinite cost in calibration).
+
+Any operation can be used. These built-ins are made for it:
+
+- `expression(expr, **values)`: `expr` in numbers, the names given, `+ - * / **` and brackets.
+- `arrival_slope(V, t, dx, x_min=0, edge_frac=0.1, threshold=0, min_cells=3)`: 1 / conduction
+  velocity along a cable whose cells (rows of `V`, cell i centred at `(i + 1/2) dx`) fired,
+  from the sub-sample time of each cell's peak, over the cable's middle past `x_min`; NaN if
+  fewer than `min_cells` fired.
+- `gaussian_delay_convolution(x, t, delays, cvs, lags=None, if_nan_delay='nan')`: `x` spread
+  by a Gaussian delay per leg (mean `lags[k]`, default 0; sd `cvs[k] * delays[k]`; no member
+  faster than zero conduction time), legs in series, on `x`'s uniform time grid. A NaN delay
+  makes the result NaN, or with `if_nan_delay: "unspread"` leaves that leg out.
+- `weighted_sum(*xs, weights)`: `sum_k weights[k] * xs[k]`.
+
 ### prediction items (optional)
 
 You can include a `prediction_items` list in `obs_data.json` to request additional model outputs to plot (not used in the cost function). They take the same vocabulary as a `data_item`:

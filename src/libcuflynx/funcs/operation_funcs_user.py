@@ -1,6 +1,9 @@
+import math
 import numpy as np
 import os
 import sys
+from libcuflynx.errors import CAInputError
+from libcuflynx.utilities.arithmetic import eval_arithmetic
 from libcuflynx.param_id.operation_funcs import _window, exact_tangent, series_to_constant
 try:
     import sympy
@@ -823,6 +826,122 @@ def series_over_max(x):
     """The series divided by its maximum: its shape, whatever its scale. The maximum must not be
     zero."""
     return x / mb.max(x)
+
+# Built-ins for an obs_data's ``derived_series`` (any data_item may use them too). NumPy only.
+
+def expression(expr=None, **values):
+    """``expr`` evaluated with ``values``: numbers, the names given, ``+ - * / **`` and brackets.
+    Each value is a number or an array (elementwise). A derived series gives the names in its
+    ``operation_kwargs``, each a number, a parameter or an earlier derived series:
+
+        {"name": "delay", "operation": "expression", "operands": [],
+         "operation_kwargs": {"expr": "L * s", "L": "geometry/L_PRE", "s": "slope_pre"}}
+    """
+    if expr is None:
+        raise CAInputError("expression needs 'expr' in its operation_kwargs.")
+    return eval_arithmetic(expr, values)
+
+
+def arrival_slope(V, t, dx, x_min=0.0, edge_frac=0.1, threshold=0.0, min_cells=3):
+    """1 / conduction velocity (time per length) of an action potential along a cable.
+
+    ``V`` has one row per cell (a glob operand such as ``axon/V__cable_*``), cell i centred at
+    ``(i + 1/2) dx``; ``t`` is its time grid. The slope is fitted to the time of peak V (between
+    samples, from the parabola through the largest sample and its neighbours) against position,
+    over the cells past ``x_min`` and inside the cable's middle (``edge_frac`` of its length off
+    each end) whose peak exceeds ``threshold``. NaN if fewer than ``min_cells`` fired.
+    """
+    V = np.atleast_2d(np.asarray(V, dtype=float))
+    t = np.asarray(t, dtype=float)
+    n = V.shape[0]
+    length = n * dx
+    x = (np.arange(n) + 0.5) * dx
+    fired = ((V.max(axis=1) > threshold) & (x > max(edge_frac * length, x_min))
+             & (x < (1.0 - edge_frac) * length))
+    if fired.sum() < max(min_cells, 2):
+        return np.nan
+    Vf = V[fired]
+    i = np.clip(np.argmax(Vf, axis=1), 1, V.shape[1] - 2)
+    rows = np.arange(i.size)
+    lo, mid, hi = Vf[rows, i - 1], Vf[rows, i], Vf[rows, i + 1]
+    curv = lo - 2.0 * mid + hi
+    shift = 0.5 * (lo - hi) / np.where(curv < 0, curv, -np.inf)
+    return float(np.polyfit(x[fired], t[i] + shift * (t[1] - t[0]), 1)[0])
+
+
+def _delay_kernel(mu, sd, t_min, dt, j_lo, n_lag):
+    """Mass in each lag bin [(j - 1/2) dt, (j + 1/2) dt), j = j_lo .. j_lo + n_lag - 1, of a
+    Gaussian of mean mu and sd sd truncated below at t_min. sd 0 puts all of it in mu's bin."""
+    from scipy.special import ndtr
+    edges = np.maximum((j_lo + np.arange(n_lag + 1) - 0.5) * dt, t_min)
+    s = max(sd, 1e-9 * dt)
+    F = ndtr((edges - mu) / s)
+    return (F[1:] - F[:-1]) / (1.0 - ndtr((t_min - mu) / s))
+
+
+def _lag_range(mu, sd, dt, n_out):
+    """First lag bin and bin count covering 8 sd either side of mu, and lag 0, within +-n_out."""
+    lo = max(-n_out, min(0, math.floor((mu - 8.0 * sd) / dt - 0.5)))
+    hi = min(n_out, max(0, math.ceil((mu + 8.0 * sd) / dt + 0.5)))
+    return lo, hi - lo + 1
+
+
+def _convolve(signal, kernel, j_lo):
+    """signal (..., n) convolved along its last axis with kernel (k,), whose first entry is lag
+    j_lo <= 0, on signal's grid; before the grid starts the signal is taken as zero."""
+    n = signal.shape[-1]
+    nfft = 1 << (n + kernel.shape[-1] - 1).bit_length()
+    full = np.fft.irfft(np.fft.rfft(signal, nfft) * np.fft.rfft(kernel, nfft), nfft)
+    return full[..., -j_lo:-j_lo + n]
+
+
+def gaussian_delay_convolution(x, t, delays, cvs, lags=None, if_nan_delay='nan'):
+    """``x`` spread by a Gaussian delay on each of several legs in series: the mean signal of a
+    population whose members each arrive at a different time.
+
+    Leg k delays ``x`` by a Gaussian of mean ``lags[k]`` (default 0) and sd ``cvs[k] *
+    delays[k]``, truncated below at ``lags[k] - delays[k]`` (no member arrives before a zero
+    conduction time). Legs with zero sd and zero lag do nothing. ``x`` is on the uniform time grid
+    ``t`` (each row separately, if 2D); the result is on the same grid, with ``x`` taken as zero
+    before it starts. ``delays``, ``cvs`` and ``lags`` are lists of numbers or parameter names.
+
+    if_nan_delay: a leg whose delay, cv or lag is NaN (e.g. from an ``arrival_slope`` that found
+        no conduction) makes the result all NaN (``'nan'``) or is left out (``'unspread'``).
+    """
+    if if_nan_delay not in ('nan', 'unspread'):
+        raise CAInputError(f"gaussian_delay_convolution: if_nan_delay is 'nan' or 'unspread', "
+                           f"not {if_nan_delay!r}.")
+    x = np.asarray(x, dtype=float)
+    t = np.asarray(t, dtype=float)
+    lags = [0.0] * len(delays) if lags is None else lags
+    if not len(delays) == len(cvs) == len(lags):
+        raise CAInputError("gaussian_delay_convolution: delays, cvs and lags need one entry per "
+                           "leg each.")
+    dt = t[1] - t[0]
+    if not np.allclose(np.diff(t), dt, rtol=1e-6, atol=0.0):
+        raise CAInputError("gaussian_delay_convolution needs a uniform time grid.")
+    n = x.shape[-1]
+    out = x
+    for tau, cv, mu in zip(delays, cvs, lags):
+        tau, cv, mu = float(tau), float(cv), float(mu)
+        if not np.isfinite([tau, cv, mu]).all():
+            if if_nan_delay == 'nan':
+                return np.full_like(x, np.nan)
+            continue
+        sd = abs(cv * tau)
+        if sd == 0.0 and mu == 0.0:
+            continue
+        j_lo, n_lag = _lag_range(mu, sd, dt, n)
+        out = _convolve(out, _delay_kernel(mu, sd, mu - tau, dt, j_lo, n_lag), j_lo)
+    return out
+
+
+def weighted_sum(*xs, weights):
+    """``sum_k weights[k] * xs[k]``; weights are numbers or parameter names."""
+    if len(weights) != len(xs):
+        raise CAInputError(f"weighted_sum: {len(xs)} operands but {len(weights)} weights.")
+    return sum(float(w) * np.asarray(x, dtype=float) for w, x in zip(weights, xs))
+
 
 ##
 ## Below here are the organisational functions for building the operation functions dictionary

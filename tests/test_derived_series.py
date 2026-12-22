@@ -202,7 +202,9 @@ def test_the_parser_hands_the_entries_to_the_protocol():
     (lambda d: d.reverse(), 'not an earlier derived series'),
     (lambda d: d.append({'name': 'far_mean', 'operation': 'mean', 'operands': ['cab/far']}),
      'already used'),
-    (lambda d: d.append({'name': 'x', 'operation': 'mean', 'operands': []}), 'derived_series'),
+    (lambda d: d.insert(0, {'name': 'x', 'operation': 'weighted_sum', 'operands': ['cab/far'],
+                            'operation_kwargs': {'weights': [1.0, 'speed']}}),
+     'not an earlier derived series'),
     (lambda d: d.append({'name': 'x', 'operation': 'mean', 'operands': ['a'], 'typo': 1}),
      'derived_series'),
 ])

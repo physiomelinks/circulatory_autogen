@@ -11,8 +11,8 @@ operands. An entry's value may be a series or a scalar.
   the number in the name, not as text).
 - **operation** is any operation func (core, shipped, or from ``operation_funcs_external_path``),
   called as ``func(*operands, **kwargs)``.
-- **operation_kwargs** values are passed as given, except a string naming an earlier entry
-  (its value) or a parameter (its value in this sub-experiment: ``params_to_change``, else the
+- **operation_kwargs** values are passed as given, except a string, alone or in a list, naming
+  an earlier entry (its value) or a parameter (its value in this sub-experiment: ``params_to_change``, else the
   calibrated value, else the model's).
 - **reject_if_true**: a truthy value rejects the run; it then counts as a failed simulation
   (an infinite cost in calibration, NaN in Sobol SA).
@@ -55,7 +55,8 @@ def check_derived_series(entries, item_names=()):
                                f"item; every name in an obs_data must be unique.")
         later = [entry_b['name'] for entry_b in entries[idx:]]
         refs = list(entry['operands']) + [
-            v for v in (entry.get('operation_kwargs') or {}).values() if isinstance(v, str)]
+            v for val in (entry.get('operation_kwargs') or {}).values()
+            for v in (val if isinstance(val, list) else [val]) if isinstance(v, str)]
         for ref in refs:
             if ref in later:
                 raise CAInputError(f"{where}: {ref!r} is not an earlier derived series. Entries "
@@ -131,6 +132,8 @@ class DerivedSeries:
         return values
 
     def _kwarg(self, entry, val, values, param_values):
+        if isinstance(val, list):
+            return [self._kwarg(entry, each, values, param_values) for each in val]
         if not isinstance(val, str):
             return val
         if val in values:
