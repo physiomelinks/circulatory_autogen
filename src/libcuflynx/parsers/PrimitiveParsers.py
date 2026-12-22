@@ -3874,10 +3874,12 @@ class JSONFileParser(object):
     def append_module_config_info_to_vessel_df(self, vessel_df, module_df, version_renames=None):
         """Add each module's config columns to ``vessel_df``. A module the configs lack, but
         ``version_renames`` (``ModuleSources.version_renames``) says was renamed, raises
-        CAInputError naming its new type and version."""
+        CAInputError naming its new type and version. A record's own ``pde`` block replaces
+        its module's keys one by one."""
 
         add_on_lists = {column:[] for column in module_df.columns[2:]}
-        for vessel_tup in vessel_df.itertuples():
+        own_pde = list(vessel_df['pde']) if 'pde' in vessel_df.columns else [None] * len(vessel_df)
+        for vessel_tup, own in zip(vessel_df.itertuples(), own_pde):
             module_type = vessel_tup.module_type
             module_subtype = vessel_tup.module_subtype
             if len(module_subtype) <1 or len(module_type) <1:
@@ -3908,6 +3910,9 @@ class JSONFileParser(object):
                 except Exception:
                     is_na = False
 
+                if column == 'pde' and isinstance(own, dict):
+                    val = {**(val if isinstance(val, dict) else {}), **own}
+                    is_na = False
                 if is_na:
                     add_on_lists[column].append("None")
                 else:

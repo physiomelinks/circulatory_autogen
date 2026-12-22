@@ -45,20 +45,20 @@ const ExchangeInfo EXCHANGE[] = {
 const int N_EXCHANGE = {{ exchange | length }};
 
 // The constants cf_set_constant sets: the model's parameters, named as in its parameters file.
-// A PDE parameter that places nodes (domain or region bounds, a point's coordinates) is not
-// settable: the nodes were fixed at generation.
+// A PDE module's lengths, region bounds and point coordinates included: its node counts are
+// fixed, and cf_run fails when the values move a membrane's region onto a node it was left out
+// of at generation, or a point value off the two nodes it was placed between.
 struct ConstantInfo
 {
     const char *name;
     size_t index; // in variables
-    int settable;
 };
 
 const ConstantInfo CONSTANTS[] = {
 {% for c in constants %}
-    {"{{ c.name }}", {{ c.ref.name }}, {{ 1 if c.settable else 0 }}},
+    {"{{ c.name }}", {{ c.ref.name }}},
 {% endfor %}
-    {"", 0, 0}, // end
+    {"", 0}, // end
 };
 const int N_CONSTANTS = {{ constants | length }};
 
@@ -359,7 +359,6 @@ CF_EXPORT int cf_state_index(const char *name)
 
 CF_EXPORT int cf_n_constants() { return N_CONSTANTS; }
 CF_EXPORT const char *cf_constant_name(int i) { return (i >= 0 && i < N_CONSTANTS) ? CONSTANTS[i].name : ""; }
-CF_EXPORT int cf_constant_settable(int i) { return (i >= 0 && i < N_CONSTANTS) ? CONSTANTS[i].settable : 0; }
 CF_EXPORT int cf_constant_index(const char *name)
 {
     for (int i = 0; i < N_CONSTANTS; ++i) {
@@ -377,10 +376,6 @@ CF_EXPORT int cf_set_constant(void *handle, int i, double value)
     Handle *h = static_cast<Handle *>(handle);
     if (i < 0 || i >= N_CONSTANTS) {
         return fail("cf_set_constant: bad constant index");
-    }
-    if (!CONSTANTS[i].settable) {
-        return fail(std::string("cf_set_constant: ") + CONSTANTS[i].name +
-                    " places a PDE module's nodes, which were fixed at generation: regenerate the model");
     }
     if (!std::isfinite(value)) {
         return fail(std::string("cf_set_constant: non-finite value for ") + CONSTANTS[i].name);

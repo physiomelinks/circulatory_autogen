@@ -155,11 +155,17 @@ PDE_API void pde_destroy(void *handle)
     free(handle);
 }
 
-PDE_API void pde_set_parameters(void *handle, const double *p)
+/* Set the parameters; 0, or k + 1 (nothing changed) when placement condition k fails: they move a
+   membrane's region onto a node it was left out of, or a point value off its two nodes. */
+PDE_API int pde_set_parameters(void *handle, const double *p)
 {
     PdeModel *M = (PdeModel *)handle;
+{% for check in placement %}
+    if (!(({{ check.code }}) <= 1e-9)) return {{ loop.index }}; /* {{ check.message }} */
+{% endfor %}
     memcpy(M->p, p, NP * sizeof(double));
     pde_coefficients_(M->p, M->c);
+    return 0;
 }
 
 PDE_API void pde_coefficients(void *handle, double *out) { memcpy(out, ((PdeModel *)handle)->c, NC * sizeof(double)); }

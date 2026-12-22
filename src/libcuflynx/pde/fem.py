@@ -38,7 +38,6 @@ fraction of each cell the regions cover. A degree of freedom on a dirichlet boun
 condition's value, also where it meets a neumann boundary.
 '''
 
-import math
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -213,19 +212,6 @@ class FiniteElement:
     '''A finite-element discretiser: Lagrange elements of ``degree`` on equal cells, ``cells``
     per axis on every domain (a count for every axis, a tuple of counts per axis, or ``{domain:
     either}``), with a ``'consistent'`` or ``'lumped'`` mass matrix.'''
-
-    @classmethod
-    def from_spacing(cls, pde, dx, minimum=3, degree=1, mass='consistent'):
-        '''A discretiser whose cells are at most ``dx`` long on each axis (at the parameters'
-        defaults), at least ``minimum`` per axis (a count, or ``{domain: count}``).'''
-        pde.require_values()
-        cells = {}
-        for d in pde.domains:
-            least = int(minimum[d.name] if isinstance(minimum, dict) else minimum)
-            lower, upper = cls._corners(pde, d)
-            cells[d.name] = tuple(max(least, int(math.ceil((b - a) / dx - 1e-9)))
-                                  for a, b in zip(lower, upper))
-        return cls(pde, cells, degree, mass)
 
     def __init__(self, pde, cells, degree=1, mass='consistent'):
         if mass not in MASSES:
