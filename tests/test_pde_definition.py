@@ -598,13 +598,11 @@ def test_the_cell_grid_weights_a_region_by_its_cells():
     np.testing.assert_allclose(weights, [1, 1, 1, 0.3] + [0] * 6, atol=1e-12)
 
 
-def test_from_spacing_picks_counts_from_a_largest_spacing():
-    pde = load_pde_definition(_path('passive_cable_pde.json'))  # L = 0.2
-    assert FiniteDifference.from_spacing(pde, 0.03, grid='cell').nodes == {'cable': 7}
-    assert FiniteDifference.from_spacing(pde, 0.02, grid='cell').nodes == {'cable': 10}
-    assert FiniteDifference.from_spacing(pde, 0.02).nodes == {'cable': 11}
-    assert FiniteDifference.from_spacing(pde, 0.1, minimum={'cable': 10},
-                                         grid='cell').nodes == {'cable': 10}
+def test_from_cells_gives_cells_plus_one_vertex_nodes_or_cells_cell_nodes():
+    pde = load_pde_definition(_path('passive_cable_pde.json'))
+    assert FiniteDifference.from_cells(pde, 7, grid='cell').nodes == {'cable': 7}
+    assert FiniteDifference.from_cells(pde, 10).nodes == {'cable': 11}
+    assert FiniteDifference.from_cells(pde, {'cable': 4}).nodes == {'cable': 5}
     with pytest.raises(CAInputError, match='grid is one of'):
         FiniteDifference(pde, 5, grid='staggered')
 

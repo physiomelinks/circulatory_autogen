@@ -758,9 +758,12 @@ def vessel_records_to_frame(records):
     ``CSVFileParser.get_data_as_dataframe_multistrings(..., vessel_array=True)`` returns for
     a CSV. Keys holding objects or lists (``per_submodule_*``, positions...) are not columns,
     except ``inp_port_types``/``out_port_types``: a ``{neighbour: [port types]}`` dict in every
-    row (``port_order.couples`` reads them).
+    row (``port_order.couples`` reads them), and ``pde``, a record's own PDE options (None
+    where it has none), which replace its module's key by key.
     '''
     columns = list(MODULE_ARRAY_COLUMN_ORDER) + list(PORT_TYPES_KEYS.values())
+    if any(isinstance(record.get('pde'), dict) for record in records):
+        columns.append('pde')
     for record in records:
         for key, value in record.items():
             if key not in columns and not isinstance(value, (dict, list)):
@@ -770,6 +773,8 @@ def vessel_records_to_frame(records):
         for j, column in enumerate(columns):
             if column in PORT_TYPES_KEYS.values():
                 df.iat[i, j] = {n: list(t) for n, t in (record.get(column) or {}).items()}
+            elif column == 'pde':
+                df.iat[i, j] = record.get('pde')
             else:
                 df.iat[i, j] = _frame_cell(record.get(column), column in _LIST_COLUMNS)
     return df
@@ -779,9 +784,10 @@ def vessel_records_to_string_frame(records):
     '''
     Normalised vessel records as a dataframe of strings (lists joined by spaces, empty cells
     ''), the form a CSV module array is written from. A CSV cannot name a connection's port
-    types: they are left out.
+    types or hold a record's ``pde`` options: they are left out.
     '''
-    frame = vessel_records_to_frame(records).drop(columns=list(PORT_TYPES_KEYS.values()))
+    frame = vessel_records_to_frame(records).drop(columns=list(PORT_TYPES_KEYS.values()) + ['pde'],
+                                                   errors='ignore')
     for column in frame.columns:
         frame[column] = [' '.join(v) if column in _LIST_COLUMNS else (v if isinstance(v, str) else '')
                          for v in frame[column]]

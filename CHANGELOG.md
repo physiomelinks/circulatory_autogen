@@ -14,6 +14,10 @@ next release; add to that section as you land a change.
   parameters file, as a CellML module's do; a parameter listed as a `boundary_condition` is set
   by the module connected to it, and its `point_values` are read by the modules connected to
   them. CellML membranes supply reaction terms on whole domains or on regions of them (#901).
+  The module config's `pde` block gives the cell count `nx` along each domain (a count, or
+  `{domain: count}`); the spacing is the domain's length over it, so a length changes the
+  spacing, not the count. A module-array record's own `pde` block (JSON arrays) replaces its
+  module's keys one by one, e.g. `"pde": {"nx": 49}` for one instance.
 - A PDE definition's domain is a mesh: a `straight_line` from a to b in x (boundaries `start`,
   `end`) or a 2D `rectangle` (boundaries `left`, `right`, `bottom`, `top`); regions are
   subdomains of the same shape and points are coordinates. A 2D definition is discretised by
@@ -21,7 +25,9 @@ next release; add to that section as you land a change.
 - Every C++ model gets a C interface, version 2 (`model0d_capi`, built on demand), for
   calibrating it from other programs: whole runs (`cf_run`: the chosen states at given output
   times from a start time and initial states), the parameters-file constants by name
-  (`cf_constant_index`, `cf_set_constant`; a PDE parameter that places nodes can't be set),
+  (`cf_constant_index`, `cf_set_constant`; every one, a PDE's lengths included: `cf_run`
+  fails, naming the membrane and node, when the values move a membrane's region onto a node it
+  was left off when generated, or a point value off its two nodes),
   initial states (`cf_default_states`, `cf_set_initial_states`; a state whose initial value names
   a constant follows it) and solver tolerances (`cf_set_tolerances`).
 - A PDE point value read between a domain's end node and its end face (the cell grid's last
