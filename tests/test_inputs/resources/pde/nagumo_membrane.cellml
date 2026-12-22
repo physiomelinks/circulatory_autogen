@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<model xmlns="http://www.cellml.org/cellml/2.0#" xmlns:cellml="http://www.cellml.org/cellml/2.0#" name="nagumo_membrane">
+  <component name="membrane">
+    <variable name="V" units="dimensionless" initial_value="0" interface="public_and_private"/>
+    <variable name="k" units="dimensionless" initial_value="1" interface="public_and_private"/>
+    <variable name="alpha" units="dimensionless" initial_value="0.25" interface="public_and_private"/>
+    <variable name="I_ion" units="dimensionless" interface="public_and_private"/>
+    <math xmlns="http://www.w3.org/1998/Math/MathML">
+      <apply><eq/><ci>I_ion</ci>
+        <apply><times/><apply><minus/><ci>k</ci></apply><ci>V</ci>
+          <apply><minus/><cn cellml:units="dimensionless">1</cn><ci>V</ci></apply>
+          <apply><minus/><ci>V</ci><ci>alpha</ci></apply></apply></apply>
+    </math>
+  </component>
+</model>

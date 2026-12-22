@@ -151,7 +151,9 @@ The body of `set_ode_solver()`. `CVS0DCppGenerator._build_solver_init_function()
 
 - **CVODE:**
   - creates the context: `SUN_COMM_NULL` on SUNDIALS 7, `NULL` on 6, none on 5;
-  - creates the BDF solver, a dense matrix and a dense linear solver;
+  - creates the BDF solver, a dense matrix and a dense linear solver; with PDE modules, a sparse
+    matrix and KLU instead, on the pattern `pdeSparsity()` (`pde.j2`) assembles, filled by
+    `pdeJacobian()` with one rates evaluation per colour of columns;
   - applies `MaximumNumberOfSteps`, `dt_solver` as the maximum step, and `rtol`/`atol`.
 - **Explicit schemes** only set the RK4 weights. A CVODE build still runs the explicit schemes when `ODEsolver` asks for one.
 

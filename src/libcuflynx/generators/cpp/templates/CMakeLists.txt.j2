@@ -31,7 +31,9 @@ endif()
 find_package(SUNDIALS CONFIG QUIET)
 if(SUNDIALS_FOUND AND TARGET SUNDIALS::cvode)
     target_link_libraries(model0d PUBLIC SUNDIALS::cvode SUNDIALS::nvecserial
-                          SUNDIALS::sunmatrixdense SUNDIALS::sunlinsoldense)
+                          SUNDIALS::sunmatrixdense SUNDIALS::sunlinsoldense{% if pde %}
+
+                          SUNDIALS::sunmatrixsparse SUNDIALS::sunlinsolklu{% endif %})
     if(TARGET SUNDIALS::core)
         target_link_libraries(model0d PUBLIC SUNDIALS::core)
     endif()
@@ -45,7 +47,9 @@ else()
                 "midpoint, explEul) need no SUNDIALS.")
     endif()
     target_include_directories(model0d PUBLIC ${SUNDIALS_INCLUDE_DIR})
-    foreach(lib sundials_cvode sundials_nvecserial sundials_sunmatrixdense sundials_sunlinsoldense)
+    foreach(lib sundials_cvode sundials_nvecserial sundials_sunmatrixdense sundials_sunlinsoldense{% if pde %}
+
+            sundials_sunmatrixsparse sundials_sunlinsolklu{% endif %})
         find_library(${lib}_LIB ${lib} HINTS ${SUNDIALS_DIR} PATH_SUFFIXES lib lib64 REQUIRED)
         target_link_libraries(model0d PUBLIC ${${lib}_LIB})
     endforeach()
@@ -53,6 +57,14 @@ else()
     if(sundials_core_LIB)
         target_link_libraries(model0d PUBLIC ${sundials_core_LIB})
     endif()
+{% if pde %}
+    # KLU's own headers (SuiteSparse), which sunlinsol_klu.h includes
+    find_path(KLU_INCLUDE_DIR klu.h PATH_SUFFIXES suitesparse)
+    if(NOT KLU_INCLUDE_DIR)
+        message(FATAL_ERROR "klu.h (SuiteSparse) not found: PDE modules need SuiteSparse's KLU")
+    endif()
+    target_include_directories(model0d PUBLIC ${KLU_INCLUDE_DIR})
+{% endif %}
     message(STATUS "Using SUNDIALS from ${SUNDIALS_INCLUDE_DIR}")
 endif()
 {% endif %}

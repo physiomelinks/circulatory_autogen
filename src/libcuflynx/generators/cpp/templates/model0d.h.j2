@@ -20,12 +20,37 @@ extern "C" {
 #include <nvector/nvector_serial.h>
 #include <sunmatrix/sunmatrix_dense.h>
 #include <sunlinsol/sunlinsol_dense.h>
+{% if pde %}
+#include <sunmatrix/sunmatrix_sparse.h>
+#include <sunlinsol/sunlinsol_klu.h>
+{% endif %}
 #if SUNDIALS_VERSION_MAJOR < 6
 typedef realtype sunrealtype;
 #endif
 {% endif %}
 
-{% if delays %}
+// Every state the solver integrates: the CellML states, then each PDE module's.
+{% if pde %}
+#define PDE_STATE_COUNT {{ pde_state_count }}
+#define N_STATES (STATE_COUNT + PDE_STATE_COUNT)
+extern const char *PDE_STATE_NAMES[];
+{% for m in pde %}
+
+// The parameters, coefficients, in variables, membrane outputs and point values of PDE module {{ m.row }}.
+struct PdeData{{ m.k }}
+{
+    double p[{{ m.n_parameters }} + 1], c[{{ m.n_coefficients }} + 1], inp[{{ m.n_in_variables }} + 1];
+    double mo[{{ m.n_outputs }} + 1], out[{{ m.n_out }} + 1];
+{% for mb in m.membranes %}
+    double v{{ loop.index0 }}[{{ mb.size }} + 1];
+{% endfor %}
+};
+{% endfor %}
+
+{% else %}
+#define N_STATES STATE_COUNT
+{% endif %}
+{% if n_histories %}
 // History of one delayed variable: (time, value) pairs stored once per accepted step.
 class DelayHistory
 {
@@ -85,7 +110,7 @@ public:
     {
         std::vector<double> states, rates, variables, ext;
         double voi = 0.0;
-{% if delays %}
+{% if n_histories %}
         std::vector<DelayHistory> delays;
 {% endif %}
     };
@@ -121,6 +146,11 @@ public:
     double tOld = 0.0;
     // Forget the last reported attempt, after a CVodeReInit (which restarts the step count).
     void resetStepReport() { nstOld = -1; hOld = 0.0; }
+{% if pde %}
+    // The Jacobian for KLU, by forward differences on the columns of each colour.
+    int pdeJacobian(double t, N_Vector yv, N_Vector fy, SUNMatrix J, N_Vector tmp1, N_Vector tmp2);
+    long int jacobianRates = 0; // the rates evaluations pdeJacobian made
+{% endif %}
 {% endif %}
 
 private:
@@ -148,10 +178,28 @@ private:
     std::ifstream {{ p.member }};
 {% endfor %}
 {% endif %}
-{% if delays %}
+{% if n_histories %}
 
-    std::vector<DelayHistory> delayHistories = std::vector<DelayHistory>({{ delays|length }});
+    std::vector<DelayHistory> delayHistories = std::vector<DelayHistory>({{ n_histories }});
     void storeDelays(double t, double *s, double *v);
+{% endif %}
+{% if pde %}
+
+{% for m in pde %}
+    PdeData{{ m.k }} pde{{ m.k }}{};
+{% endfor %}
+    void pdeInVariables(double *s, double *v);
+    void pdeInit(double voiLoc, double *s, double *v);
+    void pdeOutputs(double voiLoc, double *s, double *v);
+    void pdeRates(double voiLoc, double *s, double *r, double *v);
+{% if solver == 'CVODE' %}
+    // The Jacobian's pattern (compressed columns) and its columns by colour: no two columns of
+    // one colour share a row.
+    void pdeSparsity();
+    std::vector<sunindextype> jacColptr, jacRows;
+    std::vector<std::vector<int>> jacColours;
+    std::vector<double> jacInc;
+{% endif %}
 {% endif %}
 {% if solver == 'CVODE' %}
 

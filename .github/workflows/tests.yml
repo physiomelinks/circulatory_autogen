@@ -204,6 +204,13 @@ jobs:
       run: |
         python -m pytest tests/test_heat_fenics_example.py -v -p no:xdist --tb=short
 
+    # The PDE finite-element discretiser (libcuflynx.pde.fem). A dolfinx skip fails the step.
+    - name: Run the PDE finite-element tests
+      env:
+        CUFLYNX_REQUIRED_BACKENDS: dolfinx
+      run: |
+        python -m pytest tests/test_pde_fem.py tests/test_pde_transport.py -k "fem or fe_" -v -p no:xdist --tb=short
+
   # Sharded like the serial job (tests/ci_shards.json, suite param-id). Only the `mpi`-marked
   # tests: the others in these files run in every `test` job already.
   test-param-id-mpi:

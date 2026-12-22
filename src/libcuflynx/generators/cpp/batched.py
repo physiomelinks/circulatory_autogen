@@ -189,7 +189,7 @@ def _lock(f):
     fcntl.flock(f, fcntl.LOCK_EX)
 
 
-def build(files, parent=None, verbose=False):
+def build(files, parent=None, verbose=False, target=TARGET):
     """Write ``files`` to a folder named after their digest under ``parent`` (the system temp folder by
     default) and build the library there unless it is already built; return (library path, seconds spent
     building, 0 when it was already built). A lock file serialises concurrent builds of the same sources."""
@@ -199,7 +199,7 @@ def build(files, parent=None, verbose=False):
     os.makedirs(out, exist_ok=True)
     with open(os.path.join(out, '.lock'), 'a+') as lock:
         _lock(lock)
-        path = _library_path(os.path.join(out, 'build'), TARGET)
+        path = _library_path(os.path.join(out, 'build'), target)
         if path is not None:
             return path, 0.0
         t0 = time.perf_counter()
@@ -207,7 +207,7 @@ def build(files, parent=None, verbose=False):
             with open(os.path.join(out, name), 'w') as f:
                 f.write(text)
         try:
-            path = build_library(out, os.path.join(out, 'build'), verbose=verbose, target=TARGET)
+            path = build_library(out, os.path.join(out, 'build'), verbose=verbose, target=target)
         except Exception as exc:
             hint = ''
             if 'cvodes' in files.get('CMakeLists.txt', '').lower():

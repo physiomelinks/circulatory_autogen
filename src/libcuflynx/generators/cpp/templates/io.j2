@@ -103,6 +103,13 @@ void Model0d::openOutputFiles(std::string outDir)
                       << STATE_INFO[i].units << "]; ";
         count++;
     }
+{% if pde %}
+    for (size_t i = 0; i < PDE_STATE_COUNT; ++i) {
+        idx_states_to_output.push_back(static_cast<int>(STATE_COUNT + i));
+        outFileStates << std::to_string(count + 1) << ": " << PDE_STATE_NAMES[i] << "; ";
+        count++;
+    }
+{% endif %}
     outFileStates << std::endl;
     outFileStates.flush();
 

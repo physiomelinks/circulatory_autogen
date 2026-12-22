@@ -1,0 +1,48 @@
+{
+  "pde_definition_version": 1,
+  "name": "advection_diffusion",
+  "description": "A solute carried along a tube at speed v, diffusing and decaying: a Gaussian pulse c = c0 s0/s exp(-(x - x0 - v t)^2 / (2 s^2)) exp(-k t), s^2 = s0^2 + 2 D t, held at its exact values at both ends.",
+  "parameters": [
+    {"name": "v", "value": 1.0, "units": "cm/s", "description": "flow speed"},
+    {"name": "D", "value": 0.01, "units": "cm2/s", "description": "diffusivity"},
+    {"name": "k", "value": 0.5, "units": "1/s", "description": "decay rate"},
+    {"name": "L", "value": 1.0, "units": "cm", "description": "tube length"},
+    {"name": "c0", "value": 1.0, "units": "mM", "description": "initial peak concentration"},
+    {"name": "x0", "value": 0.25, "units": "cm", "description": "initial pulse centre"},
+    {"name": "s0", "value": 0.06, "units": "cm", "description": "initial pulse width"}
+  ],
+  "fields": [
+    {
+      "name": "c",
+      "units": "mM",
+      "initial": "c0*exp(-(x - x0)**2/(2*s0**2))",
+      "description": "concentration"
+    }
+  ],
+  "equations": [
+    {
+      "field": "c",
+      "lhs": "Derivative(c, t)",
+      "rhs": "div(D*grad(c) - v*c) - k*c",
+      "description": "advection, diffusion and decay"
+    }
+  ],
+  "domains": [{"name": "tube", "mesh": {"dim": 1, "type": "straight_line", "boundaries": [0, "L"]}}],
+  "boundary_conditions": [
+    {
+      "domain": "tube",
+      "boundary": "start",
+      "field": "c",
+      "type": "dirichlet",
+      "value": "c0*s0/sqrt(s0**2 + 2*D*t)*exp(-(0 - x0 - v*t)**2/(2*(s0**2 + 2*D*t)) - k*t)"
+    },
+    {
+      "domain": "tube",
+      "boundary": "end",
+      "field": "c",
+      "type": "dirichlet",
+      "value": "c0*s0/sqrt(s0**2 + 2*D*t)*exp(-(L - x0 - v*t)**2/(2*(s0**2 + 2*D*t)) - k*t)"
+    }
+  ],
+  "outputs": [{"name": "c_out", "expression": "c", "point": {"domain": "tube", "coordinates": ["L"]}}]
+}

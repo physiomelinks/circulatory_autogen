@@ -1,0 +1,47 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<model name="relay_modules" xmlns="http://www.cellml.org/cellml/1.1#" xmlns:cellml="http://www.cellml.org/cellml/1.1#">
+    <!-- A kinetic synapse for the PDE relay test: the open receptor fraction r rises with the
+         transmitter T released when the presynaptic V_pre is high (a smooth sigmoid) and decays,
+         dr/dt = alpha*T*(1 - r) - beta*r, T = 1/(1 + exp(-(V_pre - V_th)/sigma)). -->
+    <component name="kinetic_synapse">
+        <variable name="t" public_interface="in" units="second"/>
+        <variable name="V_pre" public_interface="in" units="dimensionless"/>
+        <variable name="alpha" public_interface="in" units="per_s"/>
+        <variable name="beta" public_interface="in" units="per_s"/>
+        <variable name="V_th" public_interface="in" units="dimensionless"/>
+        <variable name="sigma" public_interface="in" units="dimensionless"/>
+        <variable name="T" units="dimensionless"/>
+        <variable initial_value="0" name="r" public_interface="out" units="dimensionless"/>
+        <math xmlns="http://www.w3.org/1998/Math/MathML" xmlns:cellml="http://www.cellml.org/cellml/1.1#">
+            <apply><eq/><ci>T</ci>
+                <apply><divide/><cn cellml:units="dimensionless">1</cn>
+                    <apply><plus/><cn cellml:units="dimensionless">1</cn>
+                        <apply><exp/><apply><divide/>
+                            <apply><minus/><ci>V_th</ci><ci>V_pre</ci></apply><ci>sigma</ci></apply></apply></apply></apply>
+            </apply>
+            <apply><eq/>
+                <apply><diff/><bvar><ci>t</ci></bvar><ci>r</ci></apply>
+                <apply><minus/>
+                    <apply><times/><ci>alpha</ci><ci>T</ci>
+                        <apply><minus/><cn cellml:units="dimensionless">1</cn><ci>r</ci></apply></apply>
+                    <apply><times/><ci>beta</ci><ci>r</ci></apply></apply>
+            </apply>
+        </math>
+    </component>
+    <!-- A stimulus pulse for the PDE relay test: I_stim = I_stim_amp until t_stim_end, then 0.
+         A relay fibre applies it on its first L_stim. -->
+    <component name="stim_pulse">
+        <variable name="t" public_interface="in" units="second"/>
+        <variable name="I_stim_amp" public_interface="in" units="dimensionless"/>
+        <variable name="t_stim_end" public_interface="in" units="second"/>
+        <variable name="I_stim" public_interface="out" units="dimensionless"/>
+        <math xmlns="http://www.w3.org/1998/Math/MathML" xmlns:cellml="http://www.cellml.org/cellml/1.1#">
+            <apply><eq/><ci>I_stim</ci>
+                <piecewise>
+                    <piece><ci>I_stim_amp</ci><apply><lt/><ci>t</ci><ci>t_stim_end</ci></apply></piece>
+                    <otherwise><cn cellml:units="dimensionless">0</cn></otherwise>
+                </piecewise>
+            </apply>
+        </math>
+    </component>
+</model>

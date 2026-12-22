@@ -31,7 +31,7 @@ ALIASES = {
 }
 # Backends a skip reason may name, whether or not a job requires them.
 KNOWN = ['myokit', 'casadi', 'mpi4py', 'scipy', 'autoemulate', 'cmake', 'cc', 'sundials',
-         'aadc', 'libopencor']
+         'aadc', 'libopencor', 'dolfinx']
 MISSING = re.compile(r"could not import|no module named|not installed|unavailable|"
                      r"not available|not found|not licen[cs]ed|missing|\bneeds?\b",
                      re.IGNORECASE)
