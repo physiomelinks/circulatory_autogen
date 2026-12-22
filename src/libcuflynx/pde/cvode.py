@@ -167,6 +167,23 @@ def _colour(columns_of_row, n):
     return colour
 
 
+def point_value(o, grid, x, xs):
+    """Point value ``o`` at ``x`` (``xs``: the node positions at the parameters' defaults),
+    interpolated linearly between the two nodes around it, or between an end node and its ghost
+    node past the last node where the boundary condition gives one. Returns the node the value
+    is written at and the expression."""
+    n, ghosts = grid.nodes, o.ghosts or {}
+    if x < xs[0] and -1 in ghosts:
+        j, xa, xb, va, vb = 0, grid.x[0] - grid.spacing, grid.x[0], ghosts[-1], o.values[0]
+    elif x > xs[-1] and n in ghosts:
+        j, xa, xb, va, vb = n - 1, grid.x[-1], grid.x[-1] + grid.spacing, o.values[-1], ghosts[n]
+    else:
+        j = min(max(sum(xk <= x for xk in xs) - 1, 0), n - 2)
+        xa, xb, va, vb = grid.x[j], grid.x[j + 1], o.values[j], o.values[j + 1]
+    w = (o.x - xa) / (xb - xa)
+    return j, (1 - w) * va + w * vb
+
+
 class NodeCode:
     '''A :class:`~libcuflynx.pde.fd.SemiDiscreteSystem` as C: :attr:`context` holds the code
     (node loops, coefficients, point values, the Jacobian's pattern) that ``pde_cvode.c.j2`` and the
@@ -176,7 +193,8 @@ class NodeCode:
     node, m)]`` is the place of the first state of membrane ``m`` (its index in :attr:`membranes`)
     at that node. A node holds its fields, then each of its membranes' states: ``node_size[(domain,
     node)]`` entries. Point value k is ``out[k]``, interpolated linearly between the two nodes
-    around its point (the nodes chosen at the parameters' defaults, the weight computed from the
+    around its point (between an end node and its ghost node past the last node, where the
+    boundary condition gives one) (the nodes chosen at the parameters' defaults, the weight computed from the
     parameters).'''
 
     def __init__(self, system):
@@ -374,9 +392,8 @@ class NodeCode:
             if not xs[0] - h <= x <= xs[-1] + h:
                 raise CAInputError(f'Point value {o.name} is read at x = {x:g}, outside domain '
                                    f'{o.domain} (nodes from {xs[0]:g} to {xs[-1]:g}).')
-            j = min(max(sum(xk <= x for xk in xs) - 1, 0), grid.nodes - 2)
-            w = (o.x - grid.x[j]) / (grid.x[j + 1] - grid.x[j])
-            value, = hoisted([(1 - w) * o.values[j] + w * o.values[j + 1]], o.domain, j)
+            j, interpolated = point_value(o, grid, x, xs)
+            value, = hoisted([interpolated], o.domain, j)
             lines.append(f'i = {j};\nout[{k}] = {_c(value)};')
         return lines
 
