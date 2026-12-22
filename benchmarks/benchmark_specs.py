@@ -220,7 +220,11 @@ def assert_fitzhugh_nagumo(result, mpi_comm):
             np.testing.assert_allclose(
                 params[method], params['multi_start (FD)'], atol=0.02,
                 err_msg=f'{method} converged somewhere different from the FD variant')
-    for method in [m for m in multi_start_methods if 'AD' in m]:
+    # Only AADC's compiled AD is asserted faster than FD. With three parameters an FD gradient is
+    # three extra (jit-compiled) simulations, while a CasADi AD gradient re-solves the trajectory
+    # once per parameter (#907), so the two are close and either can win.
+    if 'multi_start (AADC AD)' in times:
+        method = 'multi_start (AADC AD)'
         assert times[method] < times['multi_start (FD)'], (
             f'expected {method} ({times[method]:.0f}s) to beat finite differences '
             f'({times["multi_start (FD)"]:.0f}s)')

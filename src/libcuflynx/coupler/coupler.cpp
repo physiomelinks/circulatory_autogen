@@ -303,8 +303,10 @@ public:
             // Start 1D solver main1D.py
             process_one = fork();
             if (process_one == 0) { // Child process for main1D.py
-                execl(char_python_path, 
-                    "python", 
+                // argv[0] is the interpreter's path: Python finds its venv from argv[0], and a bare
+                // "python" would be looked up on PATH instead
+                execl(char_python_path,
+                    char_python_path,
                     char_path1d, 
                     "1", 
                     char_ODEsolver, 

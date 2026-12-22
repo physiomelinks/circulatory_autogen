@@ -50,6 +50,7 @@ import glob
 import hashlib
 import json
 import os
+from libcuflynx.utilities import atomic_files
 import shutil
 import tempfile
 import time
@@ -441,7 +442,7 @@ def _write_json(path, obj):
     tmp = path + '.tmp'
     with open(tmp, 'w') as f:
         json.dump(obj, f, indent=1)
-    os.replace(tmp, path)
+    atomic_files.replace(tmp, path)
 
 
 def _read_json(path):
@@ -1469,6 +1470,16 @@ class _Run:
                 record['distribution_dir'] = self._store_distribution(
                     step, outcome['uq_output_dir'], info, settings)
                 return record
+            from libcuflynx.identifiabilty_analysis.identifiabilityAnalysis import (
+                negative_curvature)
+            unconstrained = [names[i] for i in negative_curvature(outcome['covariance'])]
+            if unconstrained:
+                raise WorkflowStepError(step.id, f'the Laplace approximation at {list(at)} has a '
+                                                 f'covariance that is not positive definite: the '
+                                                 f'best fit is not a minimum along '
+                                                 f'{", ".join(unconstrained)}, so it cannot be '
+                                                 f'stored. Calibrate again (more calls) or fix '
+                                                 f'those parameters.')
             samples, dropped = laplace_samples(outcome['mean'], outcome['covariance'],
                                                parameters, _num_samples(settings))
             if samples.shape[0] < 2:
