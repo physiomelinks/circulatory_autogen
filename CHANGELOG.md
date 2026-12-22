@@ -23,6 +23,13 @@ next release; add to that section as you land a change.
   `end`) or a 2D `rectangle` (boundaries `left`, `right`, `bottom`, `top`); regions are
   subdomains of the same shape and points are coordinates. A 2D definition is discretised by
   finite elements on quadrilaterals, on its own (not yet as a module of a C++ model) (#901).
+- The finite-element discretiser gives derivatives by parameters
+  (`FiniteElement(...).discretise(sensitivities=[...])`): `system.derivatives[symbol]` holds the
+  derivative of every matrix, load, pointwise row, initial value, membrane input and point value
+  (values and basis weights) by that parameter, for a domain's length or corner, a coefficient
+  (constant or varying in space), a region's bound or a boundary value. Forms are differentiated
+  in UFL on the mesh moving with the parameter, so they are exact; they agree with central
+  differences of two discretisations.
 - Every C++ model gets a C interface, version 2 (`model0d_capi`, built on demand), for
   calibrating it from other programs: whole runs (`cf_run`: the chosen states at given output
   times from a start time and initial states), the parameters-file constants by name
@@ -452,6 +459,8 @@ physiome-modules release libcuflynx pins. It changes input formats and some resu
 - A coupled 0D-1D run starts the 1D solver with the venv of `python_path` even when that venv is
   not activated. The coupler had passed `python` as the interpreter's argv[0], so Python looked it
   up on PATH, found another installation and stopped with `No module named 'numpy'` (#900).
+- The finite-element discretiser orders a rectangle's degrees of freedom by y, then x, for every
+  width: coordinates differing in their last bits are one row (they could split a row before).
 - The `[aadc]` extra requires aadc-ode 0.16.3. Before it, a `gradient_strategy: vbdf` solve whose
   stored Newton LUs exceeded aadc-ode's `max_lu_bytes` (default 1 GiB: long or tight-tolerance
   solves of the larger models) could get a different forward solution and gradient (#892).
