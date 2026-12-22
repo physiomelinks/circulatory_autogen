@@ -5,6 +5,11 @@ next release; add to that section as you land a change.
 
 ## Unreleased
 
+## 0.9.1 — 2026-12-22
+
+Fixes a calibration that could stop on Windows with `PermissionError: [WinError 5] Access is
+denied`. No input format or result changes; nothing changes on Mac or Linux.
+
 ### Fixed
 
 - **A file rewritten during a run is replaced again for up to 2 s when Windows refuses the
