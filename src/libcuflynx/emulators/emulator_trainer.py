@@ -233,6 +233,7 @@ class EmulatorTrainer:
         self.progress = None
         self.model_progress = None
         self._check_observables_are_scalar()
+        self._warn_rejecting_entries()
         # Prediction items with an operation, as extra outputs (include_prediction_items).
         # Resolved once here so the warning naming the items left out is given once.
         self.prediction_indices = []
@@ -282,6 +283,18 @@ class EmulatorTrainer:
                 f'are only there to be plotted, or run without an emulator.')
 
     # ------------------------------------------------------------------ settings
+
+    def _warn_rejecting_entries(self):
+        """Training simulates the model, so items that read derived series are learned like any
+        other; a run that ``reject_if_true`` rejects is dropped from training. The trained
+        emulator predicts features without simulating, so it cannot reject a run itself."""
+        from libcuflynx.protocol_runners.derived_series import rejecting_entries
+        rejects = rejecting_entries(getattr(self.pid, 'protocol_info', None))
+        if rejects:
+            warnings.warn(
+                f"derived_series {rejects} reject runs: rejected training samples are dropped, "
+                f"but the emulator cannot reject a run itself, and gives features where the "
+                f"model would reject.", UserWarning)
 
     def _setting(self, name, default):
         value = self.settings.get(name, default)

@@ -8,6 +8,7 @@ The obs_data and params_for_id come from ``Simple_ODE_Benchmark`` (two parameter
 features), matching test_emulator_training.py. Nothing is simulated here -- they are only a
 realistic shape for the parsers to produce.
 """
+import json
 import os
 
 import numpy as np
@@ -681,3 +682,25 @@ def test_a_finite_difference_descent_to_a_bound_stays_inside_the_emulators_box(
     best = pid.param_id.best_param_vals
     assert np.all(np.isfinite(best))
     np.testing.assert_allclose(best, pid.param_id.param_id_info['param_maxs'], rtol=1e-6)
+
+
+def test_an_item_reading_a_derived_series_gets_its_predicted_feature(base_user_inputs,
+                                                                     resources_dir, tmp_path):
+    """On an emulator the derived series are not computed: an item that reads one gets the
+    feature the emulator was trained to predict for it, like any other item."""
+    with open(os.path.join(resources_dir, 'Simple_ODE_Benchmark_obs_data.json')) as f:
+        obs = json.load(f)
+    obs['derived_series'] = [{'name': 'x_peak', 'operation': 'max',
+                              'operands': ['benchmark/x']}]
+    obs['data_items'][0]['operands'] = ['x_peak']
+    obs_path = tmp_path / 'obs_data.json'
+    obs_path.write_text(json.dumps(obs))
+    config = _config(base_user_inputs, resources_dir, tmp_path, param_id_obs_path=str(obs_path))
+    bundle, _, _ = write_bundle(config)
+
+    engine = CVS0DParamID.init_from_dict(config).param_id
+    theta = np.asarray(engine.param_id_info['param_mins'], dtype=float) * 1.5
+    cost, operands_list, _ = engine.get_cost_obs_and_pred_from_params(theta)
+    assert np.isfinite(cost)
+    assert np.asarray(engine.get_obs_output_dict(operands_list[0])['const']) == pytest.approx(
+        bundle.predict(theta))

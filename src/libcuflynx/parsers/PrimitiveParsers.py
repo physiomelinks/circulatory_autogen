@@ -4535,6 +4535,15 @@ class ObsAndParamDataParser(object):
         # read by nothing that scores, plots or validates.
         input_items = parse_input_items(json_obj)
         check_data_item_names_unique(gt_df, prediction_info, input_items)
+        # Served to the executor with the protocol, so every run_protocol caller computes them.
+        if isinstance(json_obj, dict) and json_obj.get('derived_series'):
+            from libcuflynx.protocol_runners.derived_series import check_derived_series
+            item_names = set(input_items) | set((prediction_info or {}).get('data_item_names')
+                                                or [])
+            if gt_df is not None and 'data_item_name' in getattr(gt_df, 'columns', ()):
+                item_names |= set(gt_df['data_item_name'].tolist())
+            protocol_info['derived_series'] = check_derived_series(
+                copy.deepcopy(json_obj['derived_series']), item_names)
         check_prediction_operation_references(gt_df, prediction_info)
         # Figures across experiments (#568): checked structurally here; that each item is a
         # scalar feature needs the operation funcs, so plot_prediction_plots checks it.

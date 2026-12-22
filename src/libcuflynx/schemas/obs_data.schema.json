@@ -31,6 +31,13 @@
       },
       "description": "Measured or assumed numbers a parameter derivation reads (a <name>_derivations.json names them as {\"input_item\": <data_item_name>}). Never scored, plotted or validated against: nothing that reads data_items or prediction_items reads them. Default: none."
     },
+    "derived_series": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/derivedSeries"
+      },
+      "description": "Named values computed once from each sub-experiment's outputs, in order, before the items are evaluated: data_items and prediction_items name them as operands, and they are saved with the model outputs. Default: none."
+    },
     "protocol_info": {
       "$ref": "#/$defs/protocolInfo"
     },
@@ -306,7 +313,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Required. The model variables ('component/variable') or earlier items the operation reduces, as a list. Empty strings are dropped. With no operation, the first operand is the observable itself."
+          "description": "Required. The model variables ('component/variable') or derived_series names the operation reduces, as a list. Empty strings are dropped. With no operation, the first operand is the observable itself."
         },
         "operation": {
           "type": [
@@ -1500,6 +1507,52 @@
           ]
         }
       ]
+    },
+    "derivedSeries": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "operation",
+        "operands"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "Required. The name items and later entries use for this value; unique across the obs_data and not the name of a model variable or parameter."
+        },
+        "operation": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "Required. The operation function (built-in, funcs_user, or operation_funcs_external_path), called as func(*operands, **operation_kwargs). It may return a series or a scalar."
+        },
+        "operands": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "description": "Required. Model variables ('component/variable', or 'time'), earlier derived_series names, or a glob pattern ('axon/V__cable_*') passed as one 2D array with a row per matching variable, ordered by the number in its name. A pattern matches a component written with or without '_module', and never a variable named time."
+        },
+        "operation_kwargs": {
+          "type": "object",
+          "description": "Keyword arguments for the operation. A string naming an earlier derived_series is its value; one shaped like a model name ('component/variable' or 'component.variable') naming a parameter, in any spelling the solver accepts, is the parameter's value in that sub-experiment (a 'component/variable' name not in the model, or naming a state, is refused); any other value, including other text, is passed as it is. Default: none."
+        },
+        "unit": {
+          "type": "string",
+          "description": "The unit of the value (a CellML unit name), for plots. Default: none."
+        },
+        "reject_if_true": {
+          "type": "boolean",
+          "description": "A true (non-zero) value rejects the run, which then counts as a failed simulation. CasADi's symbolic cost (gradient optimisers, do_ad) and AADC gradients refuse it: calibrate with CMA-ES or genetic_algorithm, which also suit a best fit that may lie on the rejection limit. Default: false."
+        },
+        "comment": {
+          "type": "string",
+          "description": "A note for the reader; ignored. Default: none."
+        }
+      }
     }
   }
 }

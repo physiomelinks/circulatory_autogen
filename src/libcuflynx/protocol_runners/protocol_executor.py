@@ -12,6 +12,9 @@ from libcuflynx.protocol_runners.protocol_runner instead.
 
 import numpy as np
 
+from libcuflynx.protocol_runners.derived_series import (DerivedSeries, RunRejected,
+                                                        current_param_values)
+
 
 class ProtocolExecutor:
     """
@@ -22,10 +25,41 @@ class ProtocolExecutor:
     sim_helper : SimulationHelper
         Any solver-wrapper instance (myokit, libopencor, python, casadi).
         The caller retains ownership; ProtocolExecutor does not close it.
+    operation_funcs_dict : dict, optional
+        The operation funcs a protocol_info's ``derived_series`` use (numpy built-ins when
+        None).
     """
 
-    def __init__(self, sim_helper):
+    def __init__(self, sim_helper, operation_funcs_dict=None):
         self.sim_helper = sim_helper
+        self.operation_funcs_dict = operation_funcs_dict
+        self._derived = None
+
+    def _derived_series(self, protocol_info):
+        """The bound ``derived_series`` of ``protocol_info``, or None. An emulator predicts the
+        items' features directly, so it has none."""
+        entries = protocol_info.get('derived_series')
+        if not entries or getattr(self.sim_helper, 'emulates_features', False):
+            return None
+        if self._derived is None or self._derived.entries is not entries:
+            funcs = self.operation_funcs_dict
+            if funcs is None:
+                from libcuflynx.param_id.operation_funcs import get_operation_funcs_dict_for_mode
+                funcs = self.operation_funcs_dict = get_operation_funcs_dict_for_mode('numpy')
+            self._derived = DerivedSeries(entries, self.sim_helper, funcs)
+        return self._derived
+
+    def _get_results(self, variables, derived_values):
+        """``sim_helper.get_results(variables)``, with derived series names served from
+        ``derived_values``."""
+        if not derived_values:
+            return self.sim_helper.get_results(variables)
+        groups = [g if isinstance(g, list) else [g] for g in variables]
+        names = [n for g in groups for n in g if n not in derived_values]
+        fetched = dict(zip(names, self.sim_helper.get_results(names, flatten=True))) \
+            if names else {}
+        fetched.update(derived_values)
+        return [[fetched[n] for n in g] for g in groups]
 
     # ------------------------------------------------------------------
     # Public API
@@ -114,6 +148,7 @@ class ProtocolExecutor:
         results_by_sub = {}
         extra_by_sub = {}
         t_by_exp = [None] * num_experiments
+        derived = self._derived_series(protocol_info)
 
         for exp_idx in range(num_experiments):
             if exp_idx not in run_set:
@@ -156,26 +191,40 @@ class ProtocolExecutor:
 
                 success = self.sim_helper.run()
                 is_last_sub = (sub_idx == num_sub_per_exp[exp_idx] - 1)
+                derived_values = None
+                if success and derived is not None:
+                    # Once per sub-experiment; a rejected run is a failed one.
+                    try:
+                        model_names = derived.model_names
+                        derived_values = derived.compute(
+                            dict(zip(model_names, self.sim_helper.get_results(
+                                model_names, flatten=True))) if model_names else {},
+                            current_param_values(
+                                protocol_info, exp_idx, sub_idx, id_param_names, id_param_vals,
+                                getattr(self.sim_helper, 'symbolic_param_value', None)))
+                    except RunRejected as err:
+                        print(f"[protocol] {err} (experiment {exp_idx}, "
+                              f"sub-experiment {sub_idx})")
+                        success = False
 
                 if success:
                     current_time += sim_time
 
                     if result_variables is None and all_results_as_dict:
-                        results_by_sub[(exp_idx, sub_idx)] = (
-                            self.sim_helper.get_all_results_dict()
-                        )
+                        results_by_sub[(exp_idx, sub_idx)] = {
+                            **self.sim_helper.get_all_results_dict(), **(derived_values or {})}
                     elif result_variables is None:
                         results_by_sub[(exp_idx, sub_idx)] = (
                             self.sim_helper.get_all_results(flatten=True)
                         )
                     else:
                         results_by_sub[(exp_idx, sub_idx)] = (
-                            self.sim_helper.get_results(result_variables)
+                            self._get_results(result_variables, derived_values)
                         )
 
                     if extra_result_variables is not None:
                         extra_by_sub[(exp_idx, sub_idx)] = (
-                            self.sim_helper.get_results(extra_result_variables)
+                            self._get_results(extra_result_variables, derived_values)
                         )
 
                     # Accumulate time vector (concatenate sub-experiment segments)

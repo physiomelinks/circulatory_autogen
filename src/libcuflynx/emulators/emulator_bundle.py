@@ -125,6 +125,9 @@ def fingerprint(param_id_info, obs_info, protocol_info, model_path=None, predict
         'sim_times': _jsonable(protocol_info.get('sim_times')),
         'params_to_change': _jsonable(protocol_info.get('params_to_change')),
     }
+    if protocol_info.get('derived_series'):
+        # Only when present, so a bundle trained without derived series keeps its digest.
+        payload['derived_series'] = _jsonable(protocol_info['derived_series'])
     blob = json.dumps(payload, sort_keys=True, default=str).encode('utf-8')
     digest = {'inputs_sha256': hashlib.sha256(blob).hexdigest()}
     if model_path and os.path.isfile(model_path):

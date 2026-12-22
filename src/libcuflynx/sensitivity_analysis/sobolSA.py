@@ -490,7 +490,8 @@ class sobol_SA():
     def _protocol_executor(self):
         """Bound to the helper, so it must not be built before it (it would pin a None)."""
         if self._protocol_executor_obj is None:
-            self._protocol_executor_obj = ProtocolExecutor(self.sim_helper)
+            self._protocol_executor_obj = ProtocolExecutor(self.sim_helper,
+                                                          self.operation_funcs_dict)
         return self._protocol_executor_obj
 
     @_protocol_executor.setter

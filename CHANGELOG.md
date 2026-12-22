@@ -7,6 +7,20 @@ next release; add to that section as you land a change.
 
 ### Added
 
+- obs_data `derived_series`: named values computed once from each sub-experiment's outputs,
+  in order, before the items. An entry is `{name, operation, operands, operation_kwargs, unit,
+  reject_if_true}`; its value (a series or a scalar) is read by data_items and prediction_items
+  as an operand and saved with the model outputs, in calibration, sensitivity analysis and
+  predictions alike. Operands are model variables, `time`, earlier entries, or a glob pattern
+  (`axon/V__cable_*`) passed as one 2D array ordered by the number in each name; a string
+  kwarg naming an earlier entry, or a parameter in any spelling (`comp/var`, `comp.var`, with
+  or without `_module`), is its value in that sub-experiment, and is differentiated under
+  CasADi `do_ad`. A true `reject_if_true` entry fails the run (infinite cost), except in
+  CasADi's symbolic cost (gradient optimisers, `do_ad`) and AADC gradients, which refuse a
+  `reject_if_true` entry with an error: calibrate those with CMA-ES or the genetic algorithm.
+  Myokit forward sensitivities and AADC refuse a cost that reads a derived series. Emulators
+  learn items that read derived series like any other (training simulates the model); they
+  cannot apply `reject_if_true`, and training warns when an entry has it (#931).
 - A 1D PDE can be a module of a C++ model (`model_type: cpp`): a module config entry with
   `"module_format": "pde"` names a PDE definition (`<name>_pde.json`, schema
   `pde_definition.schema.json`), discretised by finite differences (or, on its own, by finite
