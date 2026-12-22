@@ -297,3 +297,15 @@ def test_the_min_deps_pins_are_the_pyproject_floors():
         pins = dict(line.strip().split('==') for line in f if '==' in line)
     assert pins == {name: floors[name] for name in pins}
     assert set(pins) == {'casadi', 'myokit', 'libcellml'}
+
+
+def test_mpi_in_ci_uses_shared_memory_only():
+    """UCX's tcp transport fails MPI_Init on a runner whose card reports speed 0, as the InfiniBand
+    one does on Azure MANA VMs. Every job's ranks share one machine, so self,sm is enough."""
+    with open(WORKFLOW) as f:
+        workflow = yaml.safe_load(f)
+    assert workflow['env']['UCX_TLS'] == 'self,sm'
+    for job in workflow['jobs'].values():
+        assert 'UCX_TLS' not in (job.get('env') or {})
+        assert not any(word in (step.get('run') or '')
+                       for step in job.get('steps', []) for word in ('--host', 'hostfile'))
