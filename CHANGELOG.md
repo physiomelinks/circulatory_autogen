@@ -19,8 +19,8 @@ next release; add to that section as you land a change.
   subdomains of the same shape and points are coordinates. A 2D definition is discretised by
   finite elements on quadrilaterals, on its own (not yet as a module of a C++ model) (#901).
 - Every C++ model gets a C interface, version 2 (`model0d_capi`, built on demand), for
-  calibrating it from other programs: whole runs (`cf_run`: states or variables at given
-  output times from a start time and initial states), the parameters-file constants by name
+  calibrating it from other programs: whole runs (`cf_run`: the chosen states at given output
+  times from a start time and initial states), the parameters-file constants by name
   (`cf_constant_index`, `cf_set_constant`; a PDE parameter that places nodes can't be set),
   initial states (`cf_default_states`, `cf_set_initial_states`; a state whose initial value names
   a constant follows it) and solver tolerances (`cf_set_tolerances`).
