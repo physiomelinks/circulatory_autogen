@@ -8,10 +8,11 @@ on:
   workflow_dispatch:
 
 env:
-  # MPI (UCX) must not open the runner's InfiniBand device: on some runner VMs (Azure MANA,
-  # mana_0) it fails and MPI_Init aborts before any test runs. Every job runs on one machine:
-  # shared memory and TCP.
-  UCX_TLS: self,sm,tcp
+  # MPI (UCX) must not open the runner's network devices: on some runner VMs (Azure MANA,
+  # mana_0) the InfiniBand device fails, and a card reporting speed 0 makes UCX's tcp transport
+  # fail ("invalid bandwidth 0.00"); either way MPI_Init aborts before any test runs. Every job
+  # runs its MPI ranks on one machine, so shared memory is enough.
+  UCX_TLS: self,sm
 
 # All workflows pin ubuntu-24.04: the PyPI libcellml wheel needs libxml2.so.2, which ubuntu-latest
 # (26.04) does not have.
