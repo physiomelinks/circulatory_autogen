@@ -31,7 +31,9 @@ with its regions, so a region that ends between nodes gives a result that conver
 grid instead of jumping as a node crosses its end; a membrane on regions has an instance only at
 the nodes whose cell they overlap, and its outputs are 0 elsewhere. Derived parameters and each
 domain's own parameter values are substituted. Point values and outputs are given as their
-expression at every node of their domain, for the solver to interpolate at their point.
+expression at every node of their domain, for the solver to interpolate at their point, and
+at each ghost node, so a point between an end node and its face is read using the boundary
+condition (a sealed end's face value on the cell grid is the end node's).
 '''
 
 import math
@@ -71,6 +73,10 @@ class NodeValues:
     values: list  # Expr in the states, membrane output symbols, parameters and t, per node
     x: sp.Expr = None  # where it is read (the solver interpolates); None: at every node
     weights: list = None  # each node's weight in the value at x, where the discretiser gives it
+    ghosts: dict = None  # ghost node (-1 or nodes) -> the value there, at an end where every
+    # field it reads has a ghost node (its fields from the boundary condition, its membrane
+    # outputs the end node's), so a value read between the end node and the end face meets
+    # the boundary condition
 
 
 @dataclass
@@ -309,7 +315,12 @@ class FiniteDifference:
                 {pde.function(f): grid.values[(f, i)] for f in pde.fields}).xreplace(own)
                 for i in range(grid.nodes)]
             x = None if o.x is None else o.x.xreplace(own)
-            return NodeValues(o.name, o.domain, values, x)
+            read = [f for f in pde.fields if o.expression.has(pde.function(f))]
+            ghosts = {ghost: o.expression.xreplace(node_outputs[o.domain][end]).xreplace(
+                {pde.function(f): grid.values[(f, ghost)] for f in read}).xreplace(own)
+                for ghost, end in ((-1, 0), (grid.nodes, grid.nodes - 1))
+                if all((f, ghost) in grid.values for f in read)}
+            return NodeValues(o.name, o.domain, values, x, ghosts=ghosts)
 
         return SemiDiscreteSystem(
             params, states, rates, initial, grids, membrane_nodes,
