@@ -80,6 +80,27 @@ def check_derived_series(entries, item_names=()):
     return entries
 
 
+def refuse_derived_operands(pid, what, rejects_too=False):
+    """Raise CAInputError when a gradient backend that cannot see derived series meets one.
+
+    Refused: a data item reading a derived series (its operand would be dropped or wrong), and
+    with ``rejects_too`` an entry with ``reject_if_true`` (a backend computing its own cost would
+    give a finite cost for a rejected run). ``what`` names the backend in the message.
+    """
+    entries = (getattr(pid, 'protocol_info', None) or {}).get('derived_series') or []
+    names = {entry['name'] for entry in entries}
+    read = list(dict.fromkeys(v for operands in pid.obs_info['operands'] for v in operands
+                              if v in names))
+    rejects = [entry['name'] for entry in entries if entry.get('reject_if_true')] \
+        if rejects_too else []
+    if read or rejects:
+        cause = (f"the derived series {read} the data items read" if read else
+                 f"the derived series {rejects} with reject_if_true")
+        raise CAInputError(
+            f"{what} cannot differentiate through {cause}. Set do_ad to false (finite "
+            f"differences), or use model_type casadi_python.")
+
+
 class DerivedSeries:
     """The entries of one obs_data, bound to a simulation helper and operation funcs."""
 

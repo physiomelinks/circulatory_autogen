@@ -229,7 +229,7 @@ def test_the_parser_refuses_bad_entries(change, match):
 _INPUTS = os.path.join(os.path.dirname(__file__), 'test_inputs')
 
 
-def _lv_param_id(output_dir, derived, extra_items=()):
+def _lv_param_id(output_dir, derived, extra_items=(), do_ad=False):
     from libcuflynx.param_id.paramID import CVS0DParamID
     with open(os.path.join(_INPUTS, 'Lotka_Volterra_forced_cross_exp_obs_data.json')) as f:
         obs = json.load(f)
@@ -245,7 +245,7 @@ def _lv_param_id(output_dir, derived, extra_items=()):
         param_id_obs_path=obs_path, sim_time=5.0, pre_time=0.0,
         solver_info={'solver': 'CVODE_myokit', 'MaximumStep': 0.05,
                      'MaximumNumberOfSteps': 50000},
-        dt=0.01, optimiser_options=None, do_ad=False, DEBUG=False,
+        dt=0.01, optimiser_options=None, do_ad=do_ad, DEBUG=False,
         param_id_output_dir=str(output_dir), resources_dir=_INPUTS).param_id
     mid = 0.5 * (np.asarray(pid.param_id_info['param_mins'], dtype=float)
                  + np.asarray(pid.param_id_info['param_maxs'], dtype=float))
@@ -454,3 +454,56 @@ def test_the_casadi_graph_is_rebuilt_when_the_derived_series_change():
     before = functions_cache_key(pid, ['a/b'], False)
     entry['operation_kwargs']['w'] = 3.0
     assert functions_cache_key(pid, ['a/b'], False) != before
+
+
+def _aadc_derived_obs(resources_dir, out_dir, derived, read):
+    """Lotka-Volterra obs_data with ``derived`` entries; one more item reads ``read`` if given."""
+    with open(os.path.join(resources_dir, 'Lotka_Volterra_obs_data.json')) as f:
+        doc = json.load(f)
+    doc['derived_series'] = derived
+    if read:
+        doc['data_items'].append(dict(doc['data_items'][0], data_item_name='from derived',
+                                      operands=[read]))
+    path = os.path.join(str(out_dir), 'obs_data', 'Lotka_Volterra_obs_data.json')
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, 'w') as f:
+        json.dump(doc, f)
+    return path
+
+
+@pytest.mark.integration
+@pytest.mark.slow
+@pytest.mark.parametrize('solver_info', [
+    {'method': 'bdf_newton', 'max_step': 0.01},
+    {'method': 'semi_implicit_signed', 'gradient_strategy': 'tape', 'max_step': 0.01},
+], ids=['bdf_newton', 'signed-tape'])
+@pytest.mark.parametrize('derived, read, cause', [
+    ([{'name': 'peak', 'operation': 'max', 'operands': ['Lotka_Volterra/x']}], 'peak',
+     "derived series \\['peak'\\] the data items read"),
+    ([{'name': 'big', 'operation': 'max', 'operands': ['Lotka_Volterra/x'],
+       'reject_if_true': True}], None, "derived series \\['big'\\] with reject_if_true"),
+], ids=['operand', 'reject'])
+def test_aadc_refuses_a_derived_series_it_cannot_see(
+        solver_info, derived, read, cause, aadc_licensed, base_user_inputs, resources_dir,
+        temp_output_dir, temp_generated_models_dir):
+    from test_param_id import _aadc_lotka_volterra_config, _init_aadc_param_id
+    config = _aadc_lotka_volterra_config(base_user_inputs, resources_dir, temp_output_dir,
+                                         temp_generated_models_dir)
+    config['solver_info'] = dict(solver_info)
+    config['param_id_obs_path'] = _aadc_derived_obs(resources_dir, temp_output_dir, derived, read)
+    inner = _init_aadc_param_id(config, resources_dir)
+    p0 = np.asarray(inner.param_init, dtype=float)
+    for call in (inner.get_cost_aadc, inner.get_gradient):
+        with pytest.raises(CAInputError, match=cause):
+            call(p0)
+
+
+@pytest.mark.integration
+@pytest.mark.solver
+def test_myokit_fsa_gives_an_infinite_cost_for_a_rejected_run(temp_output_dir):
+    derived = [{'name': 'prey_alive', 'operation': 'max',
+                'operands': ['Lotka_Volterra_module/x'], 'reject_if_true': True}]
+    pid, mid = _lv_param_id(temp_output_dir, derived, do_ad=True)
+    cost, grad = pid.get_jac_cost_fsa(mid, return_cost=True)
+    assert cost == np.inf
+    assert np.isnan(grad).all()
