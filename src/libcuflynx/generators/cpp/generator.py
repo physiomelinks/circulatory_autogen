@@ -235,8 +235,7 @@ class CVS0DCppGenerator(object):
         '''The generated Model0d::set_ode_solver body, as source text (solver_info reaches it).'''
         env = template_environment()
         return env.get_template('solver_init.j2').render(
-            solver=self.solver, n_max_steps=self.nMaxSteps, dt_solver=self.dtSolver,
-            reltol=self.reltol, abstol=self.abstol, pde=())
+            solver=self.solver, n_max_steps=self.nMaxSteps, dt_solver=self.dtSolver, pde=())
 
     def generate_cpp(self):
         if self.solver == 'PETSC':
