@@ -32,7 +32,9 @@ field, so each domain's matrices are banded.
 
 Matrices hold numbers: a parameter in an operator's coefficient, the time coefficient or a
 domain's mesh takes its value at discretisation (calibrating one means discretising again).
-The pointwise terms and load keep the parameters as symbols. A local term, or a membrane on
+The pointwise terms and load keep the parameters as symbols. ``discretise(sensitivities=...)``
+also gives every part's derivative by the parameters named (``system.derivatives``), the
+forms differentiated in UFL on the mesh moving with the parameter. A local term, or a membrane on
 regions, acts at a degree of freedom in proportion to ``int(f phi_i) / int(phi_i)``, ``f`` the
 fraction of each cell the regions cover. A degree of freedom on a dirichlet boundary takes that
 condition's value, also where it meets a neumann boundary.
@@ -85,6 +87,20 @@ class FiniteElementSystem:
     in_variables: list = field(default_factory=list)  # (Symbol, its value)
     point_values: list = field(default_factory=list)  # NodeValues, with the basis weights at x
     outputs: list = field(default_factory=list)
+    derivatives: dict = field(default_factory=dict)  # Symbol -> this system's derivative by it
+
+    def differentiate(self, d):
+        '''Apply ``d`` (an Expr's derivative) to every expression: values, load, pointwise,
+        initial values, membrane inputs, point values and their basis weights.'''
+        self.values, self.load, self.pointwise = ([d(e) for e in v] for v in
+                                                  (self.values, self.load, self.pointwise))
+        self.initial = [e if e == 'steady_state' else d(e) for e in self.initial]
+        for m in self.membrane_nodes:
+            m.inputs = {k: d(e) for k, e in m.inputs.items()}
+        for o in self.point_values + self.outputs:
+            o.values = [d(e) for e in o.values]
+            if o.weights is not None:
+                o.weights = [float(d(w)) for w in o.weights]
 
 
 def _dolfinx():
@@ -123,22 +139,24 @@ def _has_operator(e):
 
 
 class _UFL:
-    '''SymPy to UFL: ``fields`` maps a field's function to its UFL value, x and y to the mesh's
-    coordinates; parameters must already be numbers.'''
+    '''SymPy to UFL on a :class:`_Moving` mesh: ``fields`` maps a field's function to its UFL
+    value, the coordinates and parameters take the mesh's values.'''
     UNARY = ('exp', 'log', 'sqrt', 'sin', 'cos', 'tan', 'sinh', 'cosh', 'tanh', 'sign')
 
-    def __init__(self, ufl, mesh, fields):
-        self.ufl, self.x, self.fields = ufl, ufl.SpatialCoordinate(mesh), fields
+    def __init__(self, ufl, moving, fields):
+        self.ufl, self.moving, self.fields = ufl, moving, fields
 
     def __call__(self, e):
         ufl = self.ufl
         if e in self.fields:
             return self.fields[e]
         if e in COORDINATES:
-            return self.x[COORDINATES.index(e)]
+            return self.moving.x[COORDINATES.index(e)]
         if e.is_Number or e.is_NumberSymbol:
             return float(e)
         if isinstance(e, sp.Symbol):
+            if e in self.moving.values:
+                return self.moving.values[e]
             raise CAInputError(f'{e} has no value where finite elements need a number.')
         args = [self(a) for a in e.args]
         if isinstance(e, sp.Add):
@@ -154,7 +172,7 @@ class _UFL:
             return args[0] ** args[1]
         name = type(e).__name__
         if _operator(e) and str(e.func) == 'grad':
-            return ufl.grad(args[0])
+            return self.moving.grad(args[0])
         if name in self.UNARY:
             return getattr(ufl, name)(args[0])
         if name == 'Abs':
@@ -178,6 +196,62 @@ class _UFL:
                 out = v if cond == sp.true else ufl.conditional(self(cond), v, out)
             return out
         raise CAInputError(f'Finite elements cannot assemble {e}.')
+
+
+class _Moving:
+    '''One domain's mesh as UFL sees it, moved by a parameter's change ``t`` (a UFL variable,
+    or None for the mesh as it is): each axis maps ``x -> x + t (alpha + beta (x - lower))``, so
+    the coordinates, the gradient (each axis divided by ``1 + t beta``), the volume and side
+    factors and the parameters' ``values`` (``{Symbol: number}``, the parameter's own plus ``t``)
+    are all in ``t``.'''
+
+    def __init__(self, ufl, mesh, values, t=None, alpha=None, beta=None, lower=None):
+        self.ufl, self.values, self.t = ufl, values, t
+        x = ufl.SpatialCoordinate(mesh)
+        self.dim = mesh.topology.dim
+        if t is None:
+            self.x, self.stretch = [x[a] for a in range(self.dim)], [1.0] * self.dim
+        else:
+            self.x = [x[a] + t * (alpha[a] + beta[a] * (x[a] - lower[a])) for a in range(self.dim)]
+            self.stretch = [1 + t * b for b in beta]
+
+    def grad(self, w):
+        g = self.ufl.grad(w)
+        if self.t is None:
+            return g
+        return self.ufl.as_vector([g[a] / self.stretch[a] for a in range(self.dim)])
+
+    def volume(self):
+        out = 1.0
+        for s in self.stretch:
+            out = out * s
+        return out
+
+    def side(self, axis):
+        '''The area factor of a side normal to ``axis``.'''
+        out = 1.0
+        for a, s in enumerate(self.stretch):
+            if a != axis:
+                out = out * s
+        return out
+
+    def rate(self, integrand):
+        '''``integrand`` (already times its measure's factor), or its derivative in t.'''
+        if self.t is None:
+            return integrand
+        from ufl.algorithms.apply_algebra_lowering import apply_algebra_lowering
+        from ufl.algorithms.apply_derivatives import apply_derivatives
+        integrand = self.ufl.as_ufl(integrand)  # a plain number when it is in neither x nor t
+        return apply_derivatives(self.ufl.diff(apply_algebra_lowering(integrand), self.t))
+
+
+def _ranks(values, tol):
+    '''Each value's rank among the distinct ``values``, values within ``tol`` of the one before
+    counting as one.'''
+    order = np.argsort(values, kind='stable')
+    out = np.empty(len(values), dtype=int)
+    out[order] = np.concatenate([[0], np.cumsum(np.diff(values[order]) > tol)])
+    return out
 
 
 def _shape(a):
@@ -239,19 +313,15 @@ class FiniteElement:
         mesh = domain.mesh.xreplace(values)
         return [float(v) for v in mesh.lower], [float(v) for v in mesh.upper]
 
-    def _numbers(self, expr, domain):
-        '''``expr`` on ``domain`` with every parameter at its value.'''
-        values = {self.pde.symbols[k]: v for k, v in self.pde.domain_parameters(domain).items()}
-        return sp.sympify(sp.sympify(expr).xreplace(values))
-
     def _split(self, field_name, domain):
         '''The equation of ``field_name`` on ``domain`` as ``(operator terms, pointwise)``: each
         operator term ``(kind, coefficient, argument)``, kind ``'div'`` or ``'grad'``, the
-        coefficient and argument with the parameters at their values.'''
+        coefficient and argument in the coordinates and the (base) parameters.'''
         pde = self.pde
         where = f'equation of {field_name}'
         rhs = _as_operators(pde.rhs_written[field_name], pde.dim, where)
-        coordinates = set(pde.coordinates)
+        own = pde.substitutions(domain)
+        coordinates = set(pde.coordinates) | {pde.symbols[k] for k in pde.parameters}
         terms, pointwise = [], sp.S.Zero
         functions = [pde.function(f) for f in pde.fields]
         for term in sp.Add.make_args(sp.expand(rhs, deep=False)):
@@ -263,12 +333,12 @@ class FiniteElement:
             if outer is None or not _operator(outer):
                 raise CAInputError(f'{where}: finite elements need each operator term to be a '
                                    f'coefficient times one operator; {term} is not.')
-            coefficient = self._numbers(term / outer, domain)
+            coefficient = sp.sympify(term / outer).xreplace(own)
             kind = str(outer.func)
             argument = outer.args[0]
             if kind == 'laplace':
                 kind, argument = 'div', OPERATORS['grad'](argument)
-            argument = self._numbers(argument, domain)
+            argument = sp.sympify(argument).xreplace(own)
             if coefficient.free_symbols - coordinates or any(coefficient.has(f) for f in functions):
                 raise CAInputError(f'{where}: the coefficient of {outer} may depend only on the '
                                    f'coordinates and the parameters, not {coefficient}.')
@@ -310,16 +380,40 @@ class FiniteElement:
         by = np.argsort(facets)
         return mesh, dmesh.meshtags(mesh, fdim, facets[by], tags[by]), lower, upper
 
-    def discretise(self, in_variables=()):
+    def discretise(self, in_variables=(), sensitivities=()):
+        '''The :class:`FiniteElementSystem`. ``sensitivities`` names parameters to differentiate
+        by: ``system.derivatives[symbol]`` is then a system of the same shape whose matrices,
+        load, pointwise rows, initial values, membrane inputs and point values (values and
+        basis weights) are their derivatives by that parameter, the states, membrane outputs
+        and t held (see :meth:`_assemble`).'''
+        unknown = sorted(set(in_variables) - set(self.pde.parameters))
+        unknown += sorted(set(sensitivities) - set(self.pde.parameters))
+        if unknown:
+            raise CAInputError(f'{", ".join(unknown)} is not a parameter of {self.pde.name}.')
+        system = self._assemble(in_variables)
+        system.derivatives = {self.pde.symbols[p]: self._assemble(in_variables, p)
+                              for p in sensitivities}
+        return system
+
+    def _assemble(self, in_variables, by=None):
+        '''The system, or with ``by`` (a parameter's name) its derivative by that parameter.
+
+        A derivative moves each domain's mesh with the parameter (its corners are expressions
+        in the parameters): every form is assembled on the mesh as it is, in a UFL variable
+        ``t`` for the parameter's change, and differentiated in ``t`` (:class:`_Moving`), which
+        is exact for coefficients varying in space too. The rows' expressions take their
+        numbers (positions, region weights, boundary and basis weights) to first order in a
+        SymPy ``tau``, the parameter becomes itself plus ``tau``, and the derivative in ``tau``
+        at 0 is the row's derivative. Region weights use each cell's covered fraction, whose
+        derivative where a region's bound meets a cell's face is the mean of the two sides.'''
         MPI, dolfinx, ufl = _dolfinx()
         from dolfinx import fem
         pde = self.pde
-        unknown = sorted(set(in_variables) - set(pde.parameters))
-        if unknown:
-            raise CAInputError(f'{", ".join(unknown)} is not a parameter of {pde.name}.')
         params = [pde.symbols[name] for name in pde.parameters if name not in in_variables]
         nf, dim = len(pde.fields), pde.dim
-        functions = [pde.function(f) for f in pde.fields]
+        base = {pde.symbols[k]: float(v) for k, v in pde.parameters.items()}
+        p = pde.symbols[by] if by else None
+        tau = sp.Dummy('tau')
         blocks = {'mass': [], 'operator': [], 'source_mass': []}
         values, load, pointwise, states, free, initial = [], [], [], [], [], []
         spaces, membrane_nodes, node_outputs, bases = [], [], {}, {}
@@ -329,21 +423,50 @@ class FiniteElement:
             own = pde.substitutions(d)
             mesh, facet_tags, lower, upper = self._mesh(domain)
             V = fem.functionspace(mesh, ('Lagrange', self.degree))
+            if p is None:
+                moving = _Moving(ufl, mesh, base)
+                velocity = lambda point: [0.0] * dim  # noqa: E731
+            else:
+                def rate(e):
+                    return float(sp.diff(sp.sympify(e).xreplace(own), p).xreplace(base))
+                alpha = [rate(c) for c in domain.mesh.lower]
+                beta = [(rate(b) - a) / (hi - lo) for a, b, lo, hi in
+                        zip(alpha, domain.mesh.upper, lower, upper)]
+                t = ufl.variable(fem.Constant(mesh, 0.0))
+                moving = _Moving(ufl, mesh, {**base, p: base[p] + t}, t, alpha, beta, lower)
+                velocity = lambda point: [a + b * (c - lo) for a, b, c, lo in  # noqa: E731
+                                          zip(alpha, beta, point, lower)]
+
+            def first(value, change):
+                '''``value`` to first order in tau, with ``by``.'''
+                return value if p is None else value + tau * change
             scale = max(b - a for a, b in zip(lower, upper))
-            coords = np.round(V.tabulate_dof_coordinates()[:, :dim] / scale, 12) * scale + 0.0
-            order = np.lexsort(coords.T)  # position k <- dolfinx dof order[k]
+            # each axis's coordinates within 1e-9 of the domain's size are one: its first value,
+            # or the corner's at either end
+            raw = V.tabulate_dof_coordinates()[:, :dim]
+            ranks = [_ranks(c, 1e-9 * scale) for c in raw.T]
+            ends = lambda x, a: next((e for e in (lower[a], upper[a])  # noqa: E731
+                                      if abs(x - e) <= 1e-9 * scale), x)
+            coords = np.array([[ends(c[r == i][0], a) for i in r]
+                               for a, (c, r) in enumerate(zip(raw.T, ranks))]).T + 0.0
+            order = np.lexsort(ranks)  # position k <- dolfinx dof order[k]: by y, then x
             ndof = len(order)
             points = [tuple(float(c) for c in coords[j]) for j in order]
             rows = {(f, k): offset + k * nf + i for k in range(ndof) for i, f in enumerate(pde.fields)}
             space = DomainSpace(d, self.cells[d], self.degree, points, {}, rows)
             u, v = ufl.TrialFunction(V), ufl.TestFunction(V)
             ds = ufl.Measure('ds', domain=mesh, subdomain_data=facet_tags)
-            to_ufl = lambda fields: _UFL(ufl, mesh, fields)  # noqa: E731
-            at_point = lambda k: dict(zip(pde.coordinates, points[k]))  # noqa: E731
+            to_ufl = lambda fields: _UFL(ufl, moving, fields)  # noqa: E731
+            at_point = lambda k: {c: first(x, w) for c, x, w in  # noqa: E731
+                                  zip(pde.coordinates, points[k], velocity(points[k]))}
 
-            def assemble(form):
-                '''A dolfinx bilinear form as a scipy matrix over the positions.'''
-                A = fem.assemble_matrix(fem.form(form)).to_scipy()
+            def assemble(integrand):
+                '''A dolfinx bilinear form, ``integrand * dx``, as a scipy matrix over the
+                positions (its derivative in the parameter with ``by``).'''
+                integrand = moving.rate(integrand * moving.volume())
+                if isinstance(integrand, ufl.constantvalue.Zero):
+                    return sps.csr_matrix((ndof, ndof))
+                A = fem.assemble_matrix(fem.form(integrand * ufl.dx)).to_scipy()
                 return A[order][:, order]
 
             def place(block, i, j, A):
@@ -351,14 +474,14 @@ class FiniteElement:
                 A = sps.coo_matrix(A)
                 blocks[block].append((offset + A.row * nf + i, offset + A.col * nf + j, A.data))
 
-            plain = assemble(u * v * ufl.dx)
+            plain = assemble(u * v)
             for i, f in enumerate(pde.fields):
-                c = self._numbers(pde.time_coefficients[f], d)
-                if c.has(T) or c.free_symbols - set(pde.coordinates):
+                c = sp.sympify(pde.time_coefficients[f]).xreplace(own)
+                if c.has(T) or c.free_symbols - set(pde.coordinates) - set(base):
                     raise CAInputError(f'The time coefficient of {f} may depend only on the '
                                        f'coordinates and the parameters on finite elements, not '
                                        f'{c}.')
-                M = assemble(to_ufl({})(c) * u * v * ufl.dx)
+                M = assemble(to_ufl({})(c) * u * v)
                 lump = self.mass == 'lumped'
                 place('mass', i, i, sps.diags(np.asarray(M.sum(axis=1)).ravel()) if lump else M)
                 place('source_mass', i, i,
@@ -379,6 +502,20 @@ class FiniteElement:
                     space.values[(f, k)] = (set_by.value.xreplace(own) if set_by else
                                             sp.Symbol(f'{f}__{d}_{k}', real=True))
 
+            def on_boundary(tag, axis):
+                '''``integrate(expr)``: ``int(expr * phi_k)`` over boundary ``tag``, per position,
+                to first order in tau.'''
+                def integrate(expr):
+                    form = lambda e: fem.assemble_vector(  # noqa: E731
+                        fem.form(e * v * ds(tag))).array[order]
+                    w = form(expr)
+                    if p is None:
+                        return w
+                    dw = moving.rate(expr * moving.side(axis))
+                    dw = (np.zeros(ndof) if isinstance(dw, ufl.constantvalue.Zero) else form(dw))
+                    return [first(a, b) for a, b in zip(w, dw)]
+                return integrate
+
             # operator terms: volume forms in the matrix, boundary fluxes in the load
             flux = {}
             splits = {f: self._split(f, d) for f in pde.fields}
@@ -393,9 +530,9 @@ class FiniteElement:
                         convert = to_ufl({pde.function(g): u, **others})
                         c, F = convert(coefficient), convert(argument)
                         if kind == 'grad':
-                            forms.append(c * _scalar(ufl.grad(F)) * v * ufl.dx)
+                            forms.append(c * _scalar(moving.grad(F)) * v)
                         else:
-                            forms.append(-ufl.inner(_along(ufl, F), ufl.grad(c * v)) * ufl.dx)
+                            forms.append(-ufl.inner(_along(ufl, F), moving.grad(c * v)))
                     if forms:
                         place('operator', i, j, assemble(sum(forms[1:], forms[0])))
                 for kind, coefficient, argument in terms:
@@ -404,14 +541,15 @@ class FiniteElement:
                     for tag, b in enumerate(domain.mesh.boundaries, 1):
                         if (f, b) in dirichlet:
                             continue
+                        axis, side = domain.mesh.boundaries[b]
+                        at = {X: first((lower, upper)[side][0], velocity((lower, upper)[side])[0])}
                         for k, value in self._flux(coefficient, argument, b, neumann, space,
-                                                   lambda form: fem.assemble_vector(fem.form(
-                                                       form * v * ds(tag))).array[order],
-                                                   to_ufl({}), on[b], own, lower, upper).items():
+                                                   on_boundary(tag, axis), to_ufl({}), on[b],
+                                                   own, at).items():
                             flux[(f, k)] = flux.get((f, k), sp.S.Zero) + value
 
             # pointwise terms at every degree of freedom
-            weights = self._region_weights(fem, ufl, V, order)
+            weights = self._region_weights(fem, ufl, V, order, p, velocity, first)
             membranes = pde.membranes_on(d)
             node_outputs[d] = []
             for k in range(ndof):
@@ -423,7 +561,9 @@ class FiniteElement:
                 out_subs = {}
                 for membrane in membranes:
                     w = sp.S.One if membrane.regions is None else weights(membrane.regions, d)[k]
-                    if w == 0:  # outside its regions: its outputs are 0 here
+                    if membrane.regions is not None and not weights.touches(membrane.regions,
+                                                                            d)[k]:
+                        # no cell of this node meets its regions: its outputs are 0 here
                         out_subs.update({pde.symbols[n]: sp.S.Zero for n in membrane.outputs})
                         continue
                     outs = {name: sp.Symbol(f'{name}__{d}_{k}', real=True)
@@ -444,7 +584,7 @@ class FiniteElement:
                         start = pde.initial[f]
                         initial.append(start if start == 'steady_state'
                                        else start.xreplace(own).subs(at_point(k)))
-            bases[d] = (mesh, V, order)
+            bases[d] = (mesh, V, order, velocity)
             spaces.append(space)
             offset += ndof * nf
 
@@ -452,7 +592,7 @@ class FiniteElement:
             parts = blocks[block]
             if not parts:
                 return sps.csr_matrix((offset, offset))
-            r, c, x = (np.concatenate(p) for p in zip(*parts))
+            r, c, x = (np.concatenate(pt) for pt in zip(*parts))
             return sps.csr_matrix((x, (r, c)), shape=(offset, offset))
 
         def node_values(o):
@@ -464,24 +604,34 @@ class FiniteElement:
             if o.coordinates is None:
                 return NodeValues(o.name, o.domain, vals, None)
             where = tuple(c.xreplace(own) for c in o.coordinates)
-            point = [float(self._numbers(c, o.domain)) for c in where]
-            return NodeValues(o.name, o.domain, vals, where[0] if dim == 1 else where,
-                              _basis_at(*bases[o.domain], point))
+            point = [float(c.xreplace(base)) for c in where]
+            mesh, V, order, velocity = bases[o.domain]
+            basis = _basis_at(mesh, V, order, point)
+            if p is not None:  # the point moves with its coordinates, the mesh with the parameter
+                rate = [float(sp.diff(c, p).xreplace(base)) - w
+                        for c, w in zip(where, velocity(point))]
+                basis = [first(b, sum(r * g for r, g in zip(rate, grad)))
+                         for b, grad in zip(basis, _basis_gradient_at(mesh, V, order, point))]
+            return NodeValues(o.name, o.domain, vals, where[0] if dim == 1 else where, basis)
 
-        return FiniteElementSystem(
+        system = FiniteElementSystem(
             params, states, free, values, matrix('mass'), matrix('operator'),
             matrix('source_mass'), load, pointwise, initial, spaces, membrane_nodes,
             in_variables=[(pde.symbols[k], float(pde.parameters[k])) for k in in_variables],
-            point_values=[node_values(p) for p in pde.point_values],
+            point_values=[node_values(o) for o in pde.point_values],
             outputs=[node_values(o) for o in pde.outputs])
+        if p is not None:
+            system.differentiate(lambda e: sp.diff(sp.sympify(e).xreplace({p: p + tau}), tau)
+                                 .subs(tau, 0))
+        return system
 
     def _flux(self, coefficient, argument, boundary, neumann, space, integrate, to_ufl, dofs,
-              own, lower, upper):
+              own, at):
         '''``{dof: int(coefficient * F . n * phi_dof)}`` over ``boundary`` (``F`` =
         ``argument``): each field's normal gradient there is its neumann condition's value
         (``integrate(form)`` gives ``int(form * phi_k)`` over the boundary, per position).
         A part of the flux that is no gradient (1D only, ``v*c``) is taken at the boundary's
-        degree of freedom, each field at its value there.'''
+        degree of freedom (``at``: x there), each field at its value there.'''
         grad = OPERATORS['grad']
         out = {}
         for f in self.pde.fields:
@@ -495,29 +645,35 @@ class FiniteElement:
             stand_in = sp.Dummy()
             along = sp.diff(argument.xreplace({g: stand_in}), stand_in)
             weights = integrate(to_ufl(coefficient * along))
-            for k in np.flatnonzero(np.abs(weights) > 1e-14):
-                out[int(k)] = out.get(int(k), sp.S.Zero) + float(weights[k]) * bc.value.xreplace(own)
+            for k, w in enumerate(weights):
+                if all(abs(float(a.as_coeff_Mul()[0])) <= 1e-14
+                       for a in sp.Add.make_args(sp.sympify(w))):
+                    continue
+                out[k] = out.get(k, sp.S.Zero) + w * bc.value.xreplace(own)
         rest = argument.xreplace({grad(f): 0 for f in (self.pde.function(h)
                                                        for h in self.pde.fields)})
         if rest != 0:  # a scalar flux in 1D: the boundary is the one degree of freedom there
             (k,) = dofs
             axis, side = self.pde.domain(space.name).mesh.boundaries[boundary]
             n = 1 if side else -1
-            at = {X: (lower, upper)[side][0]}
             value = (n * coefficient * rest).subs(at).xreplace(
                 {self.pde.function(f): space.values[(f, k)] for f in self.pde.fields})
             out[k] = out.get(k, sp.S.Zero) + value
         return out
 
-    def _region_weights(self, fem, ufl, V, order):
+    def _region_weights(self, fem, ufl, V, order, p=None, velocity=None, first=None):
         '''``weights(regions, domain)``: per position, ``int(f phi_k) / int(phi_k)``, ``f``
-        each cell's covered fraction (at the parameters' values).'''
+        each cell's covered fraction (at the parameters' values); with ``p`` to first order in
+        its change (``first(weight, its rate)``), the cells' corners moving at ``velocity``.
+        The rate is ``int(f' phi_k) / int(phi_k)``: the mesh's stretch scales both integrals.
+        ``weights.touches(regions, domain)``: per position, whether its cells meet the regions.'''
         mesh, dim = V.mesh, self.pde.dim
         DG = fem.functionspace(mesh, ('DG', 0))
         corners = mesh.geometry.x[:, :dim][mesh.geometry.dofmap]  # cell, vertex, axis
         lo, hi = corners.min(axis=1), corners.max(axis=1)
         v = ufl.TestFunction(V)
         mass = fem.assemble_vector(fem.form(v * ufl.dx)).array[order]
+        base = {self.pde.symbols[k]: float(x) for k, x in self.pde.parameters.items()}
         cache = {}
 
         def weights(regions, domain):
@@ -525,14 +681,75 @@ class FiniteElement:
             if key not in cache:
                 values = {self.pde.symbols[k]: x
                           for k, x in self.pde.domain_parameters(domain).items()}
-                mine = [r.shape.xreplace(values) for r in regions if r.domain == domain]
+                shapes = [r.shape for r in regions if r.domain == domain]
                 frac = fem.Function(DG)
                 cells = DG.dofmap.list[:, 0]
-                frac.x.array[cells] = [float(overlap(mine, tuple(a), tuple(b))) if mine else 0.0
-                                       for a, b in zip(lo, hi)]
-                cache[key] = fem.assemble_vector(fem.form(frac * v * ufl.dx)).array[order] / mass
+
+                def integral(fractions):
+                    frac.x.array[cells] = fractions
+                    return fem.assemble_vector(fem.form(frac * v * ufl.dx)).array[order] / mass
+                mine = [s.xreplace(values) for s in shapes]
+                w = integral([float(overlap(mine, tuple(a), tuple(b))) if mine else 0.0
+                              for a, b in zip(lo, hi)])
+                if p is not None:
+                    w = [first(a, b) for a, b in zip(w, integral(
+                        _overlap_rates(shapes, self.pde.substitutions(domain), base, p, lo,
+                                       hi, velocity)))]
+                cache[key] = w
             return cache[key]
+
+        def touches(regions, domain):
+            '''Per position, whether a cell it lies on meets ``regions``, a face included: the
+            positions where the weight or its rate can be nonzero.'''
+            key = ('touches', id(regions))
+            if key not in cache:
+                values = {self.pde.symbols[k]: x
+                          for k, x in self.pde.domain_parameters(domain).items()}
+                mine = [r.shape.xreplace(values) for r in regions if r.domain == domain]
+                grow = 1e-9 * (hi - lo)
+                met = fem.Function(DG)
+                met.x.array[DG.dofmap.list[:, 0]] = [
+                    float(bool(mine) and float(overlap(mine, tuple(a), tuple(b))) > 0)
+                    for a, b in zip(lo - grow, hi + grow)]
+                cache[key] = fem.assemble_vector(fem.form(met * v * ufl.dx)).array[order] > 0
+            return cache[key]
+        weights.touches = touches
         return weights
+
+
+def _overlap_rates(shapes, own, base, p, lo, hi, velocity):
+    '''Per cell (corners ``lo``, ``hi``), the derivative by ``p`` of the fraction inside
+    ``shapes`` (in the parameters; ``own`` the domain's substitutions, ``base`` the values),
+    the corners moving at ``velocity``. Where a bound meets a face, the mean of the two sides.'''
+    tau = sp.Dummy('tau')
+    n = lo.shape[1]
+    a, b = sp.symbols(f'a:{n}'), sp.symbols(f'b:{n}')
+    moved = [s.xreplace(own).xreplace({p: p + tau}).xreplace(base) for s in shapes]
+    va, vb = (sp.Matrix(velocity(list(c))) for c in (a, b))
+    frac = overlap(moved, tuple(c + tau * w for c, w in zip(a, va)),
+                   tuple(c + tau * w for c, w in zip(b, vb)))
+    rate = sp.lambdify(a + b, sp.diff(frac, tau).subs(tau, 0), 'numpy')
+    return [float(rate(*x, *y)) for x, y in zip(lo, hi)]
+
+
+def _basis_gradient_at(mesh, V, order, point, step=1e-6):
+    '''Each basis function's gradient at ``point``, by position: central differences of
+    :func:`_basis_at`, ``step`` times the cell's size along each axis (the mean of the two sides
+    on a cell's face), or second-order one-sided ones on the mesh's edge; exact for degree 2
+    and below.'''
+    corners = mesh.geometry.x[:, :len(point)][mesh.geometry.dofmap]
+    h = (corners.max(axis=1) - corners.min(axis=1)).min(axis=0) * step
+    lowest, highest = corners.min(axis=(0, 1)), corners.max(axis=(0, 1))
+    at = lambda a, s: np.array(_basis_at(mesh, V, order, [  # noqa: E731
+        c + s * h[a] if b == a else c for b, c in enumerate(point)]))
+    out = []
+    for a in range(len(point)):
+        if point[a] - h[a] < lowest[a] or point[a] + h[a] > highest[a]:
+            s = 1.0 if point[a] - h[a] < lowest[a] else -1.0  # step inwards
+            out.append(s * (-3 * at(a, 0) + 4 * at(a, s) - at(a, 2 * s)) / (2 * h[a]))
+        else:
+            out.append((at(a, 1) - at(a, -1)) / (2 * h[a]))
+    return np.array(out).T.tolist()
 
 
 def _basis_at(mesh, V, order, point):

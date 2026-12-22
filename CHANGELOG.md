@@ -23,6 +23,13 @@ next release; add to that section as you land a change.
   `end`) or a 2D `rectangle` (boundaries `left`, `right`, `bottom`, `top`); regions are
   subdomains of the same shape and points are coordinates. A 2D definition is discretised by
   finite elements on quadrilaterals, on its own (not yet as a module of a C++ model) (#901).
+- The finite-element discretiser gives derivatives by parameters
+  (`FiniteElement(...).discretise(sensitivities=[...])`): `system.derivatives[symbol]` holds the
+  derivative of every matrix, load, pointwise row, initial value, membrane input and point value
+  (values and basis weights) by that parameter, for a domain's length or corner, a coefficient
+  (constant or varying in space), a region's bound or a boundary value. Forms are differentiated
+  in UFL on the mesh moving with the parameter, so they are exact; they agree with central
+  differences of two discretisations.
 - Every C++ model gets a C interface, version 2 (`model0d_capi`, built on demand), for
   calibrating it from other programs: whole runs (`cf_run`: the chosen states at given output
   times from a start time and initial states), the parameters-file constants by name
@@ -42,6 +49,11 @@ next release; add to that section as you land a change.
 - A PDE point value read between a domain's end node and its end face (the cell grid's last
   half cell) is interpolated with the ghost node the boundary condition gives, so it meets the
   condition: a sealed end's face value is its end node's, a dirichlet end's the condition's.
+
+### Fixed
+
+- The finite-element discretiser orders a rectangle's degrees of freedom by y, then x, for every
+  width: coordinates differing in their last bits are one row (they could split a row before).
 
 ## 0.9.1 — 2026-12-22
 
