@@ -50,6 +50,7 @@ from libcuflynx.utilities.paths import (default_generated_models_dir, default_fu
                                         default_param_id_output_dir, default_resources_dir,
                                         default_sensitivity_outputs_dir, default_user_inputs_dir,
                                         missing_user_inputs_message, user_data_root)
+from libcuflynx.utilities.step_count import step_count
 
 mpi_available = _mpi_utils.mpi_available()
 rank = _mpi_utils.rank()
@@ -4813,7 +4814,7 @@ class ObsAndParamDataParser(object):
 
         for exp_idx in range(protocol['num_experiments']):
             total_sim_time = np.sum(protocol["sim_times"][exp_idx])
-            num_steps_total = int(total_sim_time / dt)
+            num_steps_total = step_count(total_sim_time, dt)
             tSim_per_exp = np.linspace(0.0, total_sim_time, num_steps_total + 1)
             
             protocol["total_sim_times_per_exp"].append(total_sim_time)

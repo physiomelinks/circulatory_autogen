@@ -41,6 +41,7 @@ from libcuflynx.generators.cpp import batched
 from libcuflynx.solver_wrappers.name_resolver import VariableNameResolver
 from libcuflynx.solver_wrappers.param_grouping import pair_names_with_values
 from libcuflynx.utilities.protocol_shapes import materialise_shapes, validate_trace_references
+from libcuflynx.utilities.step_count import step_count
 
 DEFAULT_RTOL = 1e-4
 DEFAULT_ATOL = 1e-8
@@ -143,8 +144,8 @@ class SimulationHelper:
         self.pre_time = pre_time
         self.start_time = start_time
         self.stop_time = start_time + pre_time + sim_time
-        self.pre_steps = int(pre_time / dt)
-        self.n_steps = int(sim_time / dt)
+        self.pre_steps = step_count(pre_time, dt)
+        self.n_steps = step_count(sim_time, dt)
         self.tSim = np.linspace(start_time + pre_time, self.stop_time, self.n_steps + 1)
 
     # ------------------------------------------------------------------ running

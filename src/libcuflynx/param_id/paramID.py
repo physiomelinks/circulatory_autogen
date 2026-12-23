@@ -106,6 +106,7 @@ from libcuflynx.utilities.obs_data_helpers import (normalise_obs_info,
                                                    normalise_prediction_info,
                                                    obs_item_names, obs_item_labels,
                                                    obs_operand_lists, obs_trace_labels)
+from libcuflynx.utilities.step_count import step_count
 warnings.filterwarnings( "ignore", module = "matplotlib/..*" )
 # TODO maybe remove matplotlib warnings as above
 
@@ -2376,7 +2377,7 @@ class ParamID():
 
         if self.sim_time is not None and self.pre_time is not None:
             self.sim_helper.update_times(self.dt, 0.0, self.sim_time, self.pre_time)
-            self.n_steps = int(self.sim_time/self.dt)
+            self.n_steps = step_count(self.sim_time, self.dt)
         else:
             self.n_steps = None
 

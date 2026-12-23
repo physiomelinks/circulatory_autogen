@@ -51,6 +51,7 @@ from libcuflynx.param_id import prediction_features
 from libcuflynx.utilities.progress import (ProgressFile, RankReports, write_atomic,
                                            write_json_atomic)
 from libcuflynx.utilities.paperPlotSetup import paper_style
+from libcuflynx.utilities.step_count import step_count
 
 #: The file naming every Sobol output column, written only with include_prediction_items so
 #: a reader (CUFLynx) can tell a prediction feature from a data_item feature.
@@ -265,7 +266,7 @@ class sobol_SA():
         self._sim_helper = None
         self._protocol_executor_obj = None
         if self.sim_time is not None and self.pre_time is not None:
-            self.n_steps = int(self.sim_time/self.dt)
+            self.n_steps = step_count(self.sim_time, self.dt)
 
 
         self.comm = MPI.COMM_WORLD

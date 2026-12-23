@@ -51,6 +51,7 @@ import libcuflynx.utilities.libcellml_helper_funcs as cellml
 from libcuflynx.solver_wrappers.name_resolver import VariableNameResolver
 from libcuflynx.solver_wrappers.experiment_time import ExperimentTimeMixin
 from libcuflynx.utilities.protocol_shapes import materialise_shapes, validate_trace_references
+from libcuflynx.utilities.step_count import step_count
 import xml.etree.ElementTree as ET
 import tempfile
 
@@ -637,8 +638,8 @@ class SimulationHelper(ExperimentTimeMixin):
         self.start_time = start_time
         self._track_experiment_start(start_time, pre_time)
         self.stop_time = start_time + pre_time + sim_time
-        self.pre_steps = int(pre_time / dt)
-        self.n_steps = int(sim_time / dt)
+        self.pre_steps = step_count(pre_time, dt)
+        self.n_steps = step_count(sim_time, dt)
         self.tSim = np.linspace(start_time + pre_time, self.stop_time, self.n_steps + 1)
 
     def _recreate_simulation(self):
@@ -779,7 +780,7 @@ class SimulationHelper(ExperimentTimeMixin):
         """
         st = float(self.sim_time)
         dt = float(self.dt)
-        n_steps = int(getattr(self, "n_steps", int(st / dt) if dt else 0))
+        n_steps = int(getattr(self, "n_steps", step_count(st, dt) if dt else 0))
         pre_t = float(self.pre_time)
         passed = getattr(self, "_last_log_times_passed_to_myokit", None)
         if passed is not None and np.asarray(passed).size > 0:
