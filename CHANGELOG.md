@@ -12,6 +12,13 @@ next release; add to that section as you land a change.
   predictive plots of an MCMC in 0.5.0 to 0.9.2, for a data_item whose `operation_kwargs` name
   an item of an earlier experiment or sub-experiment: the difference of two peaks read exactly
   0. The cost, the best fit and the MCMC chain were right.
+- **MCMC predictive plots and `posterior_predictions.csv` could show one item's values under
+  another's name; make them again (#1016).** This affects 0.3.0 to 0.9.2 when the obs_data mixes
+  constant, series and frequency items: a series after a constant item showed the next series'
+  maximum, or was missing. A constant item after a series showed a later constant's value, was
+  missing, or stopped the plots with `IndexError`. The chain, the best fit and the
+  posterior predictive check's scores were right. A frequency item, which has no single value,
+  is now left out.
 - A model's own CellML derivation that reads a global written `global/X` now reads its value,
   so the derivation's outputs and the best fit change.
 - **CasADi calibrations with a grouped row were wrong; run them again.** This affects
