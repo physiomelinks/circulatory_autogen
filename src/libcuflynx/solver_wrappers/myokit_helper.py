@@ -883,7 +883,10 @@ class SimulationHelper(ExperimentTimeMixin):
             log = self._make_log()
             # Use explicit log times so the end-point is included.
             start_time = self.simulation.time()
-            eps = self.dt * 1e-9 # run for eps after the end time to make sure the final requested log point is emitted.
+            # Run for eps after the end time to make sure the final requested log point is
+            # emitted; eps stays above the rounding of a clock that is far from 0.
+            eps = max(self.dt * 1e-9,
+                      8 * float(np.spacing(start_time + float(self.sim_time))))
             # Logical output grid on the cumulative protocol timeline
             logical_log_times = np.asarray(self.tSim, dtype=float) - float(self.pre_time)
             if logical_log_times.size == 0:
@@ -894,9 +897,8 @@ class SimulationHelper(ExperimentTimeMixin):
                     + "\n"
                     + self._describe_myokit_log_configuration()
                 )
-            # update_times() calls simulation.reset(), so Myokit's clock starts at t=0 for every
-            # segment. pre() advances to t==pre_time. Requested sampling instants must be
-            # shifted from cumulative protocol times to simulator-absolute times.
+            # The clock is at start_time + pre_time after update_times() and the warm-up, and
+            # further on when run() is called again: start the sampling instants there.
             run_t0 = float(self.simulation.time())
             log_times = logical_log_times + (run_t0 - float(logical_log_times.flat[0]))
             self._last_log_times_passed_to_myokit = np.asarray(log_times, dtype=float).copy()
@@ -1308,14 +1310,11 @@ class SimulationHelper(ExperimentTimeMixin):
                             raise ValueError(
                                 f"Protocol trace '{trace_name}' is missing 'values' key."
                             )
-                        times, values = list(trace['t']), list(trace['values'])
-                        pre_time = float(self.pre_time or 0.0)
-                        if pre_time > 0:
-                            # The clock starts at the warm-up, the trace at the
-                            # sub-experiment: hold the first value through the warm-up.
-                            times = [0.0] + [float(t) + pre_time for t in times]
-                            values = [values[0]] + values
-                        protocol = myokit.TimeSeriesProtocol(times, values)
+                        # The trace's own time starts at the sub-experiment, after any
+                        # warm-up; its end values hold outside it.
+                        start = self.simulation.time() + float(self.pre_time or 0.0)
+                        protocol = myokit.TimeSeriesProtocol(
+                            [float(t) + start for t in trace['t']], list(trace['values']))
                         self._set_trace_protocol(qname, protocol)
 
                     elif not isinstance(val, (float, np.float64, int)):
@@ -1329,12 +1328,8 @@ class SimulationHelper(ExperimentTimeMixin):
                             # TimeSeriesProtocol so the value is applied rather than
                             # calling set_constant.
                             pace_val = float(val)
-                            duration = float(max(self.sim_time if self.sim_time is not None else 1.0, self.dt))
-                            duration += float(self.pre_time or 0.0)
                             protocol = myokit.TimeSeriesProtocol(
-                                [0.0, duration],
-                                [pace_val, pace_val],
-                            )
+                                [0.0, 1.0], [pace_val, pace_val])
                             self._set_trace_protocol(qname, protocol)
                         else:
                             self.simulation.set_constant(qname, float(val))
@@ -1455,7 +1450,8 @@ class SimulationHelper(ExperimentTimeMixin):
         # the libOpenCOR and solve_ivp backends. Myokit's reset() reverts to the
         # *default* (initial) state; run() only set_state()s the end state, not the
         # default state, so without this restore every sub-experiment after the
-        # first would restart from the model initial conditions.
+        # first would restart from the model initial conditions. reset() also puts the
+        # clock back to 0, so it is set to start_time: a rate that reads time continues too.
         current_state = list(self.simulation.state())
         # Same idea for the CVODES forward sensitivities. reset() zeros dy/dp (restores
         # _s_default_state); without carrying it, a later sub-experiment's sensitivities would
@@ -1472,6 +1468,7 @@ class SimulationHelper(ExperimentTimeMixin):
         self._setup_time(dt, sim_time, pre_time, start_time=start_time)
         # Reset to ensure time/step changes are honored
         self.simulation.reset()
+        self.simulation.set_time(float(start_time))
         self.simulation.set_state(current_state)
         if carried_s_state is not None:
             self.simulation._s_state = carried_s_state
@@ -1495,8 +1492,8 @@ class SimulationHelper(ExperimentTimeMixin):
         if name == "time":
             if self.last_log is None:
                 raise RuntimeError("No log available")
-            # The cumulative time axis (get_time()), not Myokit's logged clock, which
-            # restarts at each sub-experiment's run_t0 (update_times -> reset). tSim is the
+            # The time after the experiment's warm-up (get_time()), not Myokit's logged clock,
+            # which starts at the beginning of the warm-up. tSim is the
             # same length as the logged series, so it stays aligned with get_results.
             return self.get_time()
         kind, qname = self._resolve_name(name)
