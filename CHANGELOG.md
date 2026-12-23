@@ -5,6 +5,19 @@ next release; add to that section as you land a change.
 
 ## Unreleased
 
+## 0.9.2 — 2026-12-23
+
+Fixes two calibration errors that gave wrong results with no warning. No input format,
+dependency or minimum-Python changes (Python >=3.10; `[emulation]` and `[all]` need <3.13).
+Pairs with CUFLynx 0.8.0, which pins it.
+
+### Results that change
+
+- CasADi calibrations whose sub-experiments set different `params_to_change` values now
+  evaluate each sub-experiment at its own values, so their cost, gradient and best fit change.
+- In a model CA generated and PhLynx sent back, `<instance>/<param>` now sets that instance's
+  parameter, where before it failed or set another instance's.
+
 ### Fixed
 
 - **`null` in `params_to_change` is the parameter's own value**: the model's, or the calibrated
