@@ -674,6 +674,12 @@ class SimulationHelper(ExperimentTimeMixin):
                 if idx not in set_states:
                     self.states[idx] = val
                     self.default_state_inits[idx] = val
+            if self._do_ad and set_states:
+                # The cost graph is evaluated at one set of states for every experiment, so a
+                # state named here enters this experiment's start as a number.
+                self.x0_symb = ca.vertcat(*[
+                    ca.DM(float(self.states[i])) if i in set_states else self.x0_symb[i]
+                    for i in range(self.STATE_COUNT)])
         else:
             self.model.compute_computed_constants(self.variables_model)
 
@@ -1340,6 +1346,9 @@ class SimulationHelper(ExperimentTimeMixin):
 
         if param_vals is not None:
             param_vals = np.asarray(param_vals, dtype=float)
+            if len(param_vals) != len(param_names):
+                raise ValueError(f"_create_param_subset got {len(param_vals)} value(s) for "
+                                 f"{len(param_names)} name(s) {param_names}.")
             for const_pos, val in zip(const_positions, param_vals):
                 self.variables[const_pos] = val
             for var_idx, val in zip(var_indices, param_vals):
