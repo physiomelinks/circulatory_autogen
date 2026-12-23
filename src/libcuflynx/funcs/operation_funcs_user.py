@@ -164,7 +164,8 @@ def calc_spike_count_windowed(t, V, series_output=False, spike_min_thresh=-10,
 
     ``min_gap_s`` (seconds, with ``t`` in seconds and evenly spaced) counts peaks closer
     together than that as one spike, so noise or a shoulder on a recorded spike's top is not
-    a second spike; 0.002 suits action potentials. By default every peak counts.
+    a second spike. Give a gap longer than a spike's time above ``spike_min_thresh`` and
+    shorter than the closest real spikes. By default every peak counts.
     """
     if series_output:
         return V
