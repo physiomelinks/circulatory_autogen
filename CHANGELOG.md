@@ -28,8 +28,9 @@ next release; add to that section as you land a change.
   every reset; a later evaluation could start from the model's initial constants instead (#965).
 - **CasADi calibrations whose `params_to_change` sets a state were wrong; run them again.** With
   `casadi_python` and `do_ad: true`, the runs did not start from the values given for the state,
-  so the cost, gradient and best fit were wrong (#962). Setting the constant that initialises
-  the state was right, as were other solvers and `do_ad: false`.
+  so the cost, gradient and best fit were wrong (#962). Other
+  solvers and `do_ad: false` were right for a state set this way. Setting the constant that
+  initialises the state instead was right only for some constants, as described above (#965).
 - **CasADi calibrations with a grouped row were wrong; run them again.** This affects
   `casadi_python` with `do_ad: true` and a `params_for_id` row that names several parameters for
   one value, in 0.3.0 to 0.9.2 (#961). From the second evaluation on, the cost, its gradient and the

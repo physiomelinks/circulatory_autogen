@@ -279,6 +279,28 @@ def test_an_offline_warm_up_stays_the_start_when_the_constant_is_calibrated(tmp_
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize("do_ad", [False, True])
+@pytest.mark.parametrize("solver", list(_SOLVERS))
+def test_a_null_constant_starts_its_states_at_the_calibrated_value_after_a_warm_up(
+        tmp_path, solver, do_ad):
+    """params_to_change lists the calibrated x0 as null, so each evaluation starts x and w at
+    its x0, not at the warm-up's end or at the first evaluation's x0."""
+    if do_ad and solver != "casadi_integrator":
+        pytest.skip("the symbolic cost is CasADi's")
+    case = dict(values=_means(5.0), params_to_change={"tank/x0": [[None, None]]},
+                offline_pre_time=1.0)
+    engine = _engine(tmp_path, solver, do_ad=do_ad, **case)
+    assert _cost(engine, 3.0) > 1.0
+    assert _cost(engine, 5.0) < 1e-6
+    with contextlib.redirect_stdout(io.StringIO()):   # the optimiser's cost: CasADi's graph
+        assert float(np.ravel(engine.param_id.get_cost(np.array([3.0])))[0]) > 1.0
+        assert float(np.ravel(engine.param_id.get_cost(np.array([5.0])))[0]) < 1e-6
+    if do_ad:
+        for x0 in (3.0, 4.0):
+            _assert_gradient(tmp_path / str(x0), engine, x0, **case)
+
+
+@pytest.mark.integration
 @pytest.mark.parametrize("offline_pre_time", [0.0, 1.0])
 @pytest.mark.parametrize("keys", [
     ["tank/x", "tank/x0"], ["tank/x0", "tank/x"]], ids=["state_first", "constant_first"])
