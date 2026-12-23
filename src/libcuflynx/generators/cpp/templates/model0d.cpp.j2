@@ -730,7 +730,7 @@ std::string Model0d::zeroParametersHint() const
     return names.empty() ? names
                          : ". A possible cause is a sensitivity parameter whose value is 0 (" + names +
                                "): its size is unknown, so its sensitivity is solved as if it were 1. Give it a "
-                               "small non-zero value of its usual size, or loosen rtol";
+                               "small non-zero value of its usual size, or loosen atol";
 }
 
 void Model0d::stopSensitivities()

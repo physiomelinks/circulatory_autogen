@@ -38,7 +38,8 @@ def test_sensitivities_of_a_0d_model_match_differences_initial_states_included(c
 
 def test_a_failed_sensitivity_run_names_the_parameters_whose_value_is_0(capi):
     '''aortic_root/q_C_init is 0, so its sensitivity is scaled as if it were 1, far above the volumes'
-    1e-4: at this tolerance the steps run out. At 1e-6 of the same unit it runs.'''
+    1e-4, and held to the plain atol: the steps run out, also at a looser rtol. As the error says, it
+    runs at a small non-zero value, or at 0 with a looser atol.'''
     times = np.linspace(0.0, 2.0, 21)
     parameters = ['E_lv_A', 'aortic_root/q_C_init']
     flag, _, _ = capi.sensitivities(times, parameters, NAMES, check=False)
@@ -50,6 +51,13 @@ def test_a_failed_sensitivity_run_names_the_parameters_whose_value_is_0(capi):
         capi.sensitivities(times, parameters, NAMES)
     finally:
         capi.set(**{'aortic_root/q_C_init': 0.0})
+    try:
+        assert capi.lib.cf_set_tolerances(capi.h, 1e-6, 1e-12, 1e-3, 500000) == 0
+        assert capi.sensitivities(times, parameters, NAMES, check=False)[0] < 0
+        assert capi.lib.cf_set_tolerances(capi.h, 1e-10, 1e-9, 1e-3, 500000) == 0
+        capi.sensitivities(times, parameters, NAMES)
+    finally:
+        assert capi.lib.cf_set_tolerances(capi.h, 1e-10, 1e-12, 1e-3, 500000) == 0
 
 
 def test_cf_step_after_a_sensitivity_run_integrates_the_states_alone(capi):
