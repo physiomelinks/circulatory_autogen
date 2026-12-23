@@ -2204,23 +2204,26 @@ def params_that_set_initial_states(param_id_info, sim_helper):
     a state and enters nothing else. A constant that also enters a rate is accepted: it still
     acts through the rate. CVODE_libopencor has no ``starts_states_only``.
     """
-    offenders = []
     param_names = (param_id_info or {}).get('param_names') or []
     resolve = getattr(sim_helper, '_resolve_name', None)
     starts_only = getattr(sim_helper, 'starts_states_only', None)
+
+    def sets_a_state(name):
+        if str(name).split('/')[-1].endswith('_init'):
+            return True
+        try:
+            return resolve is not None and resolve(name)[0] == 'state'
+        except Exception:
+            return False
+
+    offenders = []
     for name_or_list in param_names:
         names = name_or_list if isinstance(name_or_list, (list, tuple)) else [name_or_list]
-        for name in names:
-            var_part = str(name).split('/')[-1]
-            if var_part.endswith('_init'):
-                offenders.append(str(name))
-                continue
-            if resolve is not None:
-                try:
-                    if resolve(name)[0] == 'state' or (starts_only and starts_only(name)):
-                        offenders.append(str(name))
-                except Exception:
-                    pass
+        found = [name for name in names if sets_a_state(name)]
+        # a grouped value still acts through any member that enters a rate
+        if not found and starts_only is not None and all(starts_only(name) for name in names):
+            found = names
+        offenders.extend(str(name) for name in found)
     return offenders
 
 
