@@ -1,6 +1,8 @@
 """UQ_options restart, start_from and start_width, on an analytic posterior (no model)."""
+import glob
 import json
 import os
+import shutil
 
 import numpy as np
 import pytest
@@ -162,3 +164,74 @@ def test_the_chain_parameters_are_written_beside_the_chain(monkeypatch, tmp_path
     _run(monkeypatch, tmp_path)
     with open(os.path.join(tmp_path, paramID.MCMC_CHAIN_PARAMS_FILE)) as f:
         assert json.load(f) == [['m/a'], ['m/b']]
+
+
+# --- in a calibration workflow ----------------------------------------------------------------
+
+def _workflow(tmp_path, monkeypatch, uq_options, std=0.05, fail=False, **step):
+    """Run a one-step uq workflow on the heat1d example into ``tmp_path/out``; its chain."""
+    from libcuflynx.calibration_workflow import run_calibration_workflow
+    example = os.path.join(os.path.dirname(__file__), '..', 'funcs_user', 'example_model_external')
+    folder = tmp_path / 'wf'
+    folder.mkdir(exist_ok=True)
+    for name in ('heat1d_model.py', 'heat1d_params_for_id.json'):
+        shutil.copy(os.path.join(example, name), folder / name)
+    with open(os.path.join(example, 'heat1d_obs_data.json')) as f:
+        obs = json.load(f)
+    for item in obs['data_items']:
+        item.update(std=std, cost_type='gaussian_MLE')
+    (folder / 'obs.json').write_text(json.dumps(obs))
+    with open(os.path.join(example, 'heat1d_calibration_workflow.json')) as f:
+        shipped = json.load(f)
+    fit = next(s for s in shipped['steps'] if s.get('model'))
+    raw = {key: value for key, value in shipped.items() if key != 'steps'}
+    raw['steps'] = [dict({'id': 'uq', 'kind': 'uq', 'model': fit['model'], 'obs_data': 'obs.json',
+                          'params_for_id': 'heat1d_params_for_id.json',
+                          'settings': {'dt': 0.01, 'UQ_options': dict(
+                              {'num_walkers': 6, 'posterior_predictive': False}, **uq_options)}},
+                         **step)]
+    path = folder / 'workflow.json'
+    path.write_text(json.dumps(raw))
+    out = tmp_path / 'out'
+    with monkeypatch.context() as patch:
+        if fail:
+            def stop(self):
+                raise RuntimeError('stopped')
+            patch.setattr(paramID.MCMC, 'run', stop)
+        run_calibration_workflow(str(path), output_dir=str(out))
+    found = glob.glob(str(out / 'uq' / 'uq' / '**' / 'mcmc_chain.npy'), recursive=True)
+    assert len(found) == 1 and not (out / 'uq.chain').exists()
+    return np.load(found[0])
+
+
+def test_a_uq_step_continues_its_chain(tmp_path, monkeypatch):
+    """The step empties its directory when it runs again; the chain is kept through that, also
+    when the step stops before it samples."""
+    first = _workflow(tmp_path, monkeypatch, {'num_steps': 6})
+    with pytest.raises(Exception, match='stopped'):
+        _workflow(tmp_path, monkeypatch, {'num_steps': 10, 'restart': True}, fail=True)
+    chain = _workflow(tmp_path, monkeypatch, {'num_steps': 10, 'restart': True})
+    assert chain.shape == (10,) + first.shape[1:]
+    np.testing.assert_array_equal(chain[:6], first)
+
+
+def test_a_uq_step_refuses_to_continue_the_chain_of_another_posterior(tmp_path, monkeypatch):
+    first = _workflow(tmp_path, monkeypatch, {'num_steps': 6})
+    with pytest.raises(Exception, match='sampled with other obs_data'):
+        _workflow(tmp_path, monkeypatch, {'num_steps': 10, 'restart': True}, std=0.1)
+    # kept, so the workflow that sampled it can still go on
+    chain = _workflow(tmp_path, monkeypatch, {'num_steps': 10, 'restart': True})
+    np.testing.assert_array_equal(chain[:6], first)
+    # and gone once a new chain is started
+    assert len(_workflow(tmp_path, monkeypatch, {'num_steps': 4}, std=0.1)) == 4
+
+
+def test_a_uq_step_with_no_chain_cannot_restart(tmp_path, monkeypatch):
+    with pytest.raises(Exception, match='no saved chain'):
+        _workflow(tmp_path, monkeypatch, {'num_steps': 6, 'restart': True})
+
+
+def test_a_calibration_step_cannot_restart_its_chain(tmp_path, monkeypatch):
+    with pytest.raises(Exception, match='calibrates again before it samples'):
+        _workflow(tmp_path, monkeypatch, {'num_steps': 6, 'restart': True}, kind='calibration',
+                  store_distribution=True)

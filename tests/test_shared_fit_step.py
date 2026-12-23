@@ -507,6 +507,19 @@ def test_a_uq_step_samples_a_shared_fit_steps_posterior(library, tmp_path):
     assert samples.std() == pytest.approx(width, rel=0.12)
     assert os.path.isfile(os.path.join(result['uq_output_dir'], 'mcmc_chain.npy'))
 
+    # restarted, the chain goes on from its last step
+    chain_path = os.path.join(result['uq_output_dir'], 'mcmc_chain.npy')
+    first = np.load(chain_path)
+    with open(path) as f:
+        raw = json.load(f)
+    raw['steps'][-1]['settings']['UQ_options'].update(num_steps=1004, restart=True)
+    with open(path, 'w') as f:
+        json.dump(raw, f)
+    run_calibration_workflow(path, output_dir=out, from_step='both_uq')
+    chain = np.load(chain_path)
+    assert len(chain) == 1004
+    np.testing.assert_array_equal(chain[:1000], first)
+
 
 @pytest.mark.unit
 def test_the_builder_adds_a_uq_step_on_a_shared_fit_step(library):

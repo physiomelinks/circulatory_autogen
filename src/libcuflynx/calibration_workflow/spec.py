@@ -1072,6 +1072,11 @@ def check_workflow(workflow):
                 f'step "{step.id}" stores its distribution, which is an MCMC chain, but its '
                 f'UQ_options.method is {uq_method(settings)!r}. For a Laplace approximation at '
                 f'its fit, add a uq step with "result_from": "{step.id}".')
+        if step.store_distribution and uq_options(settings).get('restart'):
+            raise WorkflowError(
+                f'step "{step.id}" sets UQ_options.restart, but it calibrates again before it '
+                f'samples, so its saved chain cannot be continued. Sample its fit in a uq step '
+                f'("result_from": "{step.id}") and set restart there.')
         if step.priors_from and not (step.store_distribution or uses_log_posterior(settings)):
             raise WorkflowError(
                 f'step "{step.id}" takes priors, but neither samples a posterior '

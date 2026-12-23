@@ -121,6 +121,13 @@ TARGET_PREFIX = 'target'
 SENSITIVITY_DIR = 'sensitivity'
 EMULATOR_DIR = 'emulator'
 UQ_DIR = 'uq'
+#: what a uq step's chain sampled, in its ``uq`` directory; a restart compares it
+CHAIN_RUN_FILE = 'chain_run.json'
+#: added to a uq step's directory: where its chain waits while a restart empties the directory
+CHAIN_ASIDE = '.chain'
+#: the UQ_options a restarted chain can change; the others change what is sampled, or how
+RESTART_CAN_CHANGE = ('method', 'restart', 'num_steps', 'start_from', 'start_width', 'burn_in',
+                      'num_samples', 'posterior_predictive', 'posterior_predictive_samples')
 #: the input of a step on an emulator trained outside the workflow (emulator_dir)
 EMULATOR_INPUT = 'emulator'
 #: the input that is a CellML model's file with the files it imports
@@ -1451,8 +1458,12 @@ class _Run:
 
         if step.model is None:
             return self._run_shared_fit_uq(step, settings)
+        self.on_root(lambda: self._set_chain_aside(step, settings))
         generated, params_for_id, _, fixed, _ = self.on_root(
             lambda: self._prepare(step, settings))
+        self.on_root(lambda: self._put_chain_back(step, settings, {
+            'fixed values': {name: row['value'] for name, row in fixed.items()},
+            'params_for_id': sha256(params_for_id)}))
         info = ObsAndParamDataParser().get_param_id_info(params_for_id)
         # the point is the result_from step's values, which the model was generated with, or
         # the model's own
@@ -1515,6 +1526,66 @@ class _Run:
         checked = self._posterior_predictive(step, options, outcome, drawn.get('samples'))
         return self.on_root(lambda: dict(record, **checked))
 
+    def _set_chain_aside(self, step, settings):
+        '''With ``UQ_options.restart``, move the step's saved chain and the files beside it that
+        say what it sampled out of the step's directory, which is about to be emptied, to
+        ``<step dir>.chain``. They stay there until :meth:`_put_chain_back`, so a step that fails
+        in between can still be restarted. Without it, a chain left there is deleted.'''
+        from libcuflynx.param_id.paramID import MCMC_CHAIN_PARAMS_FILE
+        aside, uq_dir = self.step_dir(step.id) + CHAIN_ASIDE, os.path.join(
+            self.step_dir(step.id), UQ_DIR)
+        if not _uq_options(settings).get('restart'):
+            shutil.rmtree(aside, ignore_errors=True)
+            return
+        chains = [os.path.relpath(path, uq_dir) for path in
+                  glob.glob(os.path.join(glob.escape(uq_dir), '**', 'mcmc_chain.npy'),
+                            recursive=True)]
+        if chains:
+            shutil.rmtree(aside, ignore_errors=True)
+            folder = os.path.dirname(chains[0])
+            for name in (chains[0], os.path.join(folder, MCMC_CHAIN_PARAMS_FILE), CHAIN_RUN_FILE):
+                if os.path.isfile(os.path.join(uq_dir, name)):
+                    os.makedirs(os.path.dirname(os.path.join(aside, name)), exist_ok=True)
+                    shutil.move(os.path.join(uq_dir, name), os.path.join(aside, name))
+        elif not os.path.isdir(aside):
+            raise WorkflowError(f'step "{step.id}": UQ_options.restart is set but the step has no '
+                                f'saved chain in {uq_dir}. Set restart to false to start one.')
+
+    def _put_chain_back(self, step, settings, given):
+        '''Record what the step's chain samples (its model, inputs and settings, and ``given``)
+        in ``uq/chain_run.json``. With ``UQ_options.restart``, first put the chain that
+        :meth:`_set_chain_aside` moved back, when it sampled the same: a chain that goes on with
+        another posterior is a sample of neither.'''
+        options = _uq_options(settings)
+        run = json.loads(json.dumps(dict(
+            given, model=self.model_record(step),
+            settings={key: value for key, value in settings.items()
+                      if key not in ('UQ_options', 'debug_UQ_options')},
+            UQ_options={key: value for key, value in options.items()
+                        if key not in RESTART_CAN_CHANGE},
+            **{key: value['sha256'] for key, value in self.inputs(step.id).items()
+               if key not in (SETTINGS_INPUT, LIBRARY_INPUT, 'params_for_id')}), default=str))
+        uq_dir, aside = (os.path.join(self.step_dir(step.id), UQ_DIR),
+                         self.step_dir(step.id) + CHAIN_ASIDE)
+        if options.get('restart'):
+            path = os.path.join(aside, CHAIN_RUN_FILE)
+            if not os.path.isfile(path):
+                raise WorkflowError(f'step "{step.id}": the chain in {aside} has no '
+                                    f'{CHAIN_RUN_FILE}, so what it sampled is unknown. Set '
+                                    f'UQ_options.restart to false to start a new one.')
+            with open(path) as f:
+                was = json.load(f)
+            changed = sorted(key for key in {*was, *run} if was.get(key) != run.get(key))
+            if changed:
+                raise WorkflowError(f'step "{step.id}": UQ_options.restart is set, but the saved '
+                                    f'chain was sampled with other {", ".join(changed)}, so it '
+                                    f'cannot be continued. Set restart to false to start a new '
+                                    f'one; the chain is kept in {aside} until then.')
+            shutil.copytree(aside, uq_dir, dirs_exist_ok=True)
+            shutil.rmtree(aside)
+        os.makedirs(uq_dir, exist_ok=True)
+        _write_json(os.path.join(uq_dir, CHAIN_RUN_FILE), run)
+
     def _run_shared_fit_uq(self, step, settings):
         '''A uq step with no model: MCMC over the joint posterior of the shared fit step
         ``result_from`` (``shared_fit_cost.shared_fit_mcmc``: the sum of its parts' log likelihoods, one
@@ -1528,10 +1599,18 @@ class _Run:
         out_dir = os.path.join(step_dir, UQ_DIR)
 
         def read():
+            fit = self.require_current(shared_fit.id, step.id)
+            self._set_chain_aside(step, settings)
             if os.path.isdir(step_dir):
                 shutil.rmtree(step_dir)
             os.makedirs(out_dir)
-            return self.require_current(shared_fit.id, step.id)
+            self._put_chain_back(step, settings, {
+                'shared fit': {key: value['sha256'] for key, value in fit['inputs'].items()
+                               if key not in (SETTINGS_INPUT, LIBRARY_INPUT)},
+                'shared fit settings': self.workflow.step_settings(shared_fit),
+                'fixed values': {part: [row for row in result.get('fixed') or []]
+                                 for part, result in fit['parts'].items()}})
+            return fit
 
         fit = self.on_root(read)
         engines, _, vector, shared_fit_info, inps = self._shared_fit_parts(
