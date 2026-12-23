@@ -21,7 +21,7 @@ from libcuflynx.calibration_workflow import naming, spec
 from libcuflynx.calibration_workflow.protocol_factors import has_factors
 from libcuflynx.calibration_workflow.select import resolve_selection
 from libcuflynx.utilities.parameter_names import flat_name
-from libcuflynx.calibration_workflow.spec import SWEEP_KINDS, WorkflowError
+from libcuflynx.calibration_workflow.spec import FILE_MODEL_KINDS, SWEEP_KINDS, WorkflowError
 from libcuflynx.parsers.PrimitiveParsers import ObsAndParamDataParser, written_entry_labels
 from libcuflynx.utilities.config_schemas import (is_supermodule_entry, read_module_array_records,
                                                 supermodule_array_path)
@@ -380,6 +380,25 @@ def library_inputs(workflow, settings=None):
     return inputs
 
 
+def _models(workflow):
+    '''The target and every step's model. A selection's modules are the target's, so it
+    needs modules only as the target does.'''
+    return [s.model for s in workflow.steps
+            if s.model is not None and s.model.kind != 'selection'] + [workflow.target]
+
+
+def uses_library_modules(workflow):
+    '''Whether a step's model or the target is a library module.'''
+    return any(m.kind == 'library' for m in _models(workflow))
+
+
+def reads_module_library(workflow):
+    '''Whether any model is generated from modules (a library module or a module array),
+    not a CellML or external file run as it is. One that is not needs no module library,
+    so never downloads the pinned release.'''
+    return any(m.kind not in FILE_MODEL_KINDS for m in _models(workflow))
+
+
 def resolve_workflow(workflow, target_overlap='warn'):
     '''The workflow's models and files, checked, and each step's vessel map into the target.
 
@@ -387,24 +406,29 @@ def resolve_workflow(workflow, target_overlap='warn'):
     from each other give the target the same parameter (:func:`given_twice`): ``'warn'`` (a
     UserWarning, and the result's ``target_overlap`` holds the message) for reading, planning
     and running one step, ``'error'`` (a WorkflowError) where the target is merged for use.'''
-    # a selection's modules are the target's, so it needs the library only as the target does
-    library = [s.model for s in workflow.steps
-               if s.model is not None and s.model.kind != 'selection'] + [workflow.target]
-    if any(m.kind == 'library' for m in library) and not workflow.module_library_dirs:
+    # with no library named, a library module comes from the pinned physiome-modules release
+    from libcuflynx.utilities.library_download import pinned_release
+    if uses_library_modules(workflow) and not workflow.module_library_dirs \
+            and pinned_release() is None:
         raise WorkflowError(
-            f'workflow "{workflow.name}" uses a library module but names no module library. '
+            f'workflow "{workflow.name}" uses a library module but names no module library, '
+            f'and this libcuflynx pins no physiome-modules release. '
             f'Pass module_library_dirs (WorkflowBuilder(..., module_library_dirs=[...]) in '
             f'Python, the --module-library-dir option of cuflynx-calibration-workflow) or list '
             f'them in the file\'s "module_library_dirs".')
     inputs = library_inputs(workflow)
-    try:
-        sources = ModuleSources(inputs)
-    except FileNotFoundError as exc:
-        raise WorkflowError(str(exc)) from exc
-    # through ModuleSources, so a type defined in several sources is the one generation uses
-    # (the most specific, with a ModuleShadowWarning), not whichever config file comes last
-    components = sources.component_registry()
-    supermodules = sources.supermodule_registry()
+    components, supermodules, config_files = {}, {}, []
+    if reads_module_library(workflow) or 'external_modules_dir' in inputs:
+        try:
+            sources = ModuleSources(inputs)
+        except FileNotFoundError as exc:
+            raise WorkflowError(str(exc)) from exc
+        # through ModuleSources, so a type defined in several sources is the one generation
+        # uses (the most specific, with a ModuleShadowWarning), not whichever config file
+        # comes last
+        components = sources.component_registry()
+        supermodules = sources.supermodule_registry()
+        config_files = sources.config_files
 
     target = _resolve_model(workflow.target, components, supermodules,
                             f'workflow "{workflow.name}" target')
@@ -522,7 +546,7 @@ def resolve_workflow(workflow, target_overlap='warn'):
                                on_clash=target_overlap)
 
     result = ResolvedWorkflow(workflow=workflow, target=target, steps=resolved,
-                              config_files=sources.config_files, library_inputs=inputs,
+                              config_files=config_files, library_inputs=inputs,
                               components=components, supermodules=supermodules,
                               target_overlap=overlap)
     for step in workflow.with_parts():
