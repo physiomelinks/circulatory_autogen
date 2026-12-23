@@ -427,7 +427,7 @@ class sobol_SA():
         """
         if self._sim_helper is None:
             helper = self.initialise_sim_helper()
-            set_calibrated(helper, self.param_id_info)
+            set_calibrated(helper, getattr(self, 'param_id_info', None))
             self._sim_helper = helper
             # The helper needs the protocol to run one: a params_to_change entry may name a
             # protocol trace by string, and resolving that name is the helper's job. Without
