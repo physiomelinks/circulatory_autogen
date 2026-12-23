@@ -123,6 +123,36 @@ def test_a_library_module_comes_from_the_pinned_release_when_no_library_is_named
 
 
 @pytest.mark.unit
+def test_a_workflow_without_library_modules_reads_no_pinned_release(monkeypatch, tmp_path):
+    """A workflow on a plain CellML model that names no module library records no
+    module_library and never asks for the pinned release, so it runs offline."""
+    from types import SimpleNamespace
+    from libcuflynx.calibration_workflow.resolve import uses_library_modules
+    from libcuflynx.calibration_workflow.runner import _Run
+    from libcuflynx.calibration_workflow.spec import CellMLModel, Target
+    from libcuflynx.utilities import library_download
+
+    def offline(**_):
+        raise library_download.LibraryDownloadError('could not download the pinned release')
+    monkeypatch.setattr(library_download, 'pinned_library_dir', offline)
+    model = CellMLModel(path=str(tmp_path / 'm.cellml'))
+    workflow = SimpleNamespace(module_library_dirs=[], target=model,
+                               steps=[SimpleNamespace(model=model)])
+    assert not uses_library_modules(workflow)
+
+    class _Comm:
+        def Get_rank(self):
+            return 0
+    run = _Run(SimpleNamespace(workflow=workflow), str(tmp_path / 'run'), _Comm(), progress=None)
+    assert run.library_input() == {}
+    # a library target does ask for it
+    workflow.target = Target('pump', 'v1', 'default')
+    assert uses_library_modules(workflow)
+    with pytest.raises(library_download.LibraryDownloadError):
+        run.library_input()
+
+
+@pytest.mark.unit
 def test_a_step_names_its_files_relative_to_the_workflow(library):
     workflow = load_workflow(library['twin_split'])
     assert workflow.target == Target('twin', 'v1', 'split')

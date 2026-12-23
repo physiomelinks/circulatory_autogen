@@ -380,6 +380,14 @@ def library_inputs(workflow, settings=None):
     return inputs
 
 
+def uses_library_modules(workflow):
+    '''Whether a step's model or the target is built from library modules. A selection's
+    modules are the target's, so it needs the library only as the target does.'''
+    models = [s.model for s in workflow.steps
+              if s.model is not None and s.model.kind != 'selection'] + [workflow.target]
+    return any(m.kind == 'library' for m in models)
+
+
 def resolve_workflow(workflow, target_overlap='warn'):
     '''The workflow's models and files, checked, and each step's vessel map into the target.
 
@@ -387,12 +395,9 @@ def resolve_workflow(workflow, target_overlap='warn'):
     from each other give the target the same parameter (:func:`given_twice`): ``'warn'`` (a
     UserWarning, and the result's ``target_overlap`` holds the message) for reading, planning
     and running one step, ``'error'`` (a WorkflowError) where the target is merged for use.'''
-    # a selection's modules are the target's, so it needs the library only as the target does
-    library = [s.model for s in workflow.steps
-               if s.model is not None and s.model.kind != 'selection'] + [workflow.target]
     # with no library named, a library module comes from the pinned physiome-modules release
     from libcuflynx.utilities.library_download import pinned_release
-    if any(m.kind == 'library' for m in library) and not workflow.module_library_dirs \
+    if uses_library_modules(workflow) and not workflow.module_library_dirs \
             and pinned_release() is None:
         raise WorkflowError(
             f'workflow "{workflow.name}" uses a library module but names no module library, '
