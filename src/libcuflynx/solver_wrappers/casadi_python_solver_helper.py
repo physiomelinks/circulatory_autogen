@@ -825,6 +825,10 @@ class SimulationHelper(ExperimentTimeMixin):
             return expr
         return ca.substitute(expr, self.variables_symb, frozen)
 
+    def set_protocol_model_value_keys(self, keys):
+        """The params_to_change keys at the model's value (null) from the next run() on."""
+        self._protocol_model_value_keys = set(keys)
+
     def _frozen_variables_symb(self):
         """``variables_symb`` with every constant this run does not calibrate replaced by its
         current value.
@@ -833,11 +837,15 @@ class SimulationHelper(ExperimentTimeMixin):
         evaluated once, at the values set last. A sub-experiment's trajectory must therefore
         carry its own constants (its params_to_change values) as numbers, or it is evaluated
         at the last sub-experiment's. Calibrated constants stay symbolic, the variables of the
-        gradient, except one that params_to_change sets: no run depends on its calibrated
-        value, so its gradient is zero.
+        gradient, except one params_to_change sets to a number in this sub-experiment: this
+        run does not depend on its calibrated value. Where its value is null (the model's
+        value, set_protocol_model_value_keys) it stays symbolic.
         """
         free = set(getattr(self, '_calib_const_positions', None) or [])
+        at_model_value = getattr(self, '_protocol_model_value_keys', set())
         for name in ((self.protocol_info or {}).get('params_to_change') or {}):
+            if name in at_model_value:
+                continue
             kind, idx = self._resolver.resolve(name)
             if kind == 'var':
                 free.discard(self._var_idx_to_const_pos(idx))
