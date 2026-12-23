@@ -1266,8 +1266,7 @@ def test_a_step_calibrating_a_python_derivations_output_overrides_it(library, tm
     params = os.path.join(arrays, step['params_for_id'])
     write_params_for_id(os.path.join(arrays, 'data', 'both.json'),
                         params_for_id_entries(params) + [
-        {'vessel_name': 'C', 'param_name': 'k', 'min': 0.1, 'max': 5.0,
-         'name_for_plotting': 'k'}])
+        {'targets': ['C/k'], 'min': 0.1, 'max': 5.0, 'name_for_plotting': 'k'}])
     _write_json(path, dict(raw, steps=[dict(step, params_for_id='data/both.json')]))
     with pytest.raises(WorkflowStepError, match="calibrates both C/k and C/q, but the python "
                                                 "derivation 'q_C'"):
