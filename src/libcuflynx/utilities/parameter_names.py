@@ -43,12 +43,15 @@ LEVEL_SEPARATOR = '__'
 #: (``parameters/{var}_{comp}``, globals in ``parameters_global``) is tried before these.
 #: PhLynx before v0.3.0 used ``parameters``/``parameters_global``; from v0.3.0 on it uses
 #: ``instance_parameters``/``global_parameters``. A constant only one instance has keeps its
-#: bare name; one shared by several instances is prefixed with the instance.
+#: bare name; one shared by several instances is prefixed with the instance. A model CA generated
+#: and PhLynx sent back keeps CA's ``{var}_{comp}`` names in ``instance_parameters``; that form is
+#: tried before the bare name, which may be another instance's constant.
 HOISTED_PARAMETER_CONVENTIONS = (
     ('parameters', '{comp}_{var}'),
     ('parameters', '{var}'),
     ('parameters_global', '{var}'),
     ('instance_parameters', '{comp}_{var}'),
+    ('instance_parameters', '{var}_{comp}'),
     ('instance_parameters', '{var}'),
     ('global_parameters', '{var}'),
 )

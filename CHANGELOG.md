@@ -72,6 +72,31 @@ next release; add to that section as you land a change.
   half cell) is interpolated with the ghost node the boundary condition gives, so it meets the
   condition: a sealed end's face value is its end node's, a dirichlet end's the condition's.
 
+## 0.9.2 — 2026-12-23
+
+Fixes two calibration errors that gave wrong results with no warning. No input format,
+dependency or minimum-Python changes (Python >=3.10; `[emulation]` and `[all]` need <3.13).
+Pairs with CUFLynx 0.8.0, which pins it.
+
+### Results that change
+
+- CasADi calibrations whose sub-experiments set different `params_to_change` values now
+  evaluate each sub-experiment at its own values, so their cost, gradient and best fit change.
+- In a model CA generated and PhLynx sent back, `<instance>/<param>` now sets that instance's
+  parameter, where before it failed or set another instance's.
+
+### Fixed
+
+- CasADi calibrations (`casadi_python`, with `do_ad` or a gradient optimiser) evaluated every
+  sub-experiment at the last sub-experiment's `params_to_change` values when they differed
+  between sub-experiments, giving a wrong cost and gradient with no warning. Each
+  sub-experiment now uses its own, and a calibrated parameter that `params_to_change` sets
+  gets gradient 0 (#932).
+- **A model CA generated and PhLynx sent back resolves its instance parameters again.** PhLynx keeps
+  CA's names (`C_aortic_root`) in its `instance_parameters` component; `aortic_root/C` now finds
+  them, before a bare `C` that belongs to another instance. Before, setting or calibrating such a
+  parameter failed, or changed the other instance's (`parameter_names.HOISTED_PARAMETER_CONVENTIONS`, #934).
+
 ## 0.9.1 — 2026-12-22
 
 Fixes a calibration that could stop on Windows with `PermissionError: [WinError 5] Access is
