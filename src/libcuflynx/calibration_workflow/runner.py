@@ -1267,17 +1267,19 @@ class _Run:
             leaf = get_leaf(doc, list(parameter_path(doc, name)))
             if leaf is not None:
                 leaf['value'] = row['value']
+        # not rows of the target: the calibrated parameters, and each output only another
+        # derivation reads (no row, no module parameter), evaluated for that derivation
+        not_rows = set()
         for d in derivations:
             for name in d.outputs.values():
-                # an output only another derivation reads has no row; the model has it
                 if get_leaf(doc, list(parameter_path(doc, name))) is None:
                     set_leaf(doc, list(parameter_path(doc, name)), {'value': None, 'units': ''})
-        calibrated = set()
+                    not_rows.add(parameter_path(doc, name))
         for names, entry_values in zip(qnames, values):
             names = names if isinstance(names, (list, tuple)) else [names]
             for name, value in zip(names, np.atleast_1d(entry_values)):
                 where = parameter_path(doc, name)
-                calibrated.add(where)
+                not_rows.add(where)
                 leaf = get_leaf(doc, list(where))
                 if leaf is not None:
                     leaf['value'] = float(value)
@@ -1286,7 +1288,7 @@ class _Run:
                      units=out['units'] or '')
                 for result in evaluate_derivations(derivations, doc, inp.get('param_id_obs_path'))
                 for out in result.outputs.values()
-                if out['path'] not in calibrated and not is_kept(get_leaf(doc, list(out['path'])))]
+                if out['path'] not in not_rows and not is_kept(get_leaf(doc, list(out['path'])))]
 
     def _calibration_outputs(self, step, outcome, generated):
         '''Rank 0: what a calibration step leaves after its fit, with CA's own writers -- the

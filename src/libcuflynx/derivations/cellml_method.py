@@ -149,7 +149,8 @@ def evaluate_cellml(path, inputs, output_units, fixed_constants=()):
 
     ``inputs``: ``{symbol: (value, units)}``, each a constant of the model; the value is
     converted to the variable's units. ``output_units``: ``{symbol: units}`` of the outputs,
-    each a computed constant of the model; ``None`` takes the variable's units.
+    each a computed constant of the model; ``None`` takes the variable's units, and is replaced
+    in ``output_units`` by their name.
     ``fixed_constants``: names of the other constants, which keep their initial value from the
     CellML file (:func:`fixed_constant_values`); every constant is an input or one of these.
     Returns ``{symbol: value}`` in ``output_units``.
@@ -206,6 +207,8 @@ def evaluate_cellml(path, inputs, output_units, fixed_constants=()):
             raise DerivationModelError(f"{path}: output '{symbol}' is in '{from_units}' and its "
                                        f"parameter in '{units}': {e}") from None
         results[symbol] = float(computed[i]) * factor
+        if units is None:
+            output_units[symbol] = from_units
         if not math.isfinite(results[symbol]):
             raise DerivationModelError(f"{path}: output '{symbol}' is {results[symbol]}.")
     return results
