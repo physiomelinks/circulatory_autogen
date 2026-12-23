@@ -123,33 +123,41 @@ def test_a_library_module_comes_from_the_pinned_release_when_no_library_is_named
 
 
 @pytest.mark.unit
-def test_a_workflow_without_library_modules_reads_no_pinned_release(monkeypatch, tmp_path):
-    """A workflow on a plain CellML model that names no module library records no
-    module_library and never asks for the pinned release, so it runs offline."""
-    from types import SimpleNamespace
-    from libcuflynx.calibration_workflow.resolve import uses_library_modules
+def test_a_cellml_workflow_runs_offline_without_the_pinned_release(monkeypatch, tmp_path):
+    """A workflow on a plain CellML model that names no module library reads no module
+    library: with an empty cache and the download failing, it resolves, plans and records no
+    module_library, and the pinned release is never asked for."""
+    from libcuflynx.calibration_workflow import cellml_model
     from libcuflynx.calibration_workflow.runner import _Run
-    from libcuflynx.calibration_workflow.spec import CellMLModel, Target
     from libcuflynx.utilities import library_download
+    data = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'workflow_parity')
+    lv = tmp_path / 'lv'
+    shutil.copytree(data, lv)
+    monkeypatch.setenv(library_download.CACHE_ENV, str(tmp_path / 'cache'))
+    unreachable = {'url': (tmp_path / 'offline.tar.gz').as_uri(), 'sha256': '0' * 64}
+    monkeypatch.setattr(library_download, 'pinned_release', lambda: unreachable)
+    with pytest.raises(library_download.LibraryDownloadError):
+        library_download.pinned_library_dir()    # the download does fail
 
-    def offline(**_):
-        raise library_download.LibraryDownloadError('could not download the pinned release')
-    monkeypatch.setattr(library_download, 'pinned_library_dir', offline)
-    model = CellMLModel(path=str(tmp_path / 'm.cellml'))
-    workflow = SimpleNamespace(module_library_dirs=[], target=model,
-                               steps=[SimpleNamespace(model=model)])
-    assert not uses_library_modules(workflow)
+    def asked(release):
+        raise AssertionError(f'the workflow asked for the pinned release {release}')
+    monkeypatch.setattr(library_download, 'library_dir', asked)
+    model = cellml_model('lotka_volterra.cellml')
+    path = lv / 'workflow.json'
+    _write_json(str(path), {'schema_version': 1, 'workflow_name': 'lv', 'target': model,
+                            'settings': {'param_id_method': 'CMA-ES'},
+                            'steps': [{'id': 'fit', 'model': model,
+                                       'obs_data': 'lv_obs_data.json',
+                                       'params_for_id': 'lv_params_for_id.json'}]})
+    resolved = resolve_workflow(load_workflow(str(path)))
+    assert set(resolved.steps) == {'fit'}
+    plan_workflow(str(path))
 
     class _Comm:
         def Get_rank(self):
             return 0
-    run = _Run(SimpleNamespace(workflow=workflow), str(tmp_path / 'run'), _Comm(), progress=None)
+    run = _Run(resolved, str(tmp_path / 'run'), _Comm(), progress=None)
     assert run.library_input() == {}
-    # a library target does ask for it
-    workflow.target = Target('pump', 'v1', 'default')
-    assert uses_library_modules(workflow)
-    with pytest.raises(library_download.LibraryDownloadError):
-        run.library_input()
 
 
 @pytest.mark.unit

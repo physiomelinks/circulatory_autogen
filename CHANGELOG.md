@@ -24,6 +24,10 @@ next release; add to that section as you land a change.
   names no module library". It is still refused when this libcuflynx pins no release, and a
   pinned release that cannot be downloaded says so. Its steps record the pinned release as their
   module library, so a new pin marks them `library_changed`.
+- **A calibration workflow of CellML or external model files runs offline** when it names no
+  module library. It reads no modules, but resolving it looked up the pinned physiome-modules
+  release, so with an empty cache and no network it failed with "could not download". It now
+  never asks for the release.
 - CasADi calibrations (`casadi_python`, with `do_ad` or a gradient optimiser) evaluated every
   sub-experiment at the last sub-experiment's `params_to_change` values when they differed
   between sub-experiments, giving a wrong cost and gradient with no warning. Each
