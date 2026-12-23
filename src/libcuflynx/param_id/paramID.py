@@ -4946,11 +4946,9 @@ class MCMC(ParamID):
         if rank == 0:
             if hasattr(self.sampler, 'acceptance_fraction'):
                 print(f'acceptance fraction was {self.sampler.acceptance_fraction}')
-            samples = self._with_restarted_chain(self.sampler.get_chain())
-            mcmc_chain_path = self.mcmc_chain_path()
-            save_chain_atomically(mcmc_chain_path, samples)
+            samples = self._save_chain(self.sampler.get_chain())
             print('mcmc complete')
-            print(f'mcmc chain saved in {mcmc_chain_path}')
+            print(f'mcmc chain saved in {self.mcmc_chain_path()}')
             self._save_chain_statistics(samples)
 
     def _save_chain_statistics(self, samples):
@@ -4979,7 +4977,7 @@ class MCMC(ParamID):
 
     def _starting_positions(self, num_procs):
         """`_start` on rank 0. Reads the chain to continue (``UQ_options['restart']``) into
-        ``_restarted_chain``, and writes the parameters of the chain beside it."""
+        ``_restarted_chain``."""
         self._restarted_chain = None
         if self.UQ_options.get('restart'):
             self._restarted_chain = self._read_chain_to_restart()
@@ -4993,10 +4991,7 @@ class MCMC(ParamID):
             raise CAInputError(f"UQ_options start_width is {width!r}; it is the walkers' standard "
                                f"deviation as a fraction of each parameter's range, above 0 and "
                                f"at most 1.")
-        positions = self._initial_walker_positions(width)
-        with open(self._chain_params_path(), 'w') as f:
-            json.dump(self._chain_params(), f)
-        return positions
+        return self._initial_walker_positions(width)
 
     def _chain_params_path(self):
         return os.path.join(self.output_dir, MCMC_CHAIN_PARAMS_FILE)
@@ -5009,9 +5004,9 @@ class MCMC(ParamID):
     def _read_chain_to_restart(self):
         """The chain saved in this run's directory, checked against this run."""
         library = self.UQ_options.get('library', 'emcee')
-        if library not in _POOL_BACKED_UQ_LIBRARIES:
-            raise CAInputError(f"UQ_options restart continues an emcee chain; the {library} "
-                               f"library tunes its own chains and cannot continue one.")
+        if library != 'emcee':
+            raise CAInputError(f"UQ_options restart continues an emcee chain only; the {library} "
+                               f"library tunes its own sampler and cannot continue one.")
         path = self.mcmc_chain_path()
         if not os.path.isfile(path):
             raise CAInputError(f"UQ_options restart is set but there is no chain to continue at "
@@ -5038,11 +5033,25 @@ class MCMC(ParamID):
         print(f'restarting the chain at {path} after its {len(chain)} steps')
         return chain
 
-    def _with_restarted_chain(self, samples):
-        """``samples`` after the chain this run restarted from, if it did."""
-        if getattr(self, '_restarted_chain', None) is None:
-            return samples
-        return np.concatenate([self._restarted_chain, samples])
+    def _save_chain(self, samples):
+        """Save ``samples``, after the chain this run restarted from if it did, with the names of
+        the parameters beside them; returns what was saved. Another run's chain is removed before
+        its names are replaced, so a run killed in between leaves no chain with wrong names."""
+        restarted = getattr(self, '_restarted_chain', None)
+        if restarted is not None:
+            samples = np.concatenate([restarted, samples])
+        path, names_path = self.mcmc_chain_path(), self._chain_params_path()
+        saved = None
+        if os.path.isfile(names_path):
+            with open(names_path) as f:
+                saved = json.load(f)
+        if saved != self._chain_params():
+            if restarted is None and os.path.isfile(path):
+                os.remove(path)
+            with open(names_path, 'w') as f:
+                json.dump(self._chain_params(), f)
+        save_chain_atomically(path, samples)
+        return samples
 
     def _starting_fit(self):
         """The parameter values the walkers start around, or None: the saved fit of
@@ -5170,8 +5179,7 @@ class MCMC(ParamID):
         done = 0 if self._restarted_chain is None else len(self._restarted_chain)
         return sample_with_checkpoints(
             self.sampler, initial_state, self.UQ_options['num_steps'] - done,
-            lambda samples: save_chain_atomically(self.mcmc_chain_path(),
-                                                  self._with_restarted_chain(samples)),
+            self._save_chain,
             self.UQ_options.get('chain_save_every', 50),
             **sample_kwargs)
 

@@ -90,11 +90,40 @@ def test_without_restart_a_new_chain_replaces_the_saved_one(monkeypatch, tmp_pat
     (dict(names=('m/b', 'm/a')), 'sampled'),
     (dict(num_walkers=10), 'walkers'),
     (dict(library='pymc'), 'cannot continue'),
+    (dict(library='zeus'), 'cannot continue'),
 ])
 def test_a_restart_refuses_a_chain_of_another_run(monkeypatch, tmp_path, change, message):
     _run(monkeypatch, tmp_path)
     with pytest.raises(CAInputError, match=message):
         _run(monkeypatch, tmp_path, num_steps=50, restart=True, **change)
+
+
+def test_a_new_run_killed_before_it_saves_leaves_the_saved_chain_its_parameters(monkeypatch,
+                                                                               tmp_path):
+    _, chain = _run(monkeypatch, tmp_path)
+    with monkeypatch.context() as patch:
+        def killed(self, params):
+            raise KeyboardInterrupt
+        patch.setattr(_Engine, 'get_lnlikelihood_lnprior_from_params', killed)
+        with pytest.raises(KeyboardInterrupt):
+            _run(monkeypatch, tmp_path, names=('m/b', 'm/a'))
+    with pytest.raises(CAInputError, match='sampled'):
+        _run(monkeypatch, tmp_path, num_steps=50, restart=True, names=('m/b', 'm/a'))
+    _, continued = _run(monkeypatch, tmp_path, num_steps=50, restart=True)
+    np.testing.assert_array_equal(continued[:20], chain)
+
+
+def test_a_chain_never_has_the_names_of_another_run_beside_it(monkeypatch, tmp_path):
+    """Killed while its first chain is saved, a run of other parameters leaves no chain."""
+    _run(monkeypatch, tmp_path)
+    with monkeypatch.context() as patch:
+        def killed(path, samples):
+            raise KeyboardInterrupt
+        patch.setattr(paramID, 'save_chain_atomically', killed)
+        with pytest.raises(KeyboardInterrupt):
+            _run(monkeypatch, tmp_path, names=('m/b', 'm/a'))
+    with pytest.raises(CAInputError, match='no chain to continue'):
+        _run(monkeypatch, tmp_path, num_steps=50, restart=True, names=('m/b', 'm/a'))
 
 
 def test_a_restart_refuses_a_missing_chain_and_one_outside_the_bounds(monkeypatch, tmp_path):
@@ -224,6 +253,42 @@ def test_a_uq_step_refuses_to_continue_the_chain_of_another_posterior(tmp_path, 
     np.testing.assert_array_equal(chain[:6], first)
     # and gone once a new chain is started
     assert len(_workflow(tmp_path, monkeypatch, {'num_steps': 4}, std=0.1)) == 4
+
+
+#: heat/k and heat/u_D of the heat1d example, inside their bounds
+START = np.array([0.5, 0.0])
+
+
+def _start_fit(folder, values):
+    folder.mkdir(exist_ok=True)
+    np.save(folder / 'best_param_vals.npy', values)
+
+
+@pytest.mark.parametrize('as_folder', [True, False])
+def test_a_uq_step_is_stale_when_the_fit_it_starts_from_changes(tmp_path, monkeypatch, as_folder):
+    from libcuflynx.calibration_workflow import workflow_status
+    fit = tmp_path / 'fit'
+    _start_fit(fit, START)
+    path = fit if as_folder else fit / 'best_param_vals.npy'
+    _workflow(tmp_path, monkeypatch, {'num_steps': 4, 'start_from': str(path)})
+
+    def stale():
+        return workflow_status(str(tmp_path / 'wf' / 'workflow.json'),
+                               output_dir=str(tmp_path / 'out'))['steps']['uq']['stale']
+    assert not stale()
+    _start_fit(fit, START + 0.01)
+    assert stale()
+
+
+def test_a_uq_step_continues_its_chain_when_the_fit_it_started_from_changed(tmp_path, monkeypatch):
+    fit = tmp_path / 'fit'
+    _start_fit(fit, START)
+    first = _workflow(tmp_path, monkeypatch, {'num_steps': 6, 'start_from': str(fit)})
+    _start_fit(fit, START + 0.01)
+    chain = _workflow(tmp_path, monkeypatch,
+                      {'num_steps': 10, 'start_from': str(fit), 'restart': True})
+    assert len(chain) == 10
+    np.testing.assert_array_equal(chain[:6], first)
 
 
 def test_a_uq_step_with_no_chain_cannot_restart(tmp_path, monkeypatch):

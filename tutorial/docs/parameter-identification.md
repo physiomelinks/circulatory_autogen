@@ -1569,7 +1569,8 @@ current or not, use `wf.run(force=True)` (on the command line, leave out `--stal
 
 A step is stale when something it ran with has changed: its model (another model, another place
 in the target, or an edited model file or library module it uses), its
-obs_data, its params_for_id, its model's parameters file, its settings, or the workflow's functions file (any function in it,
+obs_data, its params_for_id, its model's parameters file, its settings, the saved fit its
+MCMC starts from (`UQ_options.start_from`), or the workflow's functions file (any function in it,
 whether or not the step uses it), or when a step it takes values from is stale or ran again.
 `wf.status()` shows which. A result from a model the step no longer runs, or one that took values
 from such a result, gives the target nothing: a run that leaves it there warns and lists it in

@@ -128,6 +128,8 @@ CHAIN_ASIDE = '.chain'
 #: the UQ_options a restarted chain can change; the others change what is sampled, or how
 RESTART_CAN_CHANGE = ('method', 'restart', 'num_steps', 'start_from', 'start_width', 'burn_in',
                       'num_samples', 'posterior_predictive', 'posterior_predictive_samples')
+#: the input that is the saved fit an MCMC's walkers start around (``UQ_options.start_from``)
+START_FIT_INPUT = 'start_fit'
 #: the input of a step on an emulator trained outside the workflow (emulator_dir)
 EMULATOR_INPUT = 'emulator'
 #: the input that is a CellML model's file with the files it imports
@@ -673,11 +675,25 @@ class _Run:
             inputs[EMULATOR_INPUT] = {'path': rs.step.emulator_dir,
                                       'sha256': input_digest(EMULATOR_INPUT,
                                                              rs.step.emulator_dir)}
+        inputs.update(self._start_fit_input(rs.step, merged))
         modules = self.resolved.library_files(rs.model)
         if modules:
             inputs[MODULES_INPUT] = {'path': os.pathsep.join(self.workflow.module_library_dirs),
                                      'files': modules, 'sha256': files_digest(modules)}
         return {**inputs, SETTINGS_INPUT: settings, **self.library_input()}
+
+    def _start_fit_input(self, step, settings):
+        '''The input that is the ``best_param_vals.npy`` an MCMC step's ``UQ_options.start_from``
+        names, itself or by its folder; none for a step without one.'''
+        path = _uq_options(settings).get('start_from')
+        if not path or uq_method(settings) != 'mcmc' or \
+                not (step.kind == 'uq' or step.store_distribution):
+            return {}
+        if os.path.isdir(path):
+            path = os.path.join(path, 'best_param_vals.npy')
+        if not os.path.isfile(path):
+            return {}
+        return {START_FIT_INPUT: {'path': path, 'sha256': sha256(path)}}
 
     def _model_free_inputs(self, step):
         '''The inputs of a reduction (its options; the rest are its sensitivity step's, or
@@ -687,6 +703,7 @@ class _Run:
         also each part's, as a calibration step's, under ``<part>/``.'''
         inputs = {SETTINGS_INPUT: {'path': self.workflow.path,
                                    'sha256': step_settings_digest(self.workflow, step)}}
+        inputs.update(self._start_fit_input(step, self.workflow.step_settings(step)))
         if step.chosen_by_hand and os.path.isfile(step.params_for_id):
             inputs['params_for_id'] = {'path': step.params_for_id,
                                        'sha256': sha256(step.params_for_id)}
@@ -1564,7 +1581,8 @@ class _Run:
             UQ_options={key: value for key, value in options.items()
                         if key not in RESTART_CAN_CHANGE},
             **{key: value['sha256'] for key, value in self.inputs(step.id).items()
-               if key not in (SETTINGS_INPUT, LIBRARY_INPUT, 'params_for_id')}), default=str))
+               if key not in (SETTINGS_INPUT, LIBRARY_INPUT, START_FIT_INPUT,
+                              'params_for_id')}), default=str))
         uq_dir, aside = (os.path.join(self.step_dir(step.id), UQ_DIR),
                          self.step_dir(step.id) + CHAIN_ASIDE)
         if options.get('restart'):
