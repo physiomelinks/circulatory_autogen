@@ -575,13 +575,17 @@ class SensitivityAnalysis():
         from libcuflynx.param_id import prediction_features
         if self._prediction_engine is None:
             segments = prediction_features.feature_segments(info, indices, engine.protocol_info)
-            raw = self._obs_data_dict['prediction_items']
+            obs_data = self._obs_data_dict
+            if obs_data is None:  # the engine read the file the config names
+                with open(self._inp_data_dict['param_id_obs_path'], encoding='utf-8-sig') as rf:
+                    obs_data = json.load(rf)
+            raw = obs_data['prediction_items']
             items = [dict({k: v for k, v in raw[i].items() if k != 'obs_dt'},
                           experiment_idx=exp, subexperiment_idx=sub, data_type='constant',
                           value=0.0, std=1.0, weight=1.0)
                      for i, (exp, sub) in zip(indices, segments)]
             self._prediction_engine = self._new_local_engine(
-                dict(self._obs_data_dict, data_items=items, prediction_items=[]))
+                dict(obs_data, data_items=items, prediction_items=[]))
         view = self._prediction_engine.param_id
         try:
             sens = view.get_observable_sensitivities(nominal, gradient_method=method)
