@@ -186,16 +186,44 @@ class EmbeddingPlan:
                     f.write('\n')
 
 
+def _global_or_path(name):
+    '''The parameters-file name ``name`` with ``global/X`` written ``X``: a global.'''
+    name = str(name)
+    return name[len(GLOBAL_PREFIX):] if name.startswith(GLOBAL_PREFIX) else name
+
+
 def _kind(name):
-    return 'constant' if '/' in str(name) else 'global_constant'
+    return 'constant' if '/' in _global_or_path(name) else 'global_constant'
 
 
 def _accept(accepted, name, component):
     '''Add the parameters-file name ``name`` to ``accepted`` (``host_model_names``' vessels).'''
     from libcuflynx.utilities.parameter_names import flat_name, split_path_name
+    name = _global_or_path(name)
     path, variable = split_path_name(name) if '/' in name else ([], name)
     vessel = flat_name(path) if path else component
     accepted.setdefault(vessel, {}).setdefault(variable, _kind(name))
+
+
+def _accept_derivation(accepted, derivation, component):
+    '''Add to ``accepted`` every parameter ``derivation`` reads or sets: names the parameters
+    file may hold.'''
+    for kind, ref in derivation.inputs.values():
+        if kind == 'parameter':
+            _accept(accepted, ref, component)
+    for ref in derivation.outputs.values():
+        _accept(accepted, ref, component)
+
+
+def unembedded_accepted(derivations_path):
+    '''``host_model_names``' vessels naming the parameters the derivations of
+    ``derivations_path`` read or set, for a model generated without them (a calibration
+    workflow's target): its parameters file may still hold them, and those no module has are
+    left out of the model.'''
+    accepted = {}
+    for d in load_derivations(derivations_path):
+        _accept_derivation(accepted, d, flat_name((COMPONENT_PREFIX + d.name,)))
+    return accepted
 
 
 def remove_generated(output_dir, prefix):
@@ -336,12 +364,7 @@ def plan_embedding(parameters_path, obs_data_path=None, library=(), require_obs=
     plan = EmbeddingPlan([])
     obs_items = None
     for d in derivations:
-        # every parameter a derivation reads or sets is a name the parameters file may hold
-        for kind, ref in d.inputs.values():
-            if kind == 'parameter':
-                _accept(plan.accepted, ref, component_of(d))
-        for ref in d.outputs.values():
-            _accept(plan.accepted, ref, component_of(d))
+        _accept_derivation(plan.accepted, d, component_of(d))
 
     def own_parameter(d, source, symbol, kind, ref, what, units, fixed_value):
         """The model name of the derivation's own parameter ``symbol`` (an obs_data input or a

@@ -2526,8 +2526,8 @@ KNOWN_USER_INPUTS_KEYS = frozenset({
     'parameters_csv_abs_path', 'parameters_path', 'params_for_id', 'params_for_id_file',
     'params_for_id_path',
     'plot_predictions', 'pre_time', 'resources_dir', 'sa_options', 'sample_type', 'sim_time',
-    'solver', 'solver_1d_type', 'solver_info', 'study_name', 'uncalibrated_model_path',
-    'use_emulator', 'user_inputs_path', 'user_inputs_path_override',
+    'solver', 'solver_1d_type', 'solver_info', 'study_name', 'unembedded_derivations',
+    'uncalibrated_model_path', 'use_emulator', 'user_inputs_path', 'user_inputs_path_override',
     'validate_generated_model',
     'vessels_0d_csv_abs_path', 'vessels_1d_csv_abs_path', 'vessels_csv_abs_path',
     'write_cuflynx_study',
@@ -2539,7 +2539,7 @@ KNOWN_USER_INPUTS_KEYS = frozenset({
 DERIVED_USER_INPUTS_KEYS = frozenset({
     'calibrated_entries', 'cuflynx_working_dir', 'file_prefix_0d', 'file_prefix_1d', 'generated_models_subdir',
     'model_path', 'param_id_output_dir_abs_path', 'parameters_csv_abs_path',
-    'params_for_id_path', 'uncalibrated_model_path', 'user_inputs_path',
+    'params_for_id_path', 'uncalibrated_model_path', 'unembedded_derivations', 'user_inputs_path',
     'vessels_0d_csv_abs_path', 'vessels_1d_csv_abs_path', 'vessels_csv_abs_path',
 })
 
