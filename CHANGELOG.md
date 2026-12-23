@@ -8,9 +8,9 @@ next release; add to that section as you land a change.
 ### Results that change
 
 - **A `protocol_traces` waveform that steps down at a repeated time was wrong; run it again.** With
-  `CVODE_myokit` and CasADi, `t: [0, 1, 1, 2]`, `values: [2, 2, 0, 0]` was read as a ramp back up to
-  2 and down again, with no warning (#989). Points at one time now keep the order they are
-  written in. Steps up and `protocol_shapes` were right.
+  `CVODE_myokit` and CasADi, `t: [0, 1, 1, 2]`, `values: [2, 2, 0, 0]` was read as a ramp from 2
+  to 0, a jump back to 2 and another ramp to 0, with no warning (#989). Points at one time now
+  keep the order they are written in. Steps up and `protocol_shapes` were right.
 
 ### Fixed
 
