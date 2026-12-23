@@ -113,6 +113,20 @@ def fd_gradient_in_box(q_norm, cost_fun, epsilon, upper=1.0):
     return grad
 
 
+def fd_step_option(optimiser_options):
+    """The ``fd_step`` optimiser option (default 1e-4): the finite-difference step, as a
+    fraction of each parameter's range."""
+    value = optimiser_options.get('fd_step', 1e-4)
+    try:
+        step = float(value)
+    except (TypeError, ValueError):
+        step = np.nan
+    if not 0.0 < step <= 0.5:
+        raise CAInputError(f"optimiser_options fd_step is a fraction of each parameter's range, "
+                           f"above 0 and at most 0.5, not {value!r}.")
+    return step
+
+
 class Optimiser(ABC):
     """
     Base class for all optimisers used in parameter identification.
@@ -1160,12 +1174,45 @@ class SciPyMinimizeOptimiser(Optimiser):
         if do_ad:
             require_analytic_gradient(param_id_obj, 'sp_minimize')
         self.do_ad = do_ad
+        self.fd_step = fd_step_option(self.optimiser_options)
 
         # Prepare bounds
         self.param_mins = self.param_id_info["param_mins"]
         self.param_maxs = self.param_id_info["param_maxs"]
         self.param_ranges = self.param_maxs - self.param_mins
-    
+
+    def _report_stop(self, res, iterations, param_vals, cost, blocked):
+        """Print how the descent stopped and which parameters ended at a bound, and warn when it
+        gave up: neither at a minimum nor at ``cost_convergence``. ``res`` is None when the
+        callback stopped it. ``blocked``: it is still at its start and a step it tried gave a
+        cost that is not finite, which L-BFGS-B reports as convergence."""
+        limit = self.optimiser_options['cost_convergence']
+        converged = cost <= limit
+        if converged:
+            reason = f'the cost reached cost_convergence ({limit:g})'
+        else:
+            reason = res.message if res is not None else 'stopped by the callback'
+        print(f'sp_minimize stopped after {iterations} iterations at cost {cost:.6g}: {reason}')
+        tol = 1e-6 * self.param_ranges
+        for i, names in enumerate(self.param_id_info["param_names"]):
+            label = names if isinstance(names, str) else ', '.join(names)
+            for bound, value in (('minimum', self.param_mins[i]), ('maximum', self.param_maxs[i])):
+                if abs(param_vals[i] - value) <= tol[i]:
+                    print(f'    {label} is at its {bound}, {value:g}')
+        if not np.isfinite(cost):
+            warnings.warn(f'sp_minimize did not converge: the cost is not finite ({cost}). '
+                          'Narrow the parameter ranges or start from other values.')
+        elif converged:
+            return
+        elif blocked:
+            warnings.warn('sp_minimize did not converge: it is still at its start, because a step '
+                          'it tried gave a cost that is not finite. Narrow the parameter ranges '
+                          'or start from other values.')
+        elif not getattr(res, 'success', False):
+            advice = ('' if self.do_ad else
+                      ' Try a larger and a smaller fd_step, and keep the fit with the lowest cost.')
+            warnings.warn(f'sp_minimize did not converge: {reason}.{advice}')
+
     def run(self):
         """Run the SciPy Minimize optimization."""
 
@@ -1193,7 +1240,14 @@ class SciPyMinimizeOptimiser(Optimiser):
                 param_maxs_norm = self.param_norm_obj.normalise(self.param_maxs)
                 param_ranges_norm = list(zip(param_mins_norm, param_maxs_norm))
 
-                cost_fun = lambda p: float(self.param_id_obj.get_cost(self.param_norm_obj.unnormalise(p)))
+                met_non_finite = [False]
+
+                def noted(cost_val):
+                    met_non_finite[0] |= not np.isfinite(cost_val)
+                    return cost_val
+
+                cost_fun = lambda p: noted(
+                    float(self.param_id_obj.get_cost(self.param_norm_obj.unnormalise(p))))
                 
                 init_cost = self.param_id_obj.get_cost(init_param_vals)
                 print(f'Cost before gradient-based optimisation: {init_cost}')
@@ -1201,7 +1255,7 @@ class SciPyMinimizeOptimiser(Optimiser):
                     init_gradient = self.param_id_obj.get_gradient(init_param_vals)
                 else:
                     init_gradient = fd_gradient_in_box(self.param_norm_obj.normalise(init_param_vals),
-                                                       cost_fun, epsilon=1e-4) / self.param_ranges
+                                                       cost_fun, epsilon=self.fd_step) / self.param_ranges
 
                 if self.DEBUG:
                     print('[sp_minimize] initial parameters and gradient:')
@@ -1238,11 +1292,11 @@ class SciPyMinimizeOptimiser(Optimiser):
                     return ad_eval_cache["cost"], ad_eval_cache["grad_real"]
 
                 if (self.do_ad):
-                    min_cost_fun = lambda q: _ad_cost_and_grad(q)[0]
+                    min_cost_fun = lambda q: noted(_ad_cost_and_grad(q)[0])
                     base_gradient_func = lambda q: _ad_cost_and_grad(q)[1] * self.param_ranges
                 else:
                     min_cost_fun = cost_fun
-                    base_gradient_func = lambda q: fd_gradient_in_box(q, cost_fun, epsilon=1e-4)
+                    base_gradient_func = lambda q: fd_gradient_in_box(q, cost_fun, epsilon=self.fd_step)
 
                 # Cache the last normalised-space jacobian L-BFGS-B computed so the progress
                 # callback can log the gradient at each iterate without a second (possibly
@@ -1376,10 +1430,15 @@ class SciPyMinimizeOptimiser(Optimiser):
                         ).flatten()
                     else:
                         best_gradient_vals = fd_gradient_in_box(
-                            last_iterate["x_norm"], cost_fun, epsilon=1e-4
+                            last_iterate["x_norm"], cost_fun, epsilon=self.fd_step
                         ) / self.param_ranges
                 else:
                     raise RuntimeError("L-BFGS-B finished without a result or callback iterate")
+
+                blocked = met_non_finite[0] and np.all(
+                    np.abs(best_param_vals - init_param_vals) <= 1e-12 * self.param_ranges)
+                self._report_stop(res, step_counter[0], best_param_vals,
+                                  float(best_cost_array[0]), blocked)
 
             except (Exception) as e:
                 error_flag = True
@@ -1462,7 +1521,7 @@ class MultiStartSciPyMinimizeOptimiser(Optimiser):
         cost_convergence:   once any start reaches this cost, every rank stops launching new
                             starts (a non-blocking message tells the others), so no rank keeps
                             grinding through starts after a good-enough solution has been found.
-        fd_step:            finite-difference step used when AD is unavailable (default 1e-4).
+        fd_step:            see fd_step_option.
 
     Parallelism: the starts are distributed statically round-robin over the MPI ranks with no
     per-start communication, so the speedup approaches the rank count only when there are many
@@ -1509,8 +1568,7 @@ class MultiStartSciPyMinimizeOptimiser(Optimiser):
             self.optimiser_options['include_init_point'] = True
         if 'seed' not in self.optimiser_options:
             self.optimiser_options['seed'] = 0
-        if 'fd_step' not in self.optimiser_options:
-            self.optimiser_options['fd_step'] = 1e-4
+        self.fd_step = fd_step_option(self.optimiser_options)
         if 'no_new_starts_on_convergence' not in self.optimiser_options:
             # True (default): once any start reaches cost_convergence, no rank launches new
             # starts. False: run every start to completion regardless -- useful for mapping the
@@ -1591,10 +1649,9 @@ class MultiStartSciPyMinimizeOptimiser(Optimiser):
 
     def _make_gradient_func(self, cost_fun):
         """dJ/dq in normalised parameter space."""
-        fd_step = float(self.optimiser_options['fd_step'])
-
         def fd_gradient(q_norm):
-            return fd_gradient_in_box(np.asarray(q_norm, dtype=float), cost_fun, epsilon=fd_step)
+            return fd_gradient_in_box(np.asarray(q_norm, dtype=float), cost_fun,
+                                      epsilon=self.fd_step)
 
         if self.use_ad_gradient:
             def gradient_func(q_norm):

@@ -578,6 +578,13 @@ _OPT_COST_CONVERGENCE = {
     'name': 'cost_convergence', 'type': 'float', 'default': 1e-4, 'required': False,
     'description': 'Stop once the cost drops below this value.',
 }
+_OPT_FD_STEP = {
+    'name': 'fd_step', 'type': 'float', 'default': 1e-4, 'required': False,
+    'description': ("Finite-difference step, as a fraction of each parameter's range, used when "
+                    'no AD gradient is available. Too small measures the unevenness of the '
+                    "cost (e.g. from the ODE solver), too large misses the cost's curvature: "
+                    'try a larger and a smaller step and keep the fit with the lowest cost.'),
+}
 _OPT_MAX_PATIENCE = {
     'name': 'max_patience', 'type': 'int', 'default': 10, 'required': False,
     'description': 'Stop after this many generations without an improvement in cost.',
@@ -1712,7 +1719,7 @@ PARAM_ID_METHODS = {
                         'finite differences otherwise.'),
         # The gradient source is the top-level `do_ad` user input, not an optimiser_option; the
         # sources available for a given model_type/solver are exposed by gradient_sources().
-        'options': [_OPT_COST_CONVERGENCE],
+        'options': [_OPT_COST_CONVERGENCE, _OPT_FD_STEP],
     },
     'multi_start_sp_minimize': {
         'label': 'Multi-start gradient descent',
@@ -1729,8 +1736,7 @@ PARAM_ID_METHODS = {
             {'name': 'include_init_point', 'type': 'bool', 'default': True, 'required': False,
              'description': 'Include the parameters-CSV x0 as one of the starts.'},
             {**_OPT_SEED, 'description': 'Seed for the deterministic start sampling.'},
-            {'name': 'fd_step', 'type': 'float', 'default': 1e-4, 'required': False,
-             'description': 'Finite-difference step used when no AD gradient is available.'},
+            _OPT_FD_STEP,
             {'name': 'no_new_starts_on_convergence', 'type': 'bool', 'default': True,
              'required': False,
              'description': 'Stop launching new starts once one has converged.'},

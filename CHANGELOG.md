@@ -7,6 +7,13 @@ next release; add to that section as you land a change.
 
 ### Added
 
+- `sp_minimize` has the `fd_step` option `multi_start_sp_minimize` has: the finite-difference
+  step, as a fraction of each parameter's range. A larger one helps when the cost is uneven at
+  small steps, a smaller one when it is smooth. An `fd_step` in the file that is `null`, 0 or
+  less, or above 0.5 is now refused for `sp_minimize`, also with `do_ad: true`; before, it was
+  ignored. The log now says how the fit stopped, after how many iterations and which parameters
+  are at a bound. A fit that did not converge warns, and so does one that ends at a cost that is
+  not finite or cannot leave its start because of one (#960).
 - A calibration warns, naming the parameter, when `params_to_change` sets a calibrated
   parameter in every sub-experiment: its calibrated value is never used, so the fit returned
   its start value as if it were a result (#971).

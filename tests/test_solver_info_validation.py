@@ -98,7 +98,7 @@ def test_param_id_method_options_match_optimiser_reads():
     assert names('CMA-ES') == {'num_calls_to_function', 'cost_convergence',
                                'max_patience', 'seed'}
     assert names('bayesian') == {'num_calls_to_function'}
-    assert names('sp_minimize') == {'cost_convergence'}
+    assert names('sp_minimize') == {'cost_convergence', 'fd_step'}
     assert names('multi_start_sp_minimize') == {
         'num_starts', 'start_sampling', 'include_init_point', 'seed', 'fd_step',
         'no_new_starts_on_convergence', 'convergence_cluster_tol_frac', 'cost_convergence'}

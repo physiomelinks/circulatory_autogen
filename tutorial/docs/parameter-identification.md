@@ -953,6 +953,8 @@ To run the parameter identification we need to set a few entries in the `[CA_dir
     sp_minimize specific options:
 
     - **do_ad**: Boolean value to determine whether to use automatic differentiation for gradient calculation. If it's set to *False*, gradients will be estimated using finite difference approximation.
+    - **fd_step**: The finite-difference step, as a fraction of each parameter's range (default: 1e-4). A cost from an ODE solve is often uneven at small steps, and then the default step measures the unevenness instead of the slope: the fit stops early or runs to a bound. On a smooth cost a larger step is less accurate, because the slope is measured on one side only. If a fit stops early, try a larger and a smaller step (e.g. 1e-3 and 1e-5) and keep the fit with the lowest cost.
+    - The log says how the fit stopped, after how many iterations, and which parameters ended at a bound. L-BFGS-B can report convergence when a small step gave a wrong gradient, so check these too.
 
     multi_start_sp_minimize specific options:
 
@@ -960,7 +962,7 @@ To run the parameter identification we need to set a few entries in the `[CA_dir
     - **start_sampling**: How the starting points are scattered over the parameter bounds: `sobol` (default), `latin_hypercube` or `random`.
     - **include_init_point**: If true (default), the first start is the initial parameter values from `{file_prefix}_parameters.json`, so this method can never do worse than a single-start `sp_minimize` run.
     - **seed**: Seed for the start sampler (default: 0), so a run is repeatable.
-    - **fd_step**: Finite-difference step used when an automatic-differentiation gradient isn't available — i.e. any configuration without an AD backend (see the gradient-backend note below), or when `do_ad: false` (default: 1e-4).
+    - **fd_step**: Finite-difference step, as a fraction of each parameter's range, used when an automatic-differentiation gradient isn't available — i.e. any configuration without an AD backend (see the gradient-backend note below), or when `do_ad: false` (default: 1e-4).
     - **cost_convergence**: Once any start reaches this cost, every MPI rank stops launching new starts (signalled between ranks with a non-blocking message), so no rank keeps working after a good-enough solution has been found. (Set `no_new_starts_on_convergence: false` to disable this.)
     - **no_new_starts_on_convergence**: `true` (default) is the behaviour above — stop launching starts once one converges. Set to `false` to run **every** start regardless, then report how many converged and how many landed in each distinct minimum. That maps the basin structure of a multi-modal problem (which minima exist, and how the starts split between them); the counts are written to `multi_start_convergence_clusters.csv` and printed at the end of the run.
     - **convergence_cluster_tol_frac**: When counting how many starts reached each minimum, two converged starts are treated as the same solution if every parameter agrees to within this fraction of that parameter's range (default: 0.02, i.e. 2%).
