@@ -1154,6 +1154,12 @@ class SimulationHelper(ExperimentTimeMixin):
             param_init.append(vals if len(vals) > 1 else vals[0])
         return param_init
 
+    def restore_constants(self, param_names):
+        """Put the constants among ``param_names`` back at their values in the model as loaded.
+        ``reset_and_clear`` keeps constants, so a caller that stops setting one calls this."""
+        constants = [n for n in param_names if self._resolve_name(n)[0] == 'var']
+        self.set_param_vals(constants, self.get_default_param_vals(constants))
+
     def _set_state_value(self, qname, val):
         """Set a single state's current value. Myokit's Simulation exposes only set_state()
         (the full vector), so read-modify-write it. Does not disturb the CVODES sensitivity

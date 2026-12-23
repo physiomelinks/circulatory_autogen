@@ -17,6 +17,7 @@ It compiles the model once per helper and runs it as a SED-ML uniform time cours
 Not supported, unlike ``CVODE_myokit``: time-varying inputs (``protocol_traces`` /
 ``protocol_shapes``) and CVODES forward sensitivities (calibrations use finite differences).
 """
+import functools
 import itertools
 import os
 import traceback
@@ -446,6 +447,23 @@ class SimulationHelper(ExperimentTimeMixin):
                     self._state_values[state] = value
                     self._carried_state.pop(state, None)
         self._initial_values = None
+
+    def restore_constants(self, param_names):
+        """As CVODE_myokit's: the constants among ``param_names`` back at their values in the
+        model."""
+        constants = [n for n in param_names if self._resolve_name(n)[0] == 'const']
+        self.set_param_vals(constants, [self._model_constants[self._resolve_name(n)[1]]
+                                        for n in constants])
+
+    @functools.cached_property
+    def _model_constants(self):
+        """{name: value} of every constant in the model, whatever set_param_vals has set."""
+        set_values, self._constant_values = self._constant_values, {}
+        try:
+            _, task = self._run_course((0.0, 0.0, 1e-12, 1), {})
+        finally:
+            self._constant_values = set_values
+        return {name: float(task.constant(i)[0]) for i, name in enumerate(self._constants)}
 
     def _state_for_init_constant(self, name):
         """The state ``<component>/<x>`` that a ``<component>/<x>_init`` constant initialises."""

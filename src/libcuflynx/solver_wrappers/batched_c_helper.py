@@ -289,6 +289,15 @@ class SimulationHelper:
     def get_default_param_vals(self, param_names):
         return self.get_init_param_vals(param_names)
 
+    def restore_constants(self, param_names):
+        """As CVODE_myokit's: the constants among ``param_names`` back at their values in the model. A computed
+        constant is computed again from the others."""
+        indices = {n: self._index(n)[1] for n in param_names if self._index(n)[0] == 'var'}
+        for index in indices.values():
+            self._var_overrides.pop(index, None)
+        constants = [n for n, index in indices.items() if self._kind_of_var[index] == 'constant']
+        self.set_param_vals(constants, self.get_default_param_vals(constants))
+
     def set_protocol_info(self, protocol_info):
         """The protocol to run: its shapes become traces, and every trace a params_to_change entry names must
         exist."""
