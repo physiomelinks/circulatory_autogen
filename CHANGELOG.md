@@ -5,6 +5,20 @@ next release; add to that section as you land a change.
 
 ## Unreleased
 
+### Results that change
+
+- A model's own CellML derivation that reads a global written `global/X` now reads its value,
+  so the derivation's outputs and the best fit change.
+
+### Fixed
+
+- A CellML derivation in a model's own derivations file that read a global constant written
+  `{"parameter": "global/X"}` got no value for it, and the calibration went on as if its
+  output were 0 with no error. `global/X` and `X` now both name the global (#949).
+- A derivation input naming a parameter that no module of the model has and the parameters
+  file does not give is now refused when the model is generated, naming it, instead of
+  failing later as an unset value (#949).
+
 ## 0.9.2 — 2026-12-23
 
 Fixes two calibration errors that gave wrong results with no warning. No input format,

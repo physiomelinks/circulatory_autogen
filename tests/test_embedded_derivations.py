@@ -193,20 +193,72 @@ def test_units_a_derivation_defines_unlike_the_model_are_refused(tmp_path):
     assert 'm3_per_s' not in names and {'mmHg', 'per_minute', 'per_second', 'J_s_per_m6'} <= set(names)
 
 
+PERIOD_SHARE = """<?xml version="1.0" encoding="UTF-8"?>
+<model xmlns="http://www.cellml.org/cellml/2.0#" name="period_share">
+  <component name="derivation">
+    <variable name="T" units="second" initial_value="0"/>
+    <variable name="frac" units="dimensionless" initial_value="0.25"/>
+    <variable name="T_part" units="second"/>
+    <math xmlns="http://www.w3.org/1998/Math/MathML">
+      <apply><eq/><ci>T_part</ci><apply><times/><ci>frac</ci><ci>T</ci></apply></apply>
+    </math>
+  </component>
+</model>
+"""
+
+
 @pytest.mark.integration
-@pytest.mark.parametrize('written', ['global/CO', 'CO'])
-def test_a_derivation_reads_a_global_written_either_way(tmp_path, written):
-    """A model's own derivation input naming a global constant, as ``global/X`` or ``X``, reads
-    its value from the parameters file (#949)."""
+@pytest.mark.parametrize('written', ['global/T', 'T'])
+def test_a_derivation_reads_a_modules_global_written_either_way(tmp_path, written):
+    """A model's own derivation input naming a global constant a module uses, written
+    ``global/X`` or ``X``, reads its value from the parameters file (#949)."""
     derivations = {'derivations': [
-        {'name': 'Q_T0', 'inputs': {'CO': {'parameter': written}},
-         'fixed_constants': ['frac'], 'outputs': {'Q': 'systemic_T/Q_T0'},
-         'cellml': 'derivations/flow_share.cellml'}]}
+        {'name': 'T_ac', 'inputs': {'T': {'parameter': written}},
+         'fixed_constants': ['frac'], 'outputs': {'T_part': 'global/T_ac'},
+         'cellml': 'derivations/period_share.cellml'}]}
     resources, obs_path = _resources(tmp_path, derivations)
+    (resources / 'derivations' / 'period_share.cellml').write_text(PERIOD_SHARE)
     path = resources / f'{PREFIX}_parameters.json'
     doc = json.loads(path.read_text())
-    doc['global']['CO'] = {'value': 2e-4, 'units': 'm3_per_s', 'data_reference': 'test'}
+    doc['global']['T']['value'] = 0.8
     path.write_text(json.dumps(doc))
     model_dir = _generate(_config(resources, obs_path, tmp_path / 'generated'))
-    assert _values(model_dir, ['derivation_Q_T0.Q'])['derivation_Q_T0.Q'] == \
-        pytest.approx(0.8 * 2e-4, rel=1e-12)
+    assert _values(model_dir, ['derivation_T_ac.T_part'])['derivation_T_ac.T_part'] == \
+        pytest.approx(0.25 * 0.8, rel=1e-12)
+
+
+def _period_share(tmp_path, written, rows):
+    """Generate the model whose derivation T_ac reads ``written`` as T, with ``rows``
+    ({path: row}) added to the parameters file; the value Myokit gives T_ac."""
+    derivations = {'derivations': [
+        {'name': 'T_ac', 'inputs': {'T': {'parameter': written}},
+         'fixed_constants': ['frac'], 'outputs': {'T_part': 'global/T_ac'},
+         'cellml': 'derivations/period_share.cellml'}]}
+    resources, obs_path = _resources(tmp_path, derivations)
+    (resources / 'derivations' / 'period_share.cellml').write_text(PERIOD_SHARE)
+    path = resources / f'{PREFIX}_parameters.json'
+    doc = json.loads(path.read_text())
+    for row_path, row in rows.items():
+        vessel, variable = row_path.split('/')
+        doc[vessel][variable] = row
+    path.write_text(json.dumps(doc))
+    model_dir = _generate(_config(resources, obs_path, tmp_path / 'generated'))
+    return _values(model_dir, ['derivation_T_ac.T_part'])['derivation_T_ac.T_part']
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize('written', ['global/T_own', 'T_own'])
+def test_a_global_only_a_derivation_reads_has_its_files_value(tmp_path, written):
+    """A global no module uses, read by a derivation, gets the parameters file's value."""
+    row = {'value': 0.6, 'units': 'second', 'data_reference': 'test'}
+    assert _period_share(tmp_path, written, {'global/T_own': row}) == \
+        pytest.approx(0.25 * 0.6, rel=1e-12)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize('written', ['global/T_none', 'T_none', 'heart/T_none'])
+def test_a_derivation_input_the_parameters_file_lacks_is_refused(tmp_path, written):
+    """A derivation input naming a parameter the parameters file does not hold is an error,
+    not an unset value (#949)."""
+    with pytest.raises(CAInputError, match='T_none'):
+        _period_share(tmp_path, written, {})
