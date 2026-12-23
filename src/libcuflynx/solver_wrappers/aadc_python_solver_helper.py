@@ -371,10 +371,9 @@ class SimulationHelper(ExperimentTimeMixin):
                 elif kind == "var":
                     set_vars.add(idx_res)
                     self.variables[self._var_idx_to_const_pos(idx_res)] = val
-                    state_idx = self.init_state_index(idx_res) if change_states else None
+                    state_idx = self._init_state_links().get(idx_res) if change_states else None
                     if state_idx is not None and state_idx not in named_states:
-                        self.states[state_idx] = val
-                        self.default_state_inits[state_idx] = val
+                        self._start_states_at({state_idx: val})
                         set_states.add(state_idx)
                 else:
                     raise ValueError(f"parameter name {name} not found")
@@ -382,16 +381,18 @@ class SimulationHelper(ExperimentTimeMixin):
                                          keep_states=set_states if change_states else None)
 
     def init_state_index(self, var_idx):
-        """The state a ``<state>_init`` constant initialises, or None.
+        """The state whose start depends on this constant in every evaluation, or None: the
+        initial-state seed of every AADC gradient. It is the link set_param_vals applies, except
+        after an offline warm-up, where every evaluation starts from the warm-up's end state."""
+        if self._pre_offline_state_inits is not None:
+            return None
+        return self._init_state_links().get(var_idx)
 
-        The single rule for the link: set_param_vals moves the state with it, and the AADC vbdf
-        gradient driver differentiates through the same link, so the two cannot disagree on
-        which parameter seeds which initial state.
-        """
+    def _init_state_links(self):
         links = getattr(self, '_init_links', None)
         if links is None:
             links = self._init_links = self._discover_init_links()
-        return links.get(var_idx)
+        return links
 
     def _discover_init_links(self):
         """{variable index: state index} of the states initialised to a constant. Read from
@@ -420,8 +421,8 @@ class SimulationHelper(ExperimentTimeMixin):
         ``compute_computed_constants``; run() reads the stored value. Without this refresh a
         calibrated ``C`` moved ``C`` but integrated the stale ``R_v``. A computed constant named
         directly in the same set_param_vals call (``keep_vars``) is an explicit override and is
-        kept. With ``keep_states`` (a set) the states libCellML computes from the constants are
-        refreshed as well, except those indices; ``None`` leaves every state alone (mid-protocol
+        kept. With ``keep_states`` (a set) the states libCellML computes from ``keep_vars``, the
+        constants just set, start at their new values as well, except those indices; ``None`` leaves every state alone (mid-protocol
         updates, change_states=False).
         """
         computed = getattr(self, '_computed_constant_indices', None)
@@ -434,15 +435,12 @@ class SimulationHelper(ExperimentTimeMixin):
         full = [float(v) for v in self._numeric_variables_all]
         for pos, idx in enumerate(self.constant_indices):
             full[idx] = float(self.variables[pos])
-        state_vals = computed_initial_states(self.model, full)
+        starts = computed_initial_states(self.model, full, keep_vars)
         for idx in computed:
             if idx not in keep_vars:
                 self.variables[self._var_idx_to_const_pos(idx)] = full[idx]
         if keep_states is not None:
-            for idx, val in state_vals.items():
-                if idx not in keep_states:
-                    self.states[idx] = val
-                    self.default_state_inits[idx] = val
+            self._start_states_at({i: v for i, v in starts.items() if i not in keep_states})
 
     # ---- ODE integration ----
     def _integrate_implicit_euler_ift(self, states, variables_all, total_steps, dt):

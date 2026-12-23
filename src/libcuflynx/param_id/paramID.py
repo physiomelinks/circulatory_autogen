@@ -2199,13 +2199,15 @@ def params_that_set_initial_states(param_id_info, sim_helper):
     unrecoverable -- measured on 3compartment, q_lv_init's response to a 25% perturbation
     drops from 8.49% to 0.0000% once an offline warm-up is used.
 
-    Detected two ways: a name that resolves to a state directly, and the ``<state>_init``
-    naming convention that ties a constant to a state's initial value (the convention the
-    python/CasADi/AADC backends already key on).
+    Detected by a name that resolves to a state, a name ending in ``_init``, or the helper's
+    ``starts_states_only``, which reads from the model that a constant, whatever its name, starts
+    a state and enters nothing else. A constant that also enters a rate is accepted: it still
+    acts through the rate. CVODE_libopencor has no ``starts_states_only``.
     """
     offenders = []
     param_names = (param_id_info or {}).get('param_names') or []
     resolve = getattr(sim_helper, '_resolve_name', None)
+    starts_only = getattr(sim_helper, 'starts_states_only', None)
     for name_or_list in param_names:
         names = name_or_list if isinstance(name_or_list, (list, tuple)) else [name_or_list]
         for name in names:
@@ -2215,7 +2217,7 @@ def params_that_set_initial_states(param_id_info, sim_helper):
                 continue
             if resolve is not None:
                 try:
-                    if resolve(name)[0] == 'state':
+                    if resolve(name)[0] == 'state' or (starts_only and starts_only(name)):
                         offenders.append(str(name))
                 except Exception:
                     pass

@@ -567,6 +567,7 @@ class SimulationHelper(ExperimentTimeMixin):
                     "updates that must preserve the evolved state.")
         set_states = set()  # states named directly: not refreshed from computed constants
         moved = set()       # states started from a constant set here
+        set_vars = set()
         for idx, name_or_list in enumerate(param_names):
             vals = param_vals[idx]
 
@@ -597,17 +598,15 @@ class SimulationHelper(ExperimentTimeMixin):
                     self._traces.pop(idx_res, None)
                     self.variables[self._var_idx_to_const_pos(idx_res)] = val
                     self.variables_model[idx_res] = val
+                    set_vars.add(idx_res)
                     if change_states:
                         moved |= self._set_states_initialised_by(idx_res, val,
                                                                  keep_states=set_states)
                 else:
                     raise ValueError(f"parameter name {name} not found in states or variables")
         if change_states:
-            # states computed from constants follow them, except those named in this call
-            for idx, val in computed_initial_states(self.model, self.variables_model).items():
-                if idx not in set_states:
-                    self.states[idx] = val
-                    self.default_state_inits[idx] = val
+            moved |= self._set_states_computed_from(self.variables_model, set_vars,
+                                                    keep_states=set_states)
             # The cost graph is evaluated at one set of states for every experiment, so a state
             # named here enters this experiment's start as a number. So does one started from a
             # constant after an offline warm-up; without a warm-up, x0_symb has the constant.

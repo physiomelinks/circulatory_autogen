@@ -92,17 +92,9 @@ class SimulationHelper(ExperimentTimeMixin):
         self.rates = self.model.create_states_array()
         self.variables = self.model.create_variables_array()
         self.model.initialise_variables(self.states, self.rates, self.variables)
-        self._compute_computed_constants_and_states()
-        self._store_constants_defaults()
-
-    def _compute_computed_constants_and_states(self, keep_states=()):
-        """Refresh the computed constants and the states libCellML computes from them (see
-        ``computed_states``), except those indexed in ``keep_states``."""
         for idx, val in computed_initial_states(self.model, self.variables).items():
-            if idx not in keep_states:
-                self.states[idx] = val
-                if hasattr(self, "default_state_inits"):
-                    self.default_state_inits[idx] = val
+            self.states[idx] = val
+        self._store_constants_defaults()
 
     def _store_constants_defaults(self):
         self.default_constants = [self.variables[i] for i in self.constant_indices]
@@ -197,6 +189,7 @@ class SimulationHelper(ExperimentTimeMixin):
                     f"given: {', '.join(offenders)}. change_states=False exists for mid-protocol "
                     "updates that must preserve the evolved state.")
         set_states = set()  # states named directly: not refreshed from computed constants
+        set_vars = set()
         for idx, name_or_list in enumerate(param_names):
             vals = param_vals[idx]
 
@@ -229,12 +222,13 @@ class SimulationHelper(ExperimentTimeMixin):
                     set_states.add(idx_res)
                 elif kind == "var":
                     self.variables[idx_res] = val
+                    set_vars.add(idx_res)
                     if change_states:
                         self._set_states_initialised_by(idx_res, val, keep_states=set_states)
                 else:
                     raise ValueError(f"parameter name {name} not found in states or variables")
         if change_states:
-            self._compute_computed_constants_and_states(keep_states=set_states)
+            self._set_states_computed_from(self.variables, set_vars, keep_states=set_states)
         else:
             self.model.compute_computed_constants(self.variables)
 

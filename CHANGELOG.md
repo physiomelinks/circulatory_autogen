@@ -7,6 +7,15 @@ next release; add to that section as you land a change.
 
 ### Results that change
 
+- **Calibrations with `offline_pre_time` on `solve_ivp`, `casadi_integrator` or AADC were wrong when
+  the model computes a state's initial value from constants (`x(0) = x0`, `x0 = 2 b`); run them
+  again.** Setting any parameter put those states back to their cold start, so the cost and best fit
+  were wrong. They now start from the warm-up's end, as on `CVODE_myokit`. On AADC, setting a
+  constant that starts a state directly had the same effect on that state (#968).
+- `offline_pre_time` now refuses to calibrate any constant that only sets where states start,
+  whatever its name; before, only a name ending in `_init` was refused, and any other was fitted
+  with no effect on the cost. A constant that also enters a rate is still accepted.
+  `CVODE_libopencor` still goes by the name (#968).
 - On `solve_ivp` and `casadi_integrator`, calibrating or setting the constant that initialises a
   state now moves that state whatever the constant is called. Before, `solve_ivp` needed the name
   `<state>_init`, and CasADi a name containing "init", a constant no rate reads, and only one state

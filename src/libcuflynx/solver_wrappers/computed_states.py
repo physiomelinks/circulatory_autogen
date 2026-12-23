@@ -7,18 +7,71 @@ rather than in ``initialise_variables``. The generated function writes such stat
 """
 import inspect
 import math
+import re
 
 
-def computed_initial_states(model, variables):
+class _Reads:
+    """Which variables each value written by a generated function is computed from. Python
+    evaluates the right-hand side of an assignment first, so the variables read since the last
+    write are the ones the next write uses."""
+
+    def __init__(self):
+        self.pending = set()
+        self.sources = {}  # variable index -> every variable it is computed from
+
+    def take(self):
+        used = set(self.pending)
+        for idx in self.pending:
+            used |= self.sources.get(idx, set())
+        self.pending.clear()
+        return used
+
+
+class _TracedVariables(list):
+    def __init__(self, values, reads):
+        super().__init__(values)
+        self._reads = reads
+
+    def __getitem__(self, idx):
+        self._reads.pending.add(idx)
+        return list.__getitem__(self, idx)
+
+    def __setitem__(self, idx, val):
+        self._reads.sources[idx] = self._reads.take()
+        list.__setitem__(self, idx, val)
+
+
+class _TracedStates(list):
+    def __init__(self, values, reads):
+        super().__init__(values)
+        self._reads = reads
+        self.sources = {}
+
+    def __setitem__(self, idx, val):
+        self.sources[idx] = self._reads.take()
+        list.__setitem__(self, idx, val)
+
+
+def computed_initial_states(model, variables, changed=None):
     """``{state index: value}`` of the states ``model.compute_computed_constants`` sets from ``variables``.
 
     ``variables`` is read and, as always, has its computed constants written. The states array
     starts as NaN (``create_states_array``), so the entries that change are exactly the ones set.
+    With ``changed`` (variable indices), only the states computed from one of those.
     """
     if "states" not in inspect.signature(model.compute_computed_constants).parameters:
         model.compute_computed_constants(variables)
         return {}
     states = model.create_states_array()
+    if changed is not None:
+        reads = _Reads()
+        traced, states = _TracedVariables(variables, reads), _TracedStates(states, reads)
+        model.compute_computed_constants(traced, states)
+        for idx in reads.sources:
+            variables[idx] = list.__getitem__(traced, idx)
+        changed = set(changed)
+        return {i: list.__getitem__(states, i) for i, used in states.sources.items()
+                if used & changed}
     model.compute_computed_constants(variables, states)
     return {i: v for i, v in enumerate(states) if not (isinstance(v, float) and math.isnan(v))}
 
@@ -58,6 +111,29 @@ def initial_value_links(model):
     variables = _TaggingVariables(model.create_variables_array())
     model.initialise_variables(states, rates, variables)
     return {s_idx: val.var_idx for s_idx, val in enumerate(states) if isinstance(val, _VarRef)}
+
+
+def starts_states_only(model, var_idx):
+    """Whether constant ``var_idx`` starts a state, directly or through computed constants, and
+    enters nothing else: no rate and no algebraic variable."""
+    reads = _Reads()
+    variables = _TracedVariables(model.create_variables_array(), reads)
+    states = _TracedStates(model.create_states_array(), reads)
+    model.initialise_variables(states, model.create_states_array(), variables)
+    reads.pending.clear()
+    if "states" in inspect.signature(model.compute_computed_constants).parameters:
+        model.compute_computed_constants(variables, states)
+    else:
+        model.compute_computed_constants(variables)
+    if not any(var_idx in used for used in states.sources.values()):
+        return False
+    # From the source, not a run: a branch of a conditional may read it later. Generated code
+    # reads variables[3] or, through its VarView, var.<name>.
+    source = inspect.getsource(model.compute_rates) + inspect.getsource(model.compute_variables)
+    read = {int(i) for i in re.findall(r"\bvariables\[(\d+)\]", source)}
+    names = getattr(model, "VARIABLE_ATTR_TO_INDEX", {})
+    read |= {names[name] for name in re.findall(r"\bvar\.(\w+)", source)}
+    return not any(idx == var_idx or var_idx in reads.sources.get(idx, ()) for idx in read)
 
 
 def recompute_computed_constants(model, variables):
