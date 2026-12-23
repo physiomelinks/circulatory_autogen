@@ -37,6 +37,7 @@ else:
 import libcuflynx.utilities.libcellml_helper_funcs as cellml
 from libcuflynx.solver_wrappers.name_resolver import VariableNameResolver
 from libcuflynx.solver_wrappers.experiment_time import ExperimentTimeMixin
+from libcuflynx.utilities.step_count import step_count
 
 SOLVER_NAME = 'CVODE_libopencor'
 
@@ -224,8 +225,8 @@ class SimulationHelper(ExperimentTimeMixin):
     def update_times(self, dt, start_time, sim_time, pre_time):
         self.dt = dt
         self.stop_time = start_time + pre_time + sim_time
-        self.pre_steps = int(pre_time / dt)
-        self.n_steps = int(sim_time / dt)
+        self.pre_steps = step_count(pre_time, dt)
+        self.n_steps = step_count(sim_time, dt)
         self._track_experiment_start(start_time, pre_time)
         self.tSim = np.linspace(start_time + pre_time, self.stop_time, self.n_steps + 1)
         self._time_course = (float(start_time), float(start_time + pre_time),

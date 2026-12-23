@@ -5,6 +5,18 @@ next release; add to that section as you land a change.
 
 ## Unreleased
 
+### Results that change
+
+- **A run no longer loses a step to rounding.** `sim_time / dt` and `pre_time / dt` were rounded
+  down as computed, so 0.29 s at `dt` 0.01 was 28 steps, not 29 (#982). An affected
+  sub-experiment now has one more output sample, on every solver, and its cost changes slightly.
+  AADC's fixed-step methods stopped one step short, and `solve_ivp` counted the last warm-up
+  sample as a result. Most lengths are unchanged, and a `dt` that does not divide the time is
+  still rounded down.
+  **An `external_python` model that counts its samples with `int(sim_time/dt)`, as the docs
+  said, stops with an error for an affected length.** Count them with `step_count(sim_time, dt)`
+  from `libcuflynx.utilities.step_count`; the examples and docs now do.
+
 ### Fixed
 
 - Generation failed with `UnboundLocalError` for a module whose CellML file has a comment

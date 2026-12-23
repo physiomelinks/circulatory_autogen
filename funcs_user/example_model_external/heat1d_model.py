@@ -14,6 +14,8 @@ See README.md in this directory for the ``user_inputs.yaml`` settings, and
 """
 import numpy as np
 
+from libcuflynx.utilities.step_count import step_count
+
 # --- the spatial discretisation, fixed for this example -----------------------------------
 _N_NODES = 21                                   # 20 intervals over a unit rod
 _X = np.linspace(0.0, 1.0, _N_NODES)
@@ -63,7 +65,7 @@ class Heat1D:
         self.start_time = start_time
         self.sim_time = sim_time
         self.pre_time = pre_time
-        self.n_samples = int(pre_time / dt) + int(sim_time / dt) + 1
+        self.n_samples = step_count(pre_time, dt) + step_count(sim_time, dt) + 1
         self._history = None
 
     def set_param_vals(self, param_dict):

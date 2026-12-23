@@ -22,6 +22,7 @@ import numpy as np
 from libcuflynx.emulators.emulator_bundle import EmulatorBundle
 from libcuflynx.solver_wrappers.param_grouping import pair_names_with_values
 from libcuflynx.solver_wrappers.experiment_time import ExperimentTimeMixin
+from libcuflynx.utilities.step_count import step_count
 
 TRACE_REFUSAL = (
     'needs the full simulated trace, which a feature emulator cannot produce -- it predicts '
@@ -215,8 +216,8 @@ class SimulationHelper(ExperimentTimeMixin):
         self.pre_time = pre_time
         self._track_experiment_start(start_time, pre_time)
         self.sim_time = sim_time
-        self.pre_steps = int(pre_time / dt) if dt else 0
-        self.n_steps = max(int(sim_time / dt) if dt else 1, 1)
+        self.pre_steps = step_count(pre_time, dt) if dt else 0
+        self.n_steps = max(step_count(sim_time, dt) if dt else 1, 1)
         self.stop_time = start_time + pre_time + self.n_steps * dt
         self.tSim = np.linspace(start_time + pre_time, self.stop_time, self.n_steps + 1)
 

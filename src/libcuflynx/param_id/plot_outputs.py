@@ -21,6 +21,7 @@ from libcuflynx.utilities.obs_data_helpers import (obs_item_names, obs_item_labe
                                                     draws_only_off_trace, plot_type_list)
 from libcuflynx.utilities.pooled_plots import draw_pooled, pooled_groups, pooled_layout
 from libcuflynx.utilities.paperPlotSetup import paper_style
+from libcuflynx.utilities.step_count import step_count
 
 #: The best fit's error per observable, in a calibration's output directory: percent and
 #: noise-std error, and each observable's name and data_reference in the same order. A
@@ -273,12 +274,10 @@ class ParamIDPlotOutputs:
         for exp_idx in range(protocol_info["num_experiments"]):
             subexp_count += 1
             sim_time_tot_per_exp.append(np.sum(protocol_info["sim_times"][exp_idx]))
-            n_steps_tot = int(sim_time_tot_per_exp[exp_idx] / dt)
             n_steps_per_sub_count = n_steps_per_sub_count + [
-                int(protocol_info["sim_times"][exp_idx][II] / dt)
+                step_count(protocol_info["sim_times"][exp_idx][II], dt)
                 for II in range(protocol_info["num_sub_per_exp"][exp_idx])
             ]
-            np.linspace(0.0, np.sum(protocol_info["sim_times"][exp_idx]), n_steps_tot + 1)
             tSim_per_sub_count.append(
                 np.linspace(
                     0.0,

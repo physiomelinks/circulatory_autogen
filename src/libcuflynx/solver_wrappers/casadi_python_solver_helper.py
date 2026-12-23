@@ -24,6 +24,7 @@ from libcuflynx.solver_wrappers.computed_states import computed_initial_states
 from libcuflynx.solver_wrappers.param_grouping import pair_names_with_values
 from libcuflynx.solver_wrappers.experiment_time import ExperimentTimeMixin
 from libcuflynx.utilities.protocol_shapes import materialise_shapes
+from libcuflynx.utilities.step_count import step_count
 
 #: The SUNDIALS methods, integrated once over the whole output grid (see _run_sundials_grid).
 _GRID_METHODS = ('cvodes', 'idas')
@@ -542,11 +543,11 @@ class SimulationHelper(ExperimentTimeMixin):
         self.start_time = start_time
         self._track_experiment_start(start_time, pre_time)
         self.stop_time = start_time + pre_time + sim_time
-        # Myokit's grid: int(sim_time/dt) steps spanning exactly sim_time, after pre_time run in
-        # int(pre_time/dt) steps (at least one) spanning exactly pre_time. When dt does not
-        # divide a time, its steps are slightly longer than dt; see _step_segments.
-        self.pre_steps = max(int(pre_time/dt), 1) if pre_time > 0 else 0
-        self.n_steps = int(sim_time/dt)
+        # Myokit's grid: step_count(sim_time, dt) steps spanning exactly sim_time, after pre_time
+        # run in step_count(pre_time, dt) steps (at least one) spanning exactly pre_time. When dt
+        # does not divide a time, its steps are slightly longer than dt; see _step_segments.
+        self.pre_steps = max(step_count(pre_time, dt), 1) if pre_time > 0 else 0
+        self.n_steps = step_count(sim_time, dt)
         self.t_eval = np.concatenate([
             np.linspace(start_time, start_time + pre_time, self.pre_steps + 1),
             np.linspace(start_time + pre_time, self.stop_time, self.n_steps + 1)[1:]])

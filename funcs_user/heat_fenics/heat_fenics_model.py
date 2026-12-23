@@ -77,6 +77,8 @@ install line.
 """
 import numpy as np
 
+from libcuflynx.utilities.step_count import step_count
+
 try:
     from mpi4py import MPI
     import ufl
@@ -335,8 +337,8 @@ class HeatFEniCSxModel:
         """Set the output grid. Cheap by construction: nothing is re-assembled here.
 
         ``run`` then produces samples at ``start_time + i*dt`` for ``i`` in ``0..N``, with
-        ``N = int(pre_time/dt) + int(sim_time/dt)`` -- the same arithmetic libCUFLynx uses, so the
-        two agree on the length exactly rather than approximately.
+        ``N = step_count(pre_time, dt) + step_count(sim_time, dt)`` -- the function libCUFLynx
+        counts with, so the two always agree on the length.
         """
         if self._dt_const is None:
             raise RuntimeError('update_times() was called before init_solver(); there is no '
@@ -348,7 +350,7 @@ class HeatFEniCSxModel:
         self.start_time = float(start_time)
         self.sim_time = float(sim_time)
         self.pre_time = float(pre_time)
-        self.num_steps = int(self.pre_time / dt) + int(self.sim_time / dt)
+        self.num_steps = step_count(self.pre_time, dt) + step_count(self.sim_time, dt)
         self._dt_const.value = _scalar_type()(dt)
         self._times = self.start_time + dt * np.arange(self.num_steps + 1, dtype=np.float64)
         self._samples = None
@@ -496,7 +498,7 @@ class HeatFEniCSxModel:
 
         Returns:
             dict: ``{output_name: 1D np.ndarray}``, each of length ``N + 1``. libCUFLynx discards
-            the leading ``int(pre_time/dt)`` samples itself.
+            the leading ``step_count(pre_time, dt)`` samples itself.
         """
         if self._samples is None:
             raise RuntimeError('get_results() was called before run(); there is nothing to '

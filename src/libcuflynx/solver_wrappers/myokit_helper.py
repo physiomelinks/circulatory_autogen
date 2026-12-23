@@ -51,6 +51,7 @@ import libcuflynx.utilities.libcellml_helper_funcs as cellml
 from libcuflynx.solver_wrappers.name_resolver import VariableNameResolver
 from libcuflynx.solver_wrappers.experiment_time import ExperimentTimeMixin
 from libcuflynx.utilities.protocol_shapes import materialise_shapes, validate_trace_references
+from libcuflynx.utilities.step_count import step_count
 import xml.etree.ElementTree as ET
 import tempfile
 
@@ -637,8 +638,8 @@ class SimulationHelper(ExperimentTimeMixin):
         self.start_time = start_time
         self._track_experiment_start(start_time, pre_time)
         self.stop_time = start_time + pre_time + sim_time
-        self.pre_steps = int(pre_time / dt)
-        self.n_steps = int(sim_time / dt)
+        self.pre_steps = step_count(pre_time, dt)
+        self.n_steps = step_count(sim_time, dt)
         self.tSim = np.linspace(start_time + pre_time, self.stop_time, self.n_steps + 1)
 
     def _recreate_simulation(self):
@@ -740,7 +741,7 @@ class SimulationHelper(ExperimentTimeMixin):
                 "  segment_clock start_time="
                 f"{getattr(self, 'start_time', None)!r} (cumulative timeline index for this subexperiment)"
             ),
-            f"  n_steps = int(sim_time/dt) = {n_st!r}",
+            f"  n_steps = step_count(sim_time, dt) = {n_st!r}",
             f"  protocol log schedule linspace(start_time, start_time+sim_time): length={logical_lt.size}"
             + (
                 f", min={float(logical_lt.min())!r}, max={float(logical_lt.max())!r}"
@@ -779,7 +780,7 @@ class SimulationHelper(ExperimentTimeMixin):
         """
         st = float(self.sim_time)
         dt = float(self.dt)
-        n_steps = int(getattr(self, "n_steps", int(st / dt) if dt else 0))
+        n_steps = int(getattr(self, "n_steps", step_count(st, dt) if dt else 0))
         pre_t = float(self.pre_time)
         passed = getattr(self, "_last_log_times_passed_to_myokit", None)
         if passed is not None and np.asarray(passed).size > 0:
@@ -806,7 +807,7 @@ class SimulationHelper(ExperimentTimeMixin):
         if n_steps == 0 and st > 0:
             return (
                 "Likely cause: sim_time is positive but smaller than dt, so "
-                f"n_steps = int(sim_time/dt) is 0 (sim_time={st:g} s, dt={dt:g} s): "
+                f"n_steps = step_count(sim_time, dt) is 0 (sim_time={st:g} s, dt={dt:g} s): "
                 "only one output instant exists; Myokit produced no logged points there."
             )
 

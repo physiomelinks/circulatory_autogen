@@ -42,6 +42,8 @@ import time
 import numpy as np
 import pytest
 
+from libcuflynx.utilities.step_count import step_count
+
 
 # dolfinx is a conda-forge package that most CA environments do not have, so every test that
 # actually solves something skips through this. It is *not* module level: the shipped obs_data
@@ -129,7 +131,8 @@ def model(model_class):
 
 def _expected_num_samples(config):
     """The contract's own arithmetic, spelled out so a mismatch names the rule it broke."""
-    return int(config['pre_time'] / config['dt']) + int(config['sim_time'] / config['dt']) + 1
+    dt = config['dt']
+    return step_count(config['pre_time'], dt) + step_count(config['sim_time'], dt) + 1
 
 
 # ---------------------------------------------------------------------------------------
@@ -226,7 +229,7 @@ def test_smoke_run_produces_the_promised_record_grid(model):
         assert trace.ndim == 1, f'{name} must be 1-D, got shape {trace.shape}'
         assert len(trace) == expected, (
             f'{name} has {len(trace)} samples; the contract says '
-            f'int(pre_time/dt) + int(sim_time/dt) + 1 = {expected}')
+            f'step_count(pre_time, dt) + step_count(sim_time, dt) + 1 = {expected}')
         assert np.all(np.isfinite(trace))
 
     # The initial condition is a uniform plate, so every interior probe starts at

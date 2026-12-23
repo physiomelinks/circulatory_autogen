@@ -18,6 +18,7 @@ the way the solvers step them, and ``ProtocolRunner.run_protocols`` uses it too.
 from dataclasses import dataclass, field
 
 import numpy as np
+from libcuflynx.utilities.step_count import step_count
 
 
 @dataclass
@@ -31,9 +32,9 @@ class PredictionResult:
 
 
 def segment_length(sim_time, dt):
-    """Samples a solver records over one sub-experiment: ``int(sim_time/dt)`` steps plus the
+    """Samples a solver records over one sub-experiment: its steps plus the
     first sample."""
-    return int(sim_time / dt) + 1
+    return step_count(sim_time, dt) + 1
 
 
 def join_segments(sub_results, sim_times, dt):

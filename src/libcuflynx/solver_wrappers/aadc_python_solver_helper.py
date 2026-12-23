@@ -29,6 +29,7 @@ from libcuflynx.solver_wrappers.computed_states import (computed_initial_states,
 from libcuflynx.solver_wrappers.param_grouping import pair_names_with_values
 from libcuflynx.parsers.PrimitiveParsers import AADC_FORWARD_METHODS
 from libcuflynx.solver_wrappers.experiment_time import ExperimentTimeMixin
+from libcuflynx.utilities.step_count import step_count
 
 try:
     import aadc
@@ -288,8 +289,8 @@ class SimulationHelper(ExperimentTimeMixin):
         self.start_time = start_time
         self._track_experiment_start(start_time, pre_time)
         self.stop_time = start_time + pre_time + sim_time
-        self.pre_steps = int(pre_time / dt)
-        self.n_steps = int(sim_time / dt)
+        self.pre_steps = step_count(pre_time, dt)
+        self.n_steps = step_count(sim_time, dt)
         self.t_eval = np.arange(start_time, self.stop_time + dt / 2, dt)
         self.tSim = self.t_eval[self.pre_steps:]
 

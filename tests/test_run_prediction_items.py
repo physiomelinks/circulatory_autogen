@@ -12,6 +12,7 @@ import pytest
 
 from libcuflynx.protocol_runners import ProtocolRunner, run_prediction_items
 from libcuflynx.protocol_runners.protocol_executor import ProtocolExecutor
+from libcuflynx.utilities.step_count import step_count
 
 # dx/dt = u, y = u
 _CELLML = """<?xml version="1.0" encoding="UTF-8"?>
@@ -70,7 +71,7 @@ class _ScalarHelper:
 
     def update_times(self, dt, start_time, sim_time, pre_time):
         self.tSim = np.linspace(start_time + pre_time, start_time + pre_time + sim_time,
-                                int(sim_time / dt) + 1)
+                                step_count(sim_time, dt) + 1)
 
     def set_param_vals(self, *args, **kwargs):
         pass
@@ -90,14 +91,14 @@ class _ScalarHelper:
 
 @pytest.mark.unit
 def test_join_pads_scalars_to_their_own_segment():
-    """dt = 0.1, sub-experiments of 1.0 and 0.3 s: 11 + 3 - 1 samples, as t has."""
+    """dt = 0.1, sub-experiments of 1.0 and 0.3 s: 11 + 4 - 1 samples, as t has."""
     runner = object.__new__(ProtocolRunner)
     runner.inp_data_dict, runner.dt, runner.MaximumStep = {}, _DT, 0.01
     runner.sim_helper = _ScalarHelper()
     runner._executor = ProtocolExecutor(runner.sim_helper)
     t, res, _ = runner.run_protocols(None, {"pre_times": [0.0], "sim_times": [[1.0, 0.3]],
                                             "params_to_change": {}})
-    assert len(t[0]) == 13
+    assert len(t[0]) == 14
     assert len(res[0][0]) == len(t[0])
     assert np.all(np.asarray(res[0][0]) == 2.5)
 

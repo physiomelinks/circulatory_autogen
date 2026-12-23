@@ -120,12 +120,15 @@ cheap — no re-meshing, no re-assembly, no recompilation.
 
 After it, `run()` must produce samples at `start_time + i*dt` for `i` in `0..N`, where
 
-```
-N = int(pre_time/dt) + int(sim_time/dt)
+```python
+from libcuflynx.utilities.step_count import step_count
+
+N = step_count(pre_time, dt) + step_count(sim_time, dt)
 ```
 
-Compute `N` with that exact arithmetic rather than with rounding or `np.arange`, so your length
-and CA's agree exactly instead of approximately.
+Compute `N` with `step_count`, the function CA counts with, not with `int(sim_time/dt)` or
+`np.arange`: `int(0.29/0.01)` is 28 because of rounding, where CA expects 29 steps, and a result
+of any other length is an error.
 
 !!! tip
     If a quantity like `dt` appears inside a compiled expression (a UFL form, a generated
@@ -156,7 +159,7 @@ optimiser wanders into a corner of parameter space where your scheme is unstable
 
 Returns `{output_name: 1D np.ndarray}` — one array per name in `output_names`, each of length
 `N + 1`, on the record grid. **Include the `pre_time` samples**; CA discards the leading
-`int(pre_time/dt)` of them itself.
+`step_count(pre_time, dt)` of them itself.
 
 ### The optional four
 

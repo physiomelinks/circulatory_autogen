@@ -51,6 +51,7 @@ import numpy as np
 
 from libcuflynx.solver_wrappers.param_grouping import as_name_list, pair_names_with_values
 from libcuflynx.solver_wrappers.experiment_time import ExperimentTimeMixin
+from libcuflynx.utilities.step_count import step_count
 
 #: The module-level name the user's file must bind to their solver class. Explicit registration
 #: rather than "the only class in the file": a user file is free to define helper classes, and
@@ -271,8 +272,8 @@ class SimulationHelper(ExperimentTimeMixin):
         self.sim_time = sim_time
         self.pre_time = pre_time
         self.stop_time = start_time + pre_time + sim_time
-        self.pre_steps = int(pre_time / dt)
-        self.n_steps = int(sim_time / dt)
+        self.pre_steps = step_count(pre_time, dt)
+        self.n_steps = step_count(sim_time, dt)
         # Built from a step count rather than np.arange(start, stop, dt) so the number of samples
         # is exactly what the user class is told to produce, with no floating-point edge case at
         # the final point.
@@ -454,9 +455,12 @@ class SimulationHelper(ExperimentTimeMixin):
                     f"{self.model_path}: {SIM_HELPER_ATTR}.get_results()['{name}'] has "
                     f"{arr.shape[0]} samples, expected {expected}. The grid last set by "
                     f"update_times is dt={self.dt}, pre_time={self.pre_time}, "
-                    f"sim_time={self.sim_time}, i.e. int(pre_time/dt) + int(sim_time/dt) + 1 = "
+                    f"sim_time={self.sim_time}, i.e. "
+                    f"step_count(pre_time, dt) + step_count(sim_time, dt) + 1 = "
                     f"{self.pre_steps} + {self.n_steps} + 1 = {expected} samples at "
-                    f"start_time + i*dt. run() must produce the whole grid, pre_time included.")
+                    f"start_time + i*dt. run() must produce the whole grid, pre_time included. "
+                    f"Count the steps with step_count from libcuflynx.utilities.step_count: "
+                    f"int(sim_time/dt) can be one short, because of rounding.")
             results[name] = arr
         return results
 
