@@ -608,12 +608,13 @@ class SimulationHelper(ExperimentTimeMixin):
             moved |= self._set_states_computed_from(self.variables_model, set_vars,
                                                     keep_states=set_states)
             # The cost graph is evaluated at one set of states for every experiment, so a state
-            # named here enters this experiment's start as a number. So does one started from a
-            # constant after an offline warm-up; without a warm-up, x0_symb has the constant.
-            numeric = set_states | moved if self._pre_offline_state_inits is not None else set_states
-            if self._do_ad and numeric:
+            # named here enters this experiment's start as a number. One started from a constant
+            # set here starts at the constant's symbol, also after an offline warm-up: run()
+            # makes it a number unless the constant is calibrated and null here.
+            if self._do_ad and (set_states or moved):
                 self.x0_symb = ca.vertcat(*[
-                    ca.DM(float(self.states[i])) if i in numeric else self.x0_symb[i]
+                    ca.DM(float(self.states[i])) if i in set_states
+                    else self._x0_symb_initial[i] if i in moved else self.x0_symb[i]
                     for i in range(self.STATE_COUNT)])
         else:
             self.model.compute_computed_constants(self.variables_model)

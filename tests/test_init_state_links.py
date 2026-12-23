@@ -284,6 +284,28 @@ def test_an_offline_warm_up_stays_the_start_when_the_constant_is_calibrated(tmp_
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize("do_ad", [False, True])
+@pytest.mark.parametrize("solver", list(_SOLVERS))
+def test_a_null_constant_starts_its_states_at_the_calibrated_value_after_a_warm_up(
+        tmp_path, solver, do_ad):
+    """params_to_change lists the calibrated x0 as null, so each evaluation starts x and w at
+    its x0, not at the warm-up's end or at the first evaluation's x0."""
+    if do_ad and solver != "casadi_integrator":
+        pytest.skip("the symbolic cost is CasADi's")
+    case = dict(values=_means(5.0), params_to_change={"tank/x0": [[None, None]]},
+                offline_pre_time=1.0)
+    engine = _engine(tmp_path, solver, do_ad=do_ad, **case)
+    assert _cost(engine, 3.0) > 1.0
+    assert _cost(engine, 5.0) < 1e-6
+    with contextlib.redirect_stdout(io.StringIO()):   # the optimiser's cost: CasADi's graph
+        assert float(np.ravel(engine.param_id.get_cost(np.array([3.0])))[0]) > 1.0
+        assert float(np.ravel(engine.param_id.get_cost(np.array([5.0])))[0]) < 1e-6
+    if do_ad:
+        for x0 in (3.0, 4.0):
+            _assert_gradient(tmp_path / str(x0), engine, x0, **case)
+
+
+@pytest.mark.integration
 @pytest.mark.parametrize("offline_pre_time", [0.0, 1.0])
 @pytest.mark.parametrize("keys", [
     ["tank/x", "tank/x0"], ["tank/x0", "tank/x"]], ids=["state_first", "constant_first"])
@@ -385,6 +407,37 @@ def test_a_warm_up_refuses_a_constant_that_only_starts_states(tmp_path, monkeypa
         _engine(tmp_path, solver, _means(5.0), offline_pre_time=1.0, target=name)
 
 
+@pytest.mark.integration
+@pytest.mark.parametrize("solver,do_ad", [
+    ("CVODE_myokit", True), ("solve_ivp", False), ("casadi_integrator", True),
+    ("aadc_semi_implicit", True)])
+@pytest.mark.parametrize("name", ["x0", "x_init", "b"])
+def test_a_warm_up_accepts_a_start_that_the_protocol_lists_as_null(
+        tmp_path, monkeypatch, solver, do_ad, name):
+    """A null in the first sub-experiment starts the states at the calibrated value (x0, or
+    x0 = 2 b), so the fit depends on it; a null after a number changes nothing and is refused."""
+    if solver == "aadc_semi_implicit":
+        pytest.importorskip("aadc")
+        monkeypatch.setitem(_SOLVERS, solver, ("aadc_python", {"method": "rk4"}))
+    model = (_COMPUTED if name == "b" else _SHARED).replace(
+        "<divide/><ci>x0</ci>", '<divide/><cn cellml:units="dimensionless">1</cn>')
+    monkeypatch.setattr(sys.modules[__name__], "_SHARED",
+                        model.replace("x0", "x_init") if name == "x_init" else model)
+    start = 6.0 if name == "b" else 3.0
+    y = 0.5 + (2 * start - 0.5) * np.exp(-np.linspace(0.0, 1.0, 101))
+    case = dict(values=[y.mean()], sim_times=[1.0], offline_pre_time=1.0, target=name,
+                params_to_change={f"tank/{name}": [[None]]})
+    engine = _engine(tmp_path, solver, do_ad=do_ad, **case)
+    assert _cost(engine, 4.0) > 1.0
+    assert _cost(engine, 3.0) < 1e-6
+    if do_ad:
+        _assert_gradient(tmp_path / "gradient", engine, 4.0, **case)
+    late = dict(case, values=[1.0, 1.0], sim_times=[1.0, 1.0],
+                params_to_change={f"tank/{name}": [[2.0, None]]})
+    with pytest.raises(ValueError, match=f"offline_pre_time can't be used.*tank/{name}"):
+        _engine(tmp_path / "late", solver, do_ad=do_ad, **late)
+
+
 @pytest.mark.unit
 @pytest.mark.parametrize("computed", [False, True])
 def test_aadc_keeps_the_warm_up(tmp_path, monkeypatch, computed):
@@ -426,6 +479,21 @@ def test_aadc_cost_and_gradient_after_a_warm_up(tmp_path, monkeypatch, computed,
     _assert_gradient(tmp_path / "gradient", engine, 2.5, **kwargs)
 
 
+@pytest.mark.integration
+def test_aadc_gradient_of_a_null_start_after_a_warm_up(tmp_path, monkeypatch):
+    """x starts at the calibrated x0 that the protocol lists as null, w at the warm-up's end."""
+    pytest.importorskip("aadc")
+    monkeypatch.setitem(_SOLVERS, "aadc_semi_implicit", ("aadc_python", {"method": "rk4"}))
+    monkeypatch.setattr(sys.modules[__name__], "_SHARED", _SHARED.replace(
+        'name="w" units="dimensionless" initial_value="x0"',
+        'name="w" units="dimensionless" initial_value="1"'))
+    kwargs = dict(values=[3.0], sim_times=[1.0], offline_pre_time=1.0,
+                  params_to_change={"tank/x0": [[None]]})
+    engine = _engine(tmp_path, "aadc_semi_implicit", do_ad=True, **kwargs)
+    for x0 in (2.5, 4.0):
+        _assert_gradient(tmp_path / str(x0), engine, x0, **kwargs)
+
+
 @pytest.mark.unit
 @pytest.mark.parametrize("module", ["emulator_solver_helper", "external_simulation_helper"])
 def test_helpers_without_a_model_refuse_by_name_only(module):
@@ -451,20 +519,24 @@ _AADC_GRADIENTS = {
 
 @pytest.mark.integration
 @pytest.mark.parametrize("gradient", list(_AADC_GRADIENTS))
-@pytest.mark.parametrize("computed,target,own_x", [(False, "x0", False), (True, "b", False),
-                                                   (True, "k", False), (False, "x0", True)],
-                         ids=["two_starts", "computed_start", "not_a_start", "one_start_overridden"])
-def test_aadc_moves_every_start(tmp_path, monkeypatch, gradient, computed, target, own_x):
+@pytest.mark.parametrize("computed,target,protocol", [
+    (False, "x0", {}), (True, "b", {}), (True, "k", {}),
+    (False, "x0", {"params_to_change": {"tank/x": [[3.0]]}}),
+    (False, "x0", {"params_to_change": {"tank/x0": [[None]]}, "offline_pre_time": 1.0}),
+    (True, "b", {"params_to_change": {"tank/b": [[None]]}, "offline_pre_time": 1.0})],
+    ids=["two_starts", "computed_start", "not_a_start", "one_start_overridden",
+         "null_after_a_warm_up", "computed_null_after_a_warm_up"])
+def test_aadc_moves_every_start(tmp_path, monkeypatch, gradient, computed, target, protocol):
     """AADC moves both states x0 starts, and its gradient follows them, whether the start is the
-    constant or computed from it; a state set in params_to_change keeps its own start (#969)."""
+    constant or computed from it, also from a null after a warm-up; a state set in
+    params_to_change keeps its own start (#969)."""
     pytest.importorskip("aadc")
     if gradient != "rk4":
         pytest.importorskip("aadc_ode")
     solver_info, rel = _AADC_GRADIENTS[gradient]
     monkeypatch.setitem(_SOLVERS, "aadc_semi_implicit", ("aadc_python", solver_info))
     monkeypatch.setattr(sys.modules[__name__], "_SHARED", _COMPUTED if computed else _SHARED)
-    kwargs = dict(values=[3.0], sim_times=[1.0], target=target,
-                  params_to_change={"tank/x": [[3.0]]} if own_x else None)
+    kwargs = dict(values=[3.0], sim_times=[1.0], target=target, **protocol)
     engine = _engine(tmp_path, "aadc_semi_implicit", do_ad=True, **kwargs)
     myokit = _engine(tmp_path / "cost", "CVODE_myokit", **kwargs)
     for value in (2.5, 3.0):   # the second reuses what the first recorded

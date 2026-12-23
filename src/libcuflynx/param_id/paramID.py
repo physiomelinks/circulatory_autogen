@@ -2190,7 +2190,7 @@ OFFLINE_PRE_TIME_INIT_STATE_ERROR = (
 )
 
 
-def params_that_set_initial_states(param_id_info, sim_helper):
+def params_that_set_initial_states(param_id_info, sim_helper, protocol_info=None):
     """Calibration parameters that set a state's initial value.
 
     These are incompatible with an offline warm-up: the offline pass freezes one state and
@@ -2202,15 +2202,23 @@ def params_that_set_initial_states(param_id_info, sim_helper):
     Detected by a name that resolves to a state, a name ending in ``_init``, or the helper's
     ``starts_states_only``, which reads from the model that a constant, whatever its name, starts
     a state and enters nothing else. A constant that also enters a rate is accepted: it still
-    acts through the rate. CVODE_libopencor, emulators and external models go by the name only.
+    acts through the rate. So is one that ``params_to_change`` lists as null in an experiment's
+    first sub-experiment: that experiment starts the state at the calibrated value, not at the
+    warm-up's end. CVODE_libopencor, emulators and external models go by the name only.
     """
     param_names = (param_id_info or {}).get('param_names') or []
     resolve = getattr(sim_helper, '_resolve_name', None)
     starts_only = getattr(sim_helper, 'starts_states_only', None)
+    null_starts = [key for key, rows in ((protocol_info or {}).get('params_to_change') or {}).items()
+                   if any(row[0] is None for row in rows)]
+
+    def restarts_its_state(name):
+        return (bool(null_starts) and None not in (resolve, starts_only) and starts_only(name)
+                and resolve(name) in [resolve(key) for key in null_starts])
 
     def sets_a_state(name):
         if str(name).split('/')[-1].endswith('_init'):
-            return True
+            return not restarts_its_state(name)
         try:
             return resolve is not None and resolve(name)[0] == 'state'
         except Exception:
@@ -2222,7 +2230,8 @@ def params_that_set_initial_states(param_id_info, sim_helper):
         found = [name for name in names if sets_a_state(name)]
         # a grouped value still acts through any member that enters a rate
         if (not found and None not in (resolve, starts_only)
-                and all(starts_only(name) for name in names)):
+                and all(starts_only(name) for name in names)
+                and not any(restarts_its_state(name) for name in names)):
             found = names
         offenders.extend(str(name) for name in found)
     return offenders
@@ -2252,7 +2261,7 @@ def apply_offline_pre_time(sim_helper, protocol_info, param_id_info, warm_up=Tru
         if warm_up and clear is not None:
             clear()
         return
-    offenders = params_that_set_initial_states(param_id_info, sim_helper)
+    offenders = params_that_set_initial_states(param_id_info, sim_helper, protocol_info)
     if offenders:
         raise ValueError(
             OFFLINE_PRE_TIME_INIT_STATE_ERROR

@@ -380,23 +380,31 @@ class SimulationHelper(ExperimentTimeMixin):
             keep_vars=set_vars, keep_states=named_states if change_states else None)
         self._named_states = (self._named_states - moved_states) | named_states
 
-    _named_states = frozenset()  # states set by name since the last reset_states()
+    # since the last reset_states(): states set by name, and states started from a constant
+    _named_states = frozenset()
+    _started_states = frozenset()
 
     def start_states_on_tape(self, states, variables, var_indices):
         """Put into ``states`` the starting values the model takes from the constants
         ``var_indices``, as functions of ``variables`` (tape inputs or numbers), and return the
         indices of those states. It is the rule set_param_vals applies, for every gradient. The
-        other states keep their entry: among them one set by name, and every state after an
-        offline warm-up, since each evaluation then starts from the warm-up's end."""
-        if self._pre_offline_state_inits is not None:
-            return []
+        other states keep their entry: one set by name, and after an offline warm-up one not
+        started from a constant since the last reset (params_to_change does that), since each
+        evaluation then starts from the warm-up's end."""
         starts = {state_idx: variables[var_idx]
                   for state_idx, var_idx in self._state_links().items() if var_idx in var_indices}
         starts.update(computed_initial_states(self.model, list(variables), var_indices))
-        moved = sorted(set(starts) - self._named_states)
+        moved = set(starts) - self._named_states
+        if self._pre_offline_state_inits is not None:
+            moved &= self._started_states
+        moved = sorted(moved)
         for state_idx in moved:
             states[state_idx] = starts[state_idx]
         return moved
+
+    def _start_states_at(self, starts):
+        super()._start_states_at(starts)
+        self._started_states = self._started_states | set(starts)
 
     def start_state_sensitivities(self, groups):
         """d(starting state)/d(parameter), shape (states, parameters), at the current constants.
@@ -2012,7 +2020,7 @@ class SimulationHelper(ExperimentTimeMixin):
 
     def reset_states(self):
         self.states = list(self.default_state_inits)
-        self._named_states = frozenset()
+        self._named_states = self._started_states = frozenset()
 
     def close_simulation(self):
         pass

@@ -20,7 +20,9 @@ next release; add to that section as you land a change.
   constant that starts a state directly had the same effect on that state (#968).
 - `offline_pre_time` now refuses to calibrate any constant that only sets where states start,
   whatever its name; before, only a name ending in `_init` was refused, and any other was fitted
-  with no effect on the cost. A constant that also enters a rate is still accepted.
+  with no effect on the cost. A constant that also enters a rate is still accepted, and so is one
+  that `params_to_change` lists as `null` in an experiment's first sub-experiment, which starts
+  the state at the calibrated value.
   `CVODE_libopencor` still goes by the name (#968).
 - On `solve_ivp` and `casadi_integrator`, calibrating or setting the constant that initialises a
   state now moves that state whatever the constant is called. Before, `solve_ivp` needed the name
@@ -34,8 +36,9 @@ next release; add to that section as you land a change.
   every reset; a later evaluation could start from the model's initial constants instead (#965).
 - **CasADi calibrations whose `params_to_change` sets a state were wrong; run them again.** With
   `casadi_python` and `do_ad: true`, the runs did not start from the values given for the state,
-  so the cost, gradient and best fit were wrong (#962). Setting the constant that initialises
-  the state was right, as were other solvers and `do_ad: false`.
+  so the cost, gradient and best fit were wrong (#962). Other
+  solvers and `do_ad: false` were right for a state set this way. Setting the constant that
+  initialises the state instead was right only for some constants, as described above (#965).
 - **CasADi calibrations with a grouped row were wrong; run them again.** This affects
   `casadi_python` with `do_ad: true` and a `params_for_id` row that names several parameters for
   one value, in 0.3.0 to 0.9.2 (#961). From the second evaluation on, the cost, its gradient and the
