@@ -7,6 +7,11 @@ next release; add to that section as you land a change.
 
 ### Results that change
 
+- **Posterior predictive checks of an item computed from items of another experiment or
+  sub-experiment were wrong; run the check again (#1015).** This affects the predictive check and the
+  predictive plots of an MCMC in 0.5.0 to 0.9.2, for a data_item whose `operation_kwargs` name
+  an item of an earlier experiment or sub-experiment: the difference of two peaks read exactly
+  0. The cost, the best fit and the MCMC chain were right.
 - A model's own CellML derivation that reads a global written `global/X` now reads its value,
   so the derivation's outputs and the best fit change.
 - **CasADi calibrations with a grouped row were wrong; run them again.** This affects
@@ -17,6 +22,9 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- Finite-difference sensitivities, emulator training and prediction plots accept a data_item
+  computed from an item of an earlier experiment or sub-experiment. They stopped with "has not
+  been computed yet" (#1015).
 - A CellML derivation in a model's own derivations file that read a global constant written
   `{"parameter": "global/X"}` got no value for it, and the calibration went on as if its
   output were 0 with no error. `global/X` and `X` now both name the global (#949).

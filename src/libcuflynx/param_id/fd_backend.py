@@ -40,21 +40,16 @@ def _step(pj, pmin, pmax, h):
     return h * rng if rng > 0 else h
 
 
-@contextlib.contextmanager
-def _evaluating_segment(pid, exp, sub):
-    """Scope the segment when the object supports it, and do nothing when it does not.
+def _scope(pid, name, *args):
+    """``pid``'s context manager ``name``, or one that does nothing when it has none.
 
     Only a real ``ParamID`` needs telling which segment its operands came from -- it is
     what keeps a cross-segment ``operation_kwargs`` reference reading the right experiment
     (#466). A minimal stand-in that just answers ``get_obs_output_dict`` has no segments to
     confuse, and this module has never required anything more of what it is handed.
     """
-    scope = getattr(pid, 'evaluating_segment', None)
-    if scope is None:
-        yield
-        return
-    with scope(exp, sub):
-        yield
+    scope = getattr(pid, name, None)
+    return contextlib.nullcontext() if scope is None else scope(*args)
 
 
 def observable_features(pid, param_vals):
@@ -107,12 +102,11 @@ def features_from_operands(pid, operands_list):
         wanted.append((flat, exp, sub))
 
     by_segment = {}
-    if hasattr(pid, 'temp_results'):
-        pid.temp_results = {}
-    for flat, exp, sub in sorted(set(wanted)):
-        with _evaluating_segment(pid, exp, sub):
-            by_segment[flat] = np.asarray(
-                pid.get_obs_output_dict(operands_list[flat])['const'], dtype=float)
+    with _scope(pid, 'accumulating_temp_results'):
+        for flat, exp, sub in sorted(set(wanted)):
+            with _scope(pid, 'evaluating_segment', exp, sub):
+                by_segment[flat] = np.asarray(
+                    pid.get_obs_output_dict(operands_list[flat])['const'], dtype=float)
 
     out = np.full(len(const_to_obs), np.nan)
     for k, (flat, _exp, _sub) in enumerate(wanted):

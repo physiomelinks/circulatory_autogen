@@ -181,7 +181,8 @@ def predicted_constants(engine, obs_info, protocol_info, theta,
     One evaluation per sub-experiment segment, then each observable read from its
     own: a data_item names the experiment and sub-experiment it belongs to, and
     reading it out of another segment is reading the wrong number. Same mapping
-    ``plot_outputs.emulator_error_vectors`` uses, for the same reason.
+    ``plot_outputs.emulator_error_vectors`` uses, for the same reason. An item computed from
+    items of another segment reads their values, as in the cost.
     """
     num_const = len(obs_info['ground_truth_const'])
     out = np.full(num_const, np.nan)
@@ -192,17 +193,14 @@ def predicted_constants(engine, obs_info, protocol_info, theta,
         return (out, series) if collect_series else out
 
     num_sub_per_exp = protocol_info['num_sub_per_exp']
-    by_segment = {}
+    by_segment = engine.obs_output_dicts_per_segment(operands_list)
     for const_idx, obs_idx in enumerate(obs_info['const_idx_to_obs_idx']):
         exp = int(obs_info['experiment_idxs'][obs_idx])
         sub = int(obs_info['subexperiment_idxs'][obs_idx])
         flat = sum(num_sub_per_exp[:exp]) + sub
         if flat >= len(operands_list) or operands_list[flat] is None:
             continue
-        if flat not in by_segment:
-            by_segment[flat] = np.asarray(
-                engine.get_obs_output_dict(operands_list[flat])['const'], dtype=float)
-        consts = by_segment[flat]
+        consts = by_segment[flat]['const']
         if const_idx < len(consts):
             out[const_idx] = consts[const_idx]
 

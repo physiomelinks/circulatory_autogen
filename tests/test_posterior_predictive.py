@@ -269,8 +269,8 @@ class FakeEngine:
     def get_cost_and_obs_from_params(self, theta):
         return 0.0, [object()]
 
-    def get_obs_output_dict(self, operands, get_all_series=False):
-        return {"const": [float(theta) for theta in (1.0, 2.0)]}
+    def obs_output_dicts_per_segment(self, operands_list):
+        return [{"const": [1.0, 2.0]} for _ in operands_list]
 
 
 class FakeClient:
@@ -375,8 +375,8 @@ class CountingClient(FakeClient):
                 client.seen.append(float(theta[0]))
                 return 0.0, [float(theta[0])]
 
-            def get_obs_output_dict(self, operands, get_all_series=False):
-                return {"const": [operands, operands]}
+            def obs_output_dicts_per_segment(self, operands_list):
+                return [{"const": [operands, operands]} for operands in operands_list]
 
         self.param_id = Engine()
 

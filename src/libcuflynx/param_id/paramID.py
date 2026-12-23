@@ -1483,13 +1483,14 @@ class CVS0DParamID():
         for count, sample_idx in enumerate(sample_indices, start=1):
             _, obs_list = sim_obj.get_cost_and_obs_from_params(flat_samples[sample_idx, :],
                                                                reset=True)
+            obs_dicts = sim_obj.obs_output_dicts_per_segment(obs_list)
             subexp_count = 0
             for exp_idx in range(self.protocol_info['num_experiments']):
                 for sub_idx in range(self.protocol_info['num_sub_per_exp'][exp_idx]):
-                    if subexp_count >= len(obs_list) or obs_list[subexp_count] is None:
+                    if subexp_count >= len(obs_dicts) or obs_dicts[subexp_count] is None:
                         subexp_count += 1
                         continue
-                    obs_proc = sim_obj.get_obs_output_dict(obs_list[subexp_count])
+                    obs_proc = obs_dicts[subexp_count]
                     subexp_count += 1
 
                     for obs_idx, name in enumerate(names):
@@ -1752,17 +1753,20 @@ class CVS0DParamID():
             return {}
         segments = {i: (int(rows[i]['experiment_idx']), int(rows[i]['subexperiment_idx']))
                     for i in wanted}
+        # an item computed from another experiment's items needs that experiment run too
+        exp_idxs = (range(self.protocol_info['num_experiments'])
+                    if self.param_id.cross_segment_reference_items()
+                    else sorted({e for e, _ in segments.values()}))
         _, operands, _ = self.param_id.get_cost_obs_and_pred_from_params(
-            self._best_fit(), exp_idxs=sorted({e for e, _ in segments.values()}))
+            self._best_fit(), exp_idxs=list(exp_idxs))
+        obs_dicts = self.param_id.obs_output_dicts_per_segment(operands)
         num_sub = self.protocol_info['num_sub_per_exp']
         const_idxs = self.obs_info['const_idx_to_obs_idx']
         values = {}
         for i, (exp_idx, sub_idx) in segments.items():
             if i not in const_idxs:
                 continue  # not a scalar; plot_prediction_plots says so
-            with self.param_id.evaluating_segment(exp_idx, sub_idx):
-                obs_dict = self.param_id.get_obs_output_dict(
-                    operands[int(np.sum(num_sub[:exp_idx])) + sub_idx])
+            obs_dict = obs_dicts[int(np.sum(num_sub[:exp_idx])) + sub_idx]
             values[str(rows[i]['data_item_name'])] = float(obs_dict['const'][const_idxs.index(i)])
         return values
 
