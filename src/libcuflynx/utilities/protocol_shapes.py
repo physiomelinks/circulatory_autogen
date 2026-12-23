@@ -443,20 +443,25 @@ def trace_stop_times(times, values):
     While an input is constant, or changes along one straight line, the solver's step grows,
     and a step longer than what follows can pass it without evaluating the input there. So the
     solver stops where such a stretch ends (a constant one no shorter than the next, or a
-    sloping one over five times longer) and again at the next point. A densely sampled
-    waveform needs few or no stops. Its ends are never among them.
+    sloping one over five times longer, if the slope changes by more than half there) and
+    again at the next point. A densely sampled smooth waveform needs few or no stops. The
+    trace's ends are never among them.
     """
     t, v = np.asarray(times, dtype=float), np.asarray(values, dtype=float)
     if len(t) < 3:
         return []
+    def slope_changes(t, v):
+        """At each inner point: the change of slope over the steeper of its two sides."""
+        slope = np.diff(v) / np.maximum(np.diff(t), 1e-30)   # a repeated time is a step
+        steeper = np.maximum(np.abs(slope[1:]), np.abs(slope[:-1]))
+        return np.abs(np.diff(slope)) / np.where(steeper > 0, steeper, 1.0)
+
     # Keep only the points where the trace bends: one straight stretch may have many samples.
-    dt = np.diff(t)
-    slope = np.diff(v) / np.where(dt > 0, dt, 1.0)
-    bends = np.abs(np.diff(slope)) > 1e-9 * np.maximum(np.abs(slope[1:]), np.abs(slope[:-1]))
-    keep = np.r_[True, bends | (dt[1:] <= 0) | (dt[:-1] <= 0), True]
+    keep = np.r_[True, slope_changes(t, v) > 1e-9, True]
     t, v = t[keep], v[keep]
     length, constant = np.diff(t), np.diff(v) == 0
-    hides_next = (length[:-1] > 5 * length[1:]) | (constant[:-1] & (length[:-1] >= length[1:]))
+    hides_next = np.where(constant[:-1], length[:-1] >= length[1:],
+                          (length[:-1] > 5 * length[1:]) & (slope_changes(t, v) > 0.5))
     # The first stretch has nothing before it; a run starts there, so only its end is a stop.
     starts = np.r_[True, hides_next]
     stops = np.r_[starts, False] | np.r_[False, starts]

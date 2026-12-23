@@ -109,6 +109,13 @@ def test_stop_times():
     assert trace_stop_times([0, 1, 2, 3], [0, 0.1, 0.2, 0.3]) == []
 
 
-def test_a_sampled_waveform_does_not_stop_the_solver_at_every_sample():
+@pytest.mark.parametrize("even", [True, False])
+def test_a_sampled_waveform_does_not_stop_the_solver_at_every_sample(even):
     t = np.linspace(0, 1, 1001)
-    assert len(trace_stop_times(t, 80 + 40 * np.sin(2 * np.pi * 1.2 * t))) <= 2
+    if not even:
+        t[1:-1] = np.sort(np.random.default_rng(0).random(999))
+    assert len(trace_stop_times(t, 80 + 40 * np.sin(2 * np.pi * 1.2 * t))) <= 20
+
+
+def test_a_pulse_on_a_sloping_input_has_stops():
+    assert trace_stop_times([0, 5, 5.1, 6, 6.1, 10], [0, 5, 20, 20, 6.1, 10]) == [5, 5.1, 6, 6.1]
