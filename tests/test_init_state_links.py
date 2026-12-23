@@ -402,6 +402,33 @@ def test_a_warm_up_refuses_a_constant_that_only_starts_states(tmp_path, monkeypa
         _engine(tmp_path, solver, _means(5.0), offline_pre_time=1.0, target=name)
 
 
+@pytest.mark.integration
+@pytest.mark.parametrize("solver,do_ad", [
+    ("CVODE_myokit", True), ("solve_ivp", False), ("casadi_integrator", True)])
+@pytest.mark.parametrize("name", ["x0", "x_init", "b"])
+def test_a_warm_up_accepts_a_start_that_the_protocol_lists_as_null(
+        tmp_path, monkeypatch, solver, do_ad, name):
+    """A null in the first sub-experiment starts the states at the calibrated value (x0, or
+    x0 = 2 b), so the fit depends on it; a null after a number changes nothing and is refused."""
+    model = (_COMPUTED if name == "b" else _SHARED).replace(
+        "<divide/><ci>x0</ci>", '<divide/><cn cellml:units="dimensionless">1</cn>')
+    monkeypatch.setattr(sys.modules[__name__], "_SHARED",
+                        model.replace("x0", "x_init") if name == "x_init" else model)
+    start = 6.0 if name == "b" else 3.0
+    y = 0.5 + (2 * start - 0.5) * np.exp(-np.linspace(0.0, 1.0, 101))
+    case = dict(values=[y.mean()], sim_times=[1.0], offline_pre_time=1.0, target=name,
+                params_to_change={f"tank/{name}": [[None]]})
+    engine = _engine(tmp_path, solver, do_ad=do_ad, **case)
+    assert _cost(engine, 4.0) > 1.0
+    assert _cost(engine, 3.0) < 1e-6
+    if do_ad:
+        _assert_gradient(tmp_path / "gradient", engine, 4.0, **case)
+    late = dict(case, values=[1.0, 1.0], sim_times=[1.0, 1.0],
+                params_to_change={f"tank/{name}": [[2.0, None]]})
+    with pytest.raises(ValueError, match=f"offline_pre_time can't be used.*tank/{name}"):
+        _engine(tmp_path / "late", solver, do_ad=do_ad, **late)
+
+
 @pytest.mark.unit
 @pytest.mark.parametrize("computed", [False, True])
 def test_aadc_keeps_the_warm_up(tmp_path, monkeypatch, computed):
@@ -441,6 +468,21 @@ def test_aadc_cost_and_gradient_after_a_warm_up(tmp_path, monkeypatch, computed,
     myokit = _engine(tmp_path / "cost", "CVODE_myokit", **kwargs)
     assert _cost(engine, 2.5) == pytest.approx(_cost(myokit, 2.5), rel=1e-5)
     _assert_gradient(tmp_path / "gradient", engine, 2.5, **kwargs)
+
+
+@pytest.mark.integration
+def test_aadc_gradient_of_a_null_start_after_a_warm_up(tmp_path, monkeypatch):
+    """x starts at the calibrated x0 that the protocol lists as null, w at the warm-up's end."""
+    pytest.importorskip("aadc")
+    monkeypatch.setitem(_SOLVERS, "aadc_semi_implicit", ("aadc_python", {"method": "rk4"}))
+    monkeypatch.setattr(sys.modules[__name__], "_SHARED", _SHARED.replace(
+        'name="w" units="dimensionless" initial_value="x0"',
+        'name="w" units="dimensionless" initial_value="1"'))
+    kwargs = dict(values=[3.0], sim_times=[1.0], offline_pre_time=1.0,
+                  params_to_change={"tank/x0": [[None]]})
+    engine = _engine(tmp_path, "aadc_semi_implicit", do_ad=True, **kwargs)
+    for x0 in (2.5, 4.0):
+        _assert_gradient(tmp_path / str(x0), engine, x0, **kwargs)
 
 
 @pytest.mark.unit

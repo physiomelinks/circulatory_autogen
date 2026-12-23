@@ -14,7 +14,9 @@ next release; add to that section as you land a change.
   constant that starts a state directly had the same effect on that state (#968).
 - `offline_pre_time` now refuses to calibrate any constant that only sets where states start,
   whatever its name; before, only a name ending in `_init` was refused, and any other was fitted
-  with no effect on the cost. A constant that also enters a rate is still accepted.
+  with no effect on the cost. A constant that also enters a rate is still accepted, and so is one
+  that `params_to_change` lists as `null` in an experiment's first sub-experiment, which starts
+  the state at the calibrated value.
   `CVODE_libopencor` still goes by the name (#968).
 - On `solve_ivp` and `casadi_integrator`, calibrating or setting the constant that initialises a
   state now moves that state whatever the constant is called. Before, `solve_ivp` needed the name

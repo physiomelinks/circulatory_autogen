@@ -382,11 +382,19 @@ class SimulationHelper(ExperimentTimeMixin):
 
     def init_state_index(self, var_idx):
         """The state whose start depends on this constant in every evaluation, or None: the
-        initial-state seed of every AADC gradient. It is the link set_param_vals applies, except
-        after an offline warm-up, where every evaluation starts from the warm-up's end state."""
-        if self._pre_offline_state_inits is not None:
+        initial-state seed of every AADC gradient. It is the link set_param_vals applies. After
+        an offline warm-up an evaluation starts from the warm-up's end state, except the states
+        started from a constant since the last reset (one params_to_change lists as null)."""
+        state_idx = self._init_state_links().get(var_idx)
+        if self._pre_offline_state_inits is not None and state_idx not in self._started_states:
             return None
-        return self._init_state_links().get(var_idx)
+        return state_idx
+
+    _started_states = frozenset()  # states started from a constant since the last reset_states()
+
+    def _start_states_at(self, starts):
+        super()._start_states_at(starts)
+        self._started_states = self._started_states | set(starts)
 
     def _init_state_links(self):
         links = getattr(self, '_init_links', None)
@@ -2029,6 +2037,7 @@ class SimulationHelper(ExperimentTimeMixin):
 
     def reset_states(self):
         self.states = list(self.default_state_inits)
+        self._started_states = frozenset()
 
     def close_simulation(self):
         pass
