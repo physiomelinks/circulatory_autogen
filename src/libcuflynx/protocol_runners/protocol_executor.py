@@ -34,7 +34,8 @@ def model_values(sim_helper, keys, id_param_names=None, id_param_vals=None):
     cache = _MODEL_VALUES.setdefault(sim_helper, {})
     missing = [k for k in keys if k not in cache]
     if missing:
-        cache.update(zip(missing, sim_helper.get_init_param_vals(missing)))
+        cache.update((k, _number(v))
+                     for k, v in zip(missing, sim_helper.get_init_param_vals(missing)))
     vals = {k: cache[k] for k in keys}
     if id_param_names is not None and id_param_vals is not None:
         for names, val in zip(id_param_names, id_param_vals):
@@ -42,6 +43,12 @@ def model_values(sim_helper, keys, id_param_names=None, id_param_vals=None):
                 if name in vals:
                     vals[name] = v
     return vals
+
+
+def _number(value):
+    """A one-element value (libOpenCOR gives ``[v]``) as its number."""
+    arr = np.asarray(value)
+    return arr.reshape(-1)[0].item() if arr.size == 1 else value
 
 
 def protocol_values(params_to_change, exp_idx, sub_idx, null_values):
