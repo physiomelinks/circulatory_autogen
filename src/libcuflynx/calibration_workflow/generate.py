@@ -9,7 +9,7 @@ import shutil
 
 from libcuflynx.calibration_workflow.naming import STEP_VESSEL, host_model_name
 from libcuflynx.calibration_workflow.spec import WorkflowError
-from libcuflynx.derivations.core import copy_derivations
+from libcuflynx.derivations.core import OWN_PREFIX, copy_derivations
 from libcuflynx.utilities import parameters_file
 
 # the value generation writes for a parameter nothing gave one
@@ -110,7 +110,8 @@ def generate_module_array(model, work_dir, file_prefix, overrides=(), library_in
     '''Generate the module array ``model`` (a spec.ModuleArray) under ``work_dir``, from a copy
     of its module array and its parameters file and, given a step's ``obs_data_path``, its
     derivations file with the files that names (the target, generated without one, keeps its
-    parameters file's values for what they derive). ``overrides`` (rows named as a model's parameters
+    parameters file's values for what they derive, and drops the derivations' own parameters,
+    ``derivation_<name>``). ``overrides`` (rows named as a model's parameters
     file names them) are set over the parameters file's values. A select.SelectedArray is written
     from its records, its parameters file holding the target's entries of its supermodule
     instances with ``overrides`` over them. Returns as :func:`generate_parameterisation`.'''
@@ -133,6 +134,9 @@ def generate_module_array(model, work_dir, file_prefix, overrides=(), library_in
         shutil.copyfile(model.module_array, array)
         if obs_data_path:
             copy_derivations(model.parameters, path, _copy_file)
+        else:
+            # without its derivations, the model has none of their own parameters
+            doc = {key: value for key, value in doc.items() if not key.startswith(OWN_PREFIX)}
     parameters_file.write_parameters_file(path, with_overrides(doc, overrides, f'{path}: '))
     return _generate(work_dir, resources_dir, file_prefix, model_type, solver, library_inputs,
                      model.label(), protocol, obs_data_path)

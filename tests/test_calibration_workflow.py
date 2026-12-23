@@ -1112,6 +1112,60 @@ def test_a_module_array_steps_derivations_read_the_steps_obs_data(library, tmp_p
     assert [float(v) for v in values] == [pytest.approx(k)]
 
 
+GAIN_CELLML = '''<?xml version="1.0" encoding="UTF-8"?>
+<model xmlns="http://www.cellml.org/cellml/2.0#" name="gain">
+  <component name="derivation">
+    <variable name="K" units="dimensionless" initial_value="0"/>
+    <variable name="frac" units="dimensionless" initial_value="0.8"/>
+    <variable name="k" units="dimensionless"/>
+    <math xmlns="http://www.w3.org/1998/Math/MathML">
+      <apply><eq/><ci>k</ci><apply><times/><ci>frac</ci><ci>K</ci></apply></apply>
+    </math>
+  </component>
+</model>
+'''
+
+
+@pytest.mark.integration
+def test_a_cellml_derivations_value_at_the_fit_reaches_the_target(library, tmp_path):
+    '''A step's CellML derivation sets C/k = frac K, from the input item K and its own fixed
+    constant frac, which the parameters file sets (derivation_k_C/frac); z = 2 + k q^2 = Z_C at
+    q = 2. The target, generated without the derivation, gets the derived k and leaves the
+    derivation's own parameter out (#950).'''
+    arrays = library['arrays']
+    os.makedirs(os.path.join(arrays, 'derivations'))
+    with open(os.path.join(arrays, 'derivations', 'gain.cellml'), 'w') as f:
+        f.write(GAIN_CELLML)
+    _write_json(os.path.join(arrays, 'chain_derivations.json'), {'derivations': [
+        {'name': 'k_C', 'inputs': {'K': {'input_item': 'K'}}, 'fixed_constants': ['frac'],
+         'outputs': {'k': 'C/k'}, 'cellml': 'derivations/gain.cellml'}]})
+    parameters_path = os.path.join(arrays, 'chain_parameters.json')
+    parameters = _read_json(parameters_path)
+    parameters['derivation_k_C'] = {'frac': {'value': 0.5, 'units': 'dimensionless',
+                                             'data_reference': 'for the test'}}
+    _write_json(parameters_path, parameters)
+    obs_path = os.path.join(arrays, 'data', 'chain_obs.json')
+    obs = _read_json(obs_path)
+    k = (Z_C - 2.0) / 4.0
+    obs['input_items'] = [{'data_item_name': 'K', 'value': 2 * k, 'std': 0.1,
+                           'unit': 'dimensionless', 'data_reference': 'for the test'}]
+    _write_json(obs_path, obs)
+    raw = _read_json(library['chain_array'])
+    raw['steps'] = [dict(raw['steps'][1], fixed_from=[])]
+    path = os.path.join(arrays, 'chain_k.json')
+    _write_json(path, raw)
+
+    result = run_calibration_workflow(path, output_dir=str(tmp_path / 'run'))
+    assert _merged(result)['C/q'] == pytest.approx(2.0, rel=1e-4)
+    (row,) = [r for r in result['merged_parameters'] if r['parameterisation_name'] == 'C/k']
+    assert row['value'] == pytest.approx(k) and row['origin'] == 'derived'
+    from libcuflynx.utilities.parameters_file import read_parameter_rows
+    target = {r['variable_name']: r for r in
+              read_parameter_rows(result['target_model']['parameters_path'])}
+    assert float(target[row['host_name']]['value']) == pytest.approx(k)
+    assert not [name for name in target if 'derivation_' in name]
+
+
 @pytest.mark.unit
 def test_calibrated_values_replace_their_rows_and_new_ones_are_added(tmp_path):
     from libcuflynx.calibration_workflow.runner import write_calibrated_parameters

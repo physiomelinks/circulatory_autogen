@@ -238,7 +238,9 @@ def load_obs_items(obs_data):
 def resolve_inputs(derivation, doc, obs_items, derived=None):
     '''``{symbol: {'kind', 'reference', 'value', 'units', 'std', 'data_reference'}}``
     of ``derivation``'s inputs. A parameter's value is ``derived[path]`` when an earlier
-    derivation set it, otherwise its value in ``doc``. A series item's value is
+    derivation set it, otherwise its value in ``doc``. An obs_data item's is the parameters file's
+    ``derivation_<name>/<symbol>`` when ``doc`` has it (:func:`own_fixed_value`), as the
+    generated model takes it, otherwise the item's. A series item's value is
     ``series_value``'s ``{'t', 'value'}``; only a python derivation reads one.'''
     derived = derived or {}
     resolved = {}
@@ -251,6 +253,11 @@ def resolve_inputs(derivation, doc, obs_items, derived=None):
             units = str(leaf.get('units') or '').strip()
             record = {'value': value, 'units': units, 'std': None,
                       'data_reference': leaf.get('data_reference') or None}
+        elif (own := own_fixed_value(derivation, doc, symbol)) is not None:
+            # the parameters file's derivation_<name>/<symbol>, as the generated model takes it
+            units = str(own.get('units') or '').strip()
+            record = {'value': _number(own.get('value'), what), 'units': units, 'std': None,
+                      'data_reference': own.get('data_reference') or None}
         else:
             item = obs_items[kind].get(ref)
             if item is None:

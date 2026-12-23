@@ -1155,6 +1155,12 @@ class _Run:
                 for qname, value in zip(names, entry_values):
                     row = _value_row(resolved, qname, value)
                     rows.append(dict(row, units=units.get(row['model_name'], '')))
+            try:
+                outputs['derived'] = outputs['derived'] + self._cellml_derived(
+                    step, generated, info['param_names'], member_values)
+            except Exception as exc:
+                warnings.warn(f'step "{step.id}": the values its CellML derivations give at '
+                              f'the best fit were not taken: {exc}', UserWarning, stacklevel=2)
             return {
                 'method': settings.get('param_id_method'), 'best_cost': best_cost,
                 'point_estimate': point_estimate,
@@ -1211,6 +1217,39 @@ class _Run:
         resolved = self.resolved.steps[step.id]
         return [dict(_value_row(resolved, name, value), units=units)
                 for name, (value, units) in sorted(param_id.derived_values().items())]
+
+    def _cellml_derived(self, step, generated, qnames, values):
+        '''Rank 0: the rows (as a calibrated one's) of the values the step model's own CellML
+        derivations give at the best fit (each parameter of ``qnames`` at its ``values``), of
+        the parameters the step does not calibrate and the parameters file does not keep
+        (``derivations.core.is_kept``): the target, generated without them, takes these.'''
+        from libcuflynx.derivations.core import (derivations_file_for, evaluate_derivations,
+                                                 is_kept, load_derivations, parameter_path,
+                                                 read_parameters)
+        from libcuflynx.utilities.parameters_file import get_leaf
+        inp = generated['inp_data_dict']
+        parameters_path = inp['parameters_csv_abs_path']
+        path = derivations_file_for(parameters_path)
+        derivations = [d for d in load_derivations(path) if d.method == 'cellml'] \
+            if os.path.isfile(path) else []
+        if not derivations:
+            return []
+        doc = read_parameters(parameters_path)
+        calibrated = set()
+        for names, entry_values in zip(qnames, values):
+            names = names if isinstance(names, (list, tuple)) else [names]
+            for name, value in zip(names, np.atleast_1d(entry_values)):
+                where = parameter_path(doc, name)
+                calibrated.add(where)
+                leaf = get_leaf(doc, list(where))
+                if leaf is not None:
+                    leaf['value'] = float(value)
+        resolved = self.resolved.steps[step.id]
+        return [dict(_value_row(resolved, out['parameter'], out['value']),
+                     units=out['units'] or '')
+                for result in evaluate_derivations(derivations, doc, inp.get('param_id_obs_path'))
+                for out in result.outputs.values()
+                if out['path'] not in calibrated and not is_kept(get_leaf(doc, list(out['path'])))]
 
     def _calibration_outputs(self, step, outcome, generated):
         '''Rank 0: what a calibration step leaves after its fit, with CA's own writers -- the

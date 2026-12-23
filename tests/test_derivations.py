@@ -352,6 +352,19 @@ def test_an_input_items_units_must_be_the_models_dimension(toy):
 
 
 @pytest.mark.unit
+def test_an_obs_input_takes_the_parameters_files_own_value_as_the_model_does(toy):
+    """The parameters file's derivation_R_T0/CVP gives the input CVP its value in place of the
+    input item's, as the generated model takes it (#950)."""
+    doc = _read(toy['parameters'])
+    doc['derivation_R_T0'] = {'CVP': {'value': 10.0, 'units': 'mmHg',
+                                      'data_reference': 'for the test'}}
+    _write(toy['parameters'], doc)
+    results, _ = _evaluate(toy)
+    assert _values(results)['Systemic_T/R_T0'] == pytest.approx((93.0 - 10.0) * MMHG / Q,
+                                                                rel=1e-6)
+
+
+@pytest.mark.unit
 def test_a_python_derivation_and_its_errors(toy):
     funcs = os.path.join(toy['dir'], 'derivations', 'derivation_funcs.py')
     with open(funcs, 'a') as f:
