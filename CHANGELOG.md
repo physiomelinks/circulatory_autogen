@@ -24,6 +24,10 @@ next release; add to that section as you land a change.
 - With a CasADi model, `get_cost_from_params` returned `nan` once the same engine had computed a
   gradient or `get_cost` (#980). It now returns the simulated cost. Gradient-based calibrations
   take theirs from `get_cost`, which was right.
+- With a CasADi model, the observable sensitivities asked for after a simulation on the same
+  engine were all zeros with `bdf`, with no warning, and an error with `cvodes` (#980). They are now
+  the same as before the simulation. A Laplace approximation run after a simulation on one engine
+  (`simulate_with_best_param_vals`, `get_cost_from_params`) got a Fisher matrix of zeros: rerun it.
 - A CellML derivation in a model's own derivations file that read a global constant written
   `{"parameter": "global/X"}` got no value for it, and the calibration went on as if its
   output were 0 with no error. `global/X` and `X` now both name the global (#949).

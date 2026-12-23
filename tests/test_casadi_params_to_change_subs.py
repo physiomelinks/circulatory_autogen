@@ -107,3 +107,33 @@ def test_a_simulated_cost_after_a_gradient_is_a_number(protocol, tmp_path):
     engine.get_observable_sensitivities(p)
     assert engine.get_cost_from_params(p) == pytest.approx(cost, rel=1e-9)
     assert float(engine.get_cost(p)) == pytest.approx(cost, rel=1e-6)
+
+
+@pytest.mark.integration
+@pytest.mark.solver
+@pytest.mark.parametrize('method', ['cvodes', 'bdf'])
+def test_sensitivities_are_unchanged_by_a_simulation(method, tmp_path):
+    """After a simulation on the same engine the sensitivities, and Laplace's Fisher matrix with
+    them, were zeros with bdf and an error with cvodes (#980)."""
+    pytest.importorskip('casadi')
+    from libcuflynx.generators.PythonGenerator import PythonGenerator
+    from libcuflynx.identifiabilty_analysis.identifiabilityAnalysis import IdentifiabilityAnalysis
+    out = str(tmp_path)
+    model = PythonGenerator(os.path.join(_INPUTS, 'Lotka_Volterra_forced.cellml'),
+                            output_dir=out, module_name='lv_ptc', casadi_compat=True).generate()
+    engine = _param_id(out, model, True, method, ('beta', 'delta'))
+    p, other = np.array([0.2, 0.2]), np.array([0.25, 0.15])
+    laplace = object.__new__(IdentifiabilityAnalysis)
+    laplace.param_id, laplace.best_param_vals = engine, p
+
+    def sensitivities(at):
+        return np.array([list(row.values())
+                         for row in engine.get_observable_sensitivities(at).values()])
+
+    before, before_other = sensitivities(p), sensitivities(other)
+    fisher = laplace._fisher_information_matrix('AD')
+    assert np.all(np.abs(before).max(axis=0) > 1e-3)
+    engine.get_cost_from_params(other)
+    np.testing.assert_allclose(sensitivities(p), before, rtol=1e-6)
+    np.testing.assert_allclose(sensitivities(other), before_other, rtol=1e-6)
+    np.testing.assert_allclose(laplace._fisher_information_matrix('AD'), fisher, rtol=1e-6)
