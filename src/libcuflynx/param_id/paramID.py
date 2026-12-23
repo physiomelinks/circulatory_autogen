@@ -2604,9 +2604,10 @@ class ParamID():
         self.best_param_vals = best_param_vals
     
     def _reset_to_model_values(self):
-        """Put every constant and state back at its value in the model. Called when the set of
-        calibrated parameters changes: a CasADi gradient leaves its parameters' values in the
-        solver helper, and one no longer calibrated would keep its last value."""
+        """Reset the solver helper. Called when the set of calibrated parameters changes: a CasADi
+        gradient leaves its parameters' values in the helper, and one no longer calibrated would
+        keep its last value. The Python and CasADi helpers put every constant and state back at
+        its value in the model; the CellML solvers' helpers put back the states only (#1025)."""
         if getattr(self, 'sim_helper', None) is not None:
             self.sim_helper.reset_and_clear()
 

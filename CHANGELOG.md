@@ -23,7 +23,9 @@ next release; add to that section as you land a change.
   `do_ad: true` and change the calibrated parameters on one `CVS0DParamID` after a fit or a
   gradient (`set_params_for_id`, `remove_params_by_name`). A parameter no longer calibrated kept
   its last value instead of the model's, so the cost, gradient and best fit were wrong, often
-  with a small reported cost (#980). The console commands and CUFLynx do not do this.
+  with a small reported cost (#980). The console commands and CUFLynx do not do this. The CellML
+  solvers (`CVODE_myokit`, `CVODE_libopencor`, the batched C solvers) have the same fault for
+  constants and are not fixed yet (#1025): make a new `CVS0DParamID` for each stage.
 
 ### Fixed
 
