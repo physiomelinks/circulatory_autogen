@@ -12,6 +12,7 @@ import pytest
 
 from libcuflynx.protocol_runners import ProtocolRunner, run_prediction_items
 from libcuflynx.protocol_runners.protocol_executor import ProtocolExecutor
+from libcuflynx.utilities.step_count import step_count
 
 # dx/dt = u, y = u
 _CELLML = """<?xml version="1.0" encoding="UTF-8"?>
@@ -70,7 +71,7 @@ class _ScalarHelper:
 
     def update_times(self, dt, start_time, sim_time, pre_time):
         self.tSim = np.linspace(start_time + pre_time, start_time + pre_time + sim_time,
-                                int(sim_time / dt) + 1)
+                                step_count(sim_time, dt) + 1)
 
     def set_param_vals(self, *args, **kwargs):
         pass
