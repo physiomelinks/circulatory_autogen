@@ -338,7 +338,8 @@ class SimulationHelper(ExperimentTimeMixin):
 
     def _store_constants_defaults(self):
         self.default_constants = [self.variables[i] for i in self.constant_indices]
-        self.default_state_inits = [s for s in self.states]
+        self.loaded_states = list(self.states)  # never rewritten, unlike default_state_inits
+        self.default_state_inits = list(self.states)
 
     def _store_variable_defaults(self):
         self.variables_symb = ca.vertcat(
@@ -587,7 +588,7 @@ class SimulationHelper(ExperimentTimeMixin):
             for name in name_or_list:
                 kind, idx = self._resolver.resolve(name)
                 if kind == "state":
-                    sub.append(self.default_state_inits[idx])
+                    sub.append(self.loaded_states[idx])
                 elif kind == "var":
                     sub.append(self.default_variables[self._var_idx_to_const_pos(idx)])
                 else:

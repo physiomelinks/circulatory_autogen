@@ -83,10 +83,10 @@ def _skip_unless_available(backend):
         pytest.skip('cmake not found, which the batched C solvers need')
 
 
-def _model(folder, model_type):
+def _model(folder, model_type, cellml_text=CELLML):
     cellml = os.path.join(folder, 'decay.cellml')
     with open(cellml, 'w') as f:
-        f.write(CELLML)
+        f.write(cellml_text)
     if model_type == 'cellml':
         return cellml
     from libcuflynx.generators.PythonGenerator import PythonGenerator
@@ -97,7 +97,7 @@ def _model(folder, model_type):
 
 
 def _engine(tmp_path, backend, do_ad=False, values=None, ptc=PTC, sim_times=SIM_TIMES,
-            params=None):
+            params=None, cellml_text=CELLML):
     from libcuflynx.param_id.paramID import CVS0DParamID
     out = os.path.join(str(tmp_path), f'{backend}_{do_ad}')
     os.makedirs(out, exist_ok=True)
@@ -116,8 +116,8 @@ def _engine(tmp_path, backend, do_ad=False, values=None, ptc=PTC, sim_times=SIM_
     info = dict(SOLVER_INFO[backend], solver=backend)
     with contextlib.redirect_stdout(io.StringIO()):
         outer = CVS0DParamID(
-            _model(out, MODEL_TYPE[backend]), MODEL_TYPE[backend], 'sp_minimize', False,
-            'decay', params_for_id_path=os.path.join(out, 'params.json'),
+            _model(out, MODEL_TYPE[backend], cellml_text), MODEL_TYPE[backend],
+            'sp_minimize', False, 'decay', params_for_id_path=os.path.join(out, 'params.json'),
             param_id_obs_path=os.path.join(out, 'obs.json'), sim_time=None, pre_time=None,
             solver_info=info, dt=0.01, do_ad=do_ad, DEBUG=True, param_id_output_dir=out,
             resources_dir=out)
@@ -298,3 +298,65 @@ def test_a_workflow_step_is_generated_without_a_value_for_a_null_start(tmp_path)
         'pre_times': [0], 'sim_times': [[1, 1]],
         'params_to_change': {'tank/u': [[None, 2.0]], 'tank/k': [[0.9, None]]}}}))
     assert protocol_values(str(path)) == {'tank/k': 0.9}
+
+
+# x(0) is the constant x_init, 2 as loaded
+CELLML_X_INIT = CELLML.replace(
+    '<variable name="x" units="dimensionless" initial_value="2"/>',
+    '<variable name="x_init" units="dimensionless" initial_value="2"/>'
+    '<variable name="x" units="dimensionless" initial_value="x_init"/>')
+
+
+@pytest.mark.parametrize('backend', list(MODEL_TYPE))
+def test_null_on_a_state_is_its_loaded_value_whatever_its_initial_constant_was_set_to(
+        backend, tmp_path):
+    """x_init written as 5 by a script, by an earlier run, passed to the run, and by the
+    experiment before in the same protocol: null on x is 2 each time."""
+    _skip_unless_available(backend)
+    from libcuflynx.protocol_runners.protocol_executor import ProtocolExecutor
+    engine = _engine(tmp_path, backend, ptc={}, sim_times=[[1.0]], values={(0, 0): 1.0},
+                     cellml_text=CELLML_X_INIT)
+    loaded = pytest.approx(_run_mean(engine, 2.0, 'tank/x'), rel=1e-6)
+    changed = _run_mean(engine, 5.0, 'tank/x_init')
+    assert changed > _run_mean(engine, 2.0, 'tank/x') + 0.5
+    assert _run_mean(engine, None, 'tank/x') == loaded
+    assert _run_mean(engine, None, 'tank/x', id_param_names=['tank/x_init'],
+                     id_param_vals=[5.0]) == loaded
+    engine.sim_helper.set_param_vals(['tank/x_init'], [5.0])
+    assert _run_mean(engine, None, 'tank/x') == loaded
+
+    protocol = {**engine.protocol_info, 'pre_times': [0.0] * 2, 'sim_times': [[1.0]] * 2,
+                'num_experiments': 2, 'num_sub_total': 2, 'num_sub_per_exp': [1, 1],
+                'params_to_change': {'tank/x_init': [[5.0], [None]], 'tank/x': [[None], [None]]}}
+    with contextlib.redirect_stdout(io.StringIO()):
+        ok, by_sub, _, _ = ProtocolExecutor(engine.sim_helper).run_protocol(
+            protocol, result_variables=['tank/y'])
+    assert ok
+    assert [np.mean(by_sub[e, 0][0]) for e in (0, 1)] == [loaded, loaded]
+
+
+@pytest.mark.parametrize('backend', list(MODEL_TYPE))
+def test_null_on_a_state_after_an_offline_warm_up_is_its_loaded_value(backend, tmp_path):
+    _skip_unless_available(backend)
+    engine = _engine(tmp_path, backend, ptc={}, sim_times=[[1.0]], values={(0, 0): 1.0})
+    if not hasattr(engine.sim_helper, 'run_offline_pre_and_set_default_state'):
+        pytest.skip(f'{backend} has no offline warm-up')
+    loaded = _run_mean(engine, 2.0, 'tank/x')
+    engine.sim_helper.run_offline_pre_and_set_default_state(3.0)
+    assert engine.sim_helper.get_default_param_vals(['tank/x'])[0] == pytest.approx(2.0)
+    assert _run_mean(engine, None, 'tank/x') == pytest.approx(loaded, rel=1e-6)
+
+
+def test_the_myokit_loaded_values_survive_a_rebuilt_simulation(tmp_path):
+    """A gradient or a new traced input rebuilds the simulation from a model that
+    set_param_vals has written to."""
+    engine = _engine(tmp_path, 'CVODE_myokit', do_ad=True, ptc={}, sim_times=[[1.0]],
+                     values={(0, 0): 1.0}, cellml_text=CELLML_X_INIT)
+    helper, names = engine.sim_helper, ['tank/x', 'tank/x_init', 'tank/k']
+    helper.set_param_vals(names[1:], [5.0, 3.0])
+    with contextlib.redirect_stdout(io.StringIO()):
+        engine.get_gradient(TRUTH)
+    assert helper.get_default_param_vals(names) == [2.0, 2.0, 0.5]
+    helper.set_param_vals(names[1:], [5.0, 3.0])
+    helper._recreate_simulation()
+    assert helper.get_default_param_vals(names) == [2.0, 2.0, 0.5]

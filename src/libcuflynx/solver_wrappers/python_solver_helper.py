@@ -107,7 +107,8 @@ class SimulationHelper(ExperimentTimeMixin):
     def _store_constants_defaults(self):
         self.default_constants = [self.variables[i] for i in self.constant_indices]
         self.default_variables = list(self.variables)
-        self.default_state_inits = [s for s in self.states]
+        self.loaded_states = list(self.states)  # never rewritten, unlike default_state_inits
+        self.default_state_inits = list(self.states)
 
     # ---- name resolution ----
     def _resolve_name(self, name: str):
@@ -152,7 +153,7 @@ class SimulationHelper(ExperimentTimeMixin):
     def get_default_param_vals(self, param_names):
         """The model's values as loaded, whatever set_param_vals has written since; same shape
         as get_init_param_vals."""
-        return self._read_param_vals(param_names, self.default_state_inits,
+        return self._read_param_vals(param_names, self.loaded_states,
                                      self.default_variables)
 
     def _read_param_vals(self, param_names, states, variables):

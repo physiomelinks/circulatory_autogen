@@ -213,6 +213,7 @@ class SimulationHelper(ExperimentTimeMixin):
         self.variables = np.array([_v0[i] for i in self.constant_indices], dtype=float)
 
         self.default_constants = list(self.variables)
+        self.loaded_states = list(self.states)  # never rewritten, unlike default_state_inits
         self.default_state_inits = list(self.states)
 
     def _patch_math_functions(self):
@@ -300,7 +301,7 @@ class SimulationHelper(ExperimentTimeMixin):
     def get_default_param_vals(self, param_names):
         """The model's values as loaded, whatever set_param_vals has written since; same shape
         as get_init_param_vals."""
-        return self._read_param_vals(param_names, self.default_state_inits,
+        return self._read_param_vals(param_names, self.loaded_states,
                                      self.default_constants)
 
     def _read_param_vals(self, param_names, states, constants):
