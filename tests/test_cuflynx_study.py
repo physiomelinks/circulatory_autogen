@@ -1070,6 +1070,7 @@ def _param_id_with(study, engine_run):
                          'param_id': type('E', (), {'run': staticmethod(engine_run)})()})
     pid._require_data_items = lambda what: None
     pid._check_info_available = lambda: None
+    pid._warn_params_no_run_uses = lambda: None
     return pid, cuflynx_study.manifest_path(study)
 
 
