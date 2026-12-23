@@ -23,7 +23,7 @@ from .name_resolver import VariableNameResolver
 from libcuflynx.solver_wrappers.computed_states import computed_initial_states
 from libcuflynx.solver_wrappers.param_grouping import pair_names_with_values
 from libcuflynx.solver_wrappers.experiment_time import ExperimentTimeMixin
-from libcuflynx.utilities.protocol_shapes import materialise_shapes
+from libcuflynx.utilities.protocol_shapes import materialise_shapes, sorted_trace
 
 #: The SUNDIALS methods, integrated once over the whole output grid (see _run_sundials_grid).
 _GRID_METHODS = ('cvodes', 'idas')
@@ -697,11 +697,7 @@ class SimulationHelper(ExperimentTimeMixin):
         if len(trace['t']) != len(trace['values']) or len(trace['t']) == 0:
             raise ValueError(f"Protocol trace '{trace_name}' needs matching, non-empty 't' and "
                              f"'values'.")
-        # The (t, value) pairs sorted as myokit.TimeSeriesProtocol sorts them, so a repeated
-        # time (a step) is read the same way on both backends.
-        pairs = sorted(zip((float(x) for x in trace['t']), (float(x) for x in trace['values'])))
-        t = np.array([pt for pt, _ in pairs])
-        v = np.array([pv for _, pv in pairs])
+        t, v = map(np.array, sorted_trace(trace['t'], trace['values']))
         self._traces[idx] = (t, v)
 
     def _trace_pieces(self, idx, t_left, t_right):

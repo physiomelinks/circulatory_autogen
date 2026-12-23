@@ -126,7 +126,9 @@ the phase labels of the workflow's trace plots. Without them a subexperiment nam
 (`"v_Glc 1.5e4 fmol_per_mm2_per_s"`), or `"rest"`.
 - **protocol_traces** (optional): Named `{"t": [...], "values": [...]}` waveforms. A `params_to_change`
 entry may be the *name* of one instead of a number, and the parameter then follows that waveform over the
-subexperiment rather than being held constant.
+subexperiment rather than being held constant. Values are linear between points. Give a time twice for a
+step: `{"t": [0, 1, 1, 2], "values": [2, 2, 0, 0]}` falls from 2 to 0 at 1. The `*_batched_c` solvers
+refuse a repeated time.
 - **protocol_shapes** (optional): The same thing written as events rather than as a table of points --
 see below. A name is defined in `protocol_traces` **or** in `protocol_shapes`, whichever suits; both are
 referred to from `params_to_change` the same way.

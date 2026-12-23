@@ -50,7 +50,8 @@ import libcellml
 import libcuflynx.utilities.libcellml_helper_funcs as cellml
 from libcuflynx.solver_wrappers.name_resolver import VariableNameResolver
 from libcuflynx.solver_wrappers.experiment_time import ExperimentTimeMixin
-from libcuflynx.utilities.protocol_shapes import materialise_shapes, validate_trace_references
+from libcuflynx.utilities.protocol_shapes import (
+    materialise_shapes, separate_steps, validate_trace_references)
 import xml.etree.ElementTree as ET
 import tempfile
 
@@ -1315,7 +1316,7 @@ class SimulationHelper(ExperimentTimeMixin):
                             # sub-experiment: hold the first value through the warm-up.
                             times = [0.0] + [float(t) + pre_time for t in times]
                             values = [values[0]] + values
-                        protocol = myokit.TimeSeriesProtocol(times, values)
+                        protocol = myokit.TimeSeriesProtocol(*separate_steps(times, values))
                         self._set_trace_protocol(qname, protocol)
 
                     elif not isinstance(val, (float, np.float64, int)):
