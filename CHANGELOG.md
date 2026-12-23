@@ -18,6 +18,9 @@ next release; add to that section as you land a change.
 - A derivation input naming a parameter that no module of the model has and the parameters
   file does not give is now refused when the model is generated, naming it, instead of
   failing later as an unset value (#949).
+- Generation failed with `UnboundLocalError` for a module whose CellML file has a comment
+  containing the word "component" above its first component (#946). The header is now
+  skipped up to the first `<component name`.
 
 ## 0.9.2 — 2026-12-23
 
@@ -34,6 +37,27 @@ Pairs with CUFLynx 0.8.0, which pins it.
 
 ### Fixed
 
+- **A model builds offline from a module library you give, on first use.** With an empty cache
+  and no network, building a model failed with "could not download module library" even when
+  `module_library_dirs` or `external_modules_dir` named a library. It now warns
+  (`PinnedLibraryUnavailableWarning`) and goes on without the pinned physiome-modules release.
+  With no library given, or with a downloaded archive that fails its sha256, it is still an error.
+- **The physiome-modules download works on Windows without long paths turned on.** Most of the
+  release's files had paths over Windows' 259 characters in the cache, so on a default Windows
+  install the library could not be read after downloading. A release is now unpacked into
+  `<cache>/lib/<first 12 hex digits of its sha256>/`, without the archive's top folder. The longest
+  path is then 258 characters for a 20-character user name, Windows' longest. A release in the old
+  `<cache>/module_libraries/` folder is downloaded again on first use; that folder can be deleted.
+  The Windows CI job now downloads and reads the pinned release with long paths off.
+- **A calibration workflow of library modules runs from the pinned physiome-modules release**
+  when it names no `module_library_dirs`; before, it was refused with "uses a library module but
+  names no module library". It is still refused when this libcuflynx pins no release, and a
+  pinned release that cannot be downloaded says so. Its steps record the pinned release as their
+  module library, so a new pin marks them `library_changed`.
+- **A calibration workflow of CellML or external model files runs offline** when it names no
+  module library. It reads no modules, but resolving it looked up the pinned physiome-modules
+  release, so with an empty cache and no network it failed with "could not download". It now
+  never asks for the release.
 - CasADi calibrations (`casadi_python`, with `do_ad` or a gradient optimiser) evaluated every
   sub-experiment at the last sub-experiment's `params_to_change` values when they differed
   between sub-experiments, giving a wrong cost and gradient with no warning. Each
