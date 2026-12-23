@@ -759,7 +759,12 @@ Before doing calibration, a solver for the model needs to be chosen
       `casadi_integrator` and `max_step` for `solve_ivp` when those are not given. The CellML
       (variable-step) solvers do not read it: giving it with a different `MaximumStep` is an
       error, and giving it without `MaximumStep` warns that the step is unbounded
-    - **MaximumStep**: maximum step size (`CVODE_myokit`, `CVODE_libopencor`)
+    - **MaximumStep**: maximum step size (`CVODE_myokit`, `CVODE_libopencor`).
+      `CVODE_myokit` stops at the start of a short pulse in a `protocol_traces` input when the
+      pulse follows a constant or long straight stretch, or rises with a sharp edge from a smooth
+      or slightly noisy sampled curve. For any other short feature that matters, such as a rounded
+      or filtered pulse on a sampled curve, or one little larger than the noise around it, set
+      `MaximumStep` to its width
     - **MaximumNumberOfSteps**: maximum number of substeps before stepping (`CVODE_libopencor` and the C++ solvers)
     - **method**: any method for `solve_ivp` or `casadi_integrator`, e.g. `RK45`, `BDF`, `cvodes`, etc.
     - **jit** (`casadi_integrator`, default `true`): generate C for the model's right-hand side

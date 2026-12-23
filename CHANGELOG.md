@@ -7,6 +7,14 @@ next release; add to that section as you land a change.
 
 ### Results that change
 
+- **A short pulse in a `protocol_traces` input could be left out of a `CVODE_myokit`
+  simulation; run such studies again (#995).** While the input is constant or changes slowly the
+  solver's step can be longer than the pulse, and it stepped over it with no warning, at any
+  tolerance and also with a `MaximumStep` longer than the pulse. The solver now stops where
+  such a pulse starts and at the next point. A pulse with rounded edges on a sampled curve still
+  needs a `MaximumStep` of its width. Other runs with a trace change within the
+  solver's tolerance. The CasADi and batched C solvers were right.
+
 - **CasADi calibrations whose `params_to_change` sets a state were wrong; run them again.** With
   `casadi_python` and `do_ad: true`, the runs did not start from the values given for the state,
   so the cost, gradient and best fit were wrong (#962). Setting the constant that initialises

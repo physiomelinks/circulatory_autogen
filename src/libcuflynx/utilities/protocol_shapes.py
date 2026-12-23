@@ -32,6 +32,8 @@ not have to learn a second name for ``Length``.
 
 from __future__ import annotations
 
+import numpy as np
+
 # Recognised shape types. `pacing` covers everything built from square events --
 # a stimulus train, a step, a single pulse -- because those differ only in how
 # many times the event repeats. `ramp` is separate because a linear sweep is not
@@ -433,3 +435,44 @@ def validate_trace_references(protocol_info):
             + "\n".join(missing)
             + f"\nDefined names: {sorted(known) if known else 'none'}"
         )
+
+
+def trace_stop_times(times, values):
+    """Times at which an adaptive solver must stop so that it cannot step over part of a trace.
+
+    While an input is constant or changes smoothly, the solver's step grows, and a step longer
+    than what follows can pass it without evaluating the input there. So the solver stops, and
+    stops again at the next point, where
+
+    - a straight stretch ends: a constant one no shorter than the next, or a sloping one over
+      five times longer, if the slope changes by more than half there;
+    - the slope changes over ten times more than at any of the five bends before: a pulse with
+      a sharp edge on a sampled curve. One with rounded edges is not found.
+
+    A densely sampled smooth or noisy waveform needs few or no stops. The trace's ends are
+    never among them.
+    """
+    t, v = np.asarray(times, dtype=float), np.asarray(values, dtype=float)
+    if len(t) < 3:
+        return []
+    def slope_changes(t, v):
+        """The change of slope at each inner point, and the steeper slope of its two sides."""
+        slope = np.diff(v) / np.maximum(np.diff(t), 1e-30)   # a repeated time is a step
+        return np.abs(np.diff(slope)), np.maximum(np.abs(slope[1:]), np.abs(slope[:-1]))
+
+    # Keep only the points where the trace bends: one straight stretch may have many samples.
+    change, steeper = slope_changes(t, v)
+    keep = np.r_[True, change > 1e-9 * steeper, True]
+    t, v = t[keep], v[keep]
+    length, constant = np.diff(t), np.diff(v) == 0
+    change, steeper = slope_changes(t, v)
+    hides_next = np.where(constant[:-1], length[:-1] >= length[1:],
+                          (length[:-1] > 5 * length[1:]) & (change > 0.5 * steeper))
+    if len(change) > 5:
+        before = np.lib.stride_tricks.sliding_window_view(change[:-1], 5).max(axis=1)
+        hides_next[5:] |= change[5:] > 10 * before
+    # The first stretch has nothing before it; a run starts there, so only its end is a stop.
+    starts = np.r_[True, hides_next]
+    stops = np.r_[starts, False] | np.r_[False, starts]
+    stops[[0, -1]] = False
+    return t[stops].tolist()
