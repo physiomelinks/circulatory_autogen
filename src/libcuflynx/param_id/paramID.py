@@ -208,6 +208,8 @@ UQ_CASE_METHOD = 'mcmc'
 
 #: The file an MCMC run writes its chain to, in its own run directory.
 MCMC_CHAIN_FILE = 'mcmc_chain.npy'
+#: beside the chain: the names of the parameters on its last axis, in order
+MCMC_CHAIN_PARAMS_FILE = 'mcmc_chain_params.json'
 #: written by a calibration of some entries: which were calibrated and what the others were held at
 HELD_ENTRIES_FILE = 'held_entries.json'
 
@@ -4671,6 +4673,8 @@ class MCMC(ParamID):
     # TODO check the parallelisation for this mcmc
     """
 
+    _restarted_chain = None  # the chain this run continues (UQ_options restart)
+
     def __init__(self, model_path,
                  obs_info, param_id_info, protocol_info, prediction_info, solver_info,
                  dt=0.01, UQ_options=None, DEBUG=False, model_type=None,
@@ -4850,6 +4854,14 @@ class MCMC(ParamID):
         if rank == 0:
             print('Running mcmc')
 
+        init_param_vals = self._start(comm)
+        if init_param_vals is None:
+            # restarting a chain that already has num_steps
+            if rank == 0:
+                print(f"the saved chain already has num_steps ({self.UQ_options['num_steps']}) "
+                      f'steps; none were sampled')
+                self._save_chain_statistics(self._restarted_chain)
+            return
 
         if self.can_vectorise_the_ensemble():
             # One process, one batched surrogate call per step. A worker pool here would
@@ -4860,7 +4872,6 @@ class MCMC(ParamID):
                 # Same contract as a pool worker that is not the master: drop out without
                 # entering a collective. Nothing after this is collective over COMM_WORLD.
                 return
-            init_param_vals = self._initial_walker_positions(ball_scale=0.1)
             self.sampler = self._build_sampler(vectorize=True)
             start_time = time.time()
             self._sample(init_param_vals, progress=True, tune=True)
@@ -4870,9 +4881,6 @@ class MCMC(ParamID):
             # from pathos import multiprocessing
             # from pathos.multiprocessing import ProcessPool
             from schwimmbad import MPIPool
-
-            if rank == 0:
-                init_param_vals = self._initial_walker_positions(ball_scale=0.1)
 
             try:
                 pool = MPIPool() # workers dont get past this line in this try, they wait for work to do
@@ -4904,9 +4912,6 @@ class MCMC(ParamID):
             # uniform draw over the whole prior box), and each rank then takes the slice of
             # walkers it is responsible for so the gathered chain covers the ensemble asked for
             # rather than repeating its first few walkers on every rank.
-            init_param_vals = self._initial_walker_positions(ball_scale=0.1) if rank == 0 else None
-            init_param_vals = comm.bcast(init_param_vals, root=0)
-
             self.sampler = self._build_sampler()
 
             start_time = time.time()
@@ -4916,8 +4921,6 @@ class MCMC(ParamID):
                 print(f'mcmc time = {time.time() - start_time}')
 
         else:
-            init_param_vals = self._initial_walker_positions(ball_scale=0.01)
-
             self.sampler = self._build_sampler()
 
             start_time = time.time()
@@ -4927,15 +4930,131 @@ class MCMC(ParamID):
         if rank == 0:
             if hasattr(self.sampler, 'acceptance_fraction'):
                 print(f'acceptance fraction was {self.sampler.acceptance_fraction}')
-            samples = self.sampler.get_chain()
+            samples = self._with_restarted_chain(self.sampler.get_chain())
             mcmc_chain_path = self.mcmc_chain_path()
             save_chain_atomically(mcmc_chain_path, samples)
             print('mcmc complete')
             print(f'mcmc chain saved in {mcmc_chain_path}')
+            self._save_chain_statistics(samples)
 
-            flat_samples = samples[self.burn_in_index(samples.shape[0]):, :, :].reshape(
-                -1, self.num_params)
-            self.save_mcmc_statistics(flat_samples)
+    def _save_chain_statistics(self, samples):
+        """The statistics of a ``(steps, walkers, params)`` chain after its burn-in."""
+        self.save_mcmc_statistics(samples[self.burn_in_index(samples.shape[0]):, :, :].reshape(
+            -1, self.num_params))
+
+    def _start(self, comm):
+        """The ensemble's starting positions, the same on every rank, or None when the chain
+        restarted from already has ``num_steps`` steps.
+
+        Decided on rank 0 before any worker pool opens, and an error there is raised on every
+        rank: a worker already waiting in the pool would never see it.
+        """
+        start, error = None, None
+        if comm.Get_rank() == 0:
+            try:
+                start = self._starting_positions(comm.Get_size())
+            except Exception as exc:  # raised again below, on every rank
+                error = exc
+        if comm.Get_size() > 1:
+            start, error = comm.bcast((start, error), root=0)
+        if error is not None:
+            raise error
+        return start
+
+    def _starting_positions(self, num_procs):
+        """`_start` on rank 0. Reads the chain to continue (``UQ_options['restart']``) into
+        ``_restarted_chain``, and writes the parameters of the chain beside it."""
+        self._restarted_chain = None
+        if self.UQ_options.get('restart'):
+            self._restarted_chain = self._read_chain_to_restart()
+            if len(self._restarted_chain) >= self.UQ_options['num_steps']:
+                return None
+            return np.array(self._restarted_chain[-1])
+        width = self.UQ_options.get('start_width')
+        if width is None:
+            width = 0.1 if num_procs > 1 or self.can_vectorise_the_ensemble() else 0.01
+        elif not (isinstance(width, (int, float)) and 0 < width <= 1):
+            raise CAInputError(f"UQ_options start_width is {width!r}; it is the walkers' standard "
+                               f"deviation as a fraction of each parameter's range, above 0 and "
+                               f"at most 1.")
+        positions = self._initial_walker_positions(width)
+        with open(self._chain_params_path(), 'w') as f:
+            json.dump(self._chain_params(), f)
+        return positions
+
+    def _chain_params_path(self):
+        return os.path.join(self.output_dir, MCMC_CHAIN_PARAMS_FILE)
+
+    def _chain_params(self):
+        """The names of the calibrated parameters, in the order of the chain's last axis."""
+        return [[str(name) for name in np.atleast_1d(names)]
+                for names in self.param_id_info['param_names']]
+
+    def _read_chain_to_restart(self):
+        """The chain saved in this run's directory, checked against this run."""
+        library = self.UQ_options.get('library', 'emcee')
+        if library not in _POOL_BACKED_UQ_LIBRARIES:
+            raise CAInputError(f"UQ_options restart continues an emcee chain; the {library} "
+                               f"library tunes its own chains and cannot continue one.")
+        path = self.mcmc_chain_path()
+        if not os.path.isfile(path):
+            raise CAInputError(f"UQ_options restart is set but there is no chain to continue at "
+                               f"{path}. Set restart to false to start a new one.")
+        chain = np.load(path)
+        expected = (self.UQ_options['num_walkers'], self.num_params)
+        if chain.ndim != 3 or chain.shape[1:] != expected or not len(chain):
+            raise CAInputError(f"UQ_options restart: the chain at {path} has shape {chain.shape} "
+                               f"(steps, walkers, parameters); this run has {expected[0]} "
+                               f"walkers and {expected[1]} parameters.")
+        if os.path.isfile(self._chain_params_path()):
+            with open(self._chain_params_path()) as f:
+                saved = json.load(f)
+            if saved != self._chain_params():
+                raise CAInputError(f"UQ_options restart: the chain at {path} sampled {saved}; "
+                                   f"this run samples {self._chain_params()}.")
+        else:
+            print(f'WARNING: {self._chain_params_path()} is missing, so the parameters of the '
+                  f'chain being continued could not be checked')
+        last = self.param_norm_obj.normalise(chain[-1].T)
+        if not np.all((last >= -1e-9) & (last <= 1 + 1e-9)):
+            raise CAInputError(f"UQ_options restart: the last step of the chain at {path} is "
+                               f"outside the bounds of params_for_id; were they changed?")
+        print(f'restarting the chain at {path} after its {len(chain)} steps')
+        return chain
+
+    def _with_restarted_chain(self, samples):
+        """``samples`` after the chain this run restarted from, if it did."""
+        if getattr(self, '_restarted_chain', None) is None:
+            return samples
+        return np.concatenate([self._restarted_chain, samples])
+
+    def _starting_fit(self):
+        """The parameter values the walkers start around, or None: the saved fit of
+        ``UQ_options['start_from']`` (a ``best_param_vals.npy`` or the folder of a calibration
+        that holds one), else the best fit of this run."""
+        path = self.UQ_options.get('start_from')
+        if not path:
+            return self.best_param_vals
+        if os.path.isdir(path):
+            path = os.path.join(path, 'best_param_vals.npy')
+        if not os.path.isfile(path):
+            raise CAInputError(f"UQ_options start_from: there is no saved best fit at {path}.")
+        vals = np.asarray(np.load(path), dtype=float).ravel()
+        if len(vals) != self.num_params:
+            raise CAInputError(f"UQ_options start_from: {path} holds {len(vals)} values; this "
+                               f"run has {self.num_params} parameters.")
+        names_path = os.path.join(os.path.dirname(path), 'param_names.csv')
+        if os.path.isfile(names_path):
+            with open(names_path, newline='') as f:
+                saved = [row for row in csv.reader(f) if row]
+            if saved != self._chain_params():
+                raise CAInputError(f"UQ_options start_from: the fit in {path} is of {saved}; "
+                                   f"this run samples {self._chain_params()}.")
+        normalised = self.param_norm_obj.normalise(vals)
+        if not np.all((normalised >= -1e-9) & (normalised <= 1 + 1e-9)):
+            raise CAInputError(f"UQ_options start_from: the fit in {path} is outside the bounds "
+                               f"of params_for_id.")
+        return vals
 
     def can_vectorise_the_ensemble(self):
         """Whether the whole walker population can be evaluated in one call.
@@ -4981,13 +5100,14 @@ class MCMC(ParamID):
     def _initial_walker_positions(self, ball_scale):
         """Starting positions for the ensemble, ``(num_walkers, num_params)``.
 
-        A gaussian ball of relative width ``ball_scale`` around the calibrated fit, in
+        A gaussian ball of relative width ``ball_scale`` around `_starting_fit`, in
         normalised space, or a uniform draw over the prior box when there is no fit to start
         from. Walkers the ball puts outside the box are reflected back into it.
         """
         num_walkers = self.UQ_options['num_walkers']
-        if self.best_param_vals is not None:
-            best_param_vals_norm = self.param_norm_obj.normalise(self.best_param_vals)
+        fit = self._starting_fit()
+        if fit is not None:
+            best_param_vals_norm = self.param_norm_obj.normalise(fit)
             # create initial params in gaussian ball around best_param_vals estimate
             init_param_vals_norm = (np.ones((num_walkers, self.num_params))*best_param_vals_norm).T + \
                                ball_scale*np.random.randn(self.num_params, num_walkers)
@@ -5031,9 +5151,11 @@ class MCMC(ParamID):
 
     def _sample(self, initial_state, **sample_kwargs):
         """Sample, leaving a readable chain behind on the way rather than only at the end."""
+        done = 0 if self._restarted_chain is None else len(self._restarted_chain)
         return sample_with_checkpoints(
-            self.sampler, initial_state, self.UQ_options['num_steps'],
-            lambda samples: save_chain_atomically(self.mcmc_chain_path(), samples),
+            self.sampler, initial_state, self.UQ_options['num_steps'] - done,
+            lambda samples: save_chain_atomically(self.mcmc_chain_path(),
+                                                  self._with_restarted_chain(samples)),
             self.UQ_options.get('chain_save_every', 50),
             **sample_kwargs)
 

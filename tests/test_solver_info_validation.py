@@ -559,6 +559,7 @@ def test_analysis_options_schema_well_formed():
     # 'uq', not 'mcmc': MCMC is one UQ method, and 'method' is the seam the others are added at.
     assert names('uq') == {'method', 'library', 'num_steps', 'num_walkers', 'burn_in',
                            'num_tune', 'pymc_method', 'chain_save_every', 'num_samples',
+                           'start_width', 'start_from', 'restart',
                            'posterior_predictive', 'posterior_predictive_samples'}
     assert ANALYSIS_OPTIONS['uq']['options_key'] == 'UQ_options'
     # num_points / range_factor / optimiser_options are the profile_likelihood settings.

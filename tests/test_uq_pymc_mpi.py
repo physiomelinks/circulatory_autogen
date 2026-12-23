@@ -56,6 +56,7 @@ def _engine(library='emcee', num_walkers=8, best_param_vals=None):
     engine.num_params = NUM_PARAMS
     engine.param_norm_obj = _StubNorm()
     engine.best_param_vals = best_param_vals
+    engine.param_id_info = {'param_names': [[f'm/p{i}'] for i in range(NUM_PARAMS)]}
     return engine
 
 
@@ -233,7 +234,7 @@ def test_a_multi_rank_pymc_run_opens_no_pool_and_samples_on_every_rank(monkeypat
     positions = np.zeros((8, NUM_PARAMS))
 
     for rank in range(4):
-        sampled = _run_with(monkeypatch, _engine('pymc'), rank, 4, broadcast=positions,
+        sampled = _run_with(monkeypatch, _engine('pymc'), rank, 4, broadcast=(positions, None),
                             tmp_path=tmp_path)
         assert sampled['pools'] == [], 'no worker pool may be opened for pyMC'
         assert sampled['pool'] is None, 'the sampler must not be given a pool'
@@ -289,6 +290,7 @@ class Engine(MCMC):
         self.param_norm_obj = Norm()
         self.best_param_vals = None
         self.param_id_info = {{'param_names_for_plotting': ['a', 'b'],
+                              'param_names': [['m/a'], ['m/b']],
                               'param_mins': [-5.0, -5.0], 'param_maxs': [5.0, 5.0]}}
         self.output_dir = {output_dir!r}
         self.saved = None

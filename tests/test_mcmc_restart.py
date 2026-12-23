@@ -1,0 +1,164 @@
+"""UQ_options restart, start_from and start_width, on an analytic posterior (no model)."""
+import json
+import os
+
+import numpy as np
+import pytest
+
+import libcuflynx.param_id.paramID as paramID
+from libcuflynx.errors import CAInputError
+from libcuflynx.param_id.paramID import MCMC
+
+
+class _Norm:
+    def normalise(self, vals):
+        return np.asarray(vals, dtype=float)
+
+    unnormalise = normalise
+
+
+class _Engine(MCMC):
+    def __init__(self, output_dir, names=('m/a', 'm/b'), best=None, **options):
+        self.UQ_options = {'library': 'emcee', 'num_walkers': 8, 'num_steps': 20, **options}
+        self.num_params = len(names)
+        self.param_norm_obj = _Norm()
+        self.best_param_vals = best
+        self.param_id_info = {'param_names': [[n] for n in names]}
+        self.output_dir = str(output_dir)
+        self.starts = []
+
+    def get_lnlikelihood_lnprior_from_params(self, param_vals):
+        vals = np.asarray(param_vals)
+        if np.any((vals < 0) | (vals > 1)):
+            return -np.inf
+        return -0.5 * float(np.sum(((vals - 0.5) / 0.1) ** 2))
+
+    def _sample(self, initial_state, **kwargs):
+        self.starts.append(np.array(initial_state))
+        return super()._sample(initial_state, **kwargs)
+
+    def save_mcmc_statistics(self, flat_samples):
+        self.stats = flat_samples
+
+
+def _run(monkeypatch, *args, **kwargs):
+    engine = _Engine(*args, **kwargs)
+    monkeypatch.setattr(paramID, 'mcmc_object', engine, raising=False)
+    engine.run()
+    return engine, np.load(engine.mcmc_chain_path())
+
+
+def test_a_restart_continues_the_saved_chain_to_num_steps(monkeypatch, tmp_path):
+    _, first = _run(monkeypatch, tmp_path)
+    engine, whole = _run(monkeypatch, tmp_path, num_steps=50, restart=True, chain_save_every=7)
+
+    assert first.shape == (20, 8, 2) and whole.shape == (50, 8, 2)
+    np.testing.assert_array_equal(whole[:20], first)
+    np.testing.assert_array_equal(engine.starts[0], first[-1])
+    assert np.any(whole[20:] != first[-1]), 'the chain moves on after the restart'
+    np.testing.assert_array_equal(engine.stats, whole[25:].reshape(-1, 2),
+                                  err_msg='burn_in counts from the start of the whole chain')
+
+
+def test_a_checkpoint_after_a_restart_holds_the_earlier_steps(monkeypatch, tmp_path):
+    """A second kill, before the restarted run ends, must not lose the first run's steps."""
+    _, first = _run(monkeypatch, tmp_path)
+    saved = []
+    save = paramID.save_chain_atomically
+    monkeypatch.setattr(paramID, 'save_chain_atomically',
+                        lambda path, samples: (saved.append(len(samples)), save(path, samples)))
+    _run(monkeypatch, tmp_path, num_steps=30, restart=True, chain_save_every=4)
+    assert saved == [24, 28, 30]
+
+
+def test_restarting_a_finished_chain_samples_nothing(monkeypatch, tmp_path):
+    _, first = _run(monkeypatch, tmp_path)
+    engine, again = _run(monkeypatch, tmp_path, restart=True)
+    np.testing.assert_array_equal(again, first)
+    assert engine.starts == [] and engine.stats.shape == (80, 2)
+
+
+def test_without_restart_a_new_chain_replaces_the_saved_one(monkeypatch, tmp_path):
+    _, first = _run(monkeypatch, tmp_path)
+    _, second = _run(monkeypatch, tmp_path)
+    assert second.shape == first.shape and np.any(second != first)
+
+
+@pytest.mark.parametrize('change, message', [
+    (dict(names=('m/b', 'm/a')), 'sampled'),
+    (dict(num_walkers=10), 'walkers'),
+    (dict(library='pymc'), 'cannot continue'),
+])
+def test_a_restart_refuses_a_chain_of_another_run(monkeypatch, tmp_path, change, message):
+    _run(monkeypatch, tmp_path)
+    with pytest.raises(CAInputError, match=message):
+        _run(monkeypatch, tmp_path, num_steps=50, restart=True, **change)
+
+
+def test_a_restart_refuses_a_missing_chain_and_one_outside_the_bounds(monkeypatch, tmp_path):
+    with pytest.raises(CAInputError, match='no chain to continue'):
+        _run(monkeypatch, tmp_path, restart=True)
+    _, chain = _run(monkeypatch, tmp_path)
+    np.save(tmp_path / 'mcmc_chain.npy', chain + 1)
+    with pytest.raises(CAInputError, match='outside the bounds'):
+        _run(monkeypatch, tmp_path, num_steps=50, restart=True)
+
+
+@pytest.mark.parametrize('as_folder', [True, False])
+def test_the_walkers_start_around_a_saved_best_fit(tmp_path, as_folder):
+    fit = tmp_path / 'fit'
+    fit.mkdir()
+    np.save(fit / 'best_param_vals.npy', [0.3, 0.7])
+    (fit / 'param_names.csv').write_text('m/a\nm/b\n')
+    path = fit if as_folder else fit / 'best_param_vals.npy'
+    start = _Engine(tmp_path, best=np.array([0.9, 0.9]), num_walkers=400, start_width=0.02,
+                    start_from=str(path))._starting_positions(1)
+    np.testing.assert_allclose(start.mean(axis=0), [0.3, 0.7], atol=0.005)
+    np.testing.assert_allclose(start.std(axis=0), 0.02, rtol=0.2)
+
+
+def test_a_saved_fit_of_other_parameters_is_refused(tmp_path):
+    np.save(tmp_path / 'best_param_vals.npy', [0.3, 0.7])
+    (tmp_path / 'param_names.csv').write_text('m/b\nm/a\n')
+    with pytest.raises(CAInputError, match='the fit in'):
+        _Engine(tmp_path, start_from=str(tmp_path))._starting_positions(1)
+    with pytest.raises(CAInputError, match='no saved best fit'):
+        _Engine(tmp_path, start_from=str(tmp_path / 'other'))._starting_positions(1)
+
+
+@pytest.mark.parametrize('num_procs, width', [(1, 0.01), (4, 0.1)])
+def test_the_default_width_is_unchanged(tmp_path, num_procs, width):
+    engine = _Engine(tmp_path, best=np.array([0.5, 0.5]), num_walkers=2000)
+    np.testing.assert_allclose(engine._starting_positions(num_procs).std(axis=0), width, rtol=0.1)
+
+
+@pytest.mark.parametrize('width', [0, -0.1, 2, 'wide'])
+def test_a_width_outside_its_range_is_refused(tmp_path, width):
+    with pytest.raises(CAInputError, match='start_width'):
+        _Engine(tmp_path, start_width=width)._starting_positions(1)
+
+
+def test_an_error_on_rank_0_is_raised_on_every_rank(tmp_path):
+    """A worker that went on to wait in the pool would hang the run."""
+    class Comm:
+        def __init__(self, rank):
+            self.rank = rank
+
+        def Get_rank(self):
+            return self.rank
+
+        def Get_size(self):
+            return 2
+
+        def bcast(self, obj, root=0):
+            return obj if self.rank == 0 else (None, CAInputError('from rank 0'))
+
+    for rank in (0, 1):
+        with pytest.raises(CAInputError):
+            _Engine(tmp_path, restart=True)._start(Comm(rank))
+
+
+def test_the_chain_parameters_are_written_beside_the_chain(monkeypatch, tmp_path):
+    _run(monkeypatch, tmp_path)
+    with open(os.path.join(tmp_path, paramID.MCMC_CHAIN_PARAMS_FILE)) as f:
+        assert json.load(f) == [['m/a'], ['m/b']]
