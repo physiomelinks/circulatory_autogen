@@ -203,7 +203,7 @@ def test_a_cellml_model_brings_the_files_it_imports(study, tmp_path):
 
 
 def test_a_generated_models_system_is_copied(study, tmp_path, monkeypatch):
-    monkeypatch.setattr('libcuflynx.utilities.library_download.pinned_library_dir', lambda: None)
+    monkeypatch.setattr('libcuflynx.utilities.library_download.pinned_library_dir', lambda **_: None)
     resources = tmp_path / 'resources'
     resources.mkdir()
     (resources / 'demo_module_array.json').write_text('{}')
@@ -228,7 +228,7 @@ def test_the_system_records_the_pinned_library(study, tmp_path, monkeypatch):
     pinned = tmp_path / 'pinned'
     pinned.mkdir()
     monkeypatch.setattr('libcuflynx.utilities.library_download.pinned_library_dir',
-                        lambda: str(pinned))
+                        lambda **_: str(pinned))
     resources = tmp_path / 'resources'
     resources.mkdir()
     (resources / 'demo_module_array.json').write_text('{}')
@@ -626,7 +626,7 @@ def test_a_yaml_no_run_recorded_keeps_its_input_paths(study, tmp_path, capsys):
 
 def test_the_zips_yaml_finds_the_system_and_its_module_dirs(study, tmp_path, monkeypatch):
     # nothing pinned, so the library given is the system's one module folder
-    monkeypatch.setattr('libcuflynx.utilities.library_download.pinned_library_dir', lambda: None)
+    monkeypatch.setattr('libcuflynx.utilities.library_download.pinned_library_dir', lambda **_: None)
     resources = tmp_path / 'resources'
     (resources / 'sub').mkdir(parents=True)
     (resources / 'demo_module_array.json').write_text('{}')
@@ -1224,7 +1224,7 @@ def test_one_copy_system_copies_only_the_libraries_outside(study, tmp_path, monk
     (pinned / 'm').mkdir(parents=True)
     (pinned / 'm' / 'm_units.cellml').write_text('<model/>')
     monkeypatch.setattr('libcuflynx.utilities.library_download.pinned_library_dir',
-                        lambda: str(pinned))
+                        lambda **_: str(pinned))
     own = repo / 'modules'
     (own / 'cell').mkdir(parents=True)
     (own / 'cell' / 'cell_units.cellml').write_text('<model/>')
@@ -1305,7 +1305,7 @@ def test_one_copy_copies_only_the_library_units_the_model_needs(tmp_path, monkey
     no in-place units file defines, and the units those are built from."""
     (tmp_path / 'pinned').mkdir()
     monkeypatch.setattr('libcuflynx.utilities.library_download.pinned_library_dir',
-                        lambda: str(tmp_path / 'pinned'))
+                        lambda **_: str(tmp_path / 'pinned'))
     def units(path, *blocks):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text('<model>' + ''.join(blocks) + '</model>')
@@ -1346,7 +1346,7 @@ def test_one_copy_names_a_library_the_model_needs_nothing_from_where_it_is(
     (pinned / 'm').mkdir(parents=True)
     (pinned / 'm' / 'm_units.cellml').write_text('<model><units name="unused"/></model>')
     monkeypatch.setattr('libcuflynx.utilities.library_download.pinned_library_dir',
-                        lambda: str(pinned))
+                        lambda **_: str(pinned))
     monkeypatch.setattr(cuflynx_study, '_module_configs', lambda system: [])
     resources = repo / 'system'
     resources.mkdir()

@@ -1098,7 +1098,8 @@ def _study_level(inp, study_dir):
                        if inp.get(key) not in (None, [], '')})
         # the pinned release ModuleSources used, so the working dir regenerates the same model
         from libcuflynx.utilities.library_download import pinned_library_dir
-        pinned = pinned_library_dir()
+        pinned = pinned_library_dir(optional=bool(system.get('module_library_dirs')
+                                                  or system.get('external_modules_dir')))
         if pinned is not None:
             system['module_library_dirs'] = list(system.get('module_library_dirs', [])) + [pinned]
     emulator = None
