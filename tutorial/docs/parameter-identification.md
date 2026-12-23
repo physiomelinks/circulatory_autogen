@@ -1870,7 +1870,7 @@ is MCMC with the defaults below, or the workflow's `UQ_options` when it has some
 | `num_steps` | 5000 | mcmc |
 | `num_walkers` | 2 × the number of parameters | mcmc |
 | `burn_in` | 0.5 (below 1 a fraction of `num_steps`, else a number of steps) | mcmc, and the posterior predictive check's draws from its chain |
-| `start_from` | the step's own point | mcmc: a saved best fit to start the walkers around instead, a `best_param_vals.npy` or the calibration folder that holds one, of the same parameters |
+| `start_from` | the step's own point | mcmc: a saved best fit to start the walkers around instead, a `best_param_vals.npy` or the calibration folder that holds one, of the same parameters. A relative path is from the workflow file's folder in a workflow, else from the current folder |
 | `start_width` | 0.1 under MPI or with an emulator, 0.01 on one process | mcmc: standard deviation of the walkers' starting positions, as a fraction of each parameter's range (above 0, at most 1) |
 | `restart` | `false` | mcmc with `emcee`: continue the saved chain (below) |
 | `num_samples` | 2000 draws of the Gaussian, before those outside the bounds are dropped | laplace |
@@ -2354,7 +2354,8 @@ replaces an earlier pack in `DIR`; a directory holding anything a pack does not 
 refused. It holds each step's files under `inputs/<step_id>/`, the module
 versions the workflow uses under `modules/`, and the
 files its settings name under `settings/`. Paths in `settings` (`external_modules_dir`,
-`*_funcs_external_path`) are relative to the workflow file, like its other paths.
+`*_funcs_external_path`, `UQ_options.start_from`) are relative to the workflow file, like its
+other paths. A `start_from` fit that does not exist yet is not copied: its path is kept.
 
 `--from-step X` reruns X and everything after it, reusing the earlier results (and refusing if
 their obs_data, params_for_id or parameters changed since); `--only X` reruns one step.

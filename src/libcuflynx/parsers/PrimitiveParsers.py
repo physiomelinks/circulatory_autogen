@@ -2083,7 +2083,9 @@ ANALYSIS_OPTIONS = {
              'methods': ['mcmc'],
              'description': 'A saved best fit to start the walkers around, in place of the '
                             "run's own: a best_param_vals.npy, or the calibration folder that "
-                            'holds it. It must be a fit of the same parameters.'},
+                            'holds it. It must be a fit of the same parameters. A relative path is '
+                            "from the workflow file's folder in a workflow, else from the "
+                            'current folder.'},
             {'name': 'restart', 'type': 'bool', 'default': False, 'required': False,
              'methods': ['mcmc'],
              'description': "Continue the chain saved in the run's folder (mcmc_chain.npy) from "

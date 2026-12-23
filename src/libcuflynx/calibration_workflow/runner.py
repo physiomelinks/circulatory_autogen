@@ -76,11 +76,12 @@ from libcuflynx.calibration_workflow.select import (UnsetParametersError, protoc
                                                     step_input_paths, write_step_inputs)
 from libcuflynx.sensitivity_analysis.parameter_reduction import ParamReduction
 from libcuflynx.sensitivity_analysis.parameter_reduction import REPORT_FILE as REDUCTION_REPORT_FILE
-from libcuflynx.calibration_workflow.spec import (INHERITED_BASE, PART_SEP, PATH_SETTINGS,
+from libcuflynx.calibration_workflow.spec import (INHERITED_BASE, PART_SEP,
                                                   SWEEP_KINDS,
                                                   TARGET_SOURCE_KINDS,
                                                   WORKFLOW_FILE_NAME, WorkflowError,
-                                                  load_workflow, refuse_older_step_keys,
+                                                  load_workflow, map_path_settings,
+                                                  refuse_older_step_keys,
                                                   uq_method, uq_options as _uq_options,
                                                   uses_log_posterior)
 from libcuflynx.utilities.parameters_file import DERIVED as DERIVED_ORIGIN, ORIGINS, is_leaf
@@ -244,13 +245,12 @@ def step_settings_digest(workflow, step):
 
 def digest_settings(settings):
     '''``settings`` with each path setting replaced by what it names (``path_digest``). The user
-    function files (``FUNCS_INPUTS``) are left out: each is an input of its own, by its content.'''
+    function files (``FUNCS_INPUTS``) are left out: each is an input of its own, by its content.
+    So is the fit an MCMC starts from (``START_FIT_INPUT``); here it is only that there is one.'''
     for setting in FUNCS_INPUTS.values():
         settings.pop(setting, None)
-    for key in PATH_SETTINGS:
-        if settings.get(key):
-            settings[key] = path_digest(settings[key])
-    return settings
+    return map_path_settings(settings, lambda key, path: START_FIT_INPUT if key == 'start_from'
+                             else path_digest(path))
 
 
 def path_digest(path):

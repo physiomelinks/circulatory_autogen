@@ -280,6 +280,47 @@ def test_a_uq_step_is_stale_when_the_fit_it_starts_from_changes(tmp_path, monkey
     assert stale()
 
 
+def test_a_relative_start_from_is_from_the_workflow_files_folder(tmp_path, monkeypatch):
+    """Whatever the current folder is; the builder reads and writes it so too, and a packed
+    workflow holds the fit, so its results are those of the workflow it was packed from."""
+    from libcuflynx.calibration_workflow import WorkflowBuilder, pack_workflow, workflow_status
+    fit = tmp_path / 'fit'
+    _start_fit(fit, START)
+    (fit / 'param_names.csv').write_text('heat/k\nheat/u_D\n')
+    (fit / 'other.txt').write_text('not needed')
+    (tmp_path / 'elsewhere').mkdir()
+    monkeypatch.chdir(tmp_path / 'elsewhere')
+    _workflow(tmp_path, monkeypatch, {'num_steps': 4, 'start_from': '../fit'})
+
+    source = str(tmp_path / 'wf' / 'workflow.json')
+    out = str(tmp_path / 'out')
+    assert not workflow_status(source, output_dir=out)['steps']['uq']['stale']
+    built = WorkflowBuilder.load(source)
+    assert built.to_dict()['steps'][0]['settings']['UQ_options']['start_from'] == '../fit'
+
+    pack = tmp_path / 'packed' / 'deep'
+    packed = pack_workflow(source, str(pack))['workflow']
+    with open(packed) as f:
+        start_from = json.load(f)['steps'][0]['settings']['UQ_options']['start_from']
+    assert start_from == os.path.join('settings', 'start_from', '1', 'best_param_vals.npy')
+    np.testing.assert_array_equal(np.load(pack / start_from), START)
+    assert sorted(os.listdir(pack / 'settings' / 'start_from' / '1')) == [
+        'best_param_vals.npy', 'param_names.csv']
+    shutil.rmtree(fit)
+    assert not workflow_status(packed, output_dir=out)['steps']['uq']['stale']
+
+
+def test_a_uq_step_that_gains_a_start_from_is_stale(tmp_path, monkeypatch):
+    from libcuflynx.calibration_workflow import workflow_status
+    _start_fit(tmp_path / 'fit', START)
+    _workflow(tmp_path, monkeypatch, {'num_steps': 4})
+    path = tmp_path / 'wf' / 'workflow.json'
+    raw = json.loads(path.read_text())
+    raw['steps'][0]['settings']['UQ_options']['start_from'] = '../fit'
+    path.write_text(json.dumps(raw))
+    assert workflow_status(str(path), output_dir=str(tmp_path / 'out'))['steps']['uq']['stale']
+
+
 def test_a_uq_step_continues_its_chain_when_the_fit_it_started_from_changed(tmp_path, monkeypatch):
     fit = tmp_path / 'fit'
     _start_fit(fit, START)

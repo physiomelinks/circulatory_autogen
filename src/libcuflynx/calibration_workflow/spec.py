@@ -619,12 +619,21 @@ PATH_SETTINGS = ('external_modules_dir', 'operation_funcs_external_path',
                  'cost_funcs_external_path', 'modifier_funcs_external_path')
 
 
-def _settings(value, base_dir):
-    settings = copy.deepcopy(value)
+def map_path_settings(settings, change):
+    '''A copy of ``settings`` with ``change(key, path)`` for each path in it: those of
+    ``PATH_SETTINGS`` and the ``start_from`` of its UQ options.'''
+    settings = copy.deepcopy(settings)
     for key in PATH_SETTINGS:
         if settings.get(key):
-            settings[key] = _path(settings[key], base_dir)
+            settings[key] = change(key, settings[key])
+    for options in (settings.get('UQ_options'), settings.get('debug_UQ_options')):
+        if isinstance(options, dict) and options.get('start_from'):
+            options['start_from'] = change('start_from', options['start_from'])
     return settings
+
+
+def _settings(value, base_dir):
+    return map_path_settings(value, lambda key, path: _path(path, base_dir))
 
 
 def _reduction_options(options, label):

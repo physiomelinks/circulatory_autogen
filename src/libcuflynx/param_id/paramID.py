@@ -5048,8 +5048,9 @@ class MCMC(ParamID):
         if saved != self._chain_params():
             if restarted is None and os.path.isfile(path):
                 os.remove(path)
-            with open(names_path, 'w') as f:
+            with open(f'{names_path}.tmp', 'w') as f:
                 json.dump(self._chain_params(), f)
+            atomic_files.replace(f'{names_path}.tmp', names_path)
         save_chain_atomically(path, samples)
         return samples
 
