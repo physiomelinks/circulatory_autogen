@@ -295,6 +295,15 @@ class SimulationHelper(ExperimentTimeMixin):
 
     # ---- parameter helpers ----
     def get_init_param_vals(self, param_names):
+        return self._read_param_vals(param_names, self.states, self.variables)
+
+    def get_default_param_vals(self, param_names):
+        """The model's values as loaded, whatever set_param_vals has written since; same shape
+        as get_init_param_vals."""
+        return self._read_param_vals(param_names, self.default_state_inits,
+                                     self.default_constants)
+
+    def _read_param_vals(self, param_names, states, constants):
         vals = []
         for name_or_list in param_names:
             if not isinstance(name_or_list, list):
@@ -303,9 +312,9 @@ class SimulationHelper(ExperimentTimeMixin):
             for name in name_or_list:
                 kind, idx = self._resolve_name(name)
                 if kind == "state":
-                    sub.append(self.states[idx])
+                    sub.append(states[idx])
                 elif kind == "var":
-                    sub.append(self.variables[self._var_idx_to_const_pos(idx)])
+                    sub.append(constants[self._var_idx_to_const_pos(idx)])
                 else:
                     raise ValueError(f"parameter name {name} not found")
             vals.append(sub if len(sub) > 1 else sub[0])

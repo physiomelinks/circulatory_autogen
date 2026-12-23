@@ -132,6 +132,7 @@ class SimulationHelper(ExperimentTimeMixin):
         self._has_run = False
         self._last_results_dict = None
         self._initial_values = None
+        self._default_values = None
 
         names = self._read_variable_names()
         self._states, self._constants, self._computed_constants, self._algebraics = names
@@ -374,21 +375,39 @@ class SimulationHelper(ExperimentTimeMixin):
     def _current_initial_values(self):
         """Every state and constant at the start of the next run, by name."""
         if self._initial_values is None:
-            outcome = self._run_course((0.0, 0.0, 1e-12, 1), self._start_state())
-            if outcome is None:
-                raise RuntimeError(f'{SOLVER_NAME}: could not evaluate the initial values of '
-                                   f'{self.cellml_path}.')
-            _, task = outcome
-            values = {name: float(task.state(i)[0]) for i, name in enumerate(self._states)}
-            values.update({name: float(task.constant(i)[0])
-                           for i, name in enumerate(self._constants)})
-            values.update({name: float(task.computed_constant(i)[0])
-                           for i, name in enumerate(self._computed_constants)})
-            self._initial_values = values
+            self._initial_values = self._evaluate_initial_values(self._start_state())
         return self._initial_values
 
+    def _evaluate_initial_values(self, state):
+        outcome = self._run_course((0.0, 0.0, 1e-12, 1), state)
+        if outcome is None:
+            raise RuntimeError(f'{SOLVER_NAME}: could not evaluate the initial values of '
+                               f'{self.cellml_path}.')
+        _, task = outcome
+        values = {name: float(task.state(i)[0]) for i, name in enumerate(self._states)}
+        values.update({name: float(task.constant(i)[0])
+                       for i, name in enumerate(self._constants)})
+        values.update({name: float(task.computed_constant(i)[0])
+                       for i, name in enumerate(self._computed_constants)})
+        return values
+
     def get_init_param_vals(self, param_names):
-        values = self._current_initial_values()
+        return self._read_param_vals(param_names, self._current_initial_values())
+
+    def get_default_param_vals(self, param_names):
+        """The model's values as loaded, whatever set_param_vals has written since. A name's
+        value is a number, a list's is a list."""
+        if self._default_values is None:
+            written = self._constant_values, self._state_values
+            self._constant_values, self._state_values = {}, {}
+            try:
+                self._default_values = self._evaluate_initial_values({})
+            finally:
+                self._constant_values, self._state_values = written
+        rows = self._read_param_vals(param_names, self._default_values)
+        return [row if len(row) > 1 else row[0] for row in rows]
+
+    def _read_param_vals(self, param_names, values):
         param_init = []
         for param_name_or_list in param_names:
             if not isinstance(param_name_or_list, list):

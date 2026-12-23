@@ -276,18 +276,22 @@ class SimulationHelper:
         return out
 
     def get_init_param_vals(self, param_names):
+        return self._read_param_vals(param_names, self.default_states)
+
+    def get_default_param_vals(self, param_names):
+        """The model's values as loaded, whatever set_param_vals has written since."""
+        return self._read_param_vals(param_names, self.original_states)
+
+    def _read_param_vals(self, param_names, states):
         values = []
         for name_or_list in param_names:
             names = name_or_list if isinstance(name_or_list, list) else [name_or_list]
             vals = []
             for name in names:
                 kind, index = self._index(name)
-                vals.append(self.default_states[index] if kind == 'state' else self.default_variables[index])
+                vals.append(states[index] if kind == 'state' else self.default_variables[index])
             values.append(vals if len(vals) > 1 else vals[0])
         return values
-
-    def get_default_param_vals(self, param_names):
-        return self.get_init_param_vals(param_names)
 
     def set_protocol_info(self, protocol_info):
         """The protocol to run: its shapes become traces, and every trace a params_to_change entry names must

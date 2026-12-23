@@ -10,15 +10,9 @@ For standalone use (without a pre-built SimulationHelper) use ProtocolRunner
 from libcuflynx.protocol_runners.protocol_runner instead.
 """
 
-import weakref
-
 import numpy as np
 
 from libcuflynx.solver_wrappers.param_grouping import pair_names_with_values
-
-#: {sim_helper: {params_to_change key: its model value}}, read the first time any executor
-#: meets the key on that helper, before a params_to_change value has been written to it.
-_MODEL_VALUES = weakref.WeakKeyDictionary()
 
 
 def null_keys(params_to_change):
@@ -29,26 +23,15 @@ def null_keys(params_to_change):
 
 def model_values(sim_helper, keys, id_param_names=None, id_param_vals=None):
     """{key: the value null stands for}: the calibrated value of a key ``id_param_names``
-    names, else the key's value on ``sim_helper`` when it was first met (cached per helper,
-    so a later executor on the same helper sees the model's value, not the last protocol's)."""
-    cache = _MODEL_VALUES.setdefault(sim_helper, {})
-    missing = [k for k in keys if k not in cache]
-    if missing:
-        cache.update((k, _number(v))
-                     for k, v in zip(missing, sim_helper.get_init_param_vals(missing)))
-    vals = {k: cache[k] for k in keys}
+    names, else the model's value as loaded, whatever a protocol or set_param_vals has since
+    written to ``sim_helper``."""
+    vals = dict(zip(keys, sim_helper.get_default_param_vals(list(keys))))
     if id_param_names is not None and id_param_vals is not None:
         for names, val in zip(id_param_names, id_param_vals):
             for name, v in pair_names_with_values(names, val, 'params_to_change null'):
                 if name in vals:
                     vals[name] = v
     return vals
-
-
-def _number(value):
-    """A one-element value (libOpenCOR gives ``[v]``) as its number."""
-    arr = np.asarray(value)
-    return arr.reshape(-1)[0].item() if arr.size == 1 else value
 
 
 def protocol_values(params_to_change, exp_idx, sub_idx, null_values):

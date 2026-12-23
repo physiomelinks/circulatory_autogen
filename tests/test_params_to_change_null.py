@@ -234,3 +234,39 @@ def test_a_later_executor_on_the_same_helper_reads_the_models_value(tmp_path):
     assert ok
     for key, mean in closed_form_means(*TRUTH).items():
         assert np.mean(by_sub[key][0]) == pytest.approx(mean, rel=1e-6)
+
+
+def _run_mean(engine, value, param='tank/u', **ids):
+    """mean(y) of one 1 s sub-experiment with ``param`` at ``value``, on engine's helper."""
+    from libcuflynx.protocol_runners.protocol_executor import ProtocolExecutor
+    protocol = {**engine.protocol_info, 'params_to_change': {param: [[value]]}}
+    with contextlib.redirect_stdout(io.StringIO()):
+        ok, by_sub, _, _ = ProtocolExecutor(engine.sim_helper).run_protocol(
+            protocol, result_variables=['tank/y'], **ids)
+    assert ok
+    return np.mean(by_sub[0, 0][0])
+
+
+@pytest.mark.parametrize('before', ['a protocol sets u', 'a protocol sets x', 'set_param_vals'])
+@pytest.mark.parametrize('backend', list(MODEL_TYPE))
+def test_null_is_the_models_value_whatever_was_written_before(backend, before, tmp_path):
+    """u = 1 and x(0) = 2 in the model; each is null after a run that gave it 3."""
+    _skip_unless_available(backend)
+    engine = _engine(tmp_path, backend, ptc={}, sim_times=[[1.0]], values={(0, 0): 1.0})
+    param, value = ('tank/x', 2.0) if before == 'a protocol sets x' else ('tank/u', 1.0)
+    model = _run_mean(engine, value, param)
+    if before == 'set_param_vals':
+        engine.sim_helper.set_param_vals([param], [3.0])
+    else:
+        assert _run_mean(engine, 3.0, param) > model + 0.5
+    assert _run_mean(engine, None, param) == pytest.approx(model, rel=1e-6)
+
+
+@pytest.mark.parametrize('backend', list(MODEL_TYPE))
+def test_null_is_the_value_passed_to_the_run(backend, tmp_path):
+    """CUFLynx passes its sliders as id_param_names/id_param_vals: null follows the slider,
+    though the parameter is not calibrated."""
+    _skip_unless_available(backend)
+    engine = _engine(tmp_path, backend, ptc={}, sim_times=[[1.0]], values={(0, 0): 1.0})
+    passed = _run_mean(engine, None, id_param_names=['tank/u'], id_param_vals=[3.0])
+    assert passed == pytest.approx(_run_mean(engine, 3.0), rel=1e-6)
