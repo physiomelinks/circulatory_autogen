@@ -15,7 +15,7 @@ import numpy as np
 import pytest
 
 from libcuflynx.calibration_workflow import (WorkflowError, plan_workflow, resolve_workflow,
-                                             run_calibration_workflow)
+                                             run_calibration_workflow, workflow_model)
 from libcuflynx.calibration_workflow.builder import WorkflowBuilder
 from libcuflynx.calibration_workflow.estimate_distribution import (COST_TYPE,
                                                                    estimate_distributions)
@@ -255,6 +255,21 @@ def test_a_calibration_is_scored_against_the_estimated_distribution(study, tmp_p
     with open(path, 'w') as f:
         json.dump(document, f)
     assert workflow_status(study['path'], out)['steps']['cells']['stale']
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize('view', ['fit_a', 'target'])
+def test_a_view_before_the_estimate_has_run_waits_for_it(study, tmp_path, view):
+    # the step calibrates the target, so the target's view shows its obs_data too
+    raw = {**study['raw'], 'target': study['raw']['steps'][1]['model']}
+    path = os.path.join(study['base'], 'on_target.json')
+    with open(path, 'w') as f:
+        json.dump(raw, f)
+    found = workflow_model(path, view, output_dir=str(tmp_path / 'run'),
+                           work_dir=str(tmp_path / 'view'), validate=False)
+    assert os.path.isfile(found['model_path'])
+    assert 'cells' in found['waiting_for']
+    assert found['obs_data_path'] is None
 
 
 def test_the_builder_writes_the_step_and_a_pack_carries_its_files(study, tmp_path):

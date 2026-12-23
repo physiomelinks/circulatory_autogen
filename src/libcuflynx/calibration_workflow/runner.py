@@ -3124,9 +3124,9 @@ def workflow_model(source, view, *, output_dir, work_dir, module_library_dirs=No
     the view's own (for the target, the merged set: each value from the last step that set it,
     with ``origin`` and ``reason`` when it was set by hand); ``waiting_for``
     the steps whose results it should have but that have not run (for the target, those that
-    give it values); ``stale`` those whose
+    give it values), with the ``obs_data_from`` step of the obs_data shown; ``stale`` those whose
     inputs changed since they ran. obs_data / params_for_id are None when the parameterisation has
-    none (a target with no step of its own). For the target, ``step_id``, its obs_data,
+    none (a target with no step of its own) or the step that writes it has not run. For the target, ``step_id``, its obs_data,
     params_for_id, ``result`` and ``param_id_output_dir`` are those of the last calibration on the
     target that has run, or of the last one when none has.
     """
@@ -3247,6 +3247,10 @@ def workflow_model(source, view, *, output_dir, work_dir, module_library_dirs=No
     settings = workflow.step_settings(own_step) if kind == 'step' else workflow.settings
     has_own = own_step is not None
     obs_data = run.obs_data_of(own_step) if has_own else None
+    awaits_obs_data = bool(has_own and own_step.obs_data_from
+                           and available(own_step.obs_data_from) is None)
+    if awaits_obs_data:
+        obs_data = resolved.steps[own_step.id].obs_data_path   # the template, for its protocol
     params_for_id = run.params_for_id_of(own_step) if has_own else None
     if kind == 'step':
         if rs.renames_inputs and os.path.isfile(params_for_id):
@@ -3280,7 +3284,7 @@ def workflow_model(source, view, *, output_dir, work_dir, module_library_dirs=No
         'model_path': generated['model_path'],
         'flat_model_path': generated['flat_model_path'],
         'parameters_path': generated['parameters_path'],
-        'obs_data_path': existing(obs_data),
+        'obs_data_path': None if awaits_obs_data else existing(obs_data),
         'params_for_id_path': existing(params_for_id),
         'fixed': fixed, 'calibrated': calibrated,
         'waiting_for': sorted(set(waiting)), 'stale': sorted(set(stale)),
