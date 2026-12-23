@@ -298,9 +298,9 @@ class ModuleSources(object):
     def __init__(self, inp_data_dict):
         refuse_use_builtin_modules(inp_data_dict)
         from libcuflynx.utilities.library_download import pinned_library_dir
-        pinned_dir = pinned_library_dir()
         external_dir = inp_data_dict.get('external_modules_dir')
         library_dirs = as_dir_list(inp_data_dict.get('module_library_dirs'))
+        pinned_dir = pinned_library_dir(optional=bool(library_dirs or external_dir))
         if pinned_dir is None and not library_dirs and not external_dir:
             raise CAInputError('No module library: libcuflynx pins no physiome-modules release, '
                                'so give module_library_dirs (a physiome-modules checkout or '

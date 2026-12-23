@@ -1303,8 +1303,9 @@ class WorkflowBuilder:
                 if named:
                     problems.append(
                         f'{label} ({os.path.basename(model.module_array)}) names '
-                        f'parameterisation "{named[1]}" of the module {named[0]}, which comes '
-                        f'from a module library, and the workflow names no library: pass '
+                        f'parameterisation "{named[1]}" of the module {named[0]}, which the '
+                        f'pinned physiome-modules release (if any) does not have, and the '
+                        f'workflow names no module library: pass '
                         f'module_library_dirs=[<the library\'s directory>] to '
                         f'WorkflowBuilder(...).')
                     break

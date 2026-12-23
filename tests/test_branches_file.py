@@ -47,3 +47,9 @@ def test_ci_runs_on_pull_requests_to_every_base():
     bases = {name.strip() for name in pr_branches.split(",")}
     for line in ("fixes", "features"):
         assert BRANCHES[line]["base"] in bases, line
+
+
+def test_the_release_steps_say_to_bump_next_release():
+    text = (REPO_ROOT / "CONTRIBUTING.md").read_text()
+    before_tagging = text.split("### Before tagging", 1)[1].split("\n### ", 1)[0]
+    assert "next_release" in before_tagging and "branches.json" in before_tagging

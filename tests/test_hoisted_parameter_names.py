@@ -329,3 +329,112 @@ def test_variable_mapping_reads_instance_parameters(tmp_path):
     assert rows["soma_SN/V"]["kind"] == "state"
     # a hoisted name with the instance first is shown as the variable of that instance
     assert rows["instance_parameters/soma_SN_g_M"]["latex"] == r"g_{M,\mathrm{soma\_SN}}"
+
+
+# ---------------------------------------------------------------------------------------------
+# A model CA generated, sent back by PhLynx: CA's {var}_{comp} names now sit in
+# instance_parameters (C_aortic_root), and a constant only one instance has keeps its bare name.
+# ---------------------------------------------------------------------------------------------
+
+# aortic_root's C is C_aortic_root; the bare C is pvn's, the only other instance with a C.
+_RETURNED_CELLML = """<?xml version="1.0" encoding="UTF-8"?>
+<model xmlns="http://www.cellml.org/cellml/2.0#" name="phlynx_returned">
+  <component name="environment">
+    <variable name="time" units="second" interface="public_and_private"/>
+  </component>
+  <component name="instance_parameters">
+    <variable name="C_aortic_root" units="dimensionless" initial_value="2" interface="public"/>
+    <variable name="C" units="dimensionless" initial_value="7" interface="public"/>
+  </component>
+  <component name="aortic_root">
+    <variable name="time" units="second" interface="public_and_private"/>
+    <variable name="C" units="dimensionless" interface="public_and_private"/>
+    <variable name="q" units="dimensionless" initial_value="1"/>
+    <math xmlns="http://www.w3.org/1998/Math/MathML">
+      <apply><eq/><apply><diff/><bvar><ci>time</ci></bvar><ci>q</ci></apply>
+        <apply><minus/><ci>C</ci></apply></apply>
+    </math>
+  </component>
+  <component name="pvn">
+    <variable name="time" units="second" interface="public_and_private"/>
+    <variable name="C" units="dimensionless" interface="public_and_private"/>
+    <variable name="q" units="dimensionless" initial_value="1"/>
+    <math xmlns="http://www.w3.org/1998/Math/MathML">
+      <apply><eq/><apply><diff/><bvar><ci>time</ci></bvar><ci>q</ci></apply>
+        <apply><minus/><ci>C</ci></apply></apply>
+    </math>
+  </component>
+  <connection component_1="environment" component_2="aortic_root">
+    <map_variables variable_1="time" variable_2="time"/>
+  </connection>
+  <connection component_1="environment" component_2="pvn">
+    <map_variables variable_1="time" variable_2="time"/>
+  </connection>
+  <connection component_1="instance_parameters" component_2="aortic_root">
+    <map_variables variable_1="C_aortic_root" variable_2="C"/>
+  </connection>
+  <connection component_1="instance_parameters" component_2="pvn">
+    <map_variables variable_1="C" variable_2="C"/>
+  </connection>
+</model>
+"""
+
+_RETURNED_EXPECTED = {"aortic_root/C": "instance_parameters.C_aortic_root",
+                      "aortic_root_module/C": "instance_parameters.C_aortic_root",
+                      "pvn/C": "instance_parameters.C"}
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("name", sorted(_RETURNED_EXPECTED))
+def test_ca_names_in_instance_parameters_come_before_another_instances_bare_name(name):
+    qnames = {"instance_parameters.C_aortic_root": 1, "instance_parameters.C": 1}
+    assert VariableNameResolver.resolve_key(name, [("var", qnames)], separator=".") == (
+        "var", _RETURNED_EXPECTED[name])
+    present = {q.replace(".", "/") for q in qnames}
+    assert next(c for c in model_qname_candidates(name) if c in present) == (
+        _RETURNED_EXPECTED[name].replace(".", "/"))
+
+
+@pytest.mark.unit
+def test_calibrated_values_written_into_ca_names_in_instance_parameters(tmp_path):
+    from libcuflynx.utilities.utility_funcs import change_parameter_values_and_save
+
+    src, out = tmp_path / "returned.cellml", tmp_path / "calibrated.cellml"
+    src.write_text(_RETURNED_CELLML)
+    change_parameter_values_and_save(str(src), ["aortic_root/C"], [3.5], str(out))
+
+    params = libcellml.Parser(False).parseModel(out.read_text()).component("instance_parameters")
+    assert float(params.variable("C_aortic_root").initialValue()) == 3.5
+    assert float(params.variable("C").initialValue()) == 7
+
+
+def _returned_helper(tmp_path, backend):
+    from libcuflynx.solver_wrappers import get_simulation_helper
+    cellml = tmp_path / "returned.cellml"
+    cellml.write_text(_RETURNED_CELLML)
+    if backend == "myokit":
+        return SimulationHelper(str(cellml), 0.1, 1.0, pre_time=0.0)
+    pytest.importorskip("casadi")
+    from libcuflynx.generators.PythonGenerator import PythonGenerator
+    path = PythonGenerator(str(cellml), output_dir=str(tmp_path), module_name="returned_casadi",
+                           casadi_compat=True).generate()
+    return get_simulation_helper(model_path=path, solver="casadi_integrator",
+                                 model_type="casadi_python", dt=0.1, sim_time=1.0,
+                                 pre_time=0.0, solver_info={"method": "rk", "jit": False})
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("backend", ["myokit", "casadi"])
+def test_setting_a_ca_name_in_instance_parameters_moves_only_that_instance(tmp_path, backend):
+    """dq/dt = -C in each instance, q(0) = 1: q(1) = 1 - C."""
+    helper = _returned_helper(tmp_path, backend)
+
+    def final_q(names, values):
+        helper.reset_and_clear()
+        helper.set_param_vals(names, values)
+        assert helper.run()
+        return [float(np.asarray(helper.get_results([n])).ravel()[-1])
+                for n in ("aortic_root/q", "pvn/q")]
+
+    assert final_q([], []) == pytest.approx([1 - 2, 1 - 7])
+    assert final_q(["aortic_root/C"], [0.5]) == pytest.approx([0.5, 1 - 7])

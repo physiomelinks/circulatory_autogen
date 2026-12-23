@@ -26,7 +26,7 @@ from libcuflynx.utilities.utility_funcs import Normalise_class
 from libcuflynx.utilities.paths import default_param_id_output_dir, default_resources_dir
 from libcuflynx.solver_wrappers import get_simulation_helper
 from libcuflynx.protocol_runners.protocol_executor import ProtocolExecutor
-from libcuflynx.protocol_runners.derived_series import rejecting_entries
+from libcuflynx.protocol_runners.derived_series import always_overridden, rejecting_entries
 from libcuflynx.parsers.PrimitiveParsers import scriptFunctionParser, cost_experiment_idxs
 from libcuflynx.param_id.held_entries import HeldEntries
 from libcuflynx.param_id import validation
@@ -600,6 +600,7 @@ class CVS0DParamID():
         """
         self._require_data_items('calibration')
         self._check_info_available()
+        self._warn_params_no_run_uses()
         self._remove_best_fit_errors()
         with self._run_recorded(self.param_id_method, self.output_dir):
             try:
@@ -767,6 +768,21 @@ class CVS0DParamID():
                 f'The obs_data has no data_items, so there is nothing for {what} to fit: '
                 f'prediction_items are held out and never fitted. Add at least one data_item '
                 f'to the obs_data file.')
+
+    def _warn_params_no_run_uses(self):
+        """Warn, on rank 0, of each calibrated parameter that params_to_change sets in every
+        sub-experiment: the data cannot change it (#971)."""
+        if self.rank != 0:
+            return
+        chosen = self.param_id.calibrated_entries
+        for names, label in zip(self.param_id_info['param_names'],
+                                param_entry_labels(self.param_id_info)):
+            if (chosen is None or label in chosen) and always_overridden(names,
+                                                                         self.protocol_info):
+                warnings.warn(f'{label} is calibrated, but params_to_change sets it in every '
+                              f'sub-experiment, so its calibrated value is never used and the '
+                              f'fit cannot find it. Remove it from params_for_id or from '
+                              f'params_to_change.')
 
     def _check_info_available(self):
         #new check, need ensure 'operands' or 'operation_kwargs' exist

@@ -13,6 +13,9 @@ next release; add to that section as you land a change.
   also writes each cell's value, each count family's leave-one-out score, the recorded against
   the simulated input, and a figure. `WorkflowBuilder.add_estimate_distribution`.
 - An emulator's cost-weighted metric weights a `gaussian` `distribution_MLE` item by its `sd`.
+- A calibration warns, naming the parameter, when `params_to_change` sets a calibrated
+  parameter in every sub-experiment: its calibrated value is never used, so the fit returned
+  its start value as if it were a result (#971).
 - `distribution_MLE`, one cost for a distribution over many cells: `prob_dist_params` names its
   `family` (`gaussian`, `poisson`, `negative_binomial`, `poisson_mixture` or `rate_histogram`)
   and parameters. `cost_kwargs` `absent_at` leaves out a feature the model does not have, such
@@ -77,6 +80,74 @@ next release; add to that section as you land a change.
 - A PDE point value read between a domain's end node and its end face (the cell grid's last
   half cell) is interpolated with the ghost node the boundary condition gives, so it meets the
   condition: a sealed end's face value is its end node's, a dirichlet end's the condition's.
+
+### Results that change
+
+- On `CVODE_myokit`, `BE_batched_c` and `CVODES_batched_c`, a model whose equations read time
+  gave a wrong result from the second sub-experiment on, with no warning: its clock went back
+  to 0 at the start of each one (#987). Its time now continues from the start of the
+  experiment's warm-up, as on the other solvers. Runs with several sub-experiments of a model
+  with, for example, a periodic stimulus or inflow given as a function of time change, unless
+  each earlier sub-experiment (with its warm-up) lasted whole periods. Models whose equations
+  do not read time, and experiments with one sub-experiment, are unchanged.
+- On `BE_batched_c` and `CVODES_batched_c`, a protocol trace in an experiment with a `pre_time`
+  now starts after the warm-up, as on `CVODE_myokit`, not at its beginning (#987).
+
+### Fixed
+
+- Generation failed with `UnboundLocalError` for a module whose CellML file has a comment
+  containing the word "component" above its first component (#946). The header is now
+  skipped up to the first `<component name`.
+- A module CellML file whose `<component>` gave `name` after another attribute (`id`,
+  `cmeta:id`), on the next line or in single quotes was not copied into the generated model,
+  so generation failed with "requires component named ... which cannot be found" (#955).
+  A component is now found by its start tag wherever `name` stands.
+
+## 0.9.2 — 2026-12-23
+
+Fixes two calibration errors that gave wrong results with no warning. No input format,
+dependency or minimum-Python changes (Python >=3.10; `[emulation]` and `[all]` need <3.13).
+Pairs with CUFLynx 0.8.0, which pins it.
+
+### Results that change
+
+- CasADi calibrations whose sub-experiments set different `params_to_change` values now
+  evaluate each sub-experiment at its own values, so their cost, gradient and best fit change.
+- In a model CA generated and PhLynx sent back, `<instance>/<param>` now sets that instance's
+  parameter, where before it failed or set another instance's.
+
+### Fixed
+
+- **A model builds offline from a module library you give, on first use.** With an empty cache
+  and no network, building a model failed with "could not download module library" even when
+  `module_library_dirs` or `external_modules_dir` named a library. It now warns
+  (`PinnedLibraryUnavailableWarning`) and goes on without the pinned physiome-modules release.
+  With no library given, or with a downloaded archive that fails its sha256, it is still an error.
+- **The physiome-modules download works on Windows without long paths turned on.** Most of the
+  release's files had paths over Windows' 259 characters in the cache, so on a default Windows
+  install the library could not be read after downloading. A release is now unpacked into
+  `<cache>/lib/<first 12 hex digits of its sha256>/`, without the archive's top folder. The longest
+  path is then 258 characters for a 20-character user name, Windows' longest. A release in the old
+  `<cache>/module_libraries/` folder is downloaded again on first use; that folder can be deleted.
+  The Windows CI job now downloads and reads the pinned release with long paths off.
+- **A calibration workflow of library modules runs from the pinned physiome-modules release**
+  when it names no `module_library_dirs`; before, it was refused with "uses a library module but
+  names no module library". It is still refused when this libcuflynx pins no release, and a
+  pinned release that cannot be downloaded says so. Its steps record the pinned release as their
+  module library, so a new pin marks them `library_changed`.
+- **A calibration workflow of CellML or external model files runs offline** when it names no
+  module library. It reads no modules, but resolving it looked up the pinned physiome-modules
+  release, so with an empty cache and no network it failed with "could not download". It now
+  never asks for the release.
+- CasADi calibrations (`casadi_python`, with `do_ad` or a gradient optimiser) evaluated every
+  sub-experiment at the last sub-experiment's `params_to_change` values when they differed
+  between sub-experiments, giving a wrong cost and gradient with no warning. Each
+  sub-experiment now uses its own, and a calibrated parameter that `params_to_change` sets
+  gets gradient 0 (#932).
+- **A model CA generated and PhLynx sent back resolves its instance parameters again.** PhLynx keeps
+  CA's names (`C_aortic_root`) in its `instance_parameters` component; `aortic_root/C` now finds
+  them, before a bare `C` that belongs to another instance. Before, setting or calibrating such a
+  parameter failed, or changed the other instance's (`parameter_names.HOISTED_PARAMETER_CONVENTIONS`, #934).
 
 ## 0.9.1 — 2026-12-22
 
