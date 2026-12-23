@@ -446,8 +446,8 @@ def trace_stop_times(times, values):
 
     - a straight stretch ends: a constant one no shorter than the next, or a sloping one over
       five times longer, if the slope changes by more than half there;
-    - the slope changes over ten times more than at any of the five bends before: a pulse on
-      a sampled curve.
+    - the slope changes over ten times more than at any of the five bends before: a pulse with
+      a sharp edge on a sampled curve. One with rounded edges is not found.
 
     A densely sampled smooth or noisy waveform needs few or no stops. The trace's ends are
     never among them.
