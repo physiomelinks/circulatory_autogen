@@ -30,6 +30,7 @@ import numpy as np
 from libcuflynx.derivations.embed import RUNTIME_SUFFIX
 from libcuflynx.derivations.python_method import (DerivationFunctionError,
                                                   derivation_function)
+from libcuflynx.errors import CAInputError
 from libcuflynx.schemas import PYTHON_DERIVATIONS_SCHEMA
 from libcuflynx.schemas.validation import validate
 from libcuflynx.solver_wrappers.param_grouping import pair_names_with_values
@@ -92,16 +93,30 @@ class PythonDerivations:
         ``C_T_systemic_T``).'''
         return model_name(output_model_name(name))
 
+    def refuse_trace(self, name, value):
+        '''Raise when ``value`` is a protocol trace's name and a derivation reads parameter
+        ``name``: its function is called between runs, so its outputs cannot follow a trace.'''
+        if not isinstance(value, str):
+            return
+        for e in self.entries:
+            if self.key(name) in e['inputs'].values():
+                raise CAInputError(
+                    f"params_to_change gives '{name}' the protocol trace '{value}', but the python "
+                    f"derivation '{e['name']}' ({e['python']}) reads '{name}'. A python derivation "
+                    f"runs between simulations, so its outputs cannot follow a trace. Write "
+                    f"'{e['name']}' as a CellML derivation, which is part of the model's equations.")
+
     def update(self, param_names, param_vals, run_all=False):
         '''Take the values ``set_param_vals`` was given (names and values as it takes them) and
         evaluate every derivation (``run_all``) or every one that reads a value that changed, or
         reads an output of one evaluated here. Returns ``(names, values)`` of the outputs to set,
         named for the helper; empty when no input changed (setting a value it already has does
         not run a derivation). A value that is not a number (a
-        symbol) is not taken.'''
+        symbol) is not taken; a protocol trace for an input is refused (:meth:`refuse_trace`).'''
         changed = set()
         for name_or_list, value_or_list in zip(param_names, param_vals):
             for name, value in pair_names_with_values(name_or_list, value_or_list):
+                self.refuse_trace(name, value)
                 name = self.key(name)
                 if name not in self.values:
                     continue
@@ -160,6 +175,7 @@ def attach_python_derivations(helper, model_path):
     with, and its ``set_param_vals`` (and a CasADi or AADC helper's
     ``_create_param_subset``) then also sets the outputs of every derivation that reads a
     parameter it set, and ``helper.python_derivations`` is the :class:`PythonDerivations`.
+    A protocol whose trace drives a parameter a derivation reads is refused.
     A model without python derivations leaves ``helper`` as it is (read the attribute with
     ``getattr(helper, 'python_derivations', None)``). Returns ``helper``.'''
     path = runtime_file_for(model_path) if model_path else None
@@ -193,6 +209,15 @@ def attach_python_derivations(helper, model_path):
                     set_param_vals(outputs, values)
 
         helper._create_param_subset = create_with_derivations
+    set_protocol_info = getattr(helper, 'set_protocol_info', None)
+    if set_protocol_info is not None:
+        def set_checked_protocol_info(protocol_info):
+            for name, rows in ((protocol_info or {}).get('params_to_change') or {}).items():
+                for value in (value for row in rows for value in row):
+                    runtime.refuse_trace(name, value)
+            set_protocol_info(protocol_info)
+
+        helper.set_protocol_info = set_checked_protocol_info
     helper.python_derivations = runtime
     return helper
 

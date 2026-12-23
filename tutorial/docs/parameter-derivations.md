@@ -316,6 +316,10 @@ once on each MPI rank, however long the calibration. A slow fit from traces (sec
 once; calibrating one of its parameter inputs runs it before every simulation. To use new
 traces, generate the model again.
 
+The function runs between simulations, so its outputs cannot follow a protocol trace:
+`params_to_change` giving a trace to a parameter a python derivation reads is refused. Make that
+derivation a `cellml` one, which is part of the model's equations.
+
 A gradient method cannot differentiate through the Python function, so for a calibrated
 parameter a python derivation reads, the gradient of the cost is taken by central finite
 differences (step `fd_rel_step`, relative), whatever the gradient method; the other parameters
