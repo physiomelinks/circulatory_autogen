@@ -627,6 +627,71 @@ def test_a_module_file_whose_header_comment_mentions_component_generates(tmp_pat
     assert results['logic1/y'][-1] == pytest.approx(0.5 * t[-1], rel=1e-6)
 
 
+@pytest.mark.integration
+@pytest.mark.parametrize('tag', [
+    '<component id="lr" name="logic_rate_type">',
+    '<component cmeta:id="lr" name="logic_rate_type">',
+    '<component\n        name="logic_rate_type">',
+    "<component name='logic_rate_type'>"])
+def test_a_component_is_found_wherever_its_name_stands(tmp_path, tag):
+    """A component's start tag may give ``name`` after other attributes, on the next line or
+    in single quotes (#955): the component is still found and copied, and the unused
+    component before it is not."""
+    cellml = LOGIC_MODULES_CELLML.replace(
+        'xmlns:cellml="http://www.cellml.org/cellml/1.1#"',
+        'xmlns:cellml="http://www.cellml.org/cellml/1.1#" '
+        'xmlns:cmeta="http://www.cellml.org/metadata/1.0#"').replace(
+        '<component name="logic_rate_type">', tag)
+    assert tag in cellml
+    modules_dir = tmp_path / 'external_modules'
+    modules_dir.mkdir()
+    (modules_dir / 'logic_test_modules.cellml').write_text(cellml)
+    (modules_dir / 'logic_test_modules_config.json').write_text(LOGIC_MODULES_CONFIG)
+
+    generated_dir = _generate(
+        tmp_path, 'tag_test',
+        """\
+        name,module_subtype,module_type,inp_instances,out_instances
+        logic1,nn,logic_rate,,
+        """,
+        """\
+        variable_name,units,value,data_reference
+        logic1/k,dimensionless,1.0,test
+        logic1/a,per_s,2.0,test
+        logic1/b,per_s,0.5,test
+        """,
+        external_modules_dir=str(modules_dir))
+
+    modules = (generated_dir / 'tag_test_modules.cellml').read_text()
+    assert 'eq_rate_type' not in modules and 'id="lr"' not in modules
+    t, results = _run(generated_dir / 'tag_test.cellml', ['logic1/y'])
+    assert results['logic1/y'][-1] == pytest.approx(0.5 * t[-1], rel=1e-6)
+
+
+@pytest.mark.unit
+def test_a_component_with_no_name_is_refused():
+    from libcuflynx.errors import CAInputError
+    from libcuflynx.generators.CVSCellMLGenerator import CVS0DCellMLGenerator
+    with pytest.raises(CAInputError, match='m.cellml: a <component> has no name'):
+        CVS0DCellMLGenerator._component_chunks('<model><component id="a"></component></model>',
+                                               'm.cellml')
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize('text, expected', [
+    ('<model name="m"><component name="a">A</component><component name="b">B</component></model>',
+     [('a', '<component name="a">A</component>'), ('b', '<component name="b">B</component>')]),
+    ('<model name="m">\n  <component name="a">A</component> <component name="b">B</component>\n'
+     '</model>\n',
+     [('a', '  <component name="a">A</component> '), ('b', '<component name="b">B</component>\n')]),
+])
+def test_components_sharing_a_line_are_split_at_their_tags(text, expected):
+    """A component whose start tag follows other text on its line starts at the tag, so a
+    one-line file or two components on one line split exactly (#955)."""
+    from libcuflynx.generators.CVSCellMLGenerator import CVS0DCellMLGenerator
+    assert CVS0DCellMLGenerator._component_chunks(text) == expected
+
+
 def test_a_module_file_with_no_component_adds_nothing(tmp_path):
     """A modules file holding no component, only a comment (an external_api module), is
     skipped when the modules file is written."""

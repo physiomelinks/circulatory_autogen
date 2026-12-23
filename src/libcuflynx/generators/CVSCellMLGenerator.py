@@ -668,25 +668,43 @@ class CVS0DCellMLGenerator(object):
             for II, module_file_path in enumerate(self.module_scripts):
                 real_path = os.path.realpath(module_file_path)
                 with open(module_file_path, 'r') as rf:
-                    lines = rf.readlines()
-                # Copy from the first component (skipping the header: xml, <model>, comments,
-                # which may mention "component") up to, not including, the closing </model>.
-                # A file with no component (an external_api module) adds nothing.
-                start = next((i for i, line in enumerate(lines) if "<component name" in line),
-                             len(lines))
-                for line in lines[start:-1]:
-                    if "<component name" in line:
-                        # check the name of the module we are in
-                        component_type = re.search('name="(.*?)"', line).group(1)
+                    text = rf.read()
+                for component_type, chunk in self._component_chunks(text, module_file_path):
                     if (real_path, component_type) in used_components:
                         # Ids are left out: each instance imports the component, so the
                         # flattened model would repeat them (libCellML and Myokit refuse
                         # that), and this file does not declare the cmeta namespace.
-                        wf.write(self._id_attribute_re.sub('', line))
+                        wf.write(self._id_attribute_re.sub('', chunk))
             wf.write('</model>\n')
 
         self._write_text_file_atomic(output_path, _write_modules)
                 
+
+    # a comment, or a component's start tag (its attributes in any order, over several lines)
+    _component_tag_re = re.compile(r'<!--.*?-->|<component\b[^>]*>', re.DOTALL)
+    _name_attribute_re = re.compile(r'''\sname\s*=\s*(?:"([^"]*)"|'([^']*)')''')
+
+    @classmethod
+    def _component_chunks(cls, text, where=''):
+        '''``(component name, text)`` of each component of a module file's CellML ``text``:
+        from its start tag (or the start of its line, when only whitespace stands before the tag)
+        up to the next component's, the last up to the closing ``</model>``. The header (xml, ``<model>``, comments, which may mention
+        "component") is skipped; a file with no component (an external_api module) has none.'''
+        end = text.rfind('</model>')
+        end = len(text) if end < 0 else end
+        starts = []
+        for match in cls._component_tag_re.finditer(text, 0, end):
+            if match.group(0).startswith('<!--'):
+                continue
+            name = cls._name_attribute_re.search(match.group(0))
+            if name is None:
+                raise CAInputError(f'{where}: a <component> has no name: {match.group(0)}')
+            # from the start of the tag's line when only whitespace stands before it there
+            line_start = text.rfind('\n', 0, match.start()) + 1
+            start = line_start if not text[line_start:match.start()].strip() else match.start()
+            starts.append((start, name.group(1) or name.group(2)))
+        return [(name, text[start:(starts[i + 1][0] if i + 1 < len(starts) else end)])
+                for i, (start, name) in enumerate(starts)]
 
     def __write_section_break(self, wf, text):
         wf.write('<!--&#45;&#45;&#45;&#45;&#45;&#45;&#45;&#45;&#45;&#45;&#45;&#45;' +
