@@ -7,6 +7,8 @@ next release; add to that section as you land a change.
 
 ### Results that change
 
+- A model's own CellML derivation that reads a global written `global/X` now reads its value,
+  so the derivation's outputs and the best fit change.
 - **CasADi calibrations with a grouped row were wrong; run them again.** This affects
   `casadi_python` with `do_ad: true` and a `params_for_id` row that names several parameters for
   one value, in 0.3.0 to 0.9.2 (#961). From the second evaluation on, the cost, its gradient and the
@@ -15,6 +17,12 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- A CellML derivation in a model's own derivations file that read a global constant written
+  `{"parameter": "global/X"}` got no value for it, and the calibration went on as if its
+  output were 0 with no error. `global/X` and `X` now both name the global (#949).
+- A derivation input naming a parameter that no module of the model has and the parameters
+  file does not give is now refused when the model is generated, naming it, instead of
+  failing later as an unset value (#949).
 - Generation failed with `UnboundLocalError` for a module whose CellML file has a comment
   containing the word "component" above its first component (#946). The header is now
   skipped up to the first `<component name`.
