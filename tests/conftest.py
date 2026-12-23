@@ -265,9 +265,12 @@ def pytest_configure(config):
     _PYTEST_CONFIG = config
 
     # Silence all terminal output on non-root MPI ranks to avoid repeated pytest
-    # banners/progress. Failures still bubble up via process exit codes.
+    # banners/progress.
     rank, size = _mpi_rank_size()
     if size > 1 and rank != 0:
+        # That rank's failures still reach stderr (tests/_rank_failures.py).
+        import _rank_failures
+        config.pluginmanager.register(_rank_failures, "_rank_failures")
         tr = config.pluginmanager.get_plugin("terminalreporter")
         if tr:
             config.pluginmanager.unregister(tr)
