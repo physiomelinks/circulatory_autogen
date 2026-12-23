@@ -50,7 +50,8 @@ import libcellml
 import libcuflynx.utilities.libcellml_helper_funcs as cellml
 from libcuflynx.solver_wrappers.name_resolver import VariableNameResolver
 from libcuflynx.solver_wrappers.experiment_time import ExperimentTimeMixin
-from libcuflynx.utilities.protocol_shapes import materialise_shapes, validate_trace_references
+from libcuflynx.utilities.protocol_shapes import (
+    materialise_shapes, trace_stop_times, validate_trace_references)
 import xml.etree.ElementTree as ET
 import tempfile
 
@@ -370,6 +371,28 @@ def stability_hint(solver_info, effective_tolerances):
             f"decreasing these (solver_info MaximumStep / atol / rtol) may help stability.")
 
 
+# Label of the protocol whose events only make the solver stop; no variable is bound to it.
+TRACE_STOPS_LABEL = "trace_stops"
+
+
+def _stop_protocol(stop_times):
+    """A Myokit protocol with an event edge at each of *stop_times*, or None if there are none.
+
+    Myokit stops CVODES at each edge and restarts it there. Of times too close to tell apart
+    (the two sides of a step) the last is kept, so the restart is after the step.
+    """
+    times = np.unique(np.asarray(stop_times, dtype=float))
+    if not len(times):
+        return None
+    times = times[np.append(np.diff(times) > 1e-9 * np.maximum(1.0, np.abs(times[1:])), True)]
+    if len(times) % 2:
+        times = np.append(times, times[-1] + 1.0)
+    protocol = myokit.Protocol()
+    for start, end in times.reshape(-1, 2):
+        protocol.schedule(1, start, end - start)
+    return protocol
+
+
 def _trace_label_candidates():
     """Binding labels for traced inputs, in the order they are handed out."""
     yield "pace"
@@ -642,9 +665,9 @@ class SimulationHelper(ExperimentTimeMixin):
         self.tSim = np.linspace(start_time + pre_time, self.stop_time, self.n_steps + 1)
 
     def _recreate_simulation(self):
-        # A Simulation accepts protocols only for the labels it was built with: 'pace', plus
-        # one per traced input, each with the protocol last set on it.
-        protocols = {"pace": None}
+        # A Simulation accepts protocols only for the labels it was built with: 'pace', the
+        # solver's stops, and one per traced input, each with the protocol last set on it.
+        protocols = {"pace": None, TRACE_STOPS_LABEL: self._trace_stops()}
         for label in self.trace_labels.values():
             protocols[label] = None
         for label, protocol in self._trace_protocols.items():
@@ -1432,6 +1455,12 @@ class SimulationHelper(ExperimentTimeMixin):
         label = self.trace_labels[qname]
         self._trace_protocols[label] = protocol
         self.simulation.set_protocol(protocol, label=label)
+        self.simulation.set_protocol(self._trace_stops(), label=TRACE_STOPS_LABEL)
+
+    def _trace_stops(self):
+        """The protocol stopping the solver where it could step over part of a trace (#995)."""
+        return _stop_protocol([t for protocol in self._trace_protocols.values()
+                               for t in trace_stop_times(protocol.times(), protocol.values())])
 
     def modify_params_and_run_and_get_results(self, param_names, mod_factors, obs_names, absolute=False):
         if absolute:

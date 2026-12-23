@@ -32,6 +32,8 @@ not have to learn a second name for ``Length``.
 
 from __future__ import annotations
 
+import numpy as np
+
 # Recognised shape types. `pacing` covers everything built from square events --
 # a stimulus train, a step, a single pulse -- because those differ only in how
 # many times the event repeats. `ramp` is separate because a linear sweep is not
@@ -433,3 +435,30 @@ def validate_trace_references(protocol_info):
             + "\n".join(missing)
             + f"\nDefined names: {sorted(known) if known else 'none'}"
         )
+
+
+def trace_stop_times(times, values):
+    """Times at which an adaptive solver must stop so that it cannot step over part of a trace.
+
+    While an input is constant, or changes along one straight line, the solver's step grows,
+    and a step longer than what follows can pass it without evaluating the input there. So the
+    solver stops where such a stretch ends (a constant one no shorter than the next, or a
+    sloping one over five times longer) and again at the next point. A densely sampled
+    waveform needs few or no stops. Its ends are never among them.
+    """
+    t, v = np.asarray(times, dtype=float), np.asarray(values, dtype=float)
+    if len(t) < 3:
+        return []
+    # Keep only the points where the trace bends: one straight stretch may have many samples.
+    dt = np.diff(t)
+    slope = np.diff(v) / np.where(dt > 0, dt, 1.0)
+    bends = np.abs(np.diff(slope)) > 1e-9 * np.maximum(np.abs(slope[1:]), np.abs(slope[:-1]))
+    keep = np.r_[True, bends | (dt[1:] <= 0) | (dt[:-1] <= 0), True]
+    t, v = t[keep], v[keep]
+    length, constant = np.diff(t), np.diff(v) == 0
+    hides_next = (length[:-1] > 5 * length[1:]) | (constant[:-1] & (length[:-1] >= length[1:]))
+    # The first stretch has nothing before it; a run starts there, so only its end is a stop.
+    starts = np.r_[True, hides_next]
+    stops = np.r_[starts, False] | np.r_[False, starts]
+    stops[[0, -1]] = False
+    return t[stops].tolist()
