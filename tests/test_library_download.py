@@ -306,3 +306,23 @@ def test_cli_fetch_and_status(tmp_path, capsys):
     assert f"{release['url']}: downloaded (" in capsys.readouterr().out
     assert main(['fetch', '--url', release['url']]) == 2
     assert '--url and --sha256 go together' in capsys.readouterr().err
+
+
+@pytest.mark.skipif(not os.environ.get('CUFLYNX_DEFAULT_CACHE_CHECK'),
+                    reason='downloads the pinned release into the user cache: set '
+                           'CUFLYNX_DEFAULT_CACHE_CHECK=1 (the Windows CI job does, with long '
+                           'paths off as on a default Windows install)')
+def test_the_pinned_release_unpacks_and_reads_in_the_default_cache(monkeypatch):
+    '''The pinned release downloads into the platform's user cache and every file in it opens,
+    so its paths fit the platform's limits (on Windows, 259 characters without long paths).'''
+    from libcuflynx.utilities.module_library import ModuleSources
+    monkeypatch.delenv(ld.CACHE_ENV)
+    sources = ModuleSources({})
+    pinned = ld.pinned_library_dir()
+    files = [os.path.join(d, f) for d, _, names in os.walk(pinned) for f in names]
+    longest = max(files, key=len)
+    print(f'{len(files)} files; longest path {len(longest)} characters: {longest}')
+    for path in files:
+        with open(path, 'rb'):
+            pass
+    assert any(p.startswith(pinned) for p in sources.config_files)
