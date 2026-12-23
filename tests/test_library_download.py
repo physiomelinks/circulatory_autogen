@@ -176,6 +176,57 @@ def test_with_nothing_pinned_a_library_is_required(monkeypatch):
         ModuleSources({})
 
 
+def _unreachable_release(tmp_path):
+    '''A pinned release whose archive cannot be downloaded, as with no network.'''
+    return {'url': (tmp_path / 'offline' / 'library.tar.gz').as_uri(), 'sha256': '0' * 64}
+
+
+def test_offline_a_library_given_goes_on_without_the_pinned_release(tmp_path, monkeypatch):
+    '''No network and an empty cache: a library of the user's own is enough, with a warning.'''
+    from libcuflynx.utilities.module_library import ModuleSources
+    _pin(monkeypatch, _unreachable_release(tmp_path))
+    mine = tmp_path / 'mine'
+    flat = _write_module(str(mine), 'decay', 'decay', 'decay_type')
+    # a library is read recursively, an external_modules_dir flat
+    for inp, given in (({'module_library_dirs': [str(mine)]}, str(mine)),
+                       ({'external_modules_dir': flat}, flat)):
+        with pytest.warns(ld.PinnedLibraryUnavailableWarning, match='could not download'):
+            sources = ModuleSources(inp)
+        assert any(p.endswith('decay_modules_config.json') for p in sources.config_files)
+        assert sources.library_dirs == [given]
+
+
+def test_offline_with_no_library_given_the_download_error_stands(tmp_path, monkeypatch):
+    from libcuflynx.utilities.module_library import ModuleSources
+    _pin(monkeypatch, _unreachable_release(tmp_path))
+    with pytest.raises(ld.LibraryDownloadError, match='could not download'):
+        ModuleSources({})
+
+
+def test_a_corrupt_pinned_release_is_refused_even_beside_a_library(tmp_path, monkeypatch):
+    '''Only a failed download is passed over; an archive that fails its sha256 is still an error.'''
+    from libcuflynx.utilities.module_library import ModuleSources
+    release = dict(_release(_library_archive(tmp_path)), sha256='0' * 64)
+    _pin(monkeypatch, release)
+    mine = tmp_path / 'mine'
+    _write_module(str(mine), 'decay', 'decay', 'decay_type')
+    with pytest.raises(CAInputError, match='does not match'):
+        ModuleSources({'module_library_dirs': [str(mine)]})
+
+
+def test_offline_a_study_records_only_the_libraries_given(tmp_path, monkeypatch):
+    from libcuflynx.utilities.cuflynx_study import _study_level
+    array, params = tmp_path / 'm_module_array.json', tmp_path / 'm_parameters.json'
+    array.write_text('[]')
+    params.write_text('{}')
+    inp = {'file_prefix': 'm', 'vessels_csv_abs_path': str(array),
+           'parameters_csv_abs_path': str(params), 'module_library_dirs': ['mine']}
+    _pin(monkeypatch, _unreachable_release(tmp_path))
+    with pytest.warns(ld.PinnedLibraryUnavailableWarning):
+        system = _study_level(inp, str(tmp_path))['system']
+    assert system['module_library_dirs'] == ['mine']
+
+
 def test_a_study_records_the_pinned_release_among_its_libraries(tmp_path, monkeypatch):
     '''A study's system block says where the modules came from, so its working dir regenerates
     the model: the libraries listed, then the pinned release.'''

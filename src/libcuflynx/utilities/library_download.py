@@ -39,6 +39,14 @@ CACHE_ENV = 'CUFLYNX_CACHE_DIR'
 RELEASE_KEYS = ('url', 'sha256')
 
 
+class LibraryDownloadError(CAInputError):
+    '''A release could not be downloaded (no network, or the url cannot be reached).'''
+
+
+class PinnedLibraryUnavailableWarning(UserWarning):
+    '''The pinned release is neither cached nor downloadable, and the model goes on without it.'''
+
+
 def is_release(entry):
     '''Whether a ``module_library_dirs`` entry is a release (a dict) rather than a directory.'''
     return isinstance(entry, dict)
@@ -71,11 +79,21 @@ def pinned_release():
                          where=PIN_FILE)
 
 
-def pinned_library_dir():
+def pinned_library_dir(optional=False):
     '''The modules folder of the pinned release, downloading it on first use, or None while
-    libcuflynx pins none.'''
+    libcuflynx pins none. With ``optional`` (the user gave a library of their own), a release
+    that cannot be downloaded is a warning and None, not an error.'''
     pinned = pinned_release()
-    return None if pinned is None else library_dir(pinned)
+    if pinned is None:
+        return None
+    try:
+        return library_dir(pinned)
+    except LibraryDownloadError as exc:
+        if not optional:
+            raise
+        warnings.warn(f'{exc}; going on with the module libraries given, without the pinned '
+                      f'release', PinnedLibraryUnavailableWarning, stacklevel=2)
+        return None
 
 
 def cache_dir():
@@ -146,7 +164,7 @@ def _download(url, dest):
         with urllib.request.urlopen(url, timeout=60) as response, open(dest, 'wb') as out:
             shutil.copyfileobj(response, out)
     except OSError as exc:
-        raise CAInputError(f'could not download module library {url}: {exc}') from exc
+        raise LibraryDownloadError(f'could not download module library {url}: {exc}') from exc
 
 
 def _sha256(path):

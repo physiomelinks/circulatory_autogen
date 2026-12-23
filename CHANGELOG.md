@@ -7,6 +7,11 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- **A model builds offline from a module library you give, on first use.** With an empty cache
+  and no network, building a model failed with "could not download module library" even when
+  `module_library_dirs` or `external_modules_dir` named a library. It now warns
+  (`PinnedLibraryUnavailableWarning`) and goes on without the pinned physiome-modules release.
+  With no library given, or with a downloaded archive that fails its sha256, it is still an error.
 - CasADi calibrations (`casadi_python`, with `do_ad` or a gradient optimiser) evaluated every
   sub-experiment at the last sub-experiment's `params_to_change` values when they differed
   between sub-experiments, giving a wrong cost and gradient with no warning. Each
