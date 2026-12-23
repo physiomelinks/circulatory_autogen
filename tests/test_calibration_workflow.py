@@ -1237,6 +1237,43 @@ def test_a_module_array_steps_derivations_read_the_steps_obs_data(library, tmp_p
     assert [float(v) for v in values] == [pytest.approx(k)]
 
 
+@pytest.mark.integration
+def test_a_step_calibrating_a_python_derivations_output_overrides_it(library, tmp_path):
+    '''C/q is a python derivation's output (3 k). A step calibrating q alone overrides the
+    derivation, with a warning, and gives the q its fit used, also to the target; one calibrating
+    k too is refused (#958).'''
+    arrays = library['arrays']
+    os.makedirs(os.path.join(arrays, 'derivations'))
+    with open(os.path.join(arrays, 'derivations', 'three.py'), 'w') as f:
+        f.write("def three(inputs, units):\n    return {'q': 3 * inputs['k']}\n")
+    _write_json(os.path.join(arrays, 'chain_derivations.json'), {'derivations': [
+        {'name': 'q_C', 'inputs': {'k': {'parameter': 'C/k'}},
+         'outputs': {'q': 'C/q'}, 'python': 'derivations/three.py:three'}]})
+    raw = _read_json(library['chain_array'])
+    step = dict(raw['steps'][1], fixed_from=[])
+    path = os.path.join(arrays, 'chain_q.json')
+    _write_json(path, dict(raw, steps=[step]))
+    with pytest.warns(UserWarning, match=r"C/q \(derivation 'q_C'\).*overrides the derivation"):
+        result = run_calibration_workflow(path, output_dir=str(tmp_path / 'run'))
+    q = (Z_C - 2.0) ** 0.5      # z = 2 + k q^2, k = 1; the derivation gives 3
+    assert _merged(result)['C/q'] == pytest.approx(q, rel=1e-4)
+    from libcuflynx.utilities.parameters_file import read_parameter_rows
+    target = {r['variable_name']: r for r in
+              read_parameter_rows(result['target_model']['parameters_path'])}
+    assert float(target['C/q']['value']) == pytest.approx(q, rel=1e-4)
+
+    from libcuflynx.calibration_workflow.runner import WorkflowStepError
+    params = os.path.join(arrays, step['params_for_id'])
+    write_params_for_id(os.path.join(arrays, 'data', 'both.json'),
+                        params_for_id_entries(params) + [
+        {'vessel_name': 'C', 'param_name': 'k', 'min': 0.1, 'max': 5.0,
+         'name_for_plotting': 'k'}])
+    _write_json(path, dict(raw, steps=[dict(step, params_for_id='data/both.json')]))
+    with pytest.raises(WorkflowStepError, match="calibrates both C/k and C/q, but the python "
+                                                "derivation 'q_C'"):
+        run_calibration_workflow(path, output_dir=str(tmp_path / 'both'))
+
+
 @pytest.mark.unit
 def test_calibrated_values_replace_their_rows_and_new_ones_are_added(tmp_path):
     from libcuflynx.calibration_workflow.runner import write_calibrated_parameters

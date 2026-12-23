@@ -5,6 +5,18 @@ next release; add to that section as you land a change.
 
 ## Unreleased
 
+### Results that change
+
+- A calibration or sensitivity analysis whose `params_for_id` has both an input (or constant) and
+  an output of the same python derivation is refused: the derivation overwrote the calibrated
+  output, so the best fit reported a value the fit had not used (#958). Calibrate one or the other.
+- A calibration of a python derivation's output overrides the derivation for the whole run, also
+  where a protocol changes an input of it, and warns. Before, changing the input replaced the
+  calibrated value.
+- A protocol that sets an input and an output of a python derivation in the same sub-experiment
+  always gets the output it names. Before, the derivation replaced it whenever the input's value
+  changed, so the result depended on what had been set before (#985).
+
 ### Fixed
 
 - Generation failed with `UnboundLocalError` for a module whose CellML file has a comment

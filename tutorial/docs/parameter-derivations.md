@@ -307,6 +307,17 @@ parameter of the model; make that derivation `python` too. The generated folder 
 model's python derivations in `<prefix>_python_derivations.json`, with a copy of each function's
 file under `derivations/<name>/`.
 
+A value you give for a parameter a python derivation sets wins over the derivation:
+
+| What is set | What happens |
+|---|---|
+| a calibration's `params_for_id` has only inputs or constants of the derivation | the derivation gives the output, at every set of values the calibration tries |
+| it has only an output | the calibrated value overrides the derivation for the whole run, also where a protocol changes an input; a warning names the parameter and the derivation. The derivation's other outputs, and derivations that read this one, are still calculated |
+| it has an input (or constant) and an output of the same derivation | refused, naming both: calibrate one or the other |
+| a protocol's `params_to_change` sets an input and an output in the same sub-experiment | the output has the value the protocol gives |
+
+A sensitivity analysis follows the same rules for its `params_for_id`.
+
 A series input is not a parameter and cannot be calibrated: generation copies its times and
 samples (from `param_id_obs_path`) into `<prefix>_python_derivations.json`, and the function gets
 them on every call. Changing the value of a parameter it reads is what runs the function again
