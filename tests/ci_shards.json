@@ -12,16 +12,19 @@
       "tests/interactive_tests/test_interactive_tutorial_notebooks.py"
     ],
     "autogeneration": [
-      "tests/test_autogeneration.py"
+      "tests/test_autogeneration.py",
+      "tests/test_solvers.py"
     ],
     "module-arrays": [
       "tests/test_json_module_arrays.py",
       "tests/test_console_entry_points.py",
-      "tests/test_parameterisations.py"
+      "tests/test_parameterisations.py",
+      "tests/test_shared_fit_step.py",
+      "tests/test_workflow_overwrites.py",
+      "tests/test_fixed_from_all.py"
     ],
     "simulation": [
       "tests/test_calibration_workflow.py",
-      "tests/test_solvers.py",
       "tests/test_sensitivity_analysis.py"
     ],
     "cpp": [
