@@ -287,3 +287,14 @@ def test_a_scale_modifier_reads_its_baseline_from_the_model_on_every_backend(bac
     expected = pytest.approx(_cost(plain, [0.7]), rel=1e-5)
     assert _cost(scaled, [1.4]) == expected
     assert _cost(scaled, [1.4]) == expected
+
+
+def test_a_workflow_step_is_generated_without_a_value_for_a_null_start(tmp_path):
+    """The generator gets the first sub-experiment's numbers; a null start is the model's own
+    value, so it gives none."""
+    from libcuflynx.calibration_workflow.select import protocol_values
+    path = tmp_path / 'obs.json'
+    path.write_text(json.dumps({'protocol_info': {
+        'pre_times': [0], 'sim_times': [[1, 1]],
+        'params_to_change': {'tank/u': [[None, 2.0]], 'tank/k': [[0.9, None]]}}}))
+    assert protocol_values(str(path)) == {'tank/k': 0.9}
