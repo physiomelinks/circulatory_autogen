@@ -274,12 +274,10 @@ class ParamIDPlotOutputs:
         for exp_idx in range(protocol_info["num_experiments"]):
             subexp_count += 1
             sim_time_tot_per_exp.append(np.sum(protocol_info["sim_times"][exp_idx]))
-            n_steps_tot = step_count(sim_time_tot_per_exp[exp_idx], dt)
             n_steps_per_sub_count = n_steps_per_sub_count + [
                 step_count(protocol_info["sim_times"][exp_idx][II], dt)
                 for II in range(protocol_info["num_sub_per_exp"][exp_idx])
             ]
-            np.linspace(0.0, np.sum(protocol_info["sim_times"][exp_idx]), n_steps_tot + 1)
             tSim_per_sub_count.append(
                 np.linspace(
                     0.0,

@@ -5,9 +5,11 @@ dx/dt = u - k x,  x(0) = 2,  u = 1 then 3 in two equal sub-experiments
 import shutil
 
 import numpy as np
+import pandas as pd
 import pytest
 
-from libcuflynx.protocol_runners.predictions import segment_length
+from libcuflynx.parsers.PrimitiveParsers import ObsAndParamDataParser
+from libcuflynx.protocol_runners.predictions import join_segments, segment_length
 from libcuflynx.protocol_runners.protocol_executor import ProtocolExecutor
 from libcuflynx.solver_wrappers import get_simulation_helper
 from libcuflynx.utilities.step_count import step_count
@@ -35,6 +37,22 @@ def test_a_summed_length_is_counted():
     (0.03 - 1e-10, 0.01, 2)])
 def test_a_step_that_does_not_fit_is_not_added(duration, dt, expected):
     assert step_count(duration, dt) == expected
+
+
+
+@pytest.mark.parametrize("sims, expected", [
+    ([0.35, 0.35], [0, 0.35 / 3, 0.7 / 3, 0.35, 1.4 / 3, 1.75 / 3, 0.7]),
+    ([0.15, 0.15], [0, 0.15, 0.3]), ([0.3, 0.6, 0.1], np.arange(11) / 10),
+    ([0.7, 0.29], np.r_[np.arange(8) / 10, 0.845, 0.99])])
+def test_an_experiments_time_axis_has_a_time_for_each_joined_sample(sims, expected):
+    """Each sub-experiment is rounded down on its own, so 0.35 + 0.35 s at dt 0.1 is 3 + 3 steps."""
+    protocol = {"sim_times": [sims], "pre_times": [0.0], "params_to_change": {}}
+    data = pd.DataFrame([{"data_type": "constant", "weight": 1.0}])
+    ObsAndParamDataParser().process_protocol_and_weights(data, protocol, 0.1)
+    joined = join_segments([[1.0]] * len(sims), sims, 0.1)[0]
+    axis = protocol["tSims_per_exp"][0]
+    assert len(axis) == len(joined) == protocol["num_steps_total_per_exp"][0] + 1
+    np.testing.assert_allclose(axis, expected, atol=1e-12)
 
 
 _CELLML = f"""<?xml version="1.0" encoding="UTF-8"?>

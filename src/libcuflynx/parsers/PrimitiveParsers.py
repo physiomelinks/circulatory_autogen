@@ -4813,13 +4813,16 @@ class ObsAndParamDataParser(object):
         protocol["num_steps_total_per_exp"] = []
 
         for exp_idx in range(protocol['num_experiments']):
-            total_sim_time = np.sum(protocol["sim_times"][exp_idx])
-            num_steps_total = step_count(total_sim_time, dt)
-            tSim_per_exp = np.linspace(0.0, total_sim_time, num_steps_total + 1)
-            
-            protocol["total_sim_times_per_exp"].append(total_sim_time)
+            # one time per sample of the joined sub-experiments (predictions.join_segments)
+            ends = np.cumsum(protocol["sim_times"][exp_idx])
+            steps = [step_count(sim_time, dt) for sim_time in protocol["sim_times"][exp_idx]]
+            tSim_per_exp = np.concatenate([[0.0]] + [
+                np.linspace(start, end, n + 1)[1:]
+                for start, end, n in zip(np.r_[0.0, ends], ends, steps)])
+
+            protocol["total_sim_times_per_exp"].append(np.sum(protocol["sim_times"][exp_idx]))
             protocol["tSims_per_exp"].append(tSim_per_exp)
-            protocol["num_steps_total_per_exp"].append(num_steps_total)
+            protocol["num_steps_total_per_exp"].append(sum(steps))
             
         # --- Protocol Info Validation ---
         N_exp = protocol['num_experiments']
