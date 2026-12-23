@@ -7,6 +7,9 @@ next release; add to that section as you land a change.
 
 ### Added
 
+- A calibration warns, naming the parameter, when `params_to_change` sets a calibrated
+  parameter in every sub-experiment: its calibrated value is never used, so the fit returned
+  its start value as if it were a result (#971).
 - `distribution_MLE`, one cost for a distribution over many cells: `prob_dist_params` names its
   `family` (`gaussian`, `poisson`, `negative_binomial`, `poisson_mixture` or `rate_histogram`)
   and parameters. `cost_kwargs` `absent_at` leaves out a feature the model does not have, such
@@ -71,6 +74,18 @@ next release; add to that section as you land a change.
 - A PDE point value read between a domain's end node and its end face (the cell grid's last
   half cell) is interpolated with the ghost node the boundary condition gives, so it meets the
   condition: a sealed end's face value is its end node's, a dirichlet end's the condition's.
+
+### Results that change
+
+- On `CVODE_myokit`, `BE_batched_c` and `CVODES_batched_c`, a model whose equations read time
+  gave a wrong result from the second sub-experiment on, with no warning: its clock went back
+  to 0 at the start of each one (#987). Its time now continues from the start of the
+  experiment's warm-up, as on the other solvers. Runs with several sub-experiments of a model
+  with, for example, a periodic stimulus or inflow given as a function of time change, unless
+  each earlier sub-experiment (with its warm-up) lasted whole periods. Models whose equations
+  do not read time, and experiments with one sub-experiment, are unchanged.
+- On `BE_batched_c` and `CVODES_batched_c`, a protocol trace in an experiment with a `pre_time`
+  now starts after the warm-up, as on `CVODE_myokit`, not at its beginning (#987).
 
 ### Fixed
 
