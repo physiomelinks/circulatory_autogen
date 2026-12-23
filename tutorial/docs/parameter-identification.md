@@ -1869,12 +1869,32 @@ is MCMC with the defaults below, or the workflow's `UQ_options` when it has some
 | `num_steps` | 5000 | mcmc |
 | `num_walkers` | 2 × the number of parameters | mcmc |
 | `burn_in` | 0.5 (below 1 a fraction of `num_steps`, else a number of steps) | mcmc, and the posterior predictive check's draws from its chain |
+| `start_from` | the step's own point | mcmc: a saved best fit to start the walkers around instead, a `best_param_vals.npy` or the calibration folder that holds one, of the same parameters |
+| `start_width` | 0.1 under MPI or with an emulator, 0.01 on one process | mcmc: standard deviation of the walkers' starting positions, as a fraction of each parameter's range (above 0, at most 1) |
+| `restart` | `false` | mcmc with `emcee`: continue the saved chain (below) |
 | `num_samples` | 2000 draws of the Gaussian, before those outside the bounds are dropped | laplace |
 | `posterior_predictive` | `true` | every uq step |
 | `posterior_predictive_samples` | 100 | the posterior predictive check |
 
 With `library: pymc` the chains run in parallel only across MPI ranks: each rank samples its
 share of the `num_walkers` chains. On one rank (no `mpiexec`) pyMC samples every chain in turn.
+
+**Continuing a chain.** `UQ_options.restart: true` continues the chain saved by the last run of
+the same analysis from its last step, until it has `num_steps` steps in all: after a run of 2000
+steps, `num_steps: 5000` with `restart` samples 3000 more. A chain that stopped part-way
+continues from the last steps it saved. A chain that already has `num_steps` steps is kept as it
+is. `burn_in` counts from the start of the whole chain.
+
+- The chain must have sampled the same posterior. A uq step records what its chain sampled in
+  `<step_id>/uq/chain_run.json`, and refuses to continue it when the model, data, parameters,
+  fixed values, priors or settings have changed. Only `num_steps`, `burn_in`, `start_from`,
+  `start_width` and the posterior predictive check's options may differ. A uq step's chain made
+  by a version of libcuflynx that did not write `chain_run.json` cannot be continued.
+- Outside a workflow, `run_uq` and `do_uq` check the parameters, `num_walkers` and the bounds
+  only: do not change the model or the data between the runs. `do_uq` in a normal run
+  calibrates again before it samples; `run_uq` does not.
+- A calibration step's `store_distribution` cannot be continued, because the calibration runs
+  again: give its MCMC a uq step of its own, with `result_from` the calibration.
 
 A uq step then runs the posterior predictive check (`libcuflynx.param_id.posterior_predictive`):
 the model at `UQ_options.posterior_predictive_samples` (default 100) posterior draws, from the

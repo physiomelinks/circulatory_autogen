@@ -266,7 +266,7 @@ def test_a_single_rank_run_opens_no_pool_whichever_backend(monkeypatch, tmp_path
 _TWO_RANK_RUN = '''
 import sys
 sys.path.insert(0, {src!r})
-LIBRARY, NUM_WALKERS, NUM_STEPS = {library!r}, {num_walkers}, 6
+LIBRARY, NUM_WALKERS, NUM_STEPS = {library!r}, {num_walkers}, {num_steps}
 
 import numpy as np
 import libcuflynx.param_id.paramID as paramID
@@ -275,17 +275,18 @@ from libcuflynx.param_id.paramID import MCMC
 
 class Norm:
     def normalise(self, vals):
-        return np.asarray(vals, dtype=float)
+        return (np.asarray(vals, dtype=float) + 5.0) / 10.0
 
     def unnormalise(self, vals):
-        return np.asarray(vals, dtype=float)
+        return 10.0 * np.asarray(vals, dtype=float) - 5.0
 
 
 class Engine(MCMC):
     def __init__(self):
         self.UQ_options = {{'library': LIBRARY, 'num_walkers': NUM_WALKERS,
                            'num_steps': NUM_STEPS,
-                           'num_tune': 2, 'chain_save_every': 2, 'burn_in': 0.5}}
+                           'num_tune': 2, 'chain_save_every': 2, 'burn_in': 0.5,
+                           'restart': {restart}}}
         self.num_params = 2
         self.param_norm_obj = Norm()
         self.best_param_vals = None
@@ -322,6 +323,26 @@ sys.exit(run_stage(stage, MPI))
 '''
 
 
+def _run_on_two_ranks(output_dir, library, num_walkers, num_steps=6, restart=False):
+    """Run ``_TWO_RANK_RUN`` under ``mpiexec -n 2``, failing on a hang or a nonzero exit."""
+    src = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'src')
+    code = textwrap.dedent(_TWO_RANK_RUN).format(src=src, output_dir=str(output_dir),
+                                                 library=library, num_walkers=num_walkers,
+                                                 num_steps=num_steps, restart=restart)
+    env = launcher_environment(os.environ)
+
+    try:
+        proc = subprocess.run(['mpiexec', '-n', '2', sys.executable, '-c', code],
+                              capture_output=True, text=True, timeout=600, env=env)
+    except subprocess.TimeoutExpired:
+        pytest.fail('a two-rank UQ run did not finish: the ranks are deadlocked, which is '
+                    'the bug these tests exist for')
+
+    assert proc.returncode == 0, f'stdout:\n{proc.stdout}\nstderr:\n{proc.stderr}'
+    assert 'OK' in proc.stdout, proc.stdout
+    return proc.stdout
+
+
 @pytest.mark.parametrize('library, num_walkers', [
     pytest.param('pymc', 2, marks=pytest.mark.skipif(not pymc_installed,
                                                      reason='needs the optional [uq] extra')),
@@ -343,17 +364,20 @@ def test_two_ranks_finish_instead_of_hanging(tmp_path, library, num_walkers):
     launcher variables and confuses the child. The environment is cleaned the way
     tests/test_mpi_utils.py cleans it.
     """
-    src = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'src')
-    code = textwrap.dedent(_TWO_RANK_RUN).format(src=src, output_dir=str(tmp_path),
-                                                 library=library, num_walkers=num_walkers)
-    env = launcher_environment(os.environ)
+    _run_on_two_ranks(tmp_path, library, num_walkers)
 
-    try:
-        proc = subprocess.run(['mpiexec', '-n', '2', sys.executable, '-c', code],
-                              capture_output=True, text=True, timeout=600, env=env)
-    except subprocess.TimeoutExpired:
-        pytest.fail('a two-rank pyMC UQ run did not finish: the ranks are deadlocked, which is '
-                    'the bug this test exists for')
 
-    assert proc.returncode == 0, f'stdout:\n{proc.stdout}\nstderr:\n{proc.stderr}'
-    assert 'OK' in proc.stdout, proc.stdout
+@pytest.mark.skipif(not sys.executable, reason='no interpreter to launch (OpenCOR pythonshell)')
+@pytest.mark.skipif(shutil.which('mpiexec') is None, reason='no mpiexec')
+def test_two_ranks_continue_a_saved_chain(tmp_path):
+    """A restarted emcee chain on two ranks keeps its earlier steps and ends at ``num_steps``.
+    Restarting it once more samples nothing, so no worker may be left waiting for a pool."""
+    chain_path = tmp_path / 'mcmc_chain.npy'
+    _run_on_two_ranks(tmp_path, 'emcee', 4, num_steps=4)
+    first = np.load(chain_path)
+    _run_on_two_ranks(tmp_path, 'emcee', 4, num_steps=8, restart=True)
+    whole = np.load(chain_path)
+    assert whole.shape == (8, 4, 2)
+    np.testing.assert_array_equal(whole[:4], first)
+    _run_on_two_ranks(tmp_path, 'emcee', 4, num_steps=8, restart=True)
+    np.testing.assert_array_equal(np.load(chain_path), whole)

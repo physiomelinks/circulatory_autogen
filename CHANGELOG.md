@@ -7,6 +7,10 @@ next release; add to that section as you land a change.
 
 ### Added
 
+- `UQ_options` `restart` continues a saved emcee chain to `num_steps` steps in all, for `do_uq`,
+  `run_uq` and a workflow's uq step, which refuses when its model, data, settings or fixed values
+  have changed. `start_from` starts the walkers around a saved best fit, and `start_width` sets
+  how far around it.
 - A calibration warns, naming the parameter, when `params_to_change` sets a calibrated
   parameter in every sub-experiment: its calibrated value is never used, so the fit returned
   its start value as if it were a result (#971).
