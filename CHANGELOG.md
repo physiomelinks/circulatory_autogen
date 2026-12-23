@@ -21,6 +21,8 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- Local sensitivity analysis with `include_prediction_items: true` stopped with a `TypeError`
+  when the obs_data came only from the file named by `param_id_obs_path` (#976).
 - A CellML derivation in a model's own derivations file that read a global constant written
   `{"parameter": "global/X"}` got no value for it, and the calibration went on as if its
   output were 0 with no error. `global/X` and `X` now both name the global (#949).
