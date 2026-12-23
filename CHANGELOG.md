@@ -7,6 +7,9 @@ next release; add to that section as you land a change.
 
 ### Added
 
+- A calibration warns, naming the parameter, when `params_to_change` sets a calibrated
+  parameter in every sub-experiment: its calibrated value is never used, so the fit returned
+  its start value as if it were a result (#971).
 - `distribution_MLE`, one cost for a distribution over many cells: `prob_dist_params` names its
   `family` (`gaussian`, `poisson`, `negative_binomial`, `poisson_mixture` or `rate_histogram`)
   and parameters. `cost_kwargs` `absent_at` leaves out a feature the model does not have, such
