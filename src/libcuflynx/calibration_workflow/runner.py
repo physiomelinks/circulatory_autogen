@@ -553,7 +553,8 @@ def _fill_missing_leaves(doc, other):
 def _fill_from_model(doc, derivations, model_path, resolved):
     '''Give each parameter input of ``derivations`` that ``doc`` (a parameters document) lacks
     its value in the CellML model at ``model_path``, where the model holds it as a constant or a
-    computed constant (``cellml_method.model_values``).'''
+    computed constant (``cellml_method.model_values``). A module's parameter is looked for only
+    in ``parameters`` and its own component, so a global of the same name is never taken.'''
     from libcuflynx.derivations.cellml_method import model_values
     from libcuflynx.derivations.core import parameter_path
     from libcuflynx.utilities.parameters_file import get_leaf, set_leaf
@@ -564,8 +565,9 @@ def _fill_from_model(doc, derivations, model_path, resolved):
         vessel, _, param = name.rpartition('/')
         model_name = resolved.in_model(CalibratedParameter(vessel=vessel or 'global',
                                                            param=param)).model_name
-        wanted[name] = [('parameters', model_name), ('parameters_global', param),
-                        (vessel or 'global', param)]
+        wanted[name] = [('parameters', model_name)] + (
+                [(vessel, param)] if vessel not in ('', 'global')
+                else [('parameters_global', param), ('global', param)])
     for name, (value, units) in (model_values(model_path, wanted) if wanted else {}).items():
         set_leaf(doc, list(parameter_path(doc, name)), {'value': value, 'units': units})
 

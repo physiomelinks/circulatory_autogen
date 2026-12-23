@@ -1380,6 +1380,37 @@ TWICE_CELLML = '''<?xml version="1.0" encoding="UTF-8"?>
 '''
 
 
+SHADOW_CELLML = '''<?xml version="1.0" encoding="UTF-8"?>
+<model xmlns="http://www.cellml.org/cellml/2.0#" name="shadow">
+  <component name="parameters_global">
+    <variable name="q" units="dimensionless" initial_value="5" interface="public"/>
+  </component>
+  <component name="lib">
+    <variable name="q" units="dimensionless" interface="public"/>
+    <math xmlns="http://www.w3.org/1998/Math/MathML"><apply><eq/><ci>q</ci><cn xmlns:cellml="http://www.cellml.org/cellml/2.0#" cellml:units="dimensionless">1</cn></apply></math>
+  </component>
+  <component name="C"><variable name="q" units="dimensionless" interface="public"/></component>
+  <connection component_1="lib" component_2="C"><map_variables variable_1="q" variable_2="q"/></connection>
+</model>
+'''
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize('name, value', [('C/q', 1.0), ('global/q', 5.0), ('q', 5.0)])
+def test_a_library_derived_input_is_never_taken_from_a_global_of_its_name(tmp_path, name, value):
+    '''C/q (a library derivation's 1) is read from C, never from the model's global q = 5;
+    a global name is read from the globals (#954, review-backend's r_shadow).'''
+    from types import SimpleNamespace
+    from libcuflynx.calibration_workflow.runner import _fill_from_model
+    path = tmp_path / 'shadow_calibrated.cellml'
+    path.write_text(SHADOW_CELLML)
+    doc = {'schema_version': 1}
+    derivation = SimpleNamespace(inputs={'a': ('parameter', name)})
+    _fill_from_model(doc, [derivation], str(path), SimpleNamespace(in_model=lambda p: p))
+    where = doc['C']['q'] if name == 'C/q' else doc['global']['q']
+    assert where == {'value': value, 'units': 'dimensionless'}
+
+
 @pytest.mark.integration
 @pytest.mark.parametrize('q_from', ['fixed', 'calibrated_k'])
 def test_a_cellml_derivation_reading_a_library_derived_parameter_reaches_the_target(
