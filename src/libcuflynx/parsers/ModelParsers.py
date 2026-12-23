@@ -699,8 +699,12 @@ class CSV0DModelParser(object):
             for name, const_type in embedding.required.items():
                 if name not in names:
                     rows = parameters_array_orig[parameters_array_orig['variable_name'] == name]
-                    required_params.append((name, rows[0]['units'] if len(rows) else '',
-                                            const_type))
+                    if not len(rows):
+                        raise CAInputError(
+                            f"{self.parameter_filename}: a derivation reads the parameter "
+                            f"'{embedding.file_names.get(name, name)}', which is not a parameter of "
+                            f"any module of the model and the parameters file does not give.")
+                    required_params.append((name, rows[0]['units'], const_type))
         required_params_unique = []
         for entry in required_params:
             if entry not in required_params_unique:
