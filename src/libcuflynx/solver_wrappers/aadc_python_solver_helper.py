@@ -453,7 +453,7 @@ class SimulationHelper(ExperimentTimeMixin):
         traj = [[float(yi) for yi in y]]
 
         for step in range(total_steps):
-            t_step = step * dt
+            t_step = self.start_time + step * dt
 
             def residual(y_next, _y_n=list(y), _vars=list(vars_rec), _t=t_step, _dt=id_dt):
                 rates = [aadc.idouble(0.0) for _ in range(n)]
@@ -564,7 +564,7 @@ class SimulationHelper(ExperimentTimeMixin):
         traj = [x.copy()]
 
         for step in range(total_steps):
-            t = step * dt
+            t = self.start_time + step * dt
             rates = [0.0] * n
             self.model.compute_rates(t, list(x), rates, list(vars_all))
 
@@ -644,7 +644,7 @@ class SimulationHelper(ExperimentTimeMixin):
 
         for step in range(total_steps):
             for sub in range(n_sub):
-                t = step * dt + sub * idt
+                t = self.start_time + step * dt + sub * idt
                 rates = [0.0] * n
                 self.model.compute_rates(t, list(x), rates, list(vars_all))
 
@@ -694,7 +694,7 @@ class SimulationHelper(ExperimentTimeMixin):
         newton_tol = 1e-10
 
         for step in range(total_steps):
-            t = step * dt
+            t = self.start_time + step * dt
             y = x.copy()  # initial guess: explicit Euler or previous state
 
             for newton_iter in range(max_newton):
@@ -861,7 +861,7 @@ class SimulationHelper(ExperimentTimeMixin):
         # pre_time was.) The tape loop below records the same samples.
         traj = [list(st)] if self.pre_steps == 0 else []
         for step in range(total_steps):
-            t = step * dt
+            t = self.start_time + step * dt
             k1 = [0.0] * n
             self.model.compute_rates(t, st, k1, vars_all)
             st2 = [st[i] + 0.5 * dt * k1[i] for i in range(n)]
@@ -878,7 +878,6 @@ class SimulationHelper(ExperimentTimeMixin):
             if step + 1 >= self.pre_steps:      # st is now x((step + 1) * dt)
                 traj.append(list(st))
 
-        self.states = np.array(st, dtype=float)
         self._rk_data = None
         return traj
 
@@ -916,9 +915,8 @@ class SimulationHelper(ExperimentTimeMixin):
         h_min = 1e-12
         h_max = dt * 10
 
-        t0 = 0.0
-        tf = total_steps * dt
-        t = t0
+        t = float(self.start_time)      # model time, as self.tSim
+        tf = t + total_steps * dt
         h = dt
 
         def rhs(x_in, t_in):
@@ -1138,6 +1136,8 @@ class SimulationHelper(ExperimentTimeMixin):
                    "'casadi_python' with method 'bdf' for a differentiable symbolic BDF."
                    if method == 'bdf' else ""))
         self.state_traj = np.array(traj).T  # (n_states, n_sim_steps)
+        # The next sub-experiment continues from here; reset_states() starts a new experiment.
+        self.states = np.array(self.state_traj[:, -1], dtype=float)
 
         # Compute algebraic variables at each time point
         self._compute_var_traj(traj, variables_all)
