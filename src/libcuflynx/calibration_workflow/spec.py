@@ -619,12 +619,21 @@ PATH_SETTINGS = ('external_modules_dir', 'operation_funcs_external_path',
                  'cost_funcs_external_path', 'modifier_funcs_external_path')
 
 
-def _settings(value, base_dir):
-    settings = copy.deepcopy(value)
+def map_path_settings(settings, change):
+    '''A copy of ``settings`` with ``change(key, path)`` for each path in it: those of
+    ``PATH_SETTINGS`` and the ``start_from`` of its UQ options.'''
+    settings = copy.deepcopy(settings)
     for key in PATH_SETTINGS:
         if settings.get(key):
-            settings[key] = _path(settings[key], base_dir)
+            settings[key] = change(key, settings[key])
+    for options in (settings.get('UQ_options'), settings.get('debug_UQ_options')):
+        if isinstance(options, dict) and options.get('start_from'):
+            options['start_from'] = change('start_from', options['start_from'])
     return settings
+
+
+def _settings(value, base_dir):
+    return map_path_settings(value, lambda key, path: _path(path, base_dir))
 
 
 def _reduction_options(options, label):
@@ -1072,6 +1081,11 @@ def check_workflow(workflow):
                 f'step "{step.id}" stores its distribution, which is an MCMC chain, but its '
                 f'UQ_options.method is {uq_method(settings)!r}. For a Laplace approximation at '
                 f'its fit, add a uq step with "result_from": "{step.id}".')
+        if step.store_distribution and uq_options(settings).get('restart'):
+            raise WorkflowError(
+                f'step "{step.id}" sets UQ_options.restart, but it calibrates again before it '
+                f'samples, so its saved chain cannot be continued. Sample its fit in a uq step '
+                f'("result_from": "{step.id}") and set restart there.')
         if step.priors_from and not (step.store_distribution or uses_log_posterior(settings)):
             raise WorkflowError(
                 f'step "{step.id}" takes priors, but neither samples a posterior '

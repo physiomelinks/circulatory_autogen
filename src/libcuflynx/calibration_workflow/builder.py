@@ -62,8 +62,8 @@ import warnings
 from pathlib import Path
 
 from libcuflynx.calibration_workflow.spec import (ALLOWED_SETTINGS, FIXED_FROM_ALL,
-                                                  PATH_SETTINGS, WORKFLOW_FILE_NAME,
-                                                  WorkflowError, parse_workflow)
+                                                  WORKFLOW_FILE_NAME, WorkflowError,
+                                                  map_path_settings, parse_workflow)
 from libcuflynx.utilities.mpi_utils import launcher_environment
 from libcuflynx.utilities.user_funcs_file import (FUNCS_SETTINGS, HEADER_NAMES,
                                                   funcs_file_source, is_unedited,
@@ -1942,12 +1942,10 @@ class WorkflowBuilder:
         return model
 
     def _abs_settings(self, settings, base=None):
-        return {k: (self._abs(v, base) if k in PATH_SETTINGS and v else v)
-                for k, v in settings.items()}
+        return map_path_settings(settings, lambda key, path: self._abs(path, base))
 
     def _rel_settings(self, settings):
-        return {k: (self._rel(v) if k in PATH_SETTINGS and v else v)
-                for k, v in settings.items()}
+        return map_path_settings(settings, lambda key, path: self._rel(path))
 
     def _abs_step(self, step, base):
         step = copy.deepcopy(step)

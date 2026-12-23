@@ -2073,6 +2073,25 @@ ANALYSIS_OPTIONS = {
              'methods': ['mcmc'],
              'description': 'Samples discarded before the chain is used. A value below 1 is a '
                             'fraction of num_steps; 1 or above is a number of steps.'},
+            {'name': 'start_width', 'type': 'float', 'default': None, 'required': False,
+             'methods': ['mcmc'],
+             'description': "Standard deviation of the walkers' starting positions around the "
+                            "best fit, as a fraction of each parameter's range (above 0, at "
+                            'most 1). Default: 0.1 under MPI or with an emulator, 0.01 on one '
+                            'process. Smaller when many starting sets fail to simulate.'},
+            {'name': 'start_from', 'type': 'str', 'default': None, 'required': False,
+             'methods': ['mcmc'],
+             'description': 'A saved best fit to start the walkers around, in place of the '
+                            "run's own: a best_param_vals.npy, or the calibration folder that "
+                            'holds it. It must be a fit of the same parameters. A relative path is '
+                            "from the workflow file's folder in a workflow, else from the "
+                            'current folder.'},
+            {'name': 'restart', 'type': 'bool', 'default': False, 'required': False,
+             'methods': ['mcmc'],
+             'description': "Continue the chain saved in the run's folder (mcmc_chain.npy) from "
+                            'its last step until it has num_steps steps in all, instead of '
+                            'starting a new one. The parameters and num_walkers must be those '
+                            'of the saved chain. emcee only.'},
             # Read by MCMC._build_sampler for the pymc backend. It was read but not
             # advertised, which is the same defect as advertising a setting nothing reads, only
             # inverted: the knob exists and matters (it triples the iteration count at its

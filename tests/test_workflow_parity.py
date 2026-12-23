@@ -12,6 +12,7 @@ The runs use a Lotka-Volterra CellML (``tests/data/workflow_parity/``) whose obs
 at alpha = 4, gamma = 2.5 (the CellML has 5 and 3).
 """
 import copy
+import glob
 import json
 import os
 import shutil
@@ -780,6 +781,23 @@ def test_mcmc_at_a_result_runs_no_optimiser_and_stores_a_chain(lv, tmp_path, cap
 
 
 @pytest.mark.integration
+def test_a_moved_study_on_a_cellml_model_continues_its_chain(lv, tmp_path):
+    raw = _raw([_uq()])
+    raw['steps'][0]['settings']['UQ_options'].update(posterior_predictive=False, num_steps=6)
+    run_calibration_workflow(_write(lv, raw), output_dir=str(tmp_path / 'run'))
+    first = np.load(glob.glob(str(tmp_path / 'run' / 'uq' / 'uq' / '*' / 'mcmc_chain.npy'))[0])
+    moved = tmp_path / 'moved'
+    moved.mkdir()
+    shutil.move(lv, moved / 'lv')
+    shutil.move(tmp_path / 'run', moved / 'run')
+    raw['steps'][0]['settings']['UQ_options'].update(restart=True, num_steps=9)
+    run_calibration_workflow(_write(str(moved / 'lv'), raw), output_dir=str(moved / 'run'))
+    chain = np.load(glob.glob(str(moved / 'run' / 'uq' / 'uq' / '*' / 'mcmc_chain.npy'))[0])
+    assert len(chain) == 9
+    np.testing.assert_array_equal(chain[:6], first)
+
+
+@pytest.mark.integration
 def test_laplace_samples_are_the_prior_of_a_later_calibration(lv, tmp_path):
     out = str(tmp_path / 'run')
     settings = dict(_FAST, ia_options={'method': 'Laplace'})
@@ -1187,6 +1205,25 @@ def test_a_reduction_is_calibrated_on_the_emulator_of_all_the_parameters(lv, tmp
     # only the calibrated parameters are merged into the target
     result = _read_json(os.path.join(out, 'workflow_result.json'))
     assert sorted(r['host_name'] for r in result['merged_parameters']) == sorted(kept)
+
+
+@pytest.mark.integration
+def test_a_reduction_and_a_fit_of_what_it_kept_run_after_the_study_is_moved(tmp_path):
+    '''After the folder of a workflow and its results is moved, the reduction and the fit of
+    the kept parameters on the emulator of all four run from the earlier steps' results, on
+    the params_for_id in the new folder (#1001).'''
+    pytest.importorskip('autoemulate')
+    study, moved = tmp_path / 'study', tmp_path / 'moved'
+    shutil.copytree(_DATA, study / 'lv')
+    _surrogate_reduce_fit(str(study / 'lv'), study, 'surrogate')
+    os.rename(study, moved)
+    workflow, = (moved / 'workflow').glob('*workflow.json')
+    out = str(moved / 'run')
+    run_calibration_workflow(str(workflow), output_dir=out, from_step='reduce')
+    for step in ('reduce', 'fit'):
+        assert _step(out, step)['status'] == 'done'
+        assert str(study) not in json.dumps(_step(out, step))
+    assert _step(out, 'fit')['emulator_params_for_id'].startswith(str(moved))
 
 
 @pytest.mark.unit

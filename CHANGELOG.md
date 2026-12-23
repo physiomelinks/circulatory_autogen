@@ -7,6 +7,10 @@ next release; add to that section as you land a change.
 
 ### Added
 
+- `UQ_options` `restart` continues a saved emcee chain to `num_steps` steps in all, for `do_uq`,
+  `run_uq` and a workflow's uq step, which refuses when its model, data, settings or fixed values
+  have changed. `start_from` starts the walkers around a saved best fit, and `start_width` sets
+  how far around it.
 - A calibration warns, naming the parameter, when `params_to_change` sets a calibrated
   parameter in every sub-experiment: its calibrated value is never used, so the fit returned
   its start value as if it were a result (#971).
@@ -89,6 +93,10 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- After a study folder was moved, a workflow's uq step on a shared fit, a reduction, and a
+  calibration of some of an emulator's parameters failed, looking for `params_for_id` in the old
+  folder (#1001). In a copy of a study they read the original's file, so a change of its bounds
+  changed the copy's results with no message. Each now reads the file of the workflow it runs.
 - Generation failed with `UnboundLocalError` for a module whose CellML file has a comment
   containing the word "component" above its first component (#946). The header is now
   skipped up to the first `<component name`.

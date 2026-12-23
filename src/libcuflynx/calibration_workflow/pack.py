@@ -22,7 +22,8 @@ Layout of the packed directory::
                                   version's test output is left out: its results/ and plots/
                                   directories and its HTML report
     settings/                     the files and directories its settings name
-                                  (external_modules_dir, *_funcs_external_path)
+                                  (external_modules_dir, *_funcs_external_path), and the
+                                  fit UQ_options.start_from names
     figures/<step_id>/            a figure step's script and the files it lists, laid out as
                                   they are beside each other
 
@@ -35,8 +36,8 @@ import os
 import shutil
 
 from libcuflynx.calibration_workflow.resolve import resolve_workflow
-from libcuflynx.calibration_workflow.spec import (PATH_SETTINGS, WORKFLOW_FILE_NAME,
-                                                  load_workflow)
+from libcuflynx.calibration_workflow.spec import (WORKFLOW_FILE_NAME, load_workflow,
+                                                  map_path_settings)
 
 INPUTS_DIR = 'inputs'
 MODULES_DIR = 'modules'
@@ -77,12 +78,32 @@ class _Packer:
         return relative
 
     def setting(self, source, key):
-        '''Copy a settings file or directory into ``settings/<key>/``; its path in the pack.'''
+        '''Copy a settings file or directory into ``settings/<key>/``; its path in the pack. Of
+        the calibration a ``start_from`` names, only its fit is copied, into
+        ``settings/start_from/<n>/``; one not there yet, as an earlier step may write it, keeps
+        its path.'''
+        if key == 'start_from':
+            if os.path.isdir(source):
+                source = os.path.join(source, 'best_param_vals.npy')
+            if not os.path.isfile(source):
+                print(f'UQ_options.start_from: there is no fit at {source} yet, so it is not '
+                      f'packed; the packed workflow names that path.')
+                return source
         real = os.path.realpath(source)
         if real in self.packed:
             return self.packed[real]
         relative = os.path.join(SETTINGS_DIR, key, os.path.basename(os.path.normpath(source)))
-        if os.path.isdir(source):
+        if key == 'start_from':
+            folder, n = os.path.join(SETTINGS_DIR, key), 1
+            while os.path.join(folder, str(n), os.path.basename(source)) in self.files:
+                n += 1
+            relative = os.path.join(folder, str(n), os.path.basename(source))
+            self._copy(source, relative)
+            # the parameters the fit is of, checked when the chain starts
+            names = os.path.join(os.path.dirname(source), 'param_names.csv')
+            if os.path.isfile(names):
+                self._copy(names, os.path.join(folder, str(n), 'param_names.csv'))
+        elif os.path.isdir(source):
             shutil.copytree(source, os.path.join(self.dest_dir, relative),
                             ignore=_ignore_hidden, dirs_exist_ok=True)
             self.files |= {os.path.relpath(os.path.join(root, f), self.dest_dir)
@@ -297,9 +318,8 @@ def pack_workflow(source, dest_dir, module_library_dirs=None, overwrite=False):
         return packed
 
     def settings(raw_settings, spec_settings):
-        for key in PATH_SETTINGS:
-            if spec_settings.get(key):
-                raw_settings[key] = packer.setting(spec_settings[key], key)
+        raw_settings.update(map_path_settings(
+            spec_settings, lambda key, path: packer.setting(path, key)))
 
     raw['target'] = model(workflow.target, TARGET_OWNER)
     if workflow.target.kind == 'array':
@@ -316,6 +336,8 @@ def pack_workflow(source, dest_dir, module_library_dirs=None, overwrite=False):
             if packed[1:]:
                 raw_step['files'] = packed[1:]
             continue
+        if raw_step.get('settings'):
+            settings(raw_step['settings'], step.settings)
         if step.model is None:
             # a reduction, set or combine step names no files, but a reduction chosen by
             # hand: the params_for_id it keeps entries of
@@ -331,8 +353,6 @@ def pack_workflow(source, dest_dir, module_library_dirs=None, overwrite=False):
             raw_step['params_for_id'] = packer.file(step.params_for_id, step.id)
         if step.emulator_dir:
             raw_step['emulator_dir'] = packer.directory(step.emulator_dir, step.id)
-        if raw_step.get('settings'):
-            settings(raw_step['settings'], step.settings)
 
     libraries = list(workflow.module_library_dirs)
     configs = set(resolved.module_configs())
