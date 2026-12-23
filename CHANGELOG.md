@@ -7,6 +7,11 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- AADC forward runs with several sub-experiments gave a wrong cost, with no warning, for every
+  method except `rk4`, including the default `adaptive_rk45` (#943). Each sub-experiment now
+  continues from the state and time the previous one ended at; the time also corrects `rk4` on
+  models whose rates depend on time. Fits run with several sub-experiments per experiment on
+  AADC need running again. One sub-experiment per experiment is unchanged.
 - Generation failed with `UnboundLocalError` for a module whose CellML file has a comment
   containing the word "component" above its first component (#946). The header is now
   skipped up to the first `<component name`.
