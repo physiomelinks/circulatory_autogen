@@ -579,6 +579,13 @@ int Model0d::run(const double *times, int nTimes, const int *idx, int nIdx, doub
                 const std::string why = lastError_; // a sensitivity right-hand side's reason
                 lastError_ = "CVODE failed at t = " + std::to_string(voi) + " s with flag " + std::to_string(flag) +
                              " (" + CVodeGetReturnFlagName(flag) + ")" + (why.empty() ? "" : ": " + why);
+{% if sensitivities %}
+#ifdef CF_CVODES
+                if (nS && why.empty()) {
+                    lastError_ += zeroParametersHint();
+                }
+#endif
+{% endif %}
                 N_VDestroy(yk);
                 return flag;
             }
@@ -710,6 +717,20 @@ std::string Model0d::sensitivityStepError(size_t i, double value, const std::str
         << " takes a difference step to " << value << ", where " << what
         << " (the value set runs, but lies within the step of that bound)";
     return msg.str();
+}
+
+std::string Model0d::zeroParametersHint() const
+{
+    std::string names;
+    for (size_t i = 0; i < sensParams.size() && i < sensNames.size(); ++i) {
+        if (variables[sensParams[i]] == 0.0) {
+            names += (names.empty() ? "" : ", ") + sensNames[i];
+        }
+    }
+    return names.empty() ? names
+                         : ". A possible cause is a sensitivity parameter whose value is 0 (" + names +
+                               "): its size is unknown, so its sensitivity is solved as if it were 1. Give it a "
+                               "small non-zero value of its usual size, or loosen atol";
 }
 
 void Model0d::stopSensitivities()

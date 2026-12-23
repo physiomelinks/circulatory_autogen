@@ -89,6 +89,9 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- A generated C++ model's forward sensitivity run (`cf_run_sensitivities`) that stops, usually
+  with `CV_TOO_MUCH_WORK`, names the sensitivity parameters whose value is 0 and what to do:
+  their size is unknown, so a tight `atol` can stall the run.
 - Generation failed with `UnboundLocalError` for a module whose CellML file has a comment
   containing the word "component" above its first component (#946). The header is now
   skipped up to the first `<component name`.
