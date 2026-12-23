@@ -77,6 +77,45 @@ def _merged(result):
 # --------------------------------------------------------------------------------------------
 
 @pytest.mark.unit
+def test_a_library_module_comes_from_the_pinned_release_when_no_library_is_named(
+        library, monkeypatch, tmp_path):
+    """A workflow of library modules that names no module library takes them from the pinned
+    physiome-modules release; with nothing pinned it is refused."""
+    from libcuflynx.utilities import library_download
+    pinned_library_dir = library_download.pinned_library_dir
+    raw = _read_json(library['twin_split'])
+    del raw['module_library_dirs']
+    _write_json(library['twin_split'], raw)
+    workflow = load_workflow(library['twin_split'])
+    assert workflow.module_library_dirs == []
+    # the test library stands in for the pinned release
+    monkeypatch.setattr(library_download, 'pinned_release', lambda: {'tag': 'test'})
+    monkeypatch.setattr(library_download, 'pinned_library_dir', lambda **_: library['modules'])
+    resolved = resolve_workflow(workflow)
+    assert set(resolved.steps) == {'fit_a', 'fit_b'}
+    # a step's results record the pinned release as their module library, so a new pin marks
+    # them library_changed
+    from libcuflynx.calibration_workflow.runner import LIBRARY_INPUT, _Run
+
+    class _Comm:
+        def Get_rank(self):
+            return 0
+    run = _Run(resolved, str(tmp_path / 'run'), _Comm(), progress=None)
+    assert run.library_input()[LIBRARY_INPUT]['path'] == library['modules']
+    # a pinned release that cannot be downloaded says so
+    unreachable = {'url': (tmp_path / 'offline.tar.gz').as_uri(), 'sha256': '0' * 64}
+    monkeypatch.setenv(library_download.CACHE_ENV, str(tmp_path / 'cache'))
+    monkeypatch.setattr(library_download, 'pinned_release', lambda: unreachable)
+    monkeypatch.setattr(library_download, 'pinned_library_dir', pinned_library_dir)
+    with pytest.raises(library_download.LibraryDownloadError, match='could not download'):
+        resolve_workflow(workflow)
+    monkeypatch.setattr(library_download, 'pinned_release', lambda: None)
+    monkeypatch.setattr(library_download, 'pinned_library_dir', lambda **_: None)
+    with pytest.raises(WorkflowError, match='pins no physiome-modules release'):
+        resolve_workflow(workflow)
+
+
+@pytest.mark.unit
 def test_a_step_names_its_files_relative_to_the_workflow(library):
     workflow = load_workflow(library['twin_split'])
     assert workflow.target == Target('twin', 'v1', 'split')

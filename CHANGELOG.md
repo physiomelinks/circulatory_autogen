@@ -19,6 +19,11 @@ next release; add to that section as you land a change.
   path is then 258 characters for a 20-character user name, Windows' longest. A release in the old
   `<cache>/module_libraries/` folder is downloaded again on first use; that folder can be deleted.
   The Windows CI job now downloads and reads the pinned release with long paths off.
+- **A calibration workflow of library modules runs from the pinned physiome-modules release**
+  when it names no `module_library_dirs`; before, it was refused with "uses a library module but
+  names no module library". It is still refused when this libcuflynx pins no release, and a
+  pinned release that cannot be downloaded says so. Its steps record the pinned release as their
+  module library, so a new pin marks them `library_changed`.
 - CasADi calibrations (`casadi_python`, with `do_ad` or a gradient optimiser) evaluated every
   sub-experiment at the last sub-experiment's `params_to_change` values when they differed
   between sub-experiments, giving a wrong cost and gradient with no warning. Each

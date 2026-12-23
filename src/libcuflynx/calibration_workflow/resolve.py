@@ -390,9 +390,13 @@ def resolve_workflow(workflow, target_overlap='warn'):
     # a selection's modules are the target's, so it needs the library only as the target does
     library = [s.model for s in workflow.steps
                if s.model is not None and s.model.kind != 'selection'] + [workflow.target]
-    if any(m.kind == 'library' for m in library) and not workflow.module_library_dirs:
+    # with no library named, a library module comes from the pinned physiome-modules release
+    from libcuflynx.utilities.library_download import pinned_release
+    if any(m.kind == 'library' for m in library) and not workflow.module_library_dirs \
+            and pinned_release() is None:
         raise WorkflowError(
-            f'workflow "{workflow.name}" uses a library module but names no module library. '
+            f'workflow "{workflow.name}" uses a library module but names no module library, '
+            f'and this libcuflynx pins no physiome-modules release. '
             f'Pass module_library_dirs (WorkflowBuilder(..., module_library_dirs=[...]) in '
             f'Python, the --module-library-dir option of cuflynx-calibration-workflow) or list '
             f'them in the file\'s "module_library_dirs".')

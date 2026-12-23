@@ -611,10 +611,15 @@ class _Run:
         return read_step_result(path)
 
     def library_input(self):
-        '''The ``module_library`` entry of a step's inputs, read once a run.'''
+        '''The ``module_library`` entry of a step's inputs, read once a run: the libraries the
+        workflow names, else the pinned physiome-modules release its modules come from.'''
         dirs = self.workflow.module_library_dirs
         if not dirs:
-            return {}
+            from libcuflynx.utilities.library_download import pinned_library_dir
+            pinned = pinned_library_dir()
+            if pinned is None:
+                return {}
+            dirs = [pinned]
         if self._library_digest is None:
             self._library_digest = module_library_digest(dirs)
         return {LIBRARY_INPUT: {'path': os.pathsep.join(dirs), 'sha256': self._library_digest}}
