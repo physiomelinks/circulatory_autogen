@@ -7,6 +7,16 @@ next release; add to that section as you land a change.
 
 ### Results that change
 
+- A calibration workflow's target, and the step's result, now hold the values the step's own
+  CellML derivations give at the best fit, as they did for Python derivations. Before, the
+  target kept the parameters file's stored value, so it was not the fitted model.
+- `cuflynx-derive` gives an obs_data input the parameters file's `derivation_<name>/<input>`
+  value when the file has one, as the generated model does.
+- In a chain of derivations, a derivation reading a parameter that the parameters file keeps
+  (origin `calibrated` or `set_by_hand`) now reads the kept value, as the generated model does.
+  Before, `cuflynx-derive` and a workflow's target used the value the earlier derivation
+  calculated. Re-run `cuflynx-derive` if a derivation of yours reads the output of another
+  derivation that you calibrated or set by hand; other derived values do not change (#954).
 - **CasADi calibrations whose `params_to_change` sets a state were wrong; run them again.** With
   `casadi_python` and `do_ad: true`, the runs did not start from the values given for the state,
   so the cost, gradient and best fit were wrong (#962). Setting the constant that initialises
@@ -21,6 +31,15 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- A calibration workflow's target was generated with the stored value of a parameter a CellML
+  derivation sets, not the value at the best fit, and its generation failed when the
+  parameters file gave a derivation's own parameter (`derivation_<name>/<symbol>`). The
+  target now gets the derived values, and leaves out the derivations' own parameters and a
+  global that only a derivation reads. A derivation reading a Python derivation's output, or a
+  global only another derivation sets, now gets that value, and a target value that cannot be
+  derived stops the workflow instead of keeping the stored one. A derivation reading a value
+  that a module library's derivation gives reads it from the step's calibrated model, so the
+  target gets the fitted model's value; before, the workflow stopped after the fit (#950).
 - A CellML derivation in a model's own derivations file that read a global constant written
   `{"parameter": "global/X"}` got no value for it, and the calibration went on as if its
   output were 0 with no error. `global/X` and `X` now both name the global (#949).
