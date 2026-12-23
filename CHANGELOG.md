@@ -5,6 +5,13 @@ next release; add to that section as you land a change.
 
 ## Unreleased
 
+### Added
+
+- `sp_minimize` has the `fd_step` option `multi_start_sp_minimize` has: the finite-difference
+  step, as a fraction of each parameter's range. A larger one helps when the cost is uneven at
+  small steps. The log now says how the fit stopped, after how many iterations and which
+  parameters are at a bound, and a fit that did not converge warns (#960).
+
 ### Fixed
 
 - Generation failed with `UnboundLocalError` for a module whose CellML file has a comment
