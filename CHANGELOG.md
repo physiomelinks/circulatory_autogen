@@ -7,6 +7,10 @@ next release; add to that section as you land a change.
 
 ### Results that change
 
+- **CasADi calibrations whose `params_to_change` sets a state were wrong; run them again.** With
+  `casadi_python` and `do_ad: true`, the runs did not start from the values given for the state,
+  so the cost, gradient and best fit were wrong (#962). Setting the constant that initialises
+  the state was right, as were other solvers and `do_ad: false`.
 - A model's own CellML derivation that reads a global written `global/X` now reads its value,
   so the derivation's outputs and the best fit change.
 - **CasADi calibrations with a grouped row were wrong; run them again.** This affects
