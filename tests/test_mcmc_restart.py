@@ -332,6 +332,26 @@ def test_a_uq_step_continues_its_chain_when_the_fit_it_started_from_changed(tmp_
     np.testing.assert_array_equal(chain[:6], first)
 
 
+def test_a_uq_step_continues_its_chain_after_the_study_moved(tmp_path, monkeypatch):
+    """Its files are compared by their contents, not by where they are."""
+    def run(root, **options):
+        return _workflow(root, monkeypatch, {}, settings={
+            'dt': 0.01, 'operation_funcs_external_path': 'my_ops.py',
+            'UQ_options': {'num_walkers': 6, 'posterior_predictive': False, **options}})
+
+    (tmp_path / 'a' / 'wf').mkdir(parents=True)
+    (tmp_path / 'a' / 'wf' / 'my_ops.py').write_text('def my_op(x):\n    return x\n')
+    first = run(tmp_path / 'a', num_steps=6)
+    shutil.move(tmp_path / 'a', tmp_path / 'b')
+    chain = run(tmp_path / 'b', num_steps=10, restart=True)
+    assert len(chain) == 10
+    np.testing.assert_array_equal(chain[:6], first)
+
+    (tmp_path / 'b' / 'wf' / 'my_ops.py').write_text('def my_op(x):\n    return 2 * x\n')
+    with pytest.raises(Exception, match='sampled with other operation_funcs'):
+        run(tmp_path / 'b', num_steps=12, restart=True)
+
+
 def test_a_uq_step_with_no_chain_cannot_restart(tmp_path, monkeypatch):
     with pytest.raises(Exception, match='no saved chain'):
         _workflow(tmp_path, monkeypatch, {'num_steps': 6, 'restart': True})

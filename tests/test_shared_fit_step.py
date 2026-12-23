@@ -10,6 +10,7 @@ minimises the sum of their squared errors: p^2 = u with (2u - Y_A)/STD_A and (3u
 
 import json
 import os
+import shutil
 
 import numpy as np
 import pytest
@@ -488,7 +489,11 @@ def test_a_uq_step_samples_a_shared_fit_steps_posterior(library, tmp_path):
     from libcuflynx.calibration_workflow.distributions import StoredDistribution
     uq = _shared_fit_uq()
     uq['settings']['UQ_options'].update(num_steps=1000, num_walkers=8)
-    path = _write(library, _raw(library, _shared_fit(library), uq))
+    raw = _raw(library, _shared_fit(library), uq)
+    raw.setdefault('settings', {})['operation_funcs_external_path'] = 'my_ops.py'
+    path = _write(library, raw)
+    with open(os.path.join(os.path.dirname(path), 'my_ops.py'), 'w') as f:
+        f.write('def my_op(x):\n    return x\n')
     out = str(tmp_path / 'out')
     np.random.seed(0)
     run_calibration_workflow(path, output_dir=out)
@@ -507,9 +512,14 @@ def test_a_uq_step_samples_a_shared_fit_steps_posterior(library, tmp_path):
     assert samples.std() == pytest.approx(width, rel=0.12)
     assert os.path.isfile(os.path.join(result['uq_output_dir'], 'mcmc_chain.npy'))
 
-    # restarted, the chain goes on from its last step
+    # restarted, the chain goes on from its last step, also in a copy of the study
     chain_path = os.path.join(result['uq_output_dir'], 'mcmc_chain.npy')
     first = np.load(chain_path)
+    copy = str(tmp_path / 'copy')
+    for name in ('library', 'out'):
+        shutil.copytree(str(tmp_path / name), os.path.join(copy, name))
+    path, out, chain_path = (os.path.join(copy, os.path.relpath(p, str(tmp_path)))
+                             for p in (path, out, chain_path))
     with open(path) as f:
         raw = json.load(f)
     raw['steps'][-1]['settings']['UQ_options'].update(num_steps=1004, restart=True)

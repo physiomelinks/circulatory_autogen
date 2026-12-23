@@ -12,6 +12,7 @@ The runs use a Lotka-Volterra CellML (``tests/data/workflow_parity/``) whose obs
 at alpha = 4, gamma = 2.5 (the CellML has 5 and 3).
 """
 import copy
+import glob
 import json
 import os
 import shutil
@@ -777,6 +778,23 @@ def test_mcmc_at_a_result_runs_no_optimiser_and_stores_a_chain(lv, tmp_path, cap
     off = _step(out, 'uq-off')
     assert 'posterior_predictive_dir' not in off
     assert not os.path.exists(os.path.join(out, 'uq-off', 'posterior_predictive'))
+
+
+@pytest.mark.integration
+def test_a_moved_study_on_a_cellml_model_continues_its_chain(lv, tmp_path):
+    raw = _raw([_uq()])
+    raw['steps'][0]['settings']['UQ_options'].update(posterior_predictive=False, num_steps=6)
+    run_calibration_workflow(_write(lv, raw), output_dir=str(tmp_path / 'run'))
+    first = np.load(glob.glob(str(tmp_path / 'run' / 'uq' / 'uq' / '*' / 'mcmc_chain.npy'))[0])
+    moved = tmp_path / 'moved'
+    moved.mkdir()
+    shutil.move(lv, moved / 'lv')
+    shutil.move(tmp_path / 'run', moved / 'run')
+    raw['steps'][0]['settings']['UQ_options'].update(restart=True, num_steps=9)
+    run_calibration_workflow(_write(str(moved / 'lv'), raw), output_dir=str(moved / 'run'))
+    chain = np.load(glob.glob(str(moved / 'run' / 'uq' / 'uq' / '*' / 'mcmc_chain.npy'))[0])
+    assert len(chain) == 9
+    np.testing.assert_array_equal(chain[:6], first)
 
 
 @pytest.mark.integration

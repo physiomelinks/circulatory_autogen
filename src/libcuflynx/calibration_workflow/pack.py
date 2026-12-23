@@ -86,6 +86,8 @@ class _Packer:
             if os.path.isdir(source):
                 source = os.path.join(source, 'best_param_vals.npy')
             if not os.path.isfile(source):
+                print(f'UQ_options.start_from: there is no fit at {source} yet, so it is not '
+                      f'packed; the packed workflow names that path.')
                 return source
         real = os.path.realpath(source)
         if real in self.packed:

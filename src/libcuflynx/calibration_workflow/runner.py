@@ -253,6 +253,14 @@ def digest_settings(settings):
                              else path_digest(path))
 
 
+def sampled_settings(settings):
+    '''``settings`` without the UQ options, each path replaced by what it names
+    (``path_digest``): what a chain's posterior depends on.'''
+    return map_path_settings({key: value for key, value in settings.items()
+                              if key not in ('UQ_options', 'debug_UQ_options')},
+                             lambda key, path: path_digest(path))
+
+
 def path_digest(path):
     '''What a path-valued setting contributes to a step's settings digest: the file's contents
     or a directory's module files, so that a run copied elsewhere is not stale, and the path
@@ -1572,12 +1580,12 @@ class _Run:
         '''Record what the step's chain samples (its model, inputs and settings, and ``given``)
         in ``uq/chain_run.json``. With ``UQ_options.restart``, first put the chain that
         :meth:`_set_chain_aside` moved back, when it sampled the same: a chain that goes on with
-        another posterior is a sample of neither.'''
-        options = _uq_options(settings)
+        another posterior is a sample of neither. Files are compared by their contents, so a
+        study that has moved can go on.'''
+        options, record = _uq_options(settings), self.model_record(step)
         run = json.loads(json.dumps(dict(
-            given, model=self.model_record(step),
-            settings={key: value for key, value in settings.items()
-                      if key not in ('UQ_options', 'debug_UQ_options')},
+            given, model=dict(record, model=model_identity(record['model'])),
+            settings=sampled_settings(settings),
             UQ_options={key: value for key, value in options.items()
                         if key not in RESTART_CAN_CHANGE},
             **{key: value['sha256'] for key, value in self.inputs(step.id).items()
@@ -1625,7 +1633,7 @@ class _Run:
             self._put_chain_back(step, settings, {
                 'shared fit': {key: value['sha256'] for key, value in fit['inputs'].items()
                                if key not in (SETTINGS_INPUT, LIBRARY_INPUT)},
-                'shared fit settings': self.workflow.step_settings(shared_fit),
+                'shared fit settings': sampled_settings(self.workflow.step_settings(shared_fit)),
                 'fixed values': {part: [row for row in result.get('fixed') or []]
                                  for part, result in fit['parts'].items()}})
             return fit
