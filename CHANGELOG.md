@@ -5,6 +5,13 @@ next release; add to that section as you land a change.
 
 ## Unreleased
 
+### Results that change
+
+- **AADC calibrations with `method: implicit_euler_ift` and `do_ad: true` minimised the wrong cost
+  for data over time; run them again.** A mean, max, min or other operation over a run was scored
+  as the final value, and a series was left out, with no warning (#988). The other AADC methods
+  and data at the end of a run were right.
+
 ### Fixed
 
 - AADC forward runs with several sub-experiments gave a wrong cost, with no warning, for every

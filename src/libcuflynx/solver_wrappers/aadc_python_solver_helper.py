@@ -518,7 +518,7 @@ class SimulationHelper(ExperimentTimeMixin):
         """Implicit Euler on AADC tape — same algorithm as forward, but with idouble.
 
         Parameters are already idouble from tape recording context.
-        Returns final state as list of idouble for cost evaluation.
+        Records the samples after pre_time and returns the final state.
         """
         zeta_indices = [i for i, info in enumerate(self.model.STATE_INFO)
                         if 'zeta' in info.get('name', '').lower()]
@@ -527,6 +527,8 @@ class SimulationHelper(ExperimentTimeMixin):
 
         for step in range(total_steps):
             t_step = step * dt
+            if step >= self.pre_steps:
+                self._record_tape_sample(st, t_step, vars_rec)
 
             def residual(y_next, _y_n=list(st), _vars=list(vars_rec), _t=t_step, _dt=id_dt):
                 rates = [aadc.idouble(0.0) for _ in range(self.STATE_COUNT)]
@@ -541,7 +543,24 @@ class SimulationHelper(ExperimentTimeMixin):
                 st[z] = aadc.iif(st[z] >= 0.0, st[z], aadc.idouble(0.0))
                 st[z] = aadc.iif(st[z] <= 1.0, st[z], aadc.idouble(1.0))
 
+        self._record_tape_sample(st, total_steps * dt, vars_rec)
         return st
+
+    def _record_tape_sample(self, st, t, vars_rec):
+        """Add the states, and the algebraic variables the cost reads, at time t to the recorded
+        trajectory: the samples a cost over time (mean, max, a series, ...) is computed from."""
+        self._tape_trajectory.append(list(st))
+        needed_vars = getattr(self, '_needed_var_indices', [])
+        if not needed_vars:
+            return
+        rates = [aadc.idouble(0.0) for _ in range(self.STATE_COUNT)]
+        variables = list(vars_rec)
+        self.model.compute_rates(t, st, rates, variables)
+        try:
+            self.model.compute_variables(t, st, rates, variables)
+        except AttributeError:
+            pass
+        self._tape_var_trajectory.append([variables[vi] for vi in needed_vars])
 
 
     def _integrate_semi_implicit(self, states, variables_all, total_steps, dt):
@@ -1516,6 +1535,8 @@ class SimulationHelper(ExperimentTimeMixin):
                 if state_idx is not None:
                     st[state_idx] = id_p[k]
 
+            self._tape_trajectory = []
+            self._tape_var_trajectory = []
             if tape_method == 'implicit_euler_ift':
                 st = self._integrate_implicit_euler_ift_on_tape(
                     st, vars_rec, total_steps, dt, n)
@@ -1528,23 +1549,10 @@ class SimulationHelper(ExperimentTimeMixin):
                 _one = aadc.idouble(1.0)
                 max_newton = 4
 
-                self._tape_trajectory = []
-                self._tape_var_trajectory = []
-                _needed_vars = getattr(self, '_needed_var_indices', [])
-
                 for step in range(total_steps):
                     t_step = step * dt
                     if step >= self.pre_steps:
-                        self._tape_trajectory.append(list(st))
-                        if _needed_vars:
-                            rates_cv = [aadc.idouble(0.0) for _ in range(n)]
-                            vars_cv = list(vars_rec)
-                            self.model.compute_rates(t_step, st, rates_cv, vars_cv)
-                            try:
-                                self.model.compute_variables(t_step, st, rates_cv, vars_cv)
-                            except AttributeError:
-                                pass
-                            self._tape_var_trajectory.append([vars_cv[vi] for vi in _needed_vars])
+                        self._record_tape_sample(st, t_step, vars_rec)
 
                     y = list(st)  # Newton initial guess = current state
                     for nit in range(max_newton):
@@ -1603,17 +1611,7 @@ class SimulationHelper(ExperimentTimeMixin):
                     st = y
 
                 # Final trajectory point
-                self._tape_trajectory.append(list(st))
-                if _needed_vars:
-                    t_final = total_steps * dt
-                    rates_cv = [aadc.idouble(0.0) for _ in range(n)]
-                    vars_cv = list(vars_rec)
-                    self.model.compute_rates(t_final, st, rates_cv, vars_cv)
-                    try:
-                        self.model.compute_variables(t_final, st, rates_cv, vars_cv)
-                    except AttributeError:
-                        pass
-                    self._tape_var_trajectory.append([vars_cv[vi] for vi in _needed_vars])
+                self._record_tape_sample(st, total_steps * dt, vars_rec)
 
             elif tape_method == 'semi_implicit':
                 zeta_idx = [i for i, info in enumerate(self.model.STATE_INFO)
@@ -1629,25 +1627,11 @@ class SimulationHelper(ExperimentTimeMixin):
                 #   h_i = max(|x_i| * eps, eps)
                 # Using the shared _DAMPING_FD_EPS constant.
                 _eps = aadc.idouble(_DAMPING_FD_EPS)
-
-                self._tape_trajectory = []
-                self._tape_var_trajectory = []
-                _needed_vars = getattr(self, '_needed_var_indices', [])
                 for step in range(total_steps):
                     t_step = step * dt
                     # Collect trajectory BEFORE the step (matches forward solve)
                     if step >= self.pre_steps:
-                        self._tape_trajectory.append(list(st))
-                        # Compute algebraic variables on tape if needed
-                        if _needed_vars:
-                            rates_cv = [aadc.idouble(0.0) for _ in range(n)]
-                            vars_cv = list(vars_rec)
-                            self.model.compute_rates(t_step, st, rates_cv, vars_cv)
-                            try:
-                                self.model.compute_variables(t_step, st, rates_cv, vars_cv)
-                            except AttributeError:
-                                pass
-                            self._tape_var_trajectory.append([vars_cv[vi] for vi in _needed_vars])
+                        self._record_tape_sample(st, t_step, vars_rec)
 
                     # Rates at current state (on tape)
                     rates_id = [aadc.idouble(0.0) for _ in range(n)]
@@ -1676,34 +1660,13 @@ class SimulationHelper(ExperimentTimeMixin):
                         st[z] = aadc.iif(st[z] <= aadc.idouble(1.0), st[z], aadc.idouble(1.0))
 
                 # Append final state (matches forward: traj includes endpoint)
-                self._tape_trajectory.append(list(st))
-                if _needed_vars:
-                    t_final = total_steps * dt
-                    rates_cv = [aadc.idouble(0.0) for _ in range(n)]
-                    vars_cv = list(vars_rec)
-                    self.model.compute_rates(t_final, st, rates_cv, vars_cv)
-                    try:
-                        self.model.compute_variables(t_final, st, rates_cv, vars_cv)
-                    except AttributeError:
-                        pass
-                    self._tape_var_trajectory.append([vars_cv[vi] for vi in _needed_vars])
+                self._record_tape_sample(st, total_steps * dt, vars_rec)
             else:
                 # RK4 on tape (for non-stiff models)
                 # Collect trajectory for trajectory-based cost functions (max, min, mean)
-                _needed_vars = getattr(self, '_needed_var_indices', [])
                 # Samples from the END of pre_time, as the rk4 forward (_integrate_rk4).
-                self._tape_trajectory = [list(st)] if self.pre_steps == 0 else []
-                self._tape_var_trajectory = []
-                if _needed_vars and self.pre_steps == 0:
-                    # Initial algebraic variables
-                    rates_cv = [aadc.idouble(0.0) for _ in range(n)]
-                    vars_cv = list(vars_rec)
-                    self.model.compute_rates(0.0, st, rates_cv, vars_cv)
-                    try:
-                        self.model.compute_variables(0.0, st, rates_cv, vars_cv)
-                    except AttributeError:
-                        pass
-                    self._tape_var_trajectory.append([vars_cv[vi] for vi in _needed_vars])
+                if self.pre_steps == 0:
+                    self._record_tape_sample(st, 0.0, vars_rec)
                 for step in range(total_steps):
                     t = aadc.idouble(step * dt)
                     k1 = [aadc.idouble(0.0) for _ in range(n)]
@@ -1721,17 +1684,7 @@ class SimulationHelper(ExperimentTimeMixin):
                         st[i] = st[i] + dt / 6.0 * (k1[i] + 2.0 * k2[i] + 2.0 * k3[i] + k4[i])
                     # Store post-pre_time trajectory on tape (st is now x((step + 1) * dt))
                     if step + 1 >= self.pre_steps:
-                        self._tape_trajectory.append(list(st))
-                        if _needed_vars:
-                            t_now = (step + 1) * dt
-                            rates_cv = [aadc.idouble(0.0) for _ in range(n)]
-                            vars_cv = list(vars_rec)
-                            self.model.compute_rates(t_now, st, rates_cv, vars_cv)
-                            try:
-                                self.model.compute_variables(t_now, st, rates_cv, vars_cv)
-                            except AttributeError:
-                                pass
-                            self._tape_var_trajectory.append([vars_cv[vi] for vi in _needed_vars])
+                        self._record_tape_sample(st, (step + 1) * dt, vars_rec)
 
             # Cost — pass trajectory if cost function accepts it, else final state only
             import inspect
@@ -1740,11 +1693,11 @@ class SimulationHelper(ExperimentTimeMixin):
             if n_params >= 4:
                 # cost_func(final_state, params, trajectory, var_trajectory)
                 cost = cost_func_idouble(st, id_p,
-                                         getattr(self, '_tape_trajectory', None),
-                                         getattr(self, '_tape_var_trajectory', None))
+                                         self._tape_trajectory,
+                                         self._tape_var_trajectory)
             elif n_params >= 3:
                 # cost_func(final_state, params, trajectory)
-                cost = cost_func_idouble(st, id_p, getattr(self, '_tape_trajectory', None))
+                cost = cost_func_idouble(st, id_p, self._tape_trajectory)
             else:
                 cost = cost_func_idouble(st, id_p)
             r_cost = cost.mark_as_output()
