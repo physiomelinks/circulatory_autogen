@@ -62,12 +62,13 @@ def test_fetch_checks_unpacks_and_caches(tmp_path, cache, monkeypatch):
     release = _release(_library_archive(tmp_path))
     assert not ld.is_downloaded(release)
     modules = ld.library_dir(release)
-    assert modules == os.path.join(cache, 'module_libraries', release['sha256'],
-                                   'physiome-modules-v2026.12.0', 'modules')
+    # short, for Windows' 259 characters: no archive top directory, 12 digits of the sha256
+    assert modules == os.path.join(cache, 'lib', release['sha256'][:12], 'modules')
     assert os.path.isfile(os.path.join(modules, 'decay', 'decay_modules_config.json'))
+    assert os.path.isfile(os.path.join(cache, 'lib', release['sha256'][:12], ld.RELEASE_FILE))
     assert ld.is_downloaded(release)
     # nothing left from the download beside the release
-    assert os.listdir(os.path.join(cache, 'module_libraries')) == [release['sha256']]
+    assert os.listdir(os.path.join(cache, 'lib')) == [release['sha256'][:12]]
 
     def no_network(url, dest):
         raise AssertionError('a cached release was downloaded again')
@@ -79,7 +80,7 @@ def test_wrong_sha256_is_refused_and_nothing_cached(tmp_path, cache):
     release = dict(_release(_library_archive(tmp_path)), sha256='0' * 64)
     with pytest.raises(CAInputError, match='does not match'):
         ld.library_dir(release)
-    assert os.listdir(os.path.join(cache, 'module_libraries')) == []
+    assert os.listdir(os.path.join(cache, 'lib')) == []
 
 
 def test_a_file_that_does_not_match_the_release_file_is_refused(tmp_path):
@@ -115,7 +116,8 @@ def test_zip_archives(tmp_path):
     with zipfile.ZipFile(path, 'w') as z:
         z.writestr('lib/modules/a/a_modules_config.json', '[]')
     root = ld.fetch(_release(path))
-    assert ld.modules_dir(root).endswith(os.path.join('lib', 'modules'))
+    assert os.path.isfile(os.path.join(ld.modules_dir(root), 'a', 'a_modules_config.json'))
+    assert ld.modules_dir(root) == os.path.join(root, 'modules')    # the top 'lib' left out
 
 
 @pytest.mark.parametrize('bad', [{'url': 'x'}, {'url': 'x', 'sha256': 'abc'},
@@ -326,3 +328,23 @@ def test_the_pinned_release_unpacks_and_reads_in_the_default_cache(monkeypatch):
         with open(path, 'rb'):
             pass
     assert any(p.startswith(pinned) for p in sources.config_files)
+
+
+def test_the_download_folder_is_no_longer_than_the_release_folder(tmp_path, cache, monkeypatch):
+    '''A release is unpacked beside its final folder, so that path must be no longer either.'''
+    release = _release(_library_archive(tmp_path))
+    seen = []
+    unpack = ld._unpack
+    monkeypatch.setattr(ld, '_unpack', lambda archive, dest, url: (seen.append(dest),
+                                                                    unpack(archive, dest, url)))
+    root = ld.fetch(release)
+    assert len(seen[0]) <= len(root)
+
+
+@pytest.mark.parametrize('names, stripped', [
+    (['top/', 'top/a.txt', 'top/m/b.txt'], [None, 'a.txt', 'm/b.txt']),
+    (['top/a.txt', 'other/b.txt'], ['top/a.txt', 'other/b.txt']),   # two tops: kept
+    (['a.txt'], ['a.txt']),                                        # no top directory
+])
+def test_the_archive_top_directory_is_left_out(names, stripped):
+    assert ld._strip_top(names) == stripped

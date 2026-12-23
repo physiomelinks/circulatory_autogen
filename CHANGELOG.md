@@ -12,6 +12,13 @@ next release; add to that section as you land a change.
   `module_library_dirs` or `external_modules_dir` named a library. It now warns
   (`PinnedLibraryUnavailableWarning`) and goes on without the pinned physiome-modules release.
   With no library given, or with a downloaded archive that fails its sha256, it is still an error.
+- **The physiome-modules download works on Windows without long paths turned on.** Most of the
+  release's files had paths over Windows' 259 characters in the cache, so on a default Windows
+  install the library could not be read after downloading. A release is now unpacked into
+  `<cache>/lib/<first 12 hex digits of its sha256>/`, without the archive's top folder. The longest
+  path is then 258 characters for a 20-character user name, Windows' longest. A release in the old
+  `<cache>/module_libraries/` folder is downloaded again on first use; that folder can be deleted.
+  The Windows CI job now downloads and reads the pinned release with long paths off.
 - CasADi calibrations (`casadi_python`, with `do_ad` or a gradient optimiser) evaluated every
   sub-experiment at the last sub-experiment's `params_to_change` values when they differed
   between sub-experiments, giving a wrong cost and gradient with no warning. Each

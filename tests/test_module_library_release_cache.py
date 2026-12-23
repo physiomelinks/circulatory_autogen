@@ -6,6 +6,7 @@ import os
 
 import pytest
 
+from libcuflynx.utilities import library_download as ld
 from libcuflynx.utilities import module_library as ml
 
 
@@ -40,7 +41,7 @@ def counted(monkeypatch, tmp_path):
 
     monkeypatch.setattr(ml.os, 'walk', counting_walk)
     monkeypatch.setattr(ml, '_read_config_entries', counting_read)
-    return cache / 'module_libraries', counts
+    return cache / ld.CACHE_FOLDER, counts
 
 
 def test_a_downloaded_release_is_read_once(counted):

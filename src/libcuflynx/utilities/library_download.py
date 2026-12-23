@@ -3,8 +3,8 @@
 A downloaded library is named by a **release**: ``{"url": ..., "sha256": ...}``, the archive
 (``.tar.gz`` or ``.zip``) and the sha256 of its bytes. ``module_library_dirs`` takes a
 release wherever it takes a directory; the first use downloads it, checks the sha256 and
-unpacks it into ``<cache>/module_libraries/<sha256>/``, and later uses read that folder
-without a network. ``cuflynx-modules fetch`` does the download ahead of time, for a machine
+unpacks it into ``<cache>/lib/<first 12 hex digits of the sha256>/``, without the archive's
+top directory, and later uses read that folder without a network. ``cuflynx-modules fetch`` does the download ahead of time, for a machine
 that runs offline (an HPC compute node).
 
 libcuflynx pins one physiome-modules release (``module_library_pin.json`` beside this file;
@@ -17,6 +17,10 @@ The cache is ``$CUFLYNX_CACHE_DIR`` if set, else the platform's user cache direc
 ``%LOCALAPPDATA%`` on Windows) under ``libcuflynx``. A release is unpacked into a temporary
 folder and renamed into place, so ranks or processes fetching it at once never see half of
 one.
+
+The cache's paths are kept short because Windows refuses a path over 259 characters unless
+long paths are turned on (off by default): under ``C:\\Users\\<20 characters>\\AppData\\Local``
+the longest file of physiome-modules v2026.12.2 comes to 258.
 '''
 
 import hashlib
@@ -37,6 +41,9 @@ PIN_FILE = 'module_library_pin.json'
 RELEASE_FILE = 'physiome_modules_release.json'
 CACHE_ENV = 'CUFLYNX_CACHE_DIR'
 RELEASE_KEYS = ('url', 'sha256')
+#: the folder of the cache that holds the releases, and the sha256 digits naming a release's
+CACHE_FOLDER = 'lib'
+SHA_DIGITS = 12
 
 
 class LibraryDownloadError(CAInputError):
@@ -107,23 +114,18 @@ def cache_dir():
     else:
         root = os.path.join(os.environ.get('XDG_CACHE_HOME') or os.path.expanduser('~/.cache'),
                             'libcuflynx')
-    return os.path.join(root, 'module_libraries')
+    return os.path.join(root, CACHE_FOLDER)
 
 
 def _unpacked_dir(release):
-    return os.path.join(cache_dir(), release['sha256'])
+    return os.path.join(cache_dir(), release['sha256'][:SHA_DIGITS])
 
 
 def library_root(release):
     '''The unpacked release's top directory (the folder holding ``modules/``), or None when it
     is not downloaded.'''
     unpacked = _unpacked_dir(check_release(release))
-    if not os.path.isdir(unpacked):
-        return None
-    entries = [e for e in os.listdir(unpacked) if not e.startswith('.')]
-    if len(entries) == 1 and os.path.isdir(os.path.join(unpacked, entries[0])):
-        return os.path.join(unpacked, entries[0])
-    return unpacked
+    return unpacked if os.path.isdir(unpacked) else None
 
 
 def modules_dir(root):
@@ -181,12 +183,28 @@ def _safe_member(name, url):
         raise CAInputError(f'module library {url} has a file outside its folder: {name}')
 
 
+def _strip_top(names):
+    '''The member names without the archive's one top directory, when every member is inside
+    one; None for a member that is that directory itself.'''
+    parts = [n.replace('\\', '/').strip('/').split('/', 1) for n in names]
+    tops = {p[0] for p in parts}
+    if len(tops) != 1 or not any(len(p) == 2 for p in parts):
+        return list(names)
+    return [p[1] if len(p) == 2 else None for p in parts]
+
+
 def _unpack(archive, dest, url):
+    '''Unpacks ``archive`` into ``dest`` without its one top directory, so the cache's paths
+    stay short.'''
     if zipfile.is_zipfile(archive):
         with zipfile.ZipFile(archive) as z:
-            for name in z.namelist():
-                _safe_member(name, url)
-            z.extractall(dest)
+            infos = z.infolist()
+            for info in infos:
+                _safe_member(info.filename, url)
+            for info, name in zip(infos, _strip_top([i.filename for i in infos])):
+                if name:
+                    info.filename = name
+                    z.extract(info, dest)
         return
     try:
         tar = tarfile.open(archive, 'r:*')
@@ -198,7 +216,12 @@ def _unpack(archive, dest, url):
             _safe_member(m.name, url)
             if not (m.isfile() or m.isdir()):
                 raise CAInputError(f'module library {url} has a link or special file: {m.name}')
-        tar.extractall(dest, members=members)
+        kept = []
+        for m, name in zip(members, _strip_top([m.name for m in members])):
+            if name:
+                m.name = name
+                kept.append(m)
+        tar.extractall(dest, members=kept)
 
 
 def _check_release_file(root, url):
@@ -239,7 +262,8 @@ def fetch(release):
     if root is not None:
         return root
     os.makedirs(cache_dir(), exist_ok=True)
-    work = tempfile.mkdtemp(prefix='.fetch-', dir=cache_dir())
+    # '.f' and 8 random characters, then 'u': no longer than the release's own folder
+    work = tempfile.mkdtemp(prefix='.f', dir=cache_dir())
     try:
         archive = os.path.join(work, 'archive')
         _download(release['url'], archive)
@@ -247,12 +271,10 @@ def fetch(release):
         if got != release['sha256']:
             raise CAInputError(f'module library {release["url"]}: sha256 {got} does not match '
                                f'the {release["sha256"]} it is pinned to')
-        unpacked = os.path.join(work, 'unpacked')
+        unpacked = os.path.join(work, 'u')
         _unpack(archive, unpacked, release['url'])
         os.remove(archive)
-        entries = os.listdir(unpacked)
-        top = os.path.join(unpacked, entries[0]) if len(entries) == 1 else unpacked
-        _check_release_file(top, release['url'])
+        _check_release_file(unpacked, release['url'])
         try:
             os.rename(unpacked, _unpacked_dir(release))
         except OSError:
