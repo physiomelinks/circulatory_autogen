@@ -28,9 +28,9 @@ next release; add to that section as you land a change.
   target now gets the derived values, and leaves out the derivations' own parameters and a
   global that only a derivation reads. A derivation reading a Python derivation's output, or a
   global only another derivation sets, now gets that value, and a target value that cannot be
-  derived stops the workflow instead of keeping the stored one (#950) A derivation reading a value that
-  a module library's derivation gives reads it from the step's calibrated model, so the target
-  gets the fitted model's value; before, the workflow stopped after the fit.
+  derived stops the workflow instead of keeping the stored one. A derivation reading a value
+  that a module library's derivation gives reads it from the step's calibrated model, so the
+  target gets the fitted model's value; before, the workflow stopped after the fit (#950).
 - A CellML derivation in a model's own derivations file that read a global constant written
   `{"parameter": "global/X"}` got no value for it, and the calibration went on as if its
   output were 0 with no error. `global/X` and `X` now both name the global (#949).
