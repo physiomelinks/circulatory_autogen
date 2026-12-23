@@ -24,8 +24,8 @@ solver_info keys: ``rtol`` (default 1e-4), ``atol`` (1e-8), ``MaximumStep`` (unb
 ``MaximumNumberOfSteps`` (steps per block per run, default 10 000 000), ``threads`` (default 1) and
 ``jacobian`` ('exact', the default, or 'finite_difference').
 
-The model sees time as CVODE_myokit does: each sub-experiment's clock starts at 0 (Myokit's
-Simulation.reset()). Only blocks that read time notice; the integrator keeps one clock across sub-experiments.
+The model's time continues across sub-experiments, from 0 at the start of the experiment's warm-up, as with
+the other solvers.
 
 CVODES_batched_c (:class:`CVODESSimulationHelper`) runs the same generated kernels and blocks with one CVODES per
 block (BDF, Newton, dense LU, the exact Jacobian), on threads in the same way; it needs SUNDIALS 6 or later
@@ -150,10 +150,9 @@ class SimulationHelper:
     # ------------------------------------------------------------------ running
 
     def update_times(self, dt, start_time, sim_time, pre_time):
-        """A new segment, continuing from the current state; the model's clock restarts at 0, as CVODE_myokit's
-        does."""
+        """A new segment, continuing from the current state, with the model's time at start_time."""
         self._setup_time(dt, sim_time, pre_time, start_time=start_time)
-        self.sim.set_time_origin(self.clock)
+        self.sim.set_time_origin(self.clock - start_time)
 
     def run(self):
         times = self.clock + self.pre_time + (self.tSim - self.tSim[0])
@@ -329,11 +328,12 @@ class SimulationHelper:
             for name, val in pair_names_with_values(name_or_list, param_vals[idx], 'set_param_vals'):
                 kind, index = self._index(name)
                 if isinstance(val, str):
-                    # a protocol trace: the variable follows it on the model's clock from the next run
+                    # a protocol trace: the variable follows it from the next run
                     if kind == 'state' or self._kind_of_var[index] != 'constant':
                         raise ValueError(f'{name} cannot follow a trace: only constants can')
                     trace = self._trace(val)
-                    self.sim.set_trace(index, trace['t'], trace['values'])
+                    start = self.start_time + self.pre_time      # a trace's own time starts after any warm-up
+                    self.sim.set_trace(index, [float(t) + start for t in trace['t']], trace['values'])
                     self._traced[index] = val
                     continue
                 if kind != 'state' and index in self._traced:
