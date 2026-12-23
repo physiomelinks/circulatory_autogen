@@ -8,8 +8,16 @@ import operator
 
 from libcuflynx.errors import CAInputError
 
+
+def _power(base, exponent):
+    """``base ** exponent``, NaN where it is not real: Python's own floats give a complex number
+    there, numpy's NaN."""
+    value = base ** exponent
+    return float('nan') if isinstance(value, complex) else value
+
+
 _BINARY = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
-           ast.Div: operator.truediv, ast.Pow: operator.pow}
+           ast.Div: operator.truediv, ast.Pow: _power}
 _UNARY = {ast.UAdd: operator.pos, ast.USub: operator.neg}
 
 
@@ -17,8 +25,8 @@ def eval_arithmetic(expr, names):
     """The value of ``expr`` with each name read from ``names``.
 
     Values may be numbers or numpy arrays (arithmetic is elementwise). A number in ``expr`` is a
-    float. Python's own errors of the arithmetic (``ZeroDivisionError``, ``OverflowError``) pass
-    through.
+    float. A power that is not real, such as ``(-8) ** 0.5``, is NaN. Python's own errors of the
+    arithmetic (``ZeroDivisionError``, ``OverflowError``) pass through.
 
     Raises:
         CAInputError: ``expr`` is not valid syntax, uses anything but the arithmetic above, or
@@ -42,6 +50,7 @@ def eval_arithmetic(expr, names):
 
     try:
         tree = ast.parse(str(expr), mode='eval')
-    except SyntaxError as err:
-        raise CAInputError(f"expression {expr!r} is not valid arithmetic: {err.msg}.") from None
+    except (SyntaxError, ValueError) as err:   # ValueError: a null byte, before Python 3.12
+        raise CAInputError(f"expression {expr!r} is not valid arithmetic: "
+                           f"{getattr(err, 'msg', err)}.") from None
     return ev(tree.body)
