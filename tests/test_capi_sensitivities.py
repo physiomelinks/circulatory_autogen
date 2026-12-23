@@ -36,6 +36,22 @@ def test_sensitivities_of_a_0d_model_match_differences_initial_states_included(c
     assert np.allclose(S[0, :, 0], [0.0, 0.0, 0.0, 1.0], rtol=0.0, atol=1e-8)
 
 
+def test_a_failed_sensitivity_run_names_the_parameters_whose_value_is_0(capi):
+    '''aortic_root/q_C_init is 0, so its sensitivity is scaled as if it were 1, far above the volumes'
+    1e-4: at this tolerance the steps run out. At 1e-6 of the same unit it runs.'''
+    times = np.linspace(0.0, 2.0, 21)
+    parameters = ['E_lv_A', 'aortic_root/q_C_init']
+    flag, _, _ = capi.sensitivities(times, parameters, NAMES, check=False)
+    message = capi.error()
+    assert flag < 0 and 'CV_TOO_MUCH_WORK' in message
+    assert 'aortic_root/q_C_init' in message and 'value is 0' in message and 'E_lv_A' not in message
+    capi.set(**{'aortic_root/q_C_init': 1e-6})
+    try:
+        capi.sensitivities(times, parameters, NAMES)
+    finally:
+        capi.set(**{'aortic_root/q_C_init': 0.0})
+
+
 def test_cf_step_after_a_sensitivity_run_integrates_the_states_alone(capi):
     '''From the same snapshot, cf_step takes the same steps after cf_run_sensitivities as after cf_run:
     the sensitivities (whose error control would change the steps) are off once a run ends.'''
