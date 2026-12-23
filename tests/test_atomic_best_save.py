@@ -14,6 +14,7 @@ import pytest
 
 from libcuflynx.param_id import optimisers
 from libcuflynx.param_id.optimisers import save_npy_atomic
+from libcuflynx.utilities import atomic_files
 from libcuflynx.utilities.mpi_utils import launcher_environment
 
 pytestmark = pytest.mark.unit
@@ -29,7 +30,10 @@ def test_it_saves_as_np_save_does(tmp_path):
 
 SAVE_LOOP = """
 import os, sys
+import types
 import numpy as np
+{helper}
+atomic_files = types.SimpleNamespace(replace=replace)
 {source}
 path = os.path.join(sys.argv[1], 'best_param_vals')
 save_npy_atomic(path, np.zeros(400))
@@ -43,8 +47,9 @@ def test_a_run_killed_while_saving_leaves_a_whole_file(tmp_path):
     """The optimisers' save loop, killed at random points: every kill leaves a file that loads
     whole (a plain np.save left a torn one in about one kill in eight)."""
     script = tmp_path / 'save_loop.py'
-    script.write_text(SAVE_LOOP.format(source=textwrap.dedent(
-        inspect.getsource(optimisers.save_npy_atomic))))
+    script.write_text(SAVE_LOOP.format(
+        helper=inspect.getsource(atomic_files),
+        source=textwrap.dedent(inspect.getsource(optimisers.save_npy_atomic))))
     for k in range(40):
         out = tmp_path / str(k)
         out.mkdir()

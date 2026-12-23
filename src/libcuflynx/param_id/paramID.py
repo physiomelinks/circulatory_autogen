@@ -5,6 +5,7 @@
 import contextlib
 import numpy as np
 import os
+from libcuflynx.utilities import atomic_files
 import sys
 import math as math
 import time
@@ -1875,6 +1876,40 @@ class CVS0DParamID():
             return mcmc_object.best_param_vals
         else:
             return self.param_id.best_param_vals
+
+    def evaluate_features(self, param_vals, prediction_items=True):
+        """The scalar features at ``param_vals`` (the optimiser's vector, as
+        ``get_best_param_vals`` returns it): ``{data_item_name: value}``.
+
+        Every constant data_item is evaluated over its own (experiment, sub-experiment), with
+        references to earlier segments' items resolved, exactly as the cost evaluates it. With
+        ``prediction_items``, every prediction item that is a scalar feature (one with an
+        operation reducing it to a number) is added; other prediction items are left out.
+        Series items are not features and are left out. One simulation of the protocol; a
+        failed one gives ``nan`` for every value.
+        """
+        from libcuflynx.param_id import prediction_features as pf
+        engine = self.param_id
+        indices = []
+        if prediction_items and self.prediction_info:
+            indices = pf.prediction_feature_indices(self.prediction_info,
+                                                    engine.operation_funcs_dict, warn=False)
+        if indices:
+            data, predicted = pf.simulate_features(engine, param_vals, self.prediction_info,
+                                                   indices)
+            predicted_names = pf.prediction_feature_names(self.prediction_info, indices)
+        else:
+            data, predicted, predicted_names = (
+                fd_backend.observable_features(engine, np.asarray(param_vals, dtype=float)),
+                [], [])
+        names = obs_item_names(self.obs_info)
+        data_names = [str(names[i]) for i in self.obs_info['const_idx_to_obs_idx']]
+        if data is None:
+            data = [np.nan] * len(data_names)
+        if predicted is None:
+            predicted = [np.nan] * len(predicted_names)
+        return {name: float(value) for name, value in
+                zip(data_names + predicted_names, list(data) + list(predicted))}
 
     def _best_fit_or_none(self):
         """The best fit in memory, else the calibration's ``best_param_vals.npy``, else None."""
@@ -4574,7 +4609,7 @@ def save_chain_atomically(path, samples):
     tmp_path = f'{path}.tmp'
     with open(tmp_path, 'wb') as tmp_file:
         np.save(tmp_file, samples)
-    os.replace(tmp_path, path)
+    atomic_files.replace(tmp_path, path)
 
 
 def sample_with_checkpoints(sampler, initial_state, num_steps, save_chain, save_every,

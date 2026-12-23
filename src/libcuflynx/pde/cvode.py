@@ -195,7 +195,8 @@ class NodeCode:
     node)]`` entries. Point value k is ``out[k]``, interpolated linearly between the two nodes
     around its point (between an end node and its ghost node past the last node, where the
     boundary condition gives one) (the nodes chosen at the parameters' defaults, the weight computed from the
-    parameters).'''
+    parameters). :attr:`lagged_point_values` names the point values that read a membrane output, which
+    they take from the last evaluation of the rates.'''
 
     def __init__(self, system):
         self.system = system
@@ -388,7 +389,7 @@ class NodeCode:
 
     def _point_values(self, hoisted, grids):
         defaults = {s: v for s, v in zip(self.parameters, self.system.defaults)}
-        lines = []
+        lines, self.lagged_point_values = [], []
         for k, o in enumerate(self.system.point_values):
             grid = grids[o.domain]
             xs = [float(x.subs(defaults)) for x in grid.x]
@@ -398,6 +399,8 @@ class NodeCode:
                 raise CAInputError(f'Point value {o.name} is read at x = {x:g}, outside domain '
                                    f'{o.domain} (nodes from {xs[0]:g} to {xs[-1]:g}).')
             j, interpolated, (xa, xb) = point_value(o, grid, x, xs)
+            if any(s in self.outputs_index for s in sp.sympify(interpolated).free_symbols):
+                self.lagged_point_values.append(o.name)
             value, = hoisted([interpolated], o.domain, j)
             lines.append(f'i = {j};\nout[{k}] = {_c(value)};')
             where = f'point value {o.name} leaves the nodes it was placed between when generated'

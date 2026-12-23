@@ -16,7 +16,11 @@ extern "C" {
 {% if solver == 'CVODE' %}
 
 #include <sundials/sundials_config.h>
+#ifdef CF_CVODES
+#include <cvodes/cvodes.h>
+#else
 #include <cvode/cvode.h>
+#endif
 #include <nvector/nvector_serial.h>
 #include <sunmatrix/sunmatrix_dense.h>
 #include <sunlinsol/sunlinsol_dense.h>
@@ -111,7 +115,9 @@ public:
     // out[k * nIdx + j] = state idx[j] at times[k]. CVODE takes one internal step at a time (stop
     // time the last output time), storing the delay histories after every accepted step, and
     // the outputs come from its interpolant. Returns 0, or non-zero with lastError() set.
-    int run(const double *times, int nTimes, const int *idx, int nIdx, double *out);
+    // With outS (CVODE, after startSensitivities): outS[(k * nS + i) * nIdx + j] = d(state idx[j])/d(constant
+    // sensParams[i]) at times[k], nS = sensParams.size().
+    int run(const double *times, int nTimes, const int *idx, int nIdx, double *out, double *outS = nullptr);
     const std::string &lastError() const { return lastError_; }
 
     // Output / input of model values.
@@ -166,6 +172,25 @@ public:
     double tOld = 0.0;
     // Forget the last reported attempt, after a CVodeReInit (which restarts the step count).
     void resetStepReport() { nstOld = -1; hOld = 0.0; }
+{% if sensitivities %}
+#ifdef CF_CVODES
+
+    // Forward sensitivities of the states to the constants variables[sensParams[i]] (CVODES, staggered, with
+    // error control). Their right-hand sides are centred differences along (yS_i, e_i), as CVODES' own
+    // difference quotients take them, with the computed constants and the PDE coefficients recomputed at
+    // each perturbed constant.
+    std::vector<size_t> sensParams;
+    std::vector<std::string> sensNames; // their names, for messages
+    // The initial sensitivities (N_STATES per parameter) by centred differences of the initialisation.
+    std::vector<double> initialSensitivities();
+    // Call after resetTo: run() then integrates the sensitivities too, from yS0.
+    void startSensitivities(const std::vector<double> &yS0);
+    void stopSensitivities();
+    // Why the difference step of parameter i to value refused: what (the value set itself runs).
+    std::string sensitivityStepError(size_t i, double value, const std::string &what) const;
+    int sensitivityRates(double t, N_Vector yv, N_Vector *yS, N_Vector *ySdot, N_Vector tmp1, N_Vector tmp2);
+#endif
+{% endif %}
 {% if pde %}
     // The Jacobian for KLU, by forward differences on the columns of each colour.
     int pdeJacobian(double t, N_Vector yv, N_Vector fy, SUNMatrix J, N_Vector tmp1, N_Vector tmp2);
@@ -211,6 +236,7 @@ private:
 {% endfor %}
     void pdeInVariables(double *s, double *v);
     void pdeInit(double voiLoc, double *s, double *v);
+    void pdeParameters(double *v); // each module's parameters from v, checked, and its coefficients
     void pdeOutputs(double voiLoc, double *s, double *v);
     void pdeRates(double voiLoc, double *s, double *r, double *v);
 {% if solver == 'CVODE' %}
@@ -231,5 +257,15 @@ private:
     N_Vector y = nullptr;
     SUNMatrix matrix = nullptr;
     SUNLinearSolver linearSolver = nullptr;
+{% if sensitivities %}
+#ifdef CF_CVODES
+    void setConstant(size_t index, double value); // and the computed constants and PDE coefficients from it
+    std::vector<double> sensPbar;                 // each parameter's scale, |value| or 1
+    N_Vector *sensVectors = nullptr;
+    int sensCount = 0;                            // the sensitivities CVodeSensInit was called with
+    bool sensOn = false;
+    N_Vector sensEwt = nullptr;
+#endif
+{% endif %}
 {% endif %}
 };

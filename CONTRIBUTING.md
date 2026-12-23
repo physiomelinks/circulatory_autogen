@@ -8,8 +8,10 @@ The repository is `circulatory_autogen`; the package it builds and publishes is
 - Conventions, gotchas and the layout of the code: `CLAUDE.md`.
 - Tests: `./run_pytest.sh` (see `CLAUDE.md` for the MPI/marker details). Every feature and
   bugfix needs a test; a bugfix should include one that fails before the fix.
-- Branches: development happens on `devel`, pull requests target `master` of
-  `physiomelinks/circulatory_autogen`.
+- Branches: pull requests go to `physiomelinks/circulatory_autogen`, against the base
+  `branches.json` gives. Fixes to the released line go directly to `fixes.base`, which is
+  merged into `features.base` after each one; new features, and fixes to those features, go to
+  `features.base`. Each line's `next_release` is the version it makes next.
 
 ## Making a release
 
@@ -25,6 +27,9 @@ single-use credential for one workflow run.
    number must agree: tag `v0.4.0` ⟺ `version = "0.4.0"`. The workflow checks this before it
    builds and fails the release if they differ — because a mismatch cannot be repaired after
    the fact (see the re-upload rule below).
+   In the same commit, **bump that line's `next_release` in `branches.json`** past the version
+   (a 0.9.2 from `master` sets `fixes` to 0.9.3); `tests/test_branches_file.py` fails until it
+   is ahead of `version`.
 2. **Move the `CHANGELOG.md` entries** from *Unreleased* into a section for the version.
 3. **Write the release notes.** They are what a user upgrading actually reads, so they must
    carry the items in the checklist below, not just a commit list. The GitHub release takes

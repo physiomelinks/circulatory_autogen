@@ -166,7 +166,7 @@ def likelihood_interval(item, level=INTERVAL_LEVEL, cost_funcs=None):
     ``item`` holds ``value``, ``std``, ``cost_type`` (default gaussian_MLE) and, when its cost
     takes them, ``cost_kwargs`` and ``prob_dist_params``. gaussian_MLE and MSE give
     value +- z std (z = 1.2816 at 0.8), AE (a Laplace of scale std) value +- ln(1/(1 - level))
-    std. Any other cost marked ``@is_MLE`` is -log p(data | output) up to a constant: it is
+    std. distribution_MLE gives the interval of its distribution. Any other cost marked ``@is_MLE`` is -log p(data | output) up to a constant: it is
     evaluated with weight 1 on a grid of outputs, exp(-(cost - min)) normalised, and its
     (1 - level)/2 and (1 + level)/2 quantiles taken. ``cost_funcs`` maps cost names to
     functions (default: the built-in ones)."""
@@ -182,6 +182,11 @@ def likelihood_interval(item, level=INTERVAL_LEVEL, cost_funcs=None):
         half = (norm.ppf(0.5 + level / 2) if cost in GAUSSIAN_COSTS
                 else np.log(1.0 / (1.0 - level))) * scale
         return float(value) - half, float(value) + half
+    if cost == 'distribution_MLE':
+        # scored as absent or as a count of 0, an output has a cost that is not a density
+        from libcuflynx.funcs.distribution_families import central_interval
+        params = item.get('prob_dist_params')
+        return central_interval(params, level) if params else None
     if cost_funcs is None:
         from libcuflynx.funcs.cost_funcs_user import get_cost_funcs_dict_for_mode
         cost_funcs = get_cost_funcs_dict_for_mode('numpy')
