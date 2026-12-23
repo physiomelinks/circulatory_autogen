@@ -2184,9 +2184,9 @@ def emulated_feature_labels(obs_info):
 
 OFFLINE_PRE_TIME_INIT_STATE_ERROR = (
     "varying initial state (quantity) requires doing it from the actual initial state, so "
-    "offline_pre_time can't be used. Reformulate to calibrate wrt a constant parameter rather "
-    "than a initial state if offline_pre_time is essential. e.g. rather than setting initial LV "
-    "volume, set the total volume and calculate the intial LV volume from that."
+    "offline_pre_time can't be used. If offline_pre_time is essential, calibrate a constant that "
+    "the model's equations also use, e.g. rather than the initial LV volume, a total volume from "
+    "which an equation computes one compartment's volume at every time."
 )
 
 
