@@ -539,6 +539,17 @@ def target_values(step, result):
     return [] if step.point else given_values(result)
 
 
+def _fill_missing_leaves(doc, other):
+    '''Add to the parameters document ``doc`` each leaf of ``other`` it lacks.'''
+    from libcuflynx.utilities.parameters_file import is_leaf
+    for key, value in other.items():
+        if key not in doc:
+            doc[key] = value
+        elif isinstance(value, dict) and not is_leaf(value) \
+                and isinstance(doc[key], dict) and not is_leaf(doc[key]):
+            _fill_missing_leaves(doc[key], value)
+
+
 def _value_row(resolved, qname, value):
     '''The row of a step's result giving parameter ``qname`` (``vessel/param``) ``value``: the
     parameter as the step's model names it (a CellML's constant) and as the target does.'''
@@ -1167,10 +1178,12 @@ class _Run:
                     rows.append(dict(row, units=units.get(row['model_name'], '')))
             try:
                 outputs['derived'] = outputs['derived'] + self._cellml_derived(
-                    step, generated, info['param_names'], member_values)
+                    step, generated, info['param_names'], member_values, outputs['derived'])
             except Exception as exc:
-                warnings.warn(f'step "{step.id}": the values its CellML derivations give at '
-                              f'the best fit were not taken: {exc}', UserWarning, stacklevel=2)
+                # the target would hold the stored values, not the fitted model's
+                raise WorkflowStepError(
+                    step.id, f'the values its CellML derivations give at the best fit could not '
+                             f'be found, so the target cannot be the fitted model: {exc}') from exc
             return {
                 'method': settings.get('param_id_method'), 'best_cost': best_cost,
                 'point_estimate': point_estimate,
@@ -1228,15 +1241,17 @@ class _Run:
         return [dict(_value_row(resolved, name, value), units=units)
                 for name, (value, units) in sorted(param_id.derived_values().items())]
 
-    def _cellml_derived(self, step, generated, qnames, values):
+    def _cellml_derived(self, step, generated, qnames, values, python_rows=()):
         '''Rank 0: the rows (as a calibrated one's) of the values the step model's own CellML
-        derivations give at the best fit (each parameter of ``qnames`` at its ``values``), of
-        the parameters the step does not calibrate and the parameters file does not keep
-        (``derivations.core.is_kept``): the target, generated without them, takes these.'''
+        derivations give at the best fit (each parameter of ``qnames`` at its ``values``, each
+        Python derivation's output at its row of ``python_rows``, and what the parameters file
+        leaves to the modules at the generated model's value), of the parameters the step does
+        not calibrate and the parameters file does not keep (``derivations.core.is_kept``):
+        the target, generated without them, takes these.'''
         from libcuflynx.derivations.core import (derivations_file_for, evaluate_derivations,
                                                  is_kept, load_derivations, parameter_path,
                                                  read_parameters)
-        from libcuflynx.utilities.parameters_file import get_leaf
+        from libcuflynx.utilities.parameters_file import get_leaf, set_leaf
         inp = generated['inp_data_dict']
         parameters_path = inp['parameters_csv_abs_path']
         path = derivations_file_for(parameters_path)
@@ -1245,6 +1260,18 @@ class _Run:
         if not derivations:
             return []
         doc = read_parameters(parameters_path)
+        _fill_missing_leaves(doc, read_parameters(generated['parameters_path']))
+        for row in python_rows:
+            name = row['param'] if row['module'] in ('', 'global') else \
+                f"{row['module']}/{row['param']}"
+            leaf = get_leaf(doc, list(parameter_path(doc, name)))
+            if leaf is not None:
+                leaf['value'] = row['value']
+        for d in derivations:
+            for name in d.outputs.values():
+                # an output only another derivation reads has no row; the model has it
+                if get_leaf(doc, list(parameter_path(doc, name))) is None:
+                    set_leaf(doc, list(parameter_path(doc, name)), {'value': None, 'units': ''})
         calibrated = set()
         for names, entry_values in zip(qnames, values):
             names = names if isinstance(names, (list, tuple)) else [names]

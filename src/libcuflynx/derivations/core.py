@@ -378,7 +378,9 @@ def evaluate_derivations(derivations, doc, obs_data=None):
         result = DerivationResult(d, inputs, fixed_constants=fixed)
         for symbol, name in d.outputs.items():
             path = parameter_path(doc, name)
-            derived[path] = values[symbol]
+            if not is_kept(leaves[symbol]):
+                # a kept value is what the model uses, so what later derivations read
+                derived[path] = values[symbol]
             result.outputs[symbol] = {'parameter': name, 'path': path, 'value': values[symbol],
                                       'units': output_units[symbol],
                                       'cached': leaves[symbol].get('value')}
