@@ -12,7 +12,7 @@ from libcuflynx.protocol_runners.protocol_executor import ProtocolExecutor
 from libcuflynx.solver_wrappers import get_simulation_helper
 from libcuflynx.utilities.step_count import step_count
 
-_K, _X0, _U, _DT = 0.7, 2.0, [1.0, 3.0], 0.01
+_K, _X0, _U = 0.7, 2.0, [1.0, 3.0]
 
 
 @pytest.mark.parametrize("dt", [0.1, 0.05, 0.02, 0.01, 0.005, 0.001, 1e-4, 1 / 3])
@@ -27,6 +27,7 @@ def test_every_whole_number_of_steps_is_counted(dt):
 def test_a_summed_length_is_counted():
     assert step_count(np.sum([0.1] * 3), 0.1) == 3
     assert step_count(sum([0.29] * 10), 0.01) == 290
+    assert step_count(1000.3 - 1000, 0.1) == 3
 
 
 @pytest.mark.parametrize("duration, dt, expected", [
@@ -67,21 +68,22 @@ _SOLVERS = [
 ]
 
 
-def _exact(sim, pre):
+def _exact(sim, pre, dt):
     x, out = _X0, []
     relax = lambda x0, u, t: u / _K + (x0 - u / _K) * np.exp(-_K * t)  # noqa: E731
     x = relax(x, _U[0], pre)
     for u in _U:
-        out.append(relax(x, u, np.linspace(0, sim, int(round(sim / _DT)) + 1)))
+        out.append(relax(x, u, np.linspace(0, sim, int(round(sim / dt)) + 1)))
         x = out[-1][-1]
     return out
 
 
 @pytest.mark.integration
 @pytest.mark.solver
-@pytest.mark.parametrize("sim, pre", [(0.29, 0.0), (0.3, 0.29)])
+@pytest.mark.parametrize("sim, pre, dt", [(0.29, 0.0, 0.01), (0.3, 0.29, 0.01), (0.7, 0.0, 0.1)])
 @pytest.mark.parametrize("solver, model_type, info", _SOLVERS)
-def test_a_run_has_every_sample_at_its_own_time(request, tmp_path, solver, model_type, info, sim, pre):
+def test_a_run_has_every_sample_at_its_own_time(request, tmp_path, solver, model_type, info, sim, pre,
+                                               dt):
     path = str(tmp_path / "steps.cellml")
     (tmp_path / "steps.cellml").write_text(_CELLML)
     if solver.endswith("batched_c"):
@@ -95,14 +97,14 @@ def test_a_run_has_every_sample_at_its_own_time(request, tmp_path, solver, model
         path = PythonGenerator(path, output_dir=str(tmp_path), module_name=f"steps_{model_type}",
                                casadi_compat=model_type == "casadi_python",
                                aadc_compat=model_type == "aadc_python").generate()
-    helper = get_simulation_helper(model_path=path, solver=solver, model_type=model_type, dt=_DT,
+    helper = get_simulation_helper(model_path=path, solver=solver, model_type=model_type, dt=dt,
                                    sim_time=sim, pre_time=pre,
                                    solver_info=dict(info, solver=solver))
     protocol = {"sim_times": [[sim, sim]], "pre_times": [pre], "params_to_change": {"m/u": [_U]}}
     helper.set_protocol_info(protocol)
     ok, by_sub, _, _ = ProtocolExecutor(helper).run_protocol(protocol, result_variables=[["m/x"]])
     assert ok
-    for sub, expected in enumerate(_exact(sim, pre)):
+    for sub, expected in enumerate(_exact(sim, pre, dt)):
         x = np.ravel(by_sub[0, sub][0][0])
-        assert len(x) == len(expected) == segment_length(sim, _DT)
+        assert len(x) == len(expected) == segment_length(sim, dt)
         assert x == pytest.approx(expected, abs=2e-5)
