@@ -7,6 +7,12 @@ next release; add to that section as you land a change.
 
 ### Results that change
 
+- On the `solve_ivp`, `casadi_python` and `aadc_python` backends, a python derivation's output
+  went back to the parameters file's stored value after each experiment, so every cost after the
+  first could be wrong, with no warning. It now keeps the derived value. Rerun a calibration,
+  sensitivity analysis or MCMC on these backends that calibrates an input of a python derivation,
+  or sets one with `params_to_change`. `CVODE_myokit` and the batched C solvers were right
+  (#1028).
 - A calibration workflow's target, and the step's result, now hold the values the step's own
   CellML derivations give at the best fit, as they did for Python derivations. Before, the
   target kept the parameters file's stored value, so it was not the fitted model.
