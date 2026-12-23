@@ -2184,13 +2184,13 @@ def emulated_feature_labels(obs_info):
 
 OFFLINE_PRE_TIME_INIT_STATE_ERROR = (
     "varying initial state (quantity) requires doing it from the actual initial state, so "
-    "offline_pre_time can't be used. Reformulate to calibrate wrt a constant parameter rather "
-    "than a initial state if offline_pre_time is essential. e.g. rather than setting initial LV "
-    "volume, set the total volume and calculate the intial LV volume from that."
+    "offline_pre_time can't be used. If offline_pre_time is essential, calibrate a constant that "
+    "the model's equations also use, e.g. rather than the initial LV volume, a total volume from "
+    "which an equation computes one compartment's volume at every time."
 )
 
 
-def params_that_set_initial_states(param_id_info, sim_helper):
+def params_that_set_initial_states(param_id_info, sim_helper, protocol_info=None):
     """Calibration parameters that set a state's initial value.
 
     These are incompatible with an offline warm-up: the offline pass freezes one state and
@@ -2199,26 +2199,41 @@ def params_that_set_initial_states(param_id_info, sim_helper):
     unrecoverable -- measured on 3compartment, q_lv_init's response to a 25% perturbation
     drops from 8.49% to 0.0000% once an offline warm-up is used.
 
-    Detected two ways: a name that resolves to a state directly, and the ``<state>_init``
-    naming convention that ties a constant to a state's initial value (the convention the
-    python/CasADi/AADC backends already key on).
+    Detected by a name that resolves to a state, a name ending in ``_init``, or the helper's
+    ``starts_states_only``, which reads from the model that a constant, whatever its name, starts
+    a state and enters nothing else. A constant that also enters a rate is accepted: it still
+    acts through the rate. So is one that ``params_to_change`` lists as null in an experiment's
+    first sub-experiment: that experiment starts the state at the calibrated value, not at the
+    warm-up's end. CVODE_libopencor, emulators and external models go by the name only.
     """
-    offenders = []
     param_names = (param_id_info or {}).get('param_names') or []
     resolve = getattr(sim_helper, '_resolve_name', None)
+    starts_only = getattr(sim_helper, 'starts_states_only', None)
+    null_starts = [key for key, rows in ((protocol_info or {}).get('params_to_change') or {}).items()
+                   if any(row[0] is None for row in rows)]
+
+    def restarts_its_state(name):
+        return (bool(null_starts) and None not in (resolve, starts_only) and starts_only(name)
+                and resolve(name) in [resolve(key) for key in null_starts])
+
+    def sets_a_state(name):
+        if str(name).split('/')[-1].endswith('_init'):
+            return not restarts_its_state(name)
+        try:
+            return resolve is not None and resolve(name)[0] == 'state'
+        except Exception:
+            return False
+
+    offenders = []
     for name_or_list in param_names:
         names = name_or_list if isinstance(name_or_list, (list, tuple)) else [name_or_list]
-        for name in names:
-            var_part = str(name).split('/')[-1]
-            if var_part.endswith('_init'):
-                offenders.append(str(name))
-                continue
-            if resolve is not None:
-                try:
-                    if resolve(name)[0] == 'state':
-                        offenders.append(str(name))
-                except Exception:
-                    pass
+        found = [name for name in names if sets_a_state(name)]
+        # a grouped value still acts through any member that enters a rate
+        if (not found and None not in (resolve, starts_only)
+                and all(starts_only(name) for name in names)
+                and not any(restarts_its_state(name) for name in names)):
+            found = names
+        offenders.extend(str(name) for name in found)
     return offenders
 
 
@@ -2246,7 +2261,7 @@ def apply_offline_pre_time(sim_helper, protocol_info, param_id_info, warm_up=Tru
         if warm_up and clear is not None:
             clear()
         return
-    offenders = params_that_set_initial_states(param_id_info, sim_helper)
+    offenders = params_that_set_initial_states(param_id_info, sim_helper, protocol_info)
     if offenders:
         raise ValueError(
             OFFLINE_PRE_TIME_INIT_STATE_ERROR

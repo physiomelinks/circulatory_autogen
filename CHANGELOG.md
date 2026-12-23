@@ -7,6 +7,32 @@ next release; add to that section as you land a change.
 
 ### Results that change
 
+- **Calibrations with `offline_pre_time` on `solve_ivp`, `casadi_integrator` or AADC were wrong when
+  the model computes a state's initial value from constants (`x(0) = x0`, `x0 = 2 b`); run them
+  again.** Setting any parameter put those states back to their cold start, so the cost and best fit
+  were wrong. They now start from the warm-up's end, as on `CVODE_myokit`. On AADC, setting a
+  constant that starts a state directly had the same effect on that state (#968).
+- `offline_pre_time` now refuses to calibrate any constant that only sets where states start,
+  whatever its name; before, only a name ending in `_init` was refused, and any other was fitted
+  with no effect on the cost. A constant that also enters a rate is still accepted, and so is one
+  that `params_to_change` lists as `null` in an experiment's first sub-experiment, which starts
+  the state at the calibrated value.
+  `CVODE_libopencor` still goes by the name (#968).
+- On `solve_ivp` and `casadi_integrator`, calibrating or setting the constant that initialises a
+  state now moves that state whatever the constant is called. Before, `solve_ivp` needed the name
+  `<state>_init`, and CasADi a name containing "init", a constant no rate reads, and only one state
+  started by it; otherwise the state kept its old start with no warning, so the cost, gradient and
+  best fit were wrong (#965).
+- On `solve_ivp`, `casadi_integrator`, `CVODE_libopencor` and AADC, a state set in
+  `params_to_change` beside the constant that initialises it keeps its own value, or the loaded
+  one for `null`, in either order. Before, the one listed last won (#966).
+- CasADi's cost and gradient with `offline_pre_time` start from the warm-up's end state after
+  every reset; a later evaluation could start from the model's initial constants instead (#965).
+- **CasADi calibrations whose `params_to_change` sets a state were wrong; run them again.** With
+  `casadi_python` and `do_ad: true`, the runs did not start from the values given for the state,
+  so the cost, gradient and best fit were wrong (#962). Other
+  solvers and `do_ad: false` were right for a state set this way. Setting the constant that
+  initialises the state instead was right only for some constants, as described above (#965).
 - **CasADi calibrations with a grouped row were wrong; run them again.** This affects
   `casadi_python` with `do_ad: true` and a `params_for_id` row that names several parameters for
   one value, in 0.3.0 to 0.9.2 (#961). From the second evaluation on, the cost, its gradient and the
@@ -15,6 +41,15 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- **`null` in `params_to_change` is the parameter's own value**: the model's, or the calibrated
+  value when the parameter is calibrated or passed to the run, whatever an earlier run or
+  `set_param_vals` wrote. On a state it is the starting value in the model file, even when the
+  constant that sets that start is changed or calibrated. Before, a `null` entry stopped the run
+  with an error on every backend. The `CVODE_myokit` sensitivity (FSA) gradient now refuses a
+  calibrated parameter that `params_to_change` sets to a number, where it gave a wrong, non-zero
+  gradient. AADC's forward run still does not carry the state across sub-experiments (#943).
+- A parameter with a `modifier` can be calibrated with the `solve_ivp`, `CVODE_libopencor` and
+  AADC solvers, which refused it.
 - Generation failed with `UnboundLocalError` for a module whose CellML file has a comment
   containing the word "component" above its first component (#946). The header is now
   skipped up to the first `<component name`.

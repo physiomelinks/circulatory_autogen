@@ -7,6 +7,8 @@ So ``tSim`` is always on one clock that starts at the beginning of the warm-up, 
 user sees is ``tSim`` minus *the experiment's* warm-up -- not the current sub-experiment's, which
 is 0 after the first. That is the same axis as the executor's ``t_by_exp``.
 """
+from libcuflynx.solver_wrappers.computed_states import (computed_initial_states, initial_value_links,
+                                                        starts_states_only)
 
 
 class ExperimentTimeMixin:
@@ -27,6 +29,41 @@ class ExperimentTimeMixin:
     # the others define clear_offline_default_state themselves.
 
     _pre_offline_state_inits = None
+    _initial_value_links = None
+
+    def _set_states_initialised_by(self, var_idx, val, keep_states=()):
+        """Start every state the model initialises from constant ``var_idx`` at ``val``, except
+        those indexed in ``keep_states``, and return the indices of the states set. After an
+        offline warm-up reset_states() still returns to the warm-up's end state, as in Myokit's
+        helper."""
+        if self._initial_value_links is None:
+            self._initial_value_links = initial_value_links(self.model)
+        moved = {state_idx for state_idx, source_idx in self._initial_value_links.items()
+                 if source_idx == var_idx and state_idx not in keep_states}
+        self._start_states_at(dict.fromkeys(moved, float(val)))
+        return moved
+
+    def _set_states_computed_from(self, variables, changed, keep_states=()):
+        """Refresh the computed constants in ``variables``, and start the states the model
+        computes from a constant in ``changed`` (variable indices) at their new values, except
+        those indexed in ``keep_states``. Return the indices of the states set."""
+        starts = {idx: val for idx, val in
+                  computed_initial_states(self.model, variables, changed).items()
+                  if idx not in keep_states}
+        self._start_states_at(starts)
+        return set(starts)
+
+    def starts_states_only(self, name):
+        """Whether ``name`` is a constant that only sets where states start. For the helpers of
+        generated Python models; False where ``_resolve_name`` has no kind 'var' (libOpenCOR)."""
+        kind, idx = self._resolve_name(name)
+        return kind == 'var' and starts_states_only(self.model, idx)
+
+    def _start_states_at(self, starts):
+        for state_idx, val in starts.items():
+            self.states[state_idx] = val
+            if self._pre_offline_state_inits is None:
+                self.default_state_inits[state_idx] = val
 
     def clear_offline_default_state(self):
         """Forget an offline warm-up: reset_states() returns to the model's initial values."""

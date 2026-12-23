@@ -5078,6 +5078,12 @@ def test_offline_pre_time_rejects_initial_state_parameters():
     stub = _Stub([['a/x_init', 'b/y_init'], ['c/k']])
     assert detect(stub) == ['a/x_init', 'b/y_init']
 
+    # a constant that only starts a state, whatever its name; grouped with one that enters a
+    # rate, the value still acts
+    stub = _Stub([['a/x0'], ['a/x0', 'c/k'], ['c/k']])
+    stub.starts_states_only = lambda name: name == 'a/x0'
+    assert detect(stub) == ['a/x0']
+
     # nothing to complain about when only plain constants are calibrated
     stub = _Stub([['aortic_root/C'], ['global/E_lv_A'], ['global/E_lv_B']])
     assert detect(stub) == []
@@ -5090,8 +5096,8 @@ def test_offline_pre_time_error_message_explains_the_reformulation():
     assert "varying initial state (quantity) requires doing it from the actual initial state" in msg
     assert "offline_pre_time can't be used" in msg
     # and it must point at the reformulation, with the concrete example
-    assert "calibrate wrt a constant parameter rather than a initial state" in msg
-    assert "set the total volume and calculate the intial LV volume from that" in msg
+    assert "calibrate a constant that the model's equations also use" in msg
+    assert "rather than the initial LV volume, a total volume" in msg
 
 
 # ----------------------------------------------------------------------------------------

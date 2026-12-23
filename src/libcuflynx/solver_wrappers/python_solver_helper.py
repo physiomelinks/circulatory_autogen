@@ -92,21 +92,15 @@ class SimulationHelper(ExperimentTimeMixin):
         self.rates = self.model.create_states_array()
         self.variables = self.model.create_variables_array()
         self.model.initialise_variables(self.states, self.rates, self.variables)
-        self._compute_computed_constants_and_states()
-        self._store_constants_defaults()
-
-    def _compute_computed_constants_and_states(self, keep_states=()):
-        """Refresh the computed constants and the states libCellML computes from them (see
-        ``computed_states``), except those indexed in ``keep_states``."""
         for idx, val in computed_initial_states(self.model, self.variables).items():
-            if idx not in keep_states:
-                self.states[idx] = val
-                if hasattr(self, "default_state_inits"):
-                    self.default_state_inits[idx] = val
+            self.states[idx] = val
+        self._store_constants_defaults()
 
     def _store_constants_defaults(self):
         self.default_constants = [self.variables[i] for i in self.constant_indices]
-        self.default_state_inits = [s for s in self.states]
+        self.default_variables = list(self.variables)
+        self.loaded_states = list(self.states)  # never rewritten, unlike default_state_inits
+        self.default_state_inits = list(self.states)
 
     # ---- name resolution ----
     def _resolve_name(self, name: str):
@@ -146,6 +140,15 @@ class SimulationHelper(ExperimentTimeMixin):
         Returns:
             list: Initial value(s) for each requested parameter.
         """
+        return self._read_param_vals(param_names, self.states, self.variables)
+
+    def get_default_param_vals(self, param_names):
+        """The model's values as loaded, whatever set_param_vals has written since; same shape
+        as get_init_param_vals."""
+        return self._read_param_vals(param_names, self.loaded_states,
+                                     self.default_variables)
+
+    def _read_param_vals(self, param_names, states, variables):
         vals = []
         for name_or_list in param_names:
             if not isinstance(name_or_list, list):
@@ -154,9 +157,9 @@ class SimulationHelper(ExperimentTimeMixin):
             for name in name_or_list:
                 kind, idx = self._resolve_name(name)
                 if kind == "state":
-                    sub.append(self.states[idx])
+                    sub.append(states[idx])
                 elif kind == "var":
-                    sub.append(self.variables[idx])
+                    sub.append(variables[idx])
                 else:
                     raise ValueError(f"parameter name {name} not found in states or variables")
             vals.append(sub if len(sub) > 1 else sub[0])
@@ -186,6 +189,7 @@ class SimulationHelper(ExperimentTimeMixin):
                     f"given: {', '.join(offenders)}. change_states=False exists for mid-protocol "
                     "updates that must preserve the evolved state.")
         set_states = set()  # states named directly: not refreshed from computed constants
+        set_vars = set()
         for idx, name_or_list in enumerate(param_names):
             vals = param_vals[idx]
 
@@ -218,27 +222,13 @@ class SimulationHelper(ExperimentTimeMixin):
                     set_states.add(idx_res)
                 elif kind == "var":
                     self.variables[idx_res] = val
-                    resolved_name = self.var_idx_to_name.get(idx_res, "")
-                    # If a constant follows the common "<state>_init" naming,
-                    # keep the corresponding state/default-init synchronized.
-                    # Use just the variable part (after '/') for the _init lookup.
-                    var_part = resolved_name.split("/")[-1] if "/" in resolved_name else resolved_name
-                    if change_states and var_part.endswith("_init"):
-                        state_var = var_part[:-5]
-                        # Try component/state_var first, then bare state_var
-                        state_idx = self.state_name_to_idx.get(state_var)
-                        if state_idx is None:
-                            for qname, sidx in self.state_name_to_idx.items():
-                                if (qname.split("/")[-1] if "/" in qname else qname) == state_var:
-                                    state_idx = sidx
-                                    break
-                        if state_idx is not None:
-                            self.states[state_idx] = val
-                            self.default_state_inits[state_idx] = val
+                    set_vars.add(idx_res)
+                    if change_states:
+                        self._set_states_initialised_by(idx_res, val, keep_states=set_states)
                 else:
                     raise ValueError(f"parameter name {name} not found in states or variables")
         if change_states:
-            self._compute_computed_constants_and_states(keep_states=set_states)
+            self._set_states_computed_from(self.variables, set_vars, keep_states=set_states)
         else:
             self.model.compute_computed_constants(self.variables)
 
