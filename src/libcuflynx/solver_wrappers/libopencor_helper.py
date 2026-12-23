@@ -37,6 +37,7 @@ else:
 import libcuflynx.utilities.libcellml_helper_funcs as cellml
 from libcuflynx.solver_wrappers.name_resolver import VariableNameResolver
 from libcuflynx.solver_wrappers.experiment_time import ExperimentTimeMixin
+from libcuflynx.solver_wrappers.param_grouping import pair_names_with_values
 
 SOLVER_NAME = 'CVODE_libopencor'
 
@@ -430,28 +431,27 @@ class SimulationHelper(ExperimentTimeMixin):
         state the previous sub-experiment ended in; naming a state there is an error.
         """
         updates = []
-        for param_name_or_list, value in zip(param_names, param_vals):
+        pairs = [pair for names, vals in zip(param_names, param_vals)
+                 for pair in pair_names_with_values(names, vals, 'set_param_vals')]
+        for param_name, value in pairs:
             if isinstance(value, str):
                 raise NotImplementedError(
                     f'{SOLVER_NAME} has no time-varying inputs, so it cannot set '
-                    f'{param_name_or_list} to the protocol trace {value!r}. '
+                    f'{param_name} to the protocol trace {value!r}. '
                     'Use solver CVODE_myokit for protocol traces.')
             if not isinstance(value, (float, int, np.floating, np.integer)):
                 raise ValueError(f'Parameter value {value} ({type(value)}) must be a float, '
                                  'np.float64 or int.')
-            names = (param_name_or_list if isinstance(param_name_or_list, list)
-                     else [param_name_or_list])
-            for param_name in names:
-                kind, resolved = self._resolve_name(param_name)
-                if kind not in ('state', 'const'):
-                    raise ValueError(f'parameter name {param_name} is not a state or constant '
-                                     f'of {self.cellml_path}')
-                if kind == 'state' and not change_states:
-                    raise ValueError(
-                        'set_param_vals(change_states=False) cannot set states directly, but was '
-                        f'given: {param_name}. change_states=False exists for mid-protocol '
-                        'updates that must preserve the evolved state.')
-                updates.append((kind, resolved, float(value)))
+            kind, resolved = self._resolve_name(param_name)
+            if kind not in ('state', 'const'):
+                raise ValueError(f'parameter name {param_name} is not a state or constant '
+                                 f'of {self.cellml_path}')
+            if kind == 'state' and not change_states:
+                raise ValueError(
+                    'set_param_vals(change_states=False) cannot set states directly, but was '
+                    f'given: {param_name}. change_states=False exists for mid-protocol '
+                    'updates that must preserve the evolved state.')
+            updates.append((kind, resolved, float(value)))
 
         for kind, resolved, value in updates:
             if kind == 'state':

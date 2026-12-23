@@ -13,6 +13,8 @@ next release; add to that section as you land a change.
   every backend. The `CVODE_myokit` sensitivity (FSA) gradient now refuses a calibrated parameter
   that `params_to_change` sets to a number, where it gave a wrong, non-zero gradient. AADC's
   forward run still does not carry the state across sub-experiments (#943).
+- A parameter with a `modifier` can be calibrated with the `solve_ivp`, `CVODE_libopencor` and
+  AADC solvers, which refused it.
 - Generation failed with `UnboundLocalError` for a module whose CellML file has a comment
   containing the word "component" above its first component (#946). The header is now
   skipped up to the first `<component name`.

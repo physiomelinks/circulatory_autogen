@@ -96,7 +96,8 @@ def _model(folder, model_type):
                                aadc_compat=model_type == 'aadc_python').generate()
 
 
-def _engine(tmp_path, backend, do_ad=False, values=None, ptc=PTC, sim_times=SIM_TIMES):
+def _engine(tmp_path, backend, do_ad=False, values=None, ptc=PTC, sim_times=SIM_TIMES,
+            params=None):
     from libcuflynx.param_id.paramID import CVS0DParamID
     out = os.path.join(str(tmp_path), f'{backend}_{do_ad}')
     os.makedirs(out, exist_ok=True)
@@ -109,7 +110,7 @@ def _engine(tmp_path, backend, do_ad=False, values=None, ptc=PTC, sim_times=SIM_
         json.dump({'protocol_info': {'pre_times': [0.0] * len(sim_times), 'sim_times': sim_times,
                                      'params_to_change': ptc}, 'data_items': items}, f)
     with open(os.path.join(out, 'params.json'), 'w') as f:
-        json.dump({'version': 1, 'params': [
+        json.dump({'version': 1, 'params': params or [
             {'targets': [f'tank/{c}'], 'min': 0.05, 'max': 5, 'name_for_plotting': c,
              'prior': 'uniform'} for c in CALIBRATED]}, f)
     info = dict(SOLVER_INFO[backend], solver=backend)
@@ -270,3 +271,19 @@ def test_null_is_the_value_passed_to_the_run(backend, tmp_path):
     engine = _engine(tmp_path, backend, ptc={}, sim_times=[[1.0]], values={(0, 0): 1.0})
     passed = _run_mean(engine, None, id_param_names=['tank/u'], id_param_vals=[3.0])
     assert passed == pytest.approx(_run_mean(engine, 3.0), rel=1e-6)
+
+
+@pytest.mark.parametrize('backend', list(MODEL_TYPE))
+def test_a_scale_modifier_reads_its_baseline_from_the_model_on_every_backend(backend, tmp_path):
+    """get_default_param_vals also gives a modifier its baseline: scaling k = 0.5 by 1.4 is
+    k = 0.7, on a second evaluation too."""
+    _skip_unless_available(backend)
+    kwargs = dict(ptc={}, sim_times=[[1.0]], values={(0, 0): 1.0})
+    scaled = _engine(tmp_path / 'scaled', backend, params=[
+        {'name': 'k_scale', 'modifies': ['tank/k'], 'modifier': 'scale', 'min': 0.1,
+         'max': 5}], **kwargs)
+    plain = _engine(tmp_path / 'plain', backend, params=[
+        {'targets': ['tank/k'], 'min': 0.05, 'max': 5}], **kwargs)
+    expected = pytest.approx(_cost(plain, [0.7]), rel=1e-5)
+    assert _cost(scaled, [1.4]) == expected
+    assert _cost(scaled, [1.4]) == expected
