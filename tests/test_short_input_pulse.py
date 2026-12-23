@@ -119,3 +119,44 @@ def test_a_sampled_waveform_does_not_stop_the_solver_at_every_sample(even):
 
 def test_a_pulse_on_a_sloping_input_has_stops():
     assert trace_stop_times([0, 5, 5.1, 6, 6.1, 10], [0, 5, 20, 20, 6.1, 10]) == [5, 5.1, 6, 6.1]
+
+
+def _sampled(baseline, start, height):
+    """10 s of *baseline* at 1 kHz with a five-sample pulse from *start*."""
+    t = np.arange(10001) / 1000.0
+    v = baseline(t)
+    first = int(round(start * 1000))
+    v[first:first + 5] += height
+    return t, v
+
+
+def _exact_piecewise_linear(t, v):
+    """x at the end of the trace, one straight piece at a time."""
+    x = X0
+    for h, a, b in zip(np.diff(t), v[:-1], v[1:]):
+        if h > 0:
+            slope = (b - a) / h
+            particular = a / K - slope / K**2
+            x = (x - particular) * np.exp(-K * h) + particular + slope * h / K
+    return x
+
+
+_BASELINES = {
+    "sine": lambda t: 2 + np.sin(2 * np.pi * 0.1 * t),
+    "decay": lambda t: 1 + 2 * np.exp(-t / 3),
+    "noise": lambda t: 1 + 1e-6 * np.random.default_rng(0).normal(size=len(t)),
+}
+
+
+@pytest.mark.parametrize("with_step", [False, True])
+@pytest.mark.parametrize("baseline", sorted(_BASELINES))
+def test_a_pulse_on_a_sampled_waveform_is_simulated(model_path, baseline, with_step):
+    """Also when the trace has a step, whose slope is far steeper than the pulse's."""
+    t, v = _sampled(_BASELINES[baseline], 5.3, 100.0)
+    if with_step:
+        t, v = np.insert(t, 2000, t[2000]), np.insert(v, 2000, v[2000])
+        v[2001:] += 1.0
+    x = _final_x(model_path, {"p": {"t": t.tolist(), "values": v.tolist()}}, {"m/u": [["p"]]},
+                 [10.0], rtol=1e-8, atol=1e-10)
+    assert x == pytest.approx(_exact_piecewise_linear(t, v), abs=1e-5)
+    assert len(trace_stop_times(t, v)) <= 20
