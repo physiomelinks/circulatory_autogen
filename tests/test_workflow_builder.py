@@ -107,18 +107,23 @@ def test_every_schema_step_key_is_an_argument_of_the_builder():
                                                            'add_cost_func', 'add_modifier_func')]
     keywords = set().union(*(_keywords(m) for m in adders))
     # the keys a method sets from its own arguments: kind (add_step), set (add_set's
-    # entries), combine (add_combine's method), simulate (add_simulate's outputs) and sweep
-    # (add_sweep's design, outputs, parameters, zip, checked below)
+    # entries), combine (add_combine's method), simulate (add_simulate's outputs), sweep
+    # (add_sweep's design, outputs, parameters, zip, checked below) and estimate_distribution
+    # (its match and features)
     keywords |= {'kind'} & _keywords(WorkflowBuilder.add_step)
     keywords |= {'set'} if 'entries' in _keywords(WorkflowBuilder.add_set) else set()
     keywords |= {'sweep'} if 'parameters' in _keywords(WorkflowBuilder.add_sweep) else set()
     keywords |= {'combine'} if 'method' in _keywords(WorkflowBuilder.add_combine) else set()
     keywords |= {'simulate'} if 'outputs' in _keywords(WorkflowBuilder.add_simulate) else set()
+    if {'match', 'features'} <= _keywords(WorkflowBuilder.add_estimate_distribution):
+        keywords |= {'estimate_distribution'}
     defs = schema['$defs']
     for where, keys in (('step', defs['step']['properties']),
                         ('param_reduction_options', defs['param_reduction_options']['properties']),
                         ('sweep', defs['step']['properties']['sweep']['properties']),
-                        ('combine', defs['step']['properties']['combine']['properties'])):
+                        ('combine', defs['step']['properties']['combine']['properties']),
+                        ('estimate_distribution',
+                         defs['step']['properties']['estimate_distribution']['properties'])):
         missing = sorted(set(keys) - keywords)
         assert not missing, f'schema {where} keys with no builder argument: {missing}'
 
