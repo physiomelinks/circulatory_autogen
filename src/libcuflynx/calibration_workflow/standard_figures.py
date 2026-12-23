@@ -54,6 +54,7 @@ import re
 import numpy as np
 
 from libcuflynx.param_id import trace_plot_rules
+from libcuflynx.param_id.prediction_plots import applied_trace
 
 #: line and bar colours, in order
 PALETTE = ('#5b9bd5', '#ed7d31', '#70ad47', '#ffc000', '#a142f4', '#e84a5f')
@@ -287,9 +288,9 @@ def protocol_inputs(obs_data, out_dir):
                 if isinstance(value, str):
                     trace = traces[value]
                     order = np.argsort(trace['t'], kind='stable')
-                    t, v = _trace_points(np.asarray(trace['t'], dtype=float)[order],
+                    t, v = applied_trace(np.asarray(trace['t'], dtype=float)[order],
                                          np.asarray(trace['values'], dtype=float)[order],
-                                         end - start)
+                                         float(durations[k]))
                     ax.plot(start + t, v, color=PALETTE[0], linewidth=1.5)
                 else:
                     ax.plot([start, end], [float(value)] * 2, color=PALETTE[0], linewidth=1.5)
@@ -303,18 +304,6 @@ def protocol_inputs(obs_data, out_dir):
         figure.tight_layout()
         paths.append(_save(figure, out_dir, f'inputs_exp_{e}.png'))
     return paths
-
-
-def _trace_points(t, values, length):
-    '''A trace's points over ``[0, length]``: those inside it, with repeated times kept as
-    jumps, and its value interpolated (held at the trace's ends) at 0 and at ``length``.'''
-    inside = (t > 0.0) & (t < length)
-    times = np.concatenate([[0.0], t[inside], [length]])
-    held = np.concatenate([[np.interp(0.0, t, values)], values[inside],
-                           [np.interp(length, t, values)]])
-    if np.any(t <= 0.0):
-        held[0] = values[np.flatnonzero(t <= 0.0)[-1]]
-    return times, held
 
 
 # --------------------------------------------------------------------------------------------

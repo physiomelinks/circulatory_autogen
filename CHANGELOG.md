@@ -14,6 +14,10 @@ next release; add to that section as you land a change.
   `cmeta:id`), on the next line or in single quotes was not copied into the generated model,
   so generation failed with "requires component named ... which cannot be found" (#955).
   A component is now found by its start tag wherever `name` stands.
+- A trace that steps exactly at the end of its sub-experiment was read after the step by a
+  prediction plot's `reduce` and input axis, and by the workflow's input figure, which drew a
+  ramp to that value (#996). They now read the value before it, as the solvers do; the
+  simulations were already right.
 
 ## 0.9.2 — 2026-12-23
 

@@ -266,6 +266,24 @@ def test_reduce_trace_stops_at_the_end_of_the_sub_experiment():
     assert prediction_plots.reduce_trace([0.0, 2.0], [0.0, 4.0], 1.0, "mean") == 1.0
 
 
+@pytest.mark.unit
+@pytest.mark.parametrize("reduce", ["final", "mean", "min", "max", {"at": 0.0}, {"at": 1.0}])
+def test_reduce_trace_at_a_step_on_a_boundary(reduce):
+    """A step at the start of the sub-experiment has been taken and one at its end has not, as
+    in the solvers, so the input is 2.8 throughout (#996)."""
+    t, values = [0.0, 0.0, 1.0, 1.0, 2.0], [5.0, 2.8, 2.8, 1.0, 1.0]
+    assert prediction_plots.reduce_trace(t, values, 1.0, reduce) == pytest.approx(2.8)
+
+
+@pytest.mark.unit
+def test_input_at_a_step_on_a_boundary():
+    """A boundary time belongs to the sub-experiment it ends, before a step there (#996)."""
+    protocol_info = {"sim_times": [[1.0, 1.0]], "params_to_change": {"A/I": [["up", "up"]]},
+                     "protocol_traces": {"up": {"t": [0.0, 1.0, 1.0], "values": [2.8, 2.8, 1.0]}}}
+    np.testing.assert_allclose(
+        prediction_plots.input_at(protocol_info, "A/I", 0, [0.0, 0.5, 1.0, 1.5, 2.0]), 2.8)
+
+
 def _points(obs, plot):
     parsed = _parse(obs)
     groups = prediction_plots.item_groups(parsed["gt_df"], parsed["prediction_info"])
