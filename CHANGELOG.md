@@ -7,9 +7,10 @@ next release; add to that section as you land a change.
 
 ## 0.9.3 — 2026-12-24
 
-Fixes CasADi calibrations that gave wrong results with no warning, and module CellML files that
-failed to generate. No input format, dependency or minimum-Python changes (Python >=3.10;
-`[emulation]` and `[all]` need <3.13). CUFLynx 0.8.0 pins it.
+Fixes CasADi calibrations that gave wrong results with no warning. Models now build offline and on
+Windows without long paths, and module CellML files that failed to generate now do. No input
+format, dependency or minimum-Python changes (Python >=3.10; `[emulation]` and `[all]` need
+<3.13). CUFLynx 0.8.0 pins it.
 
 ### Fixed
 
@@ -20,22 +21,6 @@ failed to generate. No input format, dependency or minimum-Python changes (Pytho
   `cmeta:id`), on the next line or in single quotes was not copied into the generated model,
   so generation failed with "requires component named ... which cannot be found" (#955).
   A component is now found by its start tag wherever `name` stands.
-
-## 0.9.2 — 2026-12-23
-
-Fixes two calibration errors that gave wrong results with no warning. No input format,
-dependency or minimum-Python changes (Python >=3.10; `[emulation]` and `[all]` need <3.13).
-Pairs with CUFLynx 0.8.0, which pins it.
-
-### Results that change
-
-- CasADi calibrations whose sub-experiments set different `params_to_change` values now
-  evaluate each sub-experiment at its own values, so their cost, gradient and best fit change.
-- In a model CA generated and PhLynx sent back, `<instance>/<param>` now sets that instance's
-  parameter, where before it failed or set another instance's.
-
-### Fixed
-
 - **A model builds offline from a module library you give, on first use.** With an empty cache
   and no network, building a model failed with "could not download module library" even when
   `module_library_dirs` or `external_modules_dir` named a library. It now warns
@@ -57,6 +42,22 @@ Pairs with CUFLynx 0.8.0, which pins it.
   module library. It reads no modules, but resolving it looked up the pinned physiome-modules
   release, so with an empty cache and no network it failed with "could not download". It now
   never asks for the release.
+
+## 0.9.2 — 2026-12-23
+
+Fixes two calibration errors that gave wrong results with no warning. No input format,
+dependency or minimum-Python changes (Python >=3.10; `[emulation]` and `[all]` need <3.13).
+Pairs with CUFLynx 0.8.0, which pins it.
+
+### Results that change
+
+- CasADi calibrations whose sub-experiments set different `params_to_change` values now
+  evaluate each sub-experiment at its own values, so their cost, gradient and best fit change.
+- In a model CA generated and PhLynx sent back, `<instance>/<param>` now sets that instance's
+  parameter, where before it failed or set another instance's.
+
+### Fixed
+
 - CasADi calibrations (`casadi_python`, with `do_ad` or a gradient optimiser) evaluated every
   sub-experiment at the last sub-experiment's `params_to_change` values when they differed
   between sub-experiments, giving a wrong cost and gradient with no warning. Each
