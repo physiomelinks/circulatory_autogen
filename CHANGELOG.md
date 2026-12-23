@@ -14,6 +14,8 @@ next release; add to that section as you land a change.
   `cmeta:id`), on the next line or in single quotes was not copied into the generated model,
   so generation failed with "requires component named ... which cannot be found" (#955).
   A component is now found by its start tag wherever `name` stands.
+- Setting a parameter to a value that is not a number with `solve_ivp` failed with `NameError:
+  name 'JJ' is not defined` (#986). The error now names the parameter and the value.
 
 ## 0.9.2 — 2026-12-23
 
