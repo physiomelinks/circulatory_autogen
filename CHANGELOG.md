@@ -9,6 +9,11 @@ next release; add to that section as you land a change.
 
 - A model's own CellML derivation that reads a global written `global/X` now reads its value,
   so the derivation's outputs and the best fit change.
+- **CasADi calibrations with a grouped row were wrong; run them again.** This affects
+  `casadi_python` with `do_ad: true` and a `params_for_id` row that names several parameters for
+  one value, in 0.3.0 to 0.9.2 (#961). From the second evaluation on, the cost, its gradient and the
+  observable sensitivities used wrong values for some parameters, so the best fit and its
+  reported cost were wrong. Modifiers, other solvers and `do_ad: false` were right.
 
 ### Fixed
 
@@ -21,6 +26,10 @@ next release; add to that section as you land a change.
 - Generation failed with `UnboundLocalError` for a module whose CellML file has a comment
   containing the word "component" above its first component (#946). The header is now
   skipped up to the first `<component name`.
+- A module CellML file whose `<component>` gave `name` after another attribute (`id`,
+  `cmeta:id`), on the next line or in single quotes was not copied into the generated model,
+  so generation failed with "requires component named ... which cannot be found" (#955).
+  A component is now found by its start tag wherever `name` stands.
 
 ## 0.9.2 — 2026-12-23
 
