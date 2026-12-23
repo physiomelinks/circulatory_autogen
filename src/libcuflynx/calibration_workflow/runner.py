@@ -763,6 +763,22 @@ class _Run:
                     f'step "{needed_by}" needs the result of "{step_id}", but "{source}", which '
                     f'it took something from, ran again after it. Run the workflow from '
                     f'"{step_id}": {_from_step_hint(step_id)}.')
+        return self._with_current_params_for_id(result, step_id)
+
+    def _with_current_params_for_id(self, result, step_id):
+        '''``result`` with each ``params_for_id_used`` outside the step's directory (the step's
+        input file, or the one its reduction wrote) read from where the workflow has that file
+        now, so it is found after the study was moved. Its content is the one the step ran
+        with: ``changed_inputs`` compared it.'''
+        step = self.workflow.step(step_id)
+        records = [(step, result)]
+        if step.kind == 'shared_fit':
+            records = [(part, result['parts'][part.part_id]) for part in step.parts]
+        inside = os.path.join(self.step_dir(step_id), '')
+        for owner, record in records:
+            used = record.get('params_for_id_used')
+            if used and not used.startswith(inside):
+                record['params_for_id_used'] = self.params_for_id_of(owner)
         return result
 
     # -- what a step gets from earlier steps ---------------------------------------------
