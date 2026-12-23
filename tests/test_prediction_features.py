@@ -1172,3 +1172,63 @@ def test_save_prediction_data_outputs_are_stable(
         else:
             with open(got_path, 'rb') as g, open(want_path, 'rb') as w:
                 assert g.read() == w.read(), name
+
+
+@pytest.mark.integration
+@pytest.mark.slow
+@pytest.mark.mpi
+def test_evaluate_features_matches_the_cost_path_on_every_segment(
+        base_user_inputs, resources_dir, temp_output_dir, temp_generated_models_dir, mpi_comm,
+        tmp_path):
+    """``CVS0DParamID.evaluate_features`` (#546): each constant data_item over its own segment,
+    the same numbers the cost path gives (get_cost_obs_and_pred_from_params, then
+    get_obs_output_dict per segment), plus the scalar prediction items; the series and
+    operation-less items are left out. Experiment 1 runs 2 s from x = 2, then 3 s."""
+    items = [
+        {"data_item_name": "x_mean_pred", "operands": ["benchmark/x"], "unit": "dimensionless",
+         "experiment_idx": 1, "subexperiment_idx": 0, "operation": "mean",
+         "data_type": "constant", "value": 1.0, "std": 0.1},
+        {"data_item_name": "x_trace_pred", "operands": ["benchmark/x"], "unit": "dimensionless",
+         "experiment_idx": 1}]
+    obs_path, doc = _validation_obs(tmp_path, resources_dir, exp1_sim_times=(2.0, 3.0),
+                                    prediction_items=items)
+    doc['data_items'] += [
+        {"data_item_name": "x_max_sub0", "operands": ["benchmark/x"], "unit": "dimensionless",
+         "experiment_idx": 1, "subexperiment_idx": 0, "operation": "max",
+         "data_type": "constant", "value": 2.0, "std": 0.1},
+        {"data_item_name": "x_max_sub1", "operands": ["benchmark/x"], "unit": "dimensionless",
+         "experiment_idx": 1, "subexperiment_idx": 1, "operation": "max",
+         "data_type": "constant", "value": 1.1, "std": 0.1}]
+    with open(obs_path, 'w') as f:
+        json.dump(doc, f)
+    config = _benchmark_config(base_user_inputs, resources_dir, temp_output_dir,
+                               temp_generated_models_dir, obs_path)
+    _generate(config, mpi_comm)
+    pid = CVS0DParamID.init_from_dict(config)
+    p, q = 0.5, 1.0                           # x < 2 decays, so max is the segment's start
+    features = pid.evaluate_features([p, q])
+
+    engine = pid.param_id
+    names = [str(n) for n in engine.obs_info['data_item_names']]
+    _, operands, _ = engine.get_cost_obs_and_pred_from_params(np.array([p, q]))
+    num_sub = engine.protocol_info['num_sub_per_exp']
+    expected = {}
+    with engine.accumulating_temp_results():
+        for exp_idx, n_sub in enumerate(num_sub):
+            for sub_idx in range(n_sub):
+                with engine.evaluating_segment(exp_idx, sub_idx):
+                    obs = engine.get_obs_output_dict(operands[sum(num_sub[:exp_idx]) + sub_idx])
+                for k, JJ in enumerate(engine.obs_info['const_idx_to_obs_idx']):
+                    if (int(engine.obs_info['experiment_idxs'][JJ]),
+                            int(engine.obs_info['subexperiment_idxs'][JJ])) == (exp_idx, sub_idx):
+                        expected[names[JJ]] = float(obs['const'][k])
+
+    assert set(features) == {'benchmark/x', 'benchmark/y', 'x_max_sub0', 'x_max_sub1',
+                             'x_mean_pred'}
+    for name, value in expected.items():
+        assert features[name] == pytest.approx(value, rel=1e-12), name
+    assert features['x_max_sub0'] == pytest.approx(2.0, abs=2e-3)
+    assert features['x_max_sub1'] == pytest.approx(_x_exp1(p, 2.0), abs=2e-3)
+    assert features['x_mean_pred'] == pytest.approx(
+        np.mean(_x_exp1(p, np.arange(0, 2.0 + 1e-9, 0.05))), abs=2e-2)
+    assert set(pid.evaluate_features([p, q], prediction_items=False)) == set(expected)

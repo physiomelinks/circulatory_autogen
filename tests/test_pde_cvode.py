@@ -296,3 +296,34 @@ def test_a_point_value_between_an_end_node_and_its_face_meets_the_boundary_condi
         errors.append(abs(float(value.subs(nodes)) - math.cos(math.pi * x / 2.0)))
         spacings.append(2.0 / n)
     assert min(observed_orders(spacings, errors)) > 1.7, errors
+
+
+def test_a_point_value_reading_a_membrane_output_refuses_sensitivities(tmp_path):
+    '''A point value of a membrane output reads it from the last evaluation of the rates, so a cpp model
+    with one has no forward sensitivities (their difference quotients would read it at other states); the
+    relay's V_tip, of a field, keeps them.'''
+    import json
+    import types
+    from libcuflynx.generators.cpp.generator import CVS0DCppGenerator
+    from libcuflynx.pde.cvode import NodeCode
+
+    doc = json.load(open(os.path.join(COUPLING_MODULES, 'relay_fibre_pde.json')))
+    for m in doc['membranes']:
+        m['cellml'] = os.path.normpath(os.path.join(COUPLING_MODULES, m['cellml']))
+    doc['point_values'].append({'name': 'I_tip', 'expression': 'I_ion',
+                                'point': {'domain': 'fibre', 'coordinates': ['L']}})
+    path = tmp_path / 'relay_fibre_pde.json'
+    path.write_text(json.dumps(doc))
+    pde = load_pde_definition(str(path)).with_values(RELAY_VALUES)
+    code = NodeCode(FiniteDifference.from_cells(pde, 10).discretise())
+    assert code.lagged_point_values == ['I_tip']
+
+    def why(*modules):
+        return CVS0DCppGenerator._no_sensitivities(types.SimpleNamespace(solver='CVODE'), (), {}, (), (), (), modules)
+    assert why(types.SimpleNamespace(row='fibre_A', code=code)).startswith(
+        'point value fibre_A/I_tip reads a membrane output from the previous evaluation')
+    doc['point_values'].pop()
+    path.write_text(json.dumps(doc))
+    relay = NodeCode(FiniteDifference.from_cells(load_pde_definition(str(path)).with_values(RELAY_VALUES), 10)
+                     .discretise())
+    assert relay.lagged_point_values == [] and why(types.SimpleNamespace(row='fibre_A', code=relay)) == ''

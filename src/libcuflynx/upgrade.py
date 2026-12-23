@@ -202,7 +202,7 @@ def _version_entries(module_library_dirs):
                                                      _list_flat, _list_recursive)
     from libcuflynx.utilities.library_download import pinned_library_dir
     from libcuflynx.utilities.paths import default_module_config_user_dir
-    pinned = pinned_library_dir()
+    pinned = pinned_library_dir(optional=bool(module_library_dirs))
     files = []
     for directory in list(module_library_dirs) + ([pinned] if pinned else []):
         files += _list_recursive(directory, _is_library_config_json)

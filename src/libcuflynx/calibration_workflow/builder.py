@@ -50,6 +50,7 @@ import importlib
 import inspect
 import json
 import os
+from libcuflynx.utilities import atomic_files
 import re
 import shutil
 import subprocess
@@ -1265,8 +1266,9 @@ class WorkflowBuilder:
                 if named:
                     problems.append(
                         f'{label} ({os.path.basename(model.module_array)}) names '
-                        f'parameterisation "{named[1]}" of the module {named[0]}, which comes '
-                        f'from a module library, and the workflow names no library: pass '
+                        f'parameterisation "{named[1]}" of the module {named[0]}, which the '
+                        f'pinned physiome-modules release (if any) does not have, and the '
+                        f'workflow names no module library: pass '
                         f'module_library_dirs=[<the library\'s directory>] to '
                         f'WorkflowBuilder(...).')
                     break
@@ -2138,7 +2140,7 @@ class _RunLog:
         self._file.close()
         step_dir = os.path.join(self.output_dir, self._step)
         os.makedirs(step_dir, exist_ok=True)
-        os.replace(self._running(self._step), os.path.join(step_dir, STEP_LOG))
+        atomic_files.replace(self._running(self._step), os.path.join(step_dir, STEP_LOG))
         self._step, self._file = None, None
 
     def line(self, line, always=False):
@@ -2289,7 +2291,7 @@ def _write_if_changed(path, text):
     tmp = f'{path}.{os.getpid()}.tmp'    # one per process: several ranks may write at once
     with open(tmp, 'w', encoding='utf-8') as f:
         f.write(text)
-    os.replace(tmp, path)
+    atomic_files.replace(tmp, path)
     return True
 
 

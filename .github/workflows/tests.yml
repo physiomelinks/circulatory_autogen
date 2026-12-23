@@ -8,10 +8,11 @@ on:
   workflow_dispatch:
 
 env:
-  # MPI (UCX) must not open the runner's InfiniBand device: on some runner VMs (Azure MANA,
-  # mana_0) it fails and MPI_Init aborts before any test runs. Every job runs on one machine:
-  # shared memory and TCP.
-  UCX_TLS: self,sm,tcp
+  # MPI (UCX) must not open the runner's network devices: on some runner VMs (Azure MANA,
+  # mana_0) the InfiniBand device fails, and a card reporting speed 0 makes UCX's tcp transport
+  # fail ("invalid bandwidth 0.00"); either way MPI_Init aborts before any test runs. Every job
+  # runs its MPI ranks on one machine, so shared memory is enough.
+  UCX_TLS: self,sm
 
 # All workflows pin ubuntu-24.04: the PyPI libcellml wheel needs libxml2.so.2, which ubuntu-latest
 # (26.04) does not have.
@@ -673,6 +674,20 @@ jobs:
         python -m pytest tests/test_batched_c_solver.py tests/test_cvodes_batched_c_solver.py `
           -p no:xdist -v --tb=short --durations=10 --junitxml=junit-windows.xml
 
+    # Long paths are off on a default Windows install, whatever the runner image sets, so the
+    # pinned module library is downloaded and read with them off: a new process reads the setting.
+    - name: Turn Windows long paths off
+      shell: pwsh
+      run: |
+        Set-ItemProperty -Path HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem -Name LongPathsEnabled -Value 0
+        Get-ItemProperty -Path HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem -Name LongPathsEnabled
+
+    - name: Download and read the pinned module library with long paths off
+      env:
+        CUFLYNX_DEFAULT_CACHE_CHECK: "1"
+      run: |
+        python -m pytest tests/test_library_download.py -k default_cache -p no:xdist -v -s --tb=short
+
     - name: Upload test results
       if: always()
       uses: actions/upload-artifact@v4
@@ -697,8 +712,8 @@ jobs:
         # `misc` takes the slowest files that would otherwise be in `rest`, about half its time.
         # The four workflow-* and models groups take the rest of it: `rest` alone was 25 min
         # on 3.10, and is about 4 now, each of the four 4-6.
-        shard: [rest, autogeneration, module-arrays, simulation, cpp, misc, solver-matrix,
-                workflow-steps, workflow-builds, workflow-outputs, models]
+        shard: [rest, interactive, autogeneration, module-arrays, simulation, cpp, misc,
+                solver-matrix, workflow-steps, workflow-builds, workflow-outputs, models]
         # 3.9 is gone: numpy, scipy, matplotlib, scikit-learn and numdifftools all declare
         # requires-python >=3.10, so a 3.9 job either resolved older pins than any real user
         # gets or failed to resolve at all -- testing a configuration the dependency tree no

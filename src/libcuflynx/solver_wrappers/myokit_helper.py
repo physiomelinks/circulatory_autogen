@@ -1,4 +1,5 @@
 import os
+from libcuflynx.utilities import atomic_files
 import copy
 import logging
 import time
@@ -121,7 +122,7 @@ def write_flattened_cellml(prepared_path, model_string):
             wf.write(model_string)
             wf.flush()
             os.fsync(wf.fileno())
-        os.replace(staging_path, prepared_path)
+        atomic_files.replace(staging_path, prepared_path)
     except Exception:
         try:
             os.remove(staging_path)

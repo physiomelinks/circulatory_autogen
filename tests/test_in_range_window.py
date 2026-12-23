@@ -43,3 +43,15 @@ def test_windowed_spike_rate_uses_the_window_length():
     V[[2, 4]] = 10.0
     assert ops.calc_spike_count_windowed(t, V, start_frac=0.0, end_frac=0.5) == 2.0
     assert ops.calc_spike_frequency_windowed(t, V, start_frac=0.0, end_frac=0.5) == pytest.approx(2 / 0.5)
+
+
+def test_spike_count_min_gap_counts_a_shoulder_once():
+    # 0.1 ms samples: a spike at 10 ms with a second peak 0.5 ms later, and a spike at 30 ms.
+    t = np.arange(500) * 1e-4
+    V = np.full(500, -60.0)
+    V[[100, 105, 300]] = [30.0, 20.0, 30.0]
+    assert ops.calc_spike_count_windowed(t, V) == 3.0
+    assert ops.calc_spike_count_windowed(t, V, min_gap_s=0.002) == 2.0
+    # The gap applies within the window, and one below the sample step changes nothing.
+    assert ops.calc_spike_count_windowed(t, V, end_frac=0.5, min_gap_s=0.002) == 1.0
+    assert ops.calc_spike_count_windowed(t, V, min_gap_s=1e-6) == 3.0

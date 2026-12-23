@@ -8,6 +8,9 @@
     "new test should take under 60 s. Checked by tests/test_ci_shards.py."
   ],
   "main": {
+    "interactive": [
+      "tests/interactive_tests/test_interactive_tutorial_notebooks.py"
+    ],
     "autogeneration": [
       "tests/test_autogeneration.py"
     ],

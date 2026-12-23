@@ -339,7 +339,7 @@ def _relay_reference(times):
         assert sol.success
         pieces.append(sol.sol)
         y = sol.y[:, -1]
-    ref = np.array([pieces[t > STIM['t_stim_end']](t) for t in times])
+    ref = np.array([pieces[int(t > STIM['t_stim_end'])](t) for t in times])
     return names, ref[:, :n], ref[:, n:]
 
 

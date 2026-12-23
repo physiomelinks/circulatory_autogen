@@ -241,6 +241,9 @@ Some observables are not known as a single number plus a standard deviation. A m
 | `kernel_density_estimation` | `{"data_points": [...]}` | a smooth density fitted to the measured points, with no assumption about how many modes there are |
 | `multimodal_gaussian` | `{"means": [...], "stds": [...], "scales": [...]}` | a named mixture of gaussians (`scales` must sum to 1) |
 | `poisson_MLE` | `{"k": <count>}` | a Poisson likelihood, where the model output is the rate |
+| `distribution_MLE` | `{"family": "poisson_mixture", "w": 0.7, "mean1": 0.5, "mean2": 6.0}` | a distribution over many cells: `gaussian`, `poisson`, `negative_binomial`, `poisson_mixture` or `rate_histogram`, with parameters named in `libcuflynx/funcs/distribution_families.py` |
+
+`libcuflynx.funcs.distribution_families` estimates these distributions from one value per cell: `estimate(family, values)`, `leave_one_out(family, values)` to compare count families, and `default_count_family(n_cells)`. With `distribution_MLE`, `"cost_kwargs": {"absent_at": 50}` scores a feature such as the spike peak only when the model has it: an output at or above that value costs 0. That is also what a Gaussian costs at its mean, so a model whose spike peak is far off scores better on that item by not spiking: score whether the feature happens too, for example with the spike count's distribution.
 
 The observable itself is still an ordinary **constant**: the model produces one scalar, exactly as for `gaussian_MLE`. Only what it is compared against differs, and that follows from `cost_type`.
 
@@ -1276,7 +1279,9 @@ git: `cuflynx_study.keep_one_copy('<W>')` (CUFLynx: **Keep one copy of each inpu
 dir) records `"copies": "one"` in `inputs/index.json`. Then an input inside `<W>`, or inside a
 study nested in it, is used where it is; one outside it has one folder,
 `inputs/<kind>/<its name>/`, overwritten when it changes; and a calibration workflow inside it
-is not packed. Commit after a run to keep that run's inputs.
+is not packed. Commit after a run to keep that run's inputs. Each run's entry in the manifest
+records `git` when the run starts: the `commit`, and in `dirty` each input file that differed
+from it then, with its sha256. An empty `dirty` means that commit holds exactly what the run read.
 
 An output written outside the working dir, such as an `sa_options` `output_dir` set to an
 absolute path elsewhere, is allowed but does not travel with the working dir: a zip of the
@@ -1347,6 +1352,22 @@ generate_with_new_architecture(False, dict(inp, model_type='cellml',
 | `study_name` | `file_prefix` | names the manifest; two studies can share one working dir |
 | `write_cuflynx_study` | `true` | `false` writes no manifest and copies nothing; sensitivity output and the dated user_inputs go where `cuflynx_study_copy_inputs: false` puts them |
 | `cuflynx_study_copy_inputs` | `true` | `false` copies nothing: the manifest names each input outside the working dir by its absolute path and records the working dir as `study_dir`; sensitivity output defaults to `sensitivity_outputs/<file_prefix>_SA_results` and the dated `user_inputs_<yymmdd>.yaml` goes in `resources_dir` |
+
+### The features at a parameter vector
+
+`CVS0DParamID.evaluate_features(param_vals)` simulates the protocol once at `param_vals` (the
+optimiser's vector, as `get_best_param_vals()` returns it) and returns `{data_item_name: value}`
+for every constant data_item, each over its own experiment and sub-experiment and with
+references to other items resolved, as the cost evaluates it. Prediction items that reduce to a
+number (those with an `operation`) are included too; pass `prediction_items=False` to leave them
+out. Series items are not features and are left out. A failed simulation gives `nan` for every
+value.
+
+```python
+pid = CVS0DParamID.init_from_dict(inp)
+features = pid.evaluate_features(pid.get_best_param_vals())
+# {'MAP': 92.8, 'CO': 5.1, ...}
+```
 
 ### The calibrated model
 

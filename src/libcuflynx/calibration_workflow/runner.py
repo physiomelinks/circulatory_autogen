@@ -50,6 +50,7 @@ import glob
 import hashlib
 import json
 import os
+from libcuflynx.utilities import atomic_files
 import shutil
 import tempfile
 import time
@@ -69,7 +70,7 @@ from libcuflynx.calibration_workflow.generate import (UnsetModelParameters, gene
 from libcuflynx.calibration_workflow.protocol_factors import has_factors, resolve_factors
 from libcuflynx.calibration_workflow.resolve import (CalibratedParameter, shared_fit_names,
                                                      read_calibrated_parameters,
-                                                     resolve_workflow,
+                                                     resolve_workflow, reads_module_library,
                                                      check_merged_once)
 from libcuflynx.calibration_workflow.select import (UnsetParametersError, protocol_values,
                                                     step_input_paths, write_step_inputs)
@@ -441,7 +442,7 @@ def _write_json(path, obj):
     tmp = path + '.tmp'
     with open(tmp, 'w') as f:
         json.dump(obj, f, indent=1)
-    os.replace(tmp, path)
+    atomic_files.replace(tmp, path)
 
 
 def _read_json(path):
@@ -610,10 +611,20 @@ class _Run:
         return read_step_result(path)
 
     def library_input(self):
-        '''The ``module_library`` entry of a step's inputs, read once a run.'''
+        '''The ``module_library`` entry of a step's inputs, read once a run: the libraries the
+        workflow names, else the pinned physiome-modules release its modules come from. A
+        workflow of CellML or external files reads no library, so needs no download.'''
         dirs = self.workflow.module_library_dirs
         if not dirs:
-            return {}
+            if not reads_module_library(self.workflow):
+                return {}
+            from libcuflynx.utilities.library_download import pinned_library_dir
+            # beside external modules, as in ModuleSources, an unreachable release is a warning
+            pinned = pinned_library_dir(
+                optional=bool(self.workflow.settings.get('external_modules_dir')))
+            if pinned is None:
+                return {}
+            dirs = [pinned]
         if self._library_digest is None:
             self._library_digest = module_library_digest(dirs)
         return {LIBRARY_INPUT: {'path': os.pathsep.join(dirs), 'sha256': self._library_digest}}
@@ -1469,6 +1480,16 @@ class _Run:
                 record['distribution_dir'] = self._store_distribution(
                     step, outcome['uq_output_dir'], info, settings)
                 return record
+            from libcuflynx.identifiabilty_analysis.identifiabilityAnalysis import (
+                negative_curvature)
+            unconstrained = [names[i] for i in negative_curvature(outcome['covariance'])]
+            if unconstrained:
+                raise WorkflowStepError(step.id, f'the Laplace approximation at {list(at)} has a '
+                                                 f'covariance that is not positive definite: the '
+                                                 f'best fit is not a minimum along '
+                                                 f'{", ".join(unconstrained)}, so it cannot be '
+                                                 f'stored. Calibrate again (more calls) or fix '
+                                                 f'those parameters.')
             samples, dropped = laplace_samples(outcome['mean'], outcome['covariance'],
                                                parameters, _num_samples(settings))
             if samples.shape[0] < 2:
