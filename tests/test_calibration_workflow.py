@@ -102,6 +102,13 @@ def test_a_library_module_comes_from_the_pinned_release_when_no_library_is_named
             return 0
     run = _Run(resolved, str(tmp_path / 'run'), _Comm(), progress=None)
     assert run.library_input()[LIBRARY_INPUT]['path'] == library['modules']
+    # a result recorded before the pinned release was recorded is not library_changed; one
+    # recorded with another release is
+    inputs = run.inputs('fit_a')
+    old = {key: value for key, value in inputs.items() if key != LIBRARY_INPUT}
+    assert run.changed_inputs('fit_a', {'inputs': old}) == []
+    other = {**inputs, LIBRARY_INPUT: {**inputs[LIBRARY_INPUT], 'sha256': '0' * 64}}
+    assert run.changed_inputs('fit_a', {'inputs': other}) == [LIBRARY_INPUT]
     # a pinned release that cannot be downloaded says so
     unreachable = {'url': (tmp_path / 'offline.tar.gz').as_uri(), 'sha256': '0' * 64}
     monkeypatch.setenv(library_download.CACHE_ENV, str(tmp_path / 'cache'))
