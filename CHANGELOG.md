@@ -7,6 +7,11 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- **`null` in `params_to_change` is the parameter's own value**: the model's, or the calibrated
+  value when the parameter is calibrated. Before, a `null` entry stopped the run with an error on
+  every backend. The `CVODE_myokit` sensitivity (FSA) gradient now refuses a calibrated parameter
+  that `params_to_change` sets to a number, where it gave a wrong, non-zero gradient. AADC's
+  forward run still does not carry the state across sub-experiments (#943).
 - CasADi calibrations (`casadi_python`, with `do_ad` or a gradient optimiser) evaluated every
   sub-experiment at the last sub-experiment's `params_to_change` values when they differed
   between sub-experiments, giving a wrong cost and gradient with no warning. Each
