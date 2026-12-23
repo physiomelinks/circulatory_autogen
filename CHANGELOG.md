@@ -18,7 +18,8 @@ next release; add to that section as you land a change.
 - A calibration workflow's target was generated with the stored value of a parameter a CellML
   derivation sets, not the value at the best fit, and its generation failed when the
   parameters file gave a derivation's own parameter (`derivation_<name>/<symbol>`). The
-  target now gets the derived values, and leaves the derivations' own parameters out (#950).
+  target now gets the derived values, and leaves out the derivations' own parameters and a
+  global that only a derivation reads (#950).
 
 ## 0.9.2 — 2026-12-23
 

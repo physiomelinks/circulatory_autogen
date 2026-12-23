@@ -9,7 +9,7 @@ import shutil
 
 from libcuflynx.calibration_workflow.naming import STEP_VESSEL, host_model_name
 from libcuflynx.calibration_workflow.spec import WorkflowError
-from libcuflynx.derivations.core import OWN_PREFIX, copy_derivations
+from libcuflynx.derivations.core import OWN_PREFIX, copy_derivations, derivations_file_for
 from libcuflynx.utilities import parameters_file
 
 # the value generation writes for a parameter nothing gave one
@@ -120,6 +120,7 @@ def generate_module_array(model, work_dir, file_prefix, overrides=(), library_in
     os.makedirs(resources_dir, exist_ok=True)
     path = os.path.join(resources_dir, parameters_file.parameters_file_name(file_prefix))
     doc = parameters_file.read_parameters_file(model.parameters)
+    unembedded = None
     records = getattr(model, 'records', None)
     if records is not None:
         array = os.path.join(resources_dir, f'{file_prefix}_module_array.json')
@@ -135,9 +136,15 @@ def generate_module_array(model, work_dir, file_prefix, overrides=(), library_in
         if obs_data_path:
             copy_derivations(model.parameters, path, _copy_file)
         else:
-            # without its derivations, the model has none of their own parameters
+            # without its derivations, the model has none of their own parameters, and leaves
+            # out what only they read
             doc = {key: value for key, value in doc.items() if not key.startswith(OWN_PREFIX)}
+            derivations = derivations_file_for(model.parameters)
+            if os.path.isfile(derivations):
+                unembedded = derivations
     parameters_file.write_parameters_file(path, with_overrides(doc, overrides, f'{path}: '))
+    if unembedded:
+        library_inputs = dict(library_inputs or {}, unembedded_derivations=unembedded)
     return _generate(work_dir, resources_dir, file_prefix, model_type, solver, library_inputs,
                      model.label(), protocol, obs_data_path)
 

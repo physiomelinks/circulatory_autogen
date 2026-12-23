@@ -1117,9 +1117,10 @@ GAIN_CELLML = '''<?xml version="1.0" encoding="UTF-8"?>
   <component name="derivation">
     <variable name="K" units="dimensionless" initial_value="0"/>
     <variable name="frac" units="dimensionless" initial_value="0.8"/>
+    <variable name="H" units="dimensionless" initial_value="0"/>
     <variable name="k" units="dimensionless"/>
     <math xmlns="http://www.w3.org/1998/Math/MathML">
-      <apply><eq/><ci>k</ci><apply><times/><ci>frac</ci><ci>K</ci></apply></apply>
+      <apply><eq/><ci>k</ci><apply><times/><ci>frac</ci><ci>K</ci><ci>H</ci></apply></apply>
     </math>
   </component>
 </model>
@@ -1128,21 +1129,24 @@ GAIN_CELLML = '''<?xml version="1.0" encoding="UTF-8"?>
 
 @pytest.mark.integration
 def test_a_cellml_derivations_value_at_the_fit_reaches_the_target(library, tmp_path):
-    '''A step's CellML derivation sets C/k = frac K, from the input item K and its own fixed
-    constant frac, which the parameters file sets (derivation_k_C/frac); z = 2 + k q^2 = Z_C at
-    q = 2. The target, generated without the derivation, gets the derived k and leaves the
-    derivation's own parameter out (#950).'''
+    '''A step's CellML derivation sets C/k = frac K H, from the input item K, its own fixed
+    constant frac, which the parameters file sets (derivation_k_C/frac), and the global H = 1
+    that only it reads; z = 2 + k q^2 = Z_C at q = 2. The target, generated without the
+    derivation, gets the derived k and leaves out the derivation's own parameter and H (#950).'''
     arrays = library['arrays']
     os.makedirs(os.path.join(arrays, 'derivations'))
     with open(os.path.join(arrays, 'derivations', 'gain.cellml'), 'w') as f:
         f.write(GAIN_CELLML)
     _write_json(os.path.join(arrays, 'chain_derivations.json'), {'derivations': [
-        {'name': 'k_C', 'inputs': {'K': {'input_item': 'K'}}, 'fixed_constants': ['frac'],
+        {'name': 'k_C', 'inputs': {'K': {'input_item': 'K'}, 'H': {'parameter': 'H'}},
+         'fixed_constants': ['frac'],
          'outputs': {'k': 'C/k'}, 'cellml': 'derivations/gain.cellml'}]})
     parameters_path = os.path.join(arrays, 'chain_parameters.json')
     parameters = _read_json(parameters_path)
     parameters['derivation_k_C'] = {'frac': {'value': 0.5, 'units': 'dimensionless',
                                              'data_reference': 'for the test'}}
+    parameters.setdefault('global', {})['H'] = {'value': 1.0, 'units': 'dimensionless',
+                                                'data_reference': 'for the test'}
     _write_json(parameters_path, parameters)
     obs_path = os.path.join(arrays, 'data', 'chain_obs.json')
     obs = _read_json(obs_path)
@@ -1164,6 +1168,7 @@ def test_a_cellml_derivations_value_at_the_fit_reaches_the_target(library, tmp_p
               read_parameter_rows(result['target_model']['parameters_path'])}
     assert float(target[row['host_name']]['value']) == pytest.approx(k)
     assert not [name for name in target if 'derivation_' in name]
+    assert 'H' not in target
 
 
 @pytest.mark.unit
