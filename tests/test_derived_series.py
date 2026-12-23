@@ -546,6 +546,35 @@ def test_casadi_symbolic_cost_refuses_reject_if_true_and_best_fit_errors_simulat
     assert paths and all(os.path.isfile(path) for path in paths.values())
 
 
+@pytest.mark.integration
+@pytest.mark.solver
+def test_casadi_symbolic_cost_names_a_numpy_only_operation(temp_output_dir):
+    from libcuflynx.generators.PythonGenerator import PythonGenerator
+    model = PythonGenerator(os.path.join(_INPUTS, 'Lotka_Volterra_forced.cellml'),
+                            output_dir=str(temp_output_dir), module_name='lv_numpy_only',
+                            casadi_compat=True).generate()
+    info = {'solver': 'casadi_integrator', 'method': 'cvodes', 'max_step_size': 0.05}
+    pid = _lv_kwarg_param_id(temp_output_dir, model, 'casadi_python', info, False)
+    p = np.array([5.0, 0.2, 0.2, 3.0])
+    for operation, operands, kwargs in (
+            ('arrival_slope', [_LV + '*', 'time'], {'dx': 1.0}),
+            ('gaussian_delay_convolution', [_LV + 'x', 'time'],
+             {'delays': [_LV + 'gamma'], 'cvs': [0.2]}),
+            ('weighted_sum', [_LV + 'x'], {'weights': [2.0]})):
+        pid.protocol_info['derived_series'] = [
+            {'name': 'dx', 'operation': operation, 'operands': operands,
+             'operation_kwargs': kwargs}]
+        with pytest.raises(CAInputError, match=f"derived series 'dx'.*'{operation}'.*symbolic "
+                                               f"cost.*gradient-free"):
+            pid.get_cost_ca(p)
+    # a mistake in an entry is not blamed on CasADi
+    pid.protocol_info['derived_series'] = [
+        {'name': 'dx', 'operation': 'expression', 'operands': [],
+         'operation_kwargs': {'expr': 'g * q', 'g': _LV + 'gamma'}}]
+    with pytest.raises(CAInputError, match="derived series 'dx'.*'q' has no value here"):
+        pid.get_cost_ca(p)
+
+
 @pytest.mark.unit
 def test_refuse_derived_operands_needs_nothing_without_derived_series():
     """A protocol with no derived_series is not checked, so a stand-in without obs_info passes."""

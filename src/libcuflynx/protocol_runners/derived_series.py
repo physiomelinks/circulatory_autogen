@@ -15,13 +15,14 @@ operands. An entry's value may be a series or a scalar.
 - **operation_kwargs** values are passed as given, except a string, alone or in a list,
   naming an earlier entry (its value) or a string shaped like a model name (``comp/var`` or ``comp.var``) naming a
   parameter, in any spelling the solver accepts (its value in this sub-experiment:
-  ``params_to_change``, else the calibrated value, else the model's). Any other string is
-  passed as text; a ``comp/var`` name that is not in the model, or names a state, is refused.
+  ``params_to_change``, else the calibrated value, else the model's). Any other string, and
+  any kwarg the operation lists in its ``text_kwargs``, is passed as text; a ``comp/var`` name that is not in the model, or names a state, is refused.
   Under CasADi ``do_ad`` a calibrated parameter is its symbol, so the gradient includes it.
 - **reject_if_true**: a truthy value rejects the run; it then counts as a failed simulation
   (an infinite cost in calibration, NaN in Sobol SA).
 """
 import fnmatch
+import inspect
 import re
 
 import numpy as np
@@ -56,14 +57,23 @@ def _spellings(name):
     return [name, f'{bare}/{var}', f'{bare}_module/{var}']
 
 
+def _is_symbolic(value):
+    """Whether ``value``, or an entry of a list, is a CasADi symbol or expression."""
+    if isinstance(value, (list, tuple)):
+        return any(map(_is_symbolic, value))
+    return type(value).__module__.partition('.')[0] == 'casadi'
+
+
 def check_derived_series(entries, item_names=()):
     """Check an obs_data ``derived_series`` list beyond its schema; return it.
 
     Names are unique and distinct from the obs_data's items, and an operand or a string kwarg
     naming another entry names an earlier one (entries are evaluated in order).
     """
+    from libcuflynx.funcs import operation_funcs_user
     seen = []
     for idx, entry in enumerate(entries or []):
+        text = getattr(getattr(operation_funcs_user, entry['operation'], None), 'text_kwargs', ())
         name = entry['name']
         where = f"derived_series[{idx}] ({name!r})"
         if name in seen or name in item_names:
@@ -71,7 +81,7 @@ def check_derived_series(entries, item_names=()):
                                f"item; every name in an obs_data must be unique.")
         later = [entry_b['name'] for entry_b in entries[idx:]]
         refs = list(entry['operands']) + [
-            v for val in (entry.get('operation_kwargs') or {}).values()
+            v for key, val in (entry.get('operation_kwargs') or {}).items() if key not in text
             for v in (val if isinstance(val, list) else [val]) if isinstance(v, str)]
         for ref in refs:
             if ref in later:
@@ -167,6 +177,15 @@ class DerivedSeries:
             self._operands.append(operands)
         self.model_names = list(dict.fromkeys(model_names))
         self._funcs = [operation_funcs_dict[entry['operation']] for entry in entries]
+        for idx, (entry, func) in enumerate(zip(entries, self._funcs)):
+            try:
+                inspect.signature(func).bind(*entry['operands'],
+                                             **(entry.get('operation_kwargs') or {}))
+            except TypeError as err:
+                raise CAInputError(
+                    f"derived_series[{idx}] ({entry['name']!r}): its operands and "
+                    f"operation_kwargs do not fit the operation {entry['operation']!r}: "
+                    f"{err}.") from None
 
     def compute(self, model_values, param_values):
         """Every entry's value, by name, for one sub-experiment.
@@ -181,17 +200,26 @@ class DerivedSeries:
         """
         values = {}
         for entry, operands, func in zip(self.entries, self._operands, self._funcs):
-            args = []
-            for kind, ref in operands:
-                if kind == 'derived':
-                    args.append(values[ref])
-                elif kind == 'stack':
-                    args.append(np.vstack([np.asarray(model_values[n], dtype=float) for n in ref]))
-                else:
-                    args.append(model_values[ref])
-            kwargs = {key: self._kwarg(entry, val, values, param_values)
+            args = [values[ref] if kind == 'derived'
+                    else [model_values[n] for n in ref] if kind == 'stack' else model_values[ref]
+                    for kind, ref in operands]
+            text = getattr(func, 'text_kwargs', ())
+            kwargs = {key: val if key in text else self._kwarg(entry, val, values, param_values)
                       for key, val in (entry.get('operation_kwargs') or {}).items()}
-            value = func(*args, **kwargs)
+            try:
+                value = func(*[np.vstack([np.asarray(row, dtype=float) for row in arg])
+                               if kind == 'stack' else arg
+                               for (kind, _), arg in zip(operands, args)], **kwargs)
+            except CAInputError as err:
+                raise CAInputError(f"derived series {entry['name']!r}: {err}") from err
+            except Exception as err:
+                if not (_is_symbolic(args) or _is_symbolic(list(kwargs.values()))):
+                    raise
+                raise CAInputError(
+                    f"derived series {entry['name']!r}: the operation {entry['operation']!r} does "
+                    f"not work in CasADi's symbolic cost (gradient optimisers such as sp_minimize, "
+                    f"and do_ad). Use a gradient-free optimiser (CMA-ES, genetic_algorithm), or a "
+                    f"cellml model with do_ad false.") from err
             if entry.get('reject_if_true') and bool(np.any(value)):
                 raise RunRejected(f"derived series {entry['name']!r} rejected the run")
             values[entry['name']] = value

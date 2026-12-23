@@ -6,6 +6,8 @@ attributes, no comprehensions, so an expression in an input file can never run a
 import ast
 import operator
 
+import numpy as np
+
 from libcuflynx.errors import CAInputError
 
 
@@ -21,12 +23,21 @@ _BINARY = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
 _UNARY = {ast.UAdd: operator.pos, ast.USub: operator.neg}
 
 
+def _binary(op, left, right):
+    """``left op right``, with numpy's inf or NaN where Python's own numbers raise."""
+    try:
+        return op(left, right)
+    except (ZeroDivisionError, OverflowError):
+        with np.errstate(all='ignore'):
+            return float(op(np.float64(left), np.float64(right)))
+
+
 def eval_arithmetic(expr, names):
     """The value of ``expr`` with each name read from ``names``.
 
     Values may be numbers or numpy arrays (arithmetic is elementwise). A number in ``expr`` is a
-    float. A power that is not real, such as ``(-8) ** 0.5``, is NaN. Python's own errors of the
-    arithmetic (``ZeroDivisionError``, ``OverflowError``) pass through.
+    float. A power that is not real, such as ``(-8) ** 0.5``, is NaN; a division by zero or
+    an overflow is inf or NaN, as numpy gives.
 
     Raises:
         CAInputError: ``expr`` is not valid syntax, uses anything but the arithmetic above, or
@@ -44,7 +55,7 @@ def eval_arithmetic(expr, names):
         if isinstance(node, ast.UnaryOp) and type(node.op) in _UNARY:
             return _UNARY[type(node.op)](ev(node.operand))
         if isinstance(node, ast.BinOp) and type(node.op) in _BINARY:
-            return _BINARY[type(node.op)](ev(node.left), ev(node.right))
+            return _binary(_BINARY[type(node.op)], ev(node.left), ev(node.right))
         raise CAInputError(f"expression {expr!r}: {type(node).__name__} is not supported; use "
                            f"numbers, names, + - * / ** and brackets.")
 
