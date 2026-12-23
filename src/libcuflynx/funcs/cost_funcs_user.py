@@ -2,6 +2,7 @@ import numpy as np
 from scipy.special import gammaln
 
 from libcuflynx.errors import CAInputError
+from libcuflynx.funcs.distribution_families import log_probability as _log_probability
 from libcuflynx.param_id.differentiable import differentiable
 from libcuflynx.param_id.math_backend import make_math_backend, bind_backend
 
@@ -414,6 +415,29 @@ def poisson_MLE(output, prob_dist_params, weight, background_rate=0.0):
         cost = np.sum(cost) / np.size(cost)
 
     return float(cost)
+
+
+@is_MLE
+def distribution_MLE(output, prob_dist_params, weight, absent_at=None):
+    """Negative log probability of the model's output under a distribution over many cells.
+
+    ``prob_dist_params`` names a ``family`` and its parameters (``funcs/distribution_families.py``):
+    gaussian, poisson, negative_binomial, poisson_mixture or rate_histogram. ``poisson_MLE`` is the
+    other way round: it scores one observed count under a Poisson at the model's rate.
+
+    ``absent_at`` is for a feature the model may not have, such as the spike peak of a silent cell:
+    an output at or above it (the operation's ``no_spike_value``, or an emulator's approach to it)
+    costs 0, and the item says nothing about whether the model should have the feature.
+    """
+    y = np.ravel(output)
+    if y.size != 1:
+        raise ValueError(f"distribution_MLE scores one number per item, got {y.size}")
+    if absent_at is not None and float(y[0]) >= absent_at:
+        return 0.0
+    try:
+        return -float(_log_probability(prob_dist_params, float(y[0]))) * weight
+    except ValueError as error:
+        raise CAInputError(f"prob_dist_params for distribution_MLE in obs_data.json: {error}") from None
 
 
 @differentiable

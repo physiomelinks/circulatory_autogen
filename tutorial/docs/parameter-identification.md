@@ -241,6 +241,9 @@ Some observables are not known as a single number plus a standard deviation. A m
 | `kernel_density_estimation` | `{"data_points": [...]}` | a smooth density fitted to the measured points, with no assumption about how many modes there are |
 | `multimodal_gaussian` | `{"means": [...], "stds": [...], "scales": [...]}` | a named mixture of gaussians (`scales` must sum to 1) |
 | `poisson_MLE` | `{"k": <count>}` | a Poisson likelihood, where the model output is the rate |
+| `distribution_MLE` | `{"family": "poisson_mixture", "w": 0.7, "mean1": 0.5, "mean2": 6.0}` | a distribution over many cells: `gaussian`, `poisson`, `negative_binomial`, `poisson_mixture` or `rate_histogram`, with parameters named in `libcuflynx/funcs/distribution_families.py` |
+
+`libcuflynx.funcs.distribution_families` estimates these distributions from one value per cell: `estimate(family, values)`, `leave_one_out(family, values)` to compare count families, and `default_count_family(n_cells)`. With `distribution_MLE`, `"cost_kwargs": {"absent_at": 50}` scores a feature such as the spike peak only when the model has it: an output at or above that value costs nothing.
 
 The observable itself is still an ordinary **constant**: the model produces one scalar, exactly as for `gaussian_MLE`. Only what it is compared against differs, and that follows from `cost_type`.
 
