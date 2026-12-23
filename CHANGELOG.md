@@ -10,6 +10,10 @@ next release; add to that section as you land a change.
 - **Laplace uncertainties and local sensitivities from CasADi (`AD`) were wrong when the
   data comes from several sub-experiments; run them again.** Every observable got the
   sensitivities of the last sub-experiment. Costs, gradients and best fits were right (#970).
+- **`local_sensitivity_relative.csv` and `local_sensitivity_signed.csv` were wrong with every
+  solver when the data comes from several experiments or sub-experiments; run them again.**
+  Every observable was divided by its value in the first sub-experiment instead of its own
+  (#970).
 
 ### Fixed
 
