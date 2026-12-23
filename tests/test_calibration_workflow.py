@@ -77,6 +77,131 @@ def _merged(result):
 # --------------------------------------------------------------------------------------------
 
 @pytest.mark.unit
+def test_a_library_module_comes_from_the_pinned_release_when_no_library_is_named(
+        library, monkeypatch, tmp_path):
+    """A workflow of library modules that names no module library takes them from the pinned
+    physiome-modules release; with nothing pinned it is refused."""
+    from libcuflynx.utilities import library_download
+    pinned_library_dir = library_download.pinned_library_dir
+    raw = _read_json(library['twin_split'])
+    del raw['module_library_dirs']
+    _write_json(library['twin_split'], raw)
+    workflow = load_workflow(library['twin_split'])
+    assert workflow.module_library_dirs == []
+    # the test library stands in for the pinned release
+    monkeypatch.setattr(library_download, 'pinned_release', lambda: {'tag': 'test'})
+    monkeypatch.setattr(library_download, 'pinned_library_dir', lambda **_: library['modules'])
+    resolved = resolve_workflow(workflow)
+    assert set(resolved.steps) == {'fit_a', 'fit_b'}
+    # a step's results record the pinned release as their module library, so a new pin marks
+    # them library_changed
+    from libcuflynx.calibration_workflow.runner import LIBRARY_INPUT, _Run
+
+    class _Comm:
+        def Get_rank(self):
+            return 0
+    run = _Run(resolved, str(tmp_path / 'run'), _Comm(), progress=None)
+    assert run.library_input()[LIBRARY_INPUT]['path'] == library['modules']
+    # a result recorded before the pinned release was recorded is not library_changed; one
+    # recorded with another release is
+    inputs = run.inputs('fit_a')
+    old = {key: value for key, value in inputs.items() if key != LIBRARY_INPUT}
+    assert run.changed_inputs('fit_a', {'inputs': old}) == []
+    other = {**inputs, LIBRARY_INPUT: {**inputs[LIBRARY_INPUT], 'sha256': '0' * 64}}
+    assert run.changed_inputs('fit_a', {'inputs': other}) == [LIBRARY_INPUT]
+    # a pinned release that cannot be downloaded says so
+    unreachable = {'url': (tmp_path / 'offline.tar.gz').as_uri(), 'sha256': '0' * 64}
+    monkeypatch.setenv(library_download.CACHE_ENV, str(tmp_path / 'cache'))
+    monkeypatch.setattr(library_download, 'pinned_release', lambda: unreachable)
+    monkeypatch.setattr(library_download, 'pinned_library_dir', pinned_library_dir)
+    with pytest.raises(library_download.LibraryDownloadError, match='could not download'):
+        resolve_workflow(workflow)
+    monkeypatch.setattr(library_download, 'pinned_release', lambda: None)
+    monkeypatch.setattr(library_download, 'pinned_library_dir', lambda **_: None)
+    with pytest.raises(WorkflowError, match='pins no physiome-modules release'):
+        resolve_workflow(workflow)
+
+
+@pytest.mark.unit
+def test_a_cellml_workflow_runs_offline_without_the_pinned_release(monkeypatch, tmp_path):
+    """A workflow on a plain CellML model that names no module library reads no module
+    library: with an empty cache and the download failing, it resolves, plans and records no
+    module_library, and the pinned release is never asked for."""
+    from libcuflynx.calibration_workflow import cellml_model
+    from libcuflynx.calibration_workflow.runner import _Run
+    from libcuflynx.utilities import library_download
+    data = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'workflow_parity')
+    lv = tmp_path / 'lv'
+    shutil.copytree(data, lv)
+    monkeypatch.setenv(library_download.CACHE_ENV, str(tmp_path / 'cache'))
+    unreachable = {'url': (tmp_path / 'offline.tar.gz').as_uri(), 'sha256': '0' * 64}
+    monkeypatch.setattr(library_download, 'pinned_release', lambda: unreachable)
+    with pytest.raises(library_download.LibraryDownloadError):
+        library_download.pinned_library_dir()    # the download does fail
+
+    def asked(release):
+        raise AssertionError(f'the workflow asked for the pinned release {release}')
+    monkeypatch.setattr(library_download, 'library_dir', asked)
+    model = cellml_model('lotka_volterra.cellml')
+    path = lv / 'workflow.json'
+    _write_json(str(path), {'schema_version': 1, 'workflow_name': 'lv', 'target': model,
+                            'settings': {'param_id_method': 'CMA-ES'},
+                            'steps': [{'id': 'fit', 'model': model,
+                                       'obs_data': 'lv_obs_data.json',
+                                       'params_for_id': 'lv_params_for_id.json'}]})
+    resolved = resolve_workflow(load_workflow(str(path)))
+    assert set(resolved.steps) == {'fit'}
+    plan_workflow(str(path))
+
+    class _Comm:
+        def Get_rank(self):
+            return 0
+    run = _Run(resolved, str(tmp_path / 'run'), _Comm(), progress=None)
+    assert run.library_input() == {}
+
+
+@pytest.mark.unit
+def test_a_workflow_on_external_modules_runs_offline_without_the_pinned_release(
+        library, monkeypatch, tmp_path):
+    """A module-array workflow whose modules are all in settings.external_modules_dir, with no
+    module_library_dirs: offline with an empty cache it resolves, plans and records no
+    module_library, warning that the pinned release is unavailable, as ModuleSources does."""
+    from libcuflynx.calibration_workflow.runner import _Run
+    from libcuflynx.utilities import library_download
+    ext = tmp_path / 'ext'
+    ext.mkdir()
+    for path in glob.glob(os.path.join(library['modules'], '**', '*'), recursive=True):
+        if os.path.isfile(path) and f'{os.sep}lin_' in path \
+                and path.endswith(('.cellml', '_config.json')):
+            name = os.path.basename(path)
+            if (ext / name).exists() and (ext / name).read_text() != open(path).read():
+                name = os.path.relpath(path, library['modules']).replace(os.sep, '_')
+            shutil.copy(path, ext / name)
+    folder = os.path.dirname(library['chain_array'])
+    raw = _read_json(library['chain_array'])
+    del raw['module_library_dirs']
+    raw['settings']['external_modules_dir'] = str(ext)
+    for array in glob.glob(os.path.join(folder, '*_module_array.json')):
+        _write_json(array, [{k: v for k, v in e.items() if k != 'parameterisation'}
+                            for e in _read_json(array)])
+    path = os.path.join(folder, 'ext.json')
+    _write_json(path, raw)
+    monkeypatch.setenv(library_download.CACHE_ENV, str(tmp_path / 'cache'))
+    monkeypatch.setattr(library_download, 'pinned_release', lambda: {
+        'url': (tmp_path / 'offline.tar.gz').as_uri(), 'sha256': '0' * 64})
+    with pytest.warns(library_download.PinnedLibraryUnavailableWarning):
+        resolved = resolve_workflow(load_workflow(path))
+        plan_workflow(path)
+
+    class _Comm:
+        def Get_rank(self):
+            return 0
+    run = _Run(resolved, str(tmp_path / 'run'), _Comm(), progress=None)
+    with pytest.warns(library_download.PinnedLibraryUnavailableWarning):
+        assert run.library_input() == {}
+
+
+@pytest.mark.unit
 def test_a_step_names_its_files_relative_to_the_workflow(library):
     workflow = load_workflow(library['twin_split'])
     assert workflow.target == Target('twin', 'v1', 'split')
