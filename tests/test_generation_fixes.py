@@ -677,6 +677,21 @@ def test_a_component_with_no_name_is_refused():
                                                'm.cellml')
 
 
+@pytest.mark.unit
+@pytest.mark.parametrize('text, expected', [
+    ('<model name="m"><component name="a">A</component><component name="b">B</component></model>',
+     [('a', '<component name="a">A</component>'), ('b', '<component name="b">B</component>')]),
+    ('<model name="m">\n  <component name="a">A</component> <component name="b">B</component>\n'
+     '</model>\n',
+     [('a', '  <component name="a">A</component> '), ('b', '<component name="b">B</component>\n')]),
+])
+def test_components_sharing_a_line_are_split_at_their_tags(text, expected):
+    """A component whose start tag follows other text on its line starts at the tag, so a
+    one-line file or two components on one line split exactly (#955)."""
+    from libcuflynx.generators.CVSCellMLGenerator import CVS0DCellMLGenerator
+    assert CVS0DCellMLGenerator._component_chunks(text) == expected
+
+
 def test_a_module_file_with_no_component_adds_nothing(tmp_path):
     """A modules file holding no component, only a comment (an external_api module), is
     skipped when the modules file is written."""

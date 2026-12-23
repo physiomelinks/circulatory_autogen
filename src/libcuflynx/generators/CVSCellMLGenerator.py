@@ -687,8 +687,8 @@ class CVS0DCellMLGenerator(object):
     @classmethod
     def _component_chunks(cls, text, where=''):
         '''``(component name, text)`` of each component of a module file's CellML ``text``:
-        from the line its start tag begins on up to the next component's, the last up to the
-        closing ``</model>``. The header (xml, ``<model>``, comments, which may mention
+        from its start tag (or the start of its line, when only whitespace stands before the tag)
+        up to the next component's, the last up to the closing ``</model>``. The header (xml, ``<model>``, comments, which may mention
         "component") is skipped; a file with no component (an external_api module) has none.'''
         end = text.rfind('</model>')
         end = len(text) if end < 0 else end
@@ -699,7 +699,10 @@ class CVS0DCellMLGenerator(object):
             name = cls._name_attribute_re.search(match.group(0))
             if name is None:
                 raise CAInputError(f'{where}: a <component> has no name: {match.group(0)}')
-            starts.append((text.rfind('\n', 0, match.start()) + 1, name.group(1) or name.group(2)))
+            # from the start of the tag's line when only whitespace stands before it there
+            line_start = text.rfind('\n', 0, match.start()) + 1
+            start = line_start if not text[line_start:match.start()].strip() else match.start()
+            starts.append((start, name.group(1) or name.group(2)))
         return [(name, text[start:(starts[i + 1][0] if i + 1 < len(starts) else end)])
                 for i, (start, name) in enumerate(starts)]
 
