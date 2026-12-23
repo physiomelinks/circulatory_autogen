@@ -7,6 +7,12 @@ next release; add to that section as you land a change.
 
 ### Added
 
+- `estimate_distribution`, a workflow step that estimates a distribution over many cells for each
+  feature of a template obs_data (the declared protocol and items) from the cells' own obs_data,
+  and writes the obs_data that later steps name as their `obs_data_from`. It runs no model. It
+  also writes each cell's value, each count family's leave-one-out score, the recorded against
+  the simulated input, and a figure. `WorkflowBuilder.add_estimate_distribution`.
+- An emulator's cost-weighted metric weights a `gaussian` `distribution_MLE` item by its `sd`.
 - A calibration warns, naming the parameter, when `params_to_change` sets a calibrated
   parameter in every sub-experiment: its calibrated value is never used, so the fit returned
   its start value as if it were a result (#971).

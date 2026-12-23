@@ -161,7 +161,8 @@ def model_line(model):
 #: what an edge from each source key is labelled
 _SOURCE_LABELS = {'fixed_from': 'fixed', 'priors_from': 'prior', 'emulator_from': 'emulator',
                   'result_from': 'at its fit', 'sensitivity_from': 'indices',
-                  'params_for_id_from': 'parameters', 'scale_from': 'scaled from',
+                  'params_for_id_from': 'parameters',
+                  'obs_data_from': 'distributions', 'scale_from': 'scaled from',
                   'start_from': 'starts at its values', 'combine_from': 'combined'}
 #: the kinds whose values are merged into the target
 MERGED_KINDS = ('calibration', 'set', 'combine', 'shared_fit')
@@ -173,6 +174,11 @@ def manual_reduction_lines(options):
     '''What a reduction chosen by hand keeps, and why, for its box.'''
     names = ', '.join(f'`{name}`' for name in options.get('parameters') or [])
     return [f'chosen by hand: {names}', options.get('reason', '')]
+
+
+def feature_line(name, feature):
+    '''One feature of an estimate_distribution step, for its box.'''
+    return f'`{name}`: ' + ('no data' if 'no_data' in feature else feature['family'].replace('_', ' '))
 
 
 def combine_line(combine, combine_from):
@@ -304,6 +310,9 @@ def workflow_graph(steps):
             lines = [set_line(entry) for entry in s.get('set') or []]
             if s.get('point'):
                 lines.append(POINT_ONLY)
+        elif kind == 'estimate_distribution':
+            lines = [feature_line(name, feature) for name, feature in
+                     (s.get('estimate_distribution') or {}).get('features', {}).items()]
         elif kind == 'combine':
             lines = [combine_line(s.get('combine'), s.get('combine_from'))]
         elif kind == 'shared_fit':

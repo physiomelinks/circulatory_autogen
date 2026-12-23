@@ -98,7 +98,8 @@ _MARKS = {'operation': [('series_to_constant', 'series_to_constant'),
 #: TARGET_DIR, cuflynx_study.INPUTS_DIR); the schema refuses them too
 _RESERVED_IDS = frozenset({'models', 'target', '_target', 'inputs'})
 #: the kinds of step that name no model (spec._NO_MODEL_KINDS)
-_NO_MODEL_KINDS = ('reduction', 'set', 'combine', 'shared_fit', 'figure')
+_NO_MODEL_KINDS = ('reduction', 'set', 'combine', 'shared_fit', 'figure',
+                   'estimate_distribution')
 #: the file formats plot_outputs saves a figure in
 PLOT_FORMATS = ('png', 'pdf', 'eps')
 #: the calibration method of a step whose settings name none (the parser's default)
@@ -106,16 +107,17 @@ DEFAULT_PARAM_ID_METHOD = 'genetic_algorithm'
 #: the longest step id: it names the step's directory and files
 MAX_ID_LENGTH = 80
 # the order a built step's keys are written in (the schema's)
-_STEP_KEYS = ('id', 'kind', 'description', 'comment', 'model', 'obs_data', 'params_for_id',
-              'submodule', 'module', 'module_map', 'fixed_from', 'priors_from',
+_STEP_KEYS = ('id', 'kind', 'description', 'comment', 'model', 'obs_data', 'template',
+              'params_for_id', 'submodule', 'module', 'module_map', 'fixed_from', 'priors_from',
               'store_distribution', 'on_target', 'settings', 'emulator_from', 'emulator_dir',
-              'result_from', 'start_from', 'sensitivity_from', 'params_for_id_from', 'set',
+              'result_from', 'start_from', 'sensitivity_from', 'params_for_id_from', 'obs_data_from',
+              'estimate_distribution', 'set',
               'point', 'combine_from', 'combine', 'parts', 'tie', 'sweep', 'simulate', 'function', 'inputs',
               'files')
 #: the keys of a model that are paths, relative to the workflow file when written
 _MODEL_PATH_KEYS = ('module_array', 'parameters', 'external_model_path', 'cellml_model_path')
 #: the keys of a step that are paths, relative to the workflow file when written
-_STEP_PATH_KEYS = ('obs_data', 'params_for_id', 'emulator_dir')
+_STEP_PATH_KEYS = ('obs_data', 'template', 'params_for_id', 'emulator_dir')
 
 
 # --------------------------------------------------------------------------------------------
@@ -561,7 +563,8 @@ class WorkflowBuilder:
 
     # -- steps ----------------------------------------------------------------------------
 
-    def add_calibration(self, id, *, obs_data, params_for_id=None, params_for_id_from=None,
+    def add_calibration(self, id, *, obs_data=None, obs_data_from=None,
+                        params_for_id=None, params_for_id_from=None,
                         model=None, fixed_from=(), priors_from=(), store_distribution=False,
                         start_from=None, emulator_from=None, emulator_dir=None, module=None,
                         submodule=None, module_map=None, settings=None, description=None,
@@ -579,6 +582,8 @@ class WorkflowBuilder:
             obs_data: what to fit: a path to an obs_data JSON file, an obs_data dict, or an
                 ``ObsDataCreator``. A dict is written to ``data/<id>_obs_data.json`` by
                 :meth:`write`.
+            obs_data_from: instead of ``obs_data``, the estimate_distribution step whose
+                obs_data it is fitted to.
             params_for_id: what to calibrate: a path to a params_for_id JSON file, a list of
                 ``{vessel_name, param_name, min, max}`` entries (as ``CVS0DParamID`` takes),
                 a list of ``{targets, min, max}`` entries, or a ``{"version", "params"}``
@@ -623,7 +628,8 @@ class WorkflowBuilder:
         """
         return self.add_step(id, **_given(locals()))
 
-    def add_sensitivity(self, id, *, obs_data, params_for_id, sa_options, model=None,
+    def add_sensitivity(self, id, *, obs_data=None, obs_data_from=None,
+                        params_for_id, sa_options, model=None,
                         fixed_from=(), result_from=None, emulator_from=None, emulator_dir=None,
                         module=None, submodule=None, module_map=None, settings=None,
                         description=None, comment=None):
@@ -726,7 +732,34 @@ class WorkflowBuilder:
                              settings={'param_reduction_options': options},
                              **_given({'description': description, 'comment': comment}))
 
-    def add_emulation(self, id, *, obs_data, emulator_settings=None, params_for_id=None,
+    def add_estimate_distribution(self, id, *, obs_data, template, features, match=None,
+                                  description=None, comment=None):
+        """Add a step that estimates a distribution over many cells for each feature, and
+        writes the obs_data later steps name as their ``obs_data_from``. It runs no model.
+
+        Args:
+            id: the step's name (see :meth:`add_calibration`).
+            obs_data: the cells: a constant item per feature of each recording, each
+                recording an experiment with an ``experiment_ids`` entry
+                ``<cell>_sw<sweep>`` (what :meth:`add_calibration` takes).
+            template: the obs_data it fills in: the declared protocol and the items, those to
+                estimate with ``cost_type`` ``'distribution_MLE'`` and ``prob_dist_params``
+                None.
+            features: ``{template data_item_name: {'family': ..., ...}}``, or
+                ``{'no_data': reason}`` (the schema's ``distribution_feature``).
+            match: ``{'parameter', 'tolerance'}``: the input, such as the injected current,
+                that pairs a cell's experiment with a template item's.
+            description, comment: free text.
+
+        Returns ``id``.
+        """
+        options = {'features': dict(features), **_given({'match': match})}
+        return self.add_step(id, kind='estimate_distribution', obs_data=obs_data,
+                             template=template, estimate_distribution=options,
+                             **_given({'description': description, 'comment': comment}))
+
+    def add_emulation(self, id, *, obs_data=None, obs_data_from=None,
+                      emulator_settings=None, params_for_id=None,
                       params_for_id_from=None, model=None, fixed_from=(), module=None,
                       submodule=None, module_map=None, settings=None, description=None,
                       comment=None):
@@ -747,7 +780,8 @@ class WorkflowBuilder:
             given['settings'] = dict(settings or {}, emulator_settings=dict(emulator_settings))
         return self.add_step(id, kind='emulation', **given)
 
-    def add_identifiability(self, id, *, obs_data, params_for_id, ia_options, result_from=None,
+    def add_identifiability(self, id, *, obs_data=None, obs_data_from=None,
+                            params_for_id, ia_options, result_from=None,
                             model=None, fixed_from=(), emulator_from=None, emulator_dir=None,
                             module=None, submodule=None, module_map=None, settings=None,
                             description=None, comment=None):
@@ -769,7 +803,8 @@ class WorkflowBuilder:
         given['settings'] = dict(settings or {}, ia_options=dict(ia_options))
         return self.add_step(id, kind='identifiability', **given)
 
-    def add_uq(self, id, *, obs_data=None, params_for_id=None, uq_options={}, result_from=None,
+    def add_uq(self, id, *, obs_data=None, obs_data_from=None,
+               params_for_id=None, uq_options={}, result_from=None,
                model=None, fixed_from=(), emulator_from=None, emulator_dir=None, module=None,
                submodule=None, module_map=None, settings=None, description=None, comment=None):
         """Add an uncertainty quantification of ``params_for_id`` at a step's values, with
@@ -952,7 +987,7 @@ class WorkflowBuilder:
             if value is not None:
                 step[key] = copy.deepcopy(value)
         # a uq step with no obs_data samples the shared fit step its result_from names
-        shared_fit_uq = kind == 'uq' and 'obs_data' not in step
+        shared_fit_uq = kind == 'uq' and not {'obs_data', 'obs_data_from'} & set(step)
         if 'model' not in step and kind not in _NO_MODEL_KINDS and not step.get('on_target') \
                 and not shared_fit_uq:
             step['model'] = copy.deepcopy(self._head['target'])
@@ -982,6 +1017,8 @@ class WorkflowBuilder:
         absolute paths or :class:`_Inline` content, and its other paths absolute."""
         if 'obs_data' in step:
             step['obs_data'] = self._obs_data(id, step['obs_data'])
+        if 'template' in step:
+            step['template'] = self._obs_data(id, step['template'])
         if 'params_for_id' in step:
             step['params_for_id'] = self._params_for_id(id, step['params_for_id'])
         if 'emulator_dir' in step:
@@ -1888,7 +1925,7 @@ class WorkflowBuilder:
             owner[os.path.join(self._dir, DATA_DIR, os.path.basename(relative))] = (step_id, key)
         by_text = {text: relative for relative, (text, _, _) in by_text.items()}
         for step in _with_parts(self._steps):
-            for key in ('obs_data', 'params_for_id'):
+            for key in ('obs_data', 'template', 'params_for_id'):
                 value = step.get(key)
                 if isinstance(value, str) and os.path.normpath(value) in owner:
                     other, other_key = owner[os.path.normpath(value)]
@@ -2022,7 +2059,7 @@ def _data_names(steps):
     ``steps`` and their parts; content several share is named after the first."""
     names, seen = {}, set()
     for step in _with_parts(steps):
-        for key in ('obs_data', 'params_for_id'):
+        for key in ('obs_data', 'template', 'params_for_id'):
             value = step.get(key)
             if isinstance(value, _Inline) and value.text not in seen:
                 seen.add(value.text)
