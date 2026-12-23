@@ -161,6 +161,47 @@ def test_a_cellml_workflow_runs_offline_without_the_pinned_release(monkeypatch, 
 
 
 @pytest.mark.unit
+def test_a_workflow_on_external_modules_runs_offline_without_the_pinned_release(
+        library, monkeypatch, tmp_path):
+    """A module-array workflow whose modules are all in settings.external_modules_dir, with no
+    module_library_dirs: offline with an empty cache it resolves, plans and records no
+    module_library, warning that the pinned release is unavailable, as ModuleSources does."""
+    from libcuflynx.calibration_workflow.runner import _Run
+    from libcuflynx.utilities import library_download
+    ext = tmp_path / 'ext'
+    ext.mkdir()
+    for path in glob.glob(os.path.join(library['modules'], '**', '*'), recursive=True):
+        if os.path.isfile(path) and f'{os.sep}lin_' in path \
+                and path.endswith(('.cellml', '_config.json')):
+            name = os.path.basename(path)
+            if (ext / name).exists() and (ext / name).read_text() != open(path).read():
+                name = os.path.relpath(path, library['modules']).replace(os.sep, '_')
+            shutil.copy(path, ext / name)
+    folder = os.path.dirname(library['chain_array'])
+    raw = _read_json(library['chain_array'])
+    del raw['module_library_dirs']
+    raw['settings']['external_modules_dir'] = str(ext)
+    for array in glob.glob(os.path.join(folder, '*_module_array.json')):
+        _write_json(array, [{k: v for k, v in e.items() if k != 'parameterisation'}
+                            for e in _read_json(array)])
+    path = os.path.join(folder, 'ext.json')
+    _write_json(path, raw)
+    monkeypatch.setenv(library_download.CACHE_ENV, str(tmp_path / 'cache'))
+    monkeypatch.setattr(library_download, 'pinned_release', lambda: {
+        'url': (tmp_path / 'offline.tar.gz').as_uri(), 'sha256': '0' * 64})
+    with pytest.warns(library_download.PinnedLibraryUnavailableWarning):
+        resolved = resolve_workflow(load_workflow(path))
+        plan_workflow(path)
+
+    class _Comm:
+        def Get_rank(self):
+            return 0
+    run = _Run(resolved, str(tmp_path / 'run'), _Comm(), progress=None)
+    with pytest.warns(library_download.PinnedLibraryUnavailableWarning):
+        assert run.library_input() == {}
+
+
+@pytest.mark.unit
 def test_a_step_names_its_files_relative_to_the_workflow(library):
     workflow = load_workflow(library['twin_split'])
     assert workflow.target == Target('twin', 'v1', 'split')

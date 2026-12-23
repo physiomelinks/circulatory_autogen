@@ -619,7 +619,9 @@ class _Run:
             if not reads_module_library(self.workflow):
                 return {}
             from libcuflynx.utilities.library_download import pinned_library_dir
-            pinned = pinned_library_dir()
+            # beside external modules, as in ModuleSources, an unreachable release is a warning
+            pinned = pinned_library_dir(
+                optional=bool(self.workflow.settings.get('external_modules_dir')))
             if pinned is None:
                 return {}
             dirs = [pinned]
