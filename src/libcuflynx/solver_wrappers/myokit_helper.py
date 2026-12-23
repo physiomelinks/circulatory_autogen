@@ -741,7 +741,7 @@ class SimulationHelper(ExperimentTimeMixin):
                 "  segment_clock start_time="
                 f"{getattr(self, 'start_time', None)!r} (cumulative timeline index for this subexperiment)"
             ),
-            f"  n_steps = int(sim_time/dt) = {n_st!r}",
+            f"  n_steps = step_count(sim_time, dt) = {n_st!r}",
             f"  protocol log schedule linspace(start_time, start_time+sim_time): length={logical_lt.size}"
             + (
                 f", min={float(logical_lt.min())!r}, max={float(logical_lt.max())!r}"
@@ -807,7 +807,7 @@ class SimulationHelper(ExperimentTimeMixin):
         if n_steps == 0 and st > 0:
             return (
                 "Likely cause: sim_time is positive but smaller than dt, so "
-                f"n_steps = int(sim_time/dt) is 0 (sim_time={st:g} s, dt={dt:g} s): "
+                f"n_steps = step_count(sim_time, dt) is 0 (sim_time={st:g} s, dt={dt:g} s): "
                 "only one output instant exists; Myokit produced no logged points there."
             )
 

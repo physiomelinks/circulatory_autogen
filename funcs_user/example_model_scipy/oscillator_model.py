@@ -12,17 +12,19 @@ already integrates ODEs. The class still owns the call, which is what the contra
 THE ONLY BOOKKEEPING YOU OWE
 ----------------------------
 The sample grid: ``start_time + i*dt`` for ``i`` in ``0..N`` with
-``N = int(pre_time/dt) + int(sim_time/dt)``, and ``get_results`` returns the whole of it,
-pre_time samples included, because libCUFLynx discards those itself. That is the six lines in
-``update_times`` and ``run`` below. Compute ``N`` with that exact integer arithmetic rather than
-an ``np.arange`` over floats, so your length and the framework's agree exactly rather than
-approximately -- a short array is a hard error, not a padded one.
+``N = step_count(pre_time, dt) + step_count(sim_time, dt)``, and ``get_results`` returns the
+whole of it, pre_time samples included, because libCUFLynx discards those itself. That is the
+six lines in ``update_times`` and ``run`` below. Compute ``N`` with ``step_count``, which
+libCUFLynx counts with too, rather than ``int(sim_time/dt)`` or an ``np.arange`` over floats, which can be one
+sample out -- a short array is a hard error, not a padded one.
 
 See README.md in this directory for the ``user_inputs.yaml`` settings, and
 ``src/solver_wrappers/external_simulation_helper.py`` for the contract this class implements.
 """
 import numpy as np
 from scipy.integrate import solve_ivp
+
+from libcuflynx.utilities.step_count import step_count
 
 # Initial condition [x, v]: released from unit displacement, at rest. Fixed, not calibrated.
 _INITIAL_STATE = np.array([1.0, 0.0])
@@ -65,15 +67,15 @@ class Oscillator:
         """Record the sample grid CA wants, and nothing else -- it is called on every
         sub-experiment, so it must stay cheap.
 
-        Use exactly this arithmetic,
-        not ``np.arange(start, stop, dt)``: the wrapper checks the returned array lengths against
-        this count, and a float-edge difference of one sample is a hard error.
+        Count with ``step_count``, not ``int(sim_time / dt)`` or ``np.arange(start, stop, dt)``:
+        the wrapper checks the returned array lengths against it, and a rounding difference of
+        one sample is a hard error.
         """
         self.dt = dt
         self.start_time = start_time
         self.sim_time = sim_time
         self.pre_time = pre_time
-        self.n_samples = int(pre_time / dt) + int(sim_time / dt) + 1
+        self.n_samples = step_count(pre_time, dt) + step_count(sim_time, dt) + 1
         self.t_eval = start_time + np.arange(self.n_samples) * dt
         self._solution = None
 
@@ -110,8 +112,8 @@ class Oscillator:
     def get_results(self):
         """One 1D array per output name, on the grid update_times asked for, pre_time included.
 
-        CA slices the leading ``int(pre_time/dt)`` samples off itself, so returning them is not
-        optional -- a short array raises rather than being padded.
+        CA slices the leading ``step_count(pre_time, dt)`` samples off itself, so returning
+        them is not optional -- a short array raises rather than being padded.
         """
         if self._solution is None:
             raise RuntimeError("Oscillator.get_results() called before a successful run()")

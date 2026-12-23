@@ -13,6 +13,9 @@ next release; add to that section as you land a change.
   AADC's fixed-step methods stopped one step short, and `solve_ivp` counted the last warm-up
   sample as a result. Most lengths are unchanged, and a `dt` that does not divide the time is
   still rounded down.
+  **An `external_python` model that counts its samples with `int(sim_time/dt)`, as the docs
+  said, stops with an error for an affected length.** Count them with `step_count(sim_time, dt)`
+  from `libcuflynx.utilities.step_count`; the examples and docs now do.
 
 ### Fixed
 

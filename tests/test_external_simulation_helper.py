@@ -93,6 +93,7 @@ def _write_model(tmp_path, body, name='tmp_model.py'):
 # A minimal, correct class the contract tests vary one piece of at a time.
 _MINIMAL_MODEL = '''
     import numpy as np
+    from libcuflynx.utilities.step_count import step_count
 
     class Tiny:
         parameters = {"tiny/a": 2.0, "tiny/b": 3.0}
@@ -105,7 +106,7 @@ _MINIMAL_MODEL = '''
                               config['sim_time'], config['pre_time'])
 
         def update_times(self, dt, start_time, sim_time, pre_time):
-            self.n = int(pre_time / dt) + int(sim_time / dt) + 1
+            self.n = step_count(pre_time, dt) + step_count(sim_time, dt) + 1
             self.t = start_time + np.arange(self.n) * dt
 
         def set_param_vals(self, param_dict):
@@ -326,6 +327,32 @@ def test_a_wrong_length_result_names_the_grid_that_produced_it(tmp_path):
     assert '9 samples' in message and 'expected 11' in message
     assert 'dt=0.1' in message and 'sim_time=1.0' in message
     assert 'tiny/y' in message
+
+
+@pytest.mark.unit
+def test_a_model_that_loses_a_step_to_rounding_is_told_how_to_count(tmp_path):
+    """0.29 / 0.01 is 28.999..., so int() gives 28 steps where the run has 29."""
+    path = _write_model(tmp_path, _MINIMAL_MODEL)
+    sim = ExternalSimulationHelper(path, 0.01, 0.29, dict(_SOLVER_INFO), pre_time=0.57)
+    assert sim.run() is True
+    assert len(sim.get_results(['tiny/y'], flatten=True)[0]) == 30
+
+    body = _MINIMAL_MODEL.replace("step_count(sim_time, dt)", "int(sim_time / dt)")
+    sim = ExternalSimulationHelper(_write_model(tmp_path, body, name='int_model.py'),
+                                   0.01, 0.29, dict(_SOLVER_INFO))
+    with pytest.raises(ValueError, match="29 samples, expected 30") as excinfo:
+        sim.run()
+    assert 'libcuflynx.utilities.step_count' in str(excinfo.value)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("model", ["example_model_external/heat1d_model.py",
+                                   "example_model_scipy/oscillator_model.py"])
+def test_the_example_models_count_as_libcuflynx_does(model):
+    path = os.path.join(_EXAMPLE_DIR, '..', model)
+    sim = ExternalSimulationHelper(path, 0.01, 0.29, dict(_SOLVER_INFO), pre_time=0.57)
+    assert sim.run() is True
+    assert len(sim.get_time()) == 30
 
 
 @pytest.mark.unit

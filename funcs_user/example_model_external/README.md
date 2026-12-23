@@ -46,7 +46,8 @@ class MyModel:
 
     def update_times(self, dt, start_time, sim_time, pre_time): ...
         # The sample grid to produce: start_time + i*dt for i in 0..N, where
-        # N = int(pre_time/dt) + int(sim_time/dt). Cheap — no re-setup.
+        # N = step_count(pre_time, dt) + step_count(sim_time, dt), with step_count from
+        # libcuflynx.utilities.step_count. Cheap — no re-setup.
 
     def set_param_vals(self, param_dict): ...
         # A SUBSET of `parameters` with new values. Must not need a re-init.

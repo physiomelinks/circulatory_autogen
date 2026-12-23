@@ -150,8 +150,8 @@ def test_the_config_resolves_to_the_example_and_the_external_solver(
 @pytest.mark.unit
 @pytest.mark.solver
 def test_the_grid_length_is_the_documented_arithmetic():
-    """N = int(pre_time/dt) + int(sim_time/dt) samples plus the endpoint, and the pre_time
-    samples are produced by the model and dropped by CA -- the bookkeeping the retired
+    """N = step_count(pre_time, dt) + step_count(sim_time, dt) samples plus the endpoint, and the
+    pre_time samples are produced by the model and dropped by CA -- the bookkeeping the retired
     framework does not do for you, which this example shows."""
     sim = ExternalSimulationHelper(_MODEL_PATH, _DT, _SIM_TIME, dict(_SOLVER_INFO), pre_time=1.0)
 

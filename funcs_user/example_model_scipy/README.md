@@ -18,13 +18,15 @@ libCUFLynx tells your class the run window through `update_times` and expects `g
 return arrays of exactly `N + 1` samples at `start_time + i*dt`, **including the `pre_time`
 ones** — it slices those off itself. Compute
 
-```
-N = int(pre_time/dt) + int(sim_time/dt)
+```python
+from libcuflynx.utilities.step_count import step_count
+
+N = step_count(pre_time, dt) + step_count(sim_time, dt)
 ```
 
-with that exact integer arithmetic rather than an `np.arange` over floats, so your length and the
-framework's agree exactly rather than approximately; a short array is a hard error, not a padded
-one.
+with that function, which libCUFLynx counts with too, rather than `int(sim_time/dt)` (28 for
+0.29 s at `dt` 0.01, because of rounding) or an `np.arange` over floats; a short array is a hard
+error, not a padded one.
 
 ## Files
 
@@ -58,7 +60,7 @@ class MyModel:
 
     def update_times(self, dt, start_time, sim_time, pre_time): ...
         # The sample grid to produce: start_time + i*dt for i in 0..N, where
-        # N = int(pre_time/dt) + int(sim_time/dt). Cheap — no re-setup.
+        # N = step_count(pre_time, dt) + step_count(sim_time, dt). Cheap — no re-setup.
 
     def set_param_vals(self, param_dict): ...
         # A SUBSET of `parameters` with new values. Must not need a re-init.

@@ -455,9 +455,12 @@ class SimulationHelper(ExperimentTimeMixin):
                     f"{self.model_path}: {SIM_HELPER_ATTR}.get_results()['{name}'] has "
                     f"{arr.shape[0]} samples, expected {expected}. The grid last set by "
                     f"update_times is dt={self.dt}, pre_time={self.pre_time}, "
-                    f"sim_time={self.sim_time}, i.e. int(pre_time/dt) + int(sim_time/dt) + 1 = "
+                    f"sim_time={self.sim_time}, i.e. "
+                    f"step_count(pre_time, dt) + step_count(sim_time, dt) + 1 = "
                     f"{self.pre_steps} + {self.n_steps} + 1 = {expected} samples at "
-                    f"start_time + i*dt. run() must produce the whole grid, pre_time included.")
+                    f"start_time + i*dt. run() must produce the whole grid, pre_time included. "
+                    f"Count the steps with step_count from libcuflynx.utilities.step_count: "
+                    f"int(sim_time/dt) can be one short, because of rounding.")
             results[name] = arr
         return results
 
