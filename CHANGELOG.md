@@ -16,6 +16,10 @@ next release; add to that section as you land a change.
 - A protocol that sets an input and an output of a python derivation in the same sub-experiment
   always gets the output it names. Before, the derivation replaced it whenever the input's value
   changed, so the result depended on what had been set before (#985).
+- A calibration workflow step given a derivation's output that an earlier step calibrated
+  (`fixed_from`) now keeps that value. Before, the derivation replaced it in the step's
+  simulations, so what the step fitted did not fit the data in the target. Run such a workflow
+  again.
 
 ### Fixed
 

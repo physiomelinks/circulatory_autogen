@@ -1237,11 +1237,8 @@ def test_a_module_array_steps_derivations_read_the_steps_obs_data(library, tmp_p
     assert [float(v) for v in values] == [pytest.approx(k)]
 
 
-@pytest.mark.integration
-def test_a_step_calibrating_a_python_derivations_output_overrides_it(library, tmp_path):
-    '''C/q is a python derivation's output (3 k). A step calibrating q alone overrides the
-    derivation, with a warning, and gives the q its fit used, also to the target; one calibrating
-    k too is refused (#958).'''
+def _with_q_three_k(library):
+    '''The library's chain with a python derivation C/q = 3 k: its folder and workflow.'''
     arrays = library['arrays']
     os.makedirs(os.path.join(arrays, 'derivations'))
     with open(os.path.join(arrays, 'derivations', 'three.py'), 'w') as f:
@@ -1250,6 +1247,15 @@ def test_a_step_calibrating_a_python_derivations_output_overrides_it(library, tm
         {'name': 'q_C', 'inputs': {'k': {'parameter': 'C/k'}},
          'outputs': {'q': 'C/q'}, 'python': 'derivations/three.py:three'}]})
     raw = _read_json(library['chain_array'])
+    return arrays, raw
+
+
+@pytest.mark.integration
+def test_a_step_calibrating_a_python_derivations_output_overrides_it(library, tmp_path):
+    '''C/q is a python derivation's output (3 k). A step calibrating q alone overrides the
+    derivation, with a warning, and gives the q its fit used, also to the target; one calibrating
+    k too is refused (#958).'''
+    arrays, raw = _with_q_three_k(library)
     step = dict(raw['steps'][1], fixed_from=[])
     path = os.path.join(arrays, 'chain_q.json')
     _write_json(path, dict(raw, steps=[step]))
@@ -1271,6 +1277,30 @@ def test_a_step_calibrating_a_python_derivations_output_overrides_it(library, tm
     with pytest.raises(WorkflowStepError, match="calibrates both C/k and C/q, but the python "
                                                 "derivation 'q_C'"):
         run_calibration_workflow(path, output_dir=str(tmp_path / 'both'))
+
+
+@pytest.mark.integration
+def test_a_python_derivations_output_fixed_from_a_step_is_kept(library, tmp_path):
+    '''Step sq calibrates C/q, a python derivation's output (3 k); step sk, given it with
+    fixed_from, calibrates the derivation's input C/k. sk simulates with the q it is given, so
+    the target, with both values, fits the data.'''
+    arrays, raw = _with_q_three_k(library)
+    write_params_for_id(os.path.join(arrays, 'data', 'k.json'), [
+        {'targets': ['C/k'], 'min': 0.1, 'max': 5.0, 'name_for_plotting': 'k'}])
+    sq = dict(raw['steps'][1], id='sq', fixed_from=[])
+    sk = dict(sq, id='sk', params_for_id='data/k.json', fixed_from=['sq'])
+    path = os.path.join(arrays, 'chain_q_k.json')
+    _write_json(path, dict(raw, steps=[sq, sk]))
+    with pytest.warns(UserWarning, match='overrides the derivation'):
+        result = run_calibration_workflow(path, output_dir=str(tmp_path / 'run'))
+    merged = _merged(result)
+    assert merged['C/q'] == pytest.approx((Z_C - 2.0) ** 0.5, rel=1e-4)
+    assert merged['C/k'] == pytest.approx(1.0, rel=1e-3)
+    assert 2.0 + merged['C/k'] * merged['C/q'] ** 2 == pytest.approx(Z_C, rel=1e-3)
+    from libcuflynx.utilities.parameters_file import read_parameter_rows
+    target = {r['variable_name']: float(r['value']) for r in
+              read_parameter_rows(result['target_model']['parameters_path'])}
+    assert (target['C/k'], target['C/q']) == pytest.approx((merged['C/k'], merged['C/q']))
 
 
 @pytest.mark.unit

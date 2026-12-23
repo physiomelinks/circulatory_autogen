@@ -314,6 +314,7 @@ A value you give for a parameter a python derivation sets wins over the derivati
 | a calibration's `params_for_id` has only inputs or constants of the derivation | the derivation gives the output, at every set of values the calibration tries |
 | it has only an output | the calibrated value overrides the derivation for the whole run, also where a protocol changes an input; a warning names the parameter and the derivation. The derivation's other outputs, and derivations that read this one, are still calculated |
 | it has an input (or constant) and an output of the same derivation | refused, naming both: calibrate one or the other |
+| a calibration workflow's step is given an output an earlier step calibrated (`fixed_from`) | the step keeps that value, also when it calibrates an input of the derivation |
 | a protocol's `params_to_change` sets an input and an output in the same sub-experiment | the output has the value the protocol gives |
 
 A sensitivity analysis follows the same rules for its `params_for_id`.

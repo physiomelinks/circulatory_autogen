@@ -83,7 +83,8 @@ from libcuflynx.calibration_workflow.spec import (INHERITED_BASE, PART_SEP, PATH
                                                   load_workflow, refuse_older_step_keys,
                                                   uq_method, uq_options as _uq_options,
                                                   uses_log_posterior)
-from libcuflynx.utilities.parameters_file import DERIVED as DERIVED_ORIGIN, ORIGINS, is_leaf
+from libcuflynx.utilities.parameters_file import (CALIBRATED, DERIVED as DERIVED_ORIGIN, ORIGINS,
+                                               is_leaf)
 from libcuflynx.utilities.parameter_names import output_model_name
 from libcuflynx.utilities.mpi_utils import run_on_root
 from libcuflynx.utilities.paths import git_state, repo_root
@@ -1008,11 +1009,13 @@ class _Run:
             generated = {k: (v.replace(source_dir, step_dir, 1) if isinstance(v, str) else v)
                          for k, v in source['generated'].items()}
         else:
+            # a fixed value has the origin of a calibrated one (or its own), so a derivation in
+            # the step's model that gives the parameter keeps it (derivations.core.is_kept)
             overrides = [{'variable_name': row['host_name'], 'units': row['units'],
                           'value': repr(float(row['value'])),
                           'data_reference': f'fixed by calibration workflow '
                                             f'{self.workflow.name}, step {row["from_step"]}',
-                          **_how_set(row)}
+                          'origin': CALIBRATED, **_how_set(row)}
                          for name, row in sorted(fixed.items())]
             overrides += [{'variable_name': row['host_name'], 'units': row['units'],
                            'value': repr(float(row['value'])),
