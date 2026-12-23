@@ -7,6 +7,11 @@ next release; add to that section as you land a change.
 
 ### Added
 
+- `distribution_MLE`, one cost for a distribution over many cells: `prob_dist_params` names its
+  `family` (`gaussian`, `poisson`, `negative_binomial`, `poisson_mixture` or `rate_histogram`)
+  and parameters. `cost_kwargs` `absent_at` leaves out a feature the model does not have, such
+  as a silent cell's spike peak. `libcuflynx.funcs.distribution_families` estimates the
+  distributions from one value per cell and compares count families by leave-one-out score.
 - `calc_spike_count_windowed` takes `min_gap_s`: peaks closer together than that many seconds
   count as one spike, so noise on a recorded spike's top is not a second spike. Without it
   every peak counts, as before.
