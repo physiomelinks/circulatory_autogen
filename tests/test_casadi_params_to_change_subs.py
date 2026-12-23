@@ -83,3 +83,27 @@ def _check_cost_and_gradient(method, calibrated, protocol, tmp_path):
                    for e in np.eye(len(p))]
     gradient = np.asarray(ad.get_gradient(p), dtype=float).ravel()
     np.testing.assert_allclose(gradient, differences, rtol=1e-3, atol=1e-6)
+
+
+@pytest.mark.integration
+@pytest.mark.solver
+@pytest.mark.parametrize('protocol', [_GAMMA_PER_SUB, _STATE_PER_EXPERIMENT],
+                         ids=['sub-experiments', 'experiments'])
+def test_a_simulated_cost_after_a_gradient_is_a_number(protocol, tmp_path):
+    """get_cost_from_params was nan once the engine had computed a gradient (#980)."""
+    pytest.importorskip('casadi')
+    from libcuflynx.generators.PythonGenerator import PythonGenerator
+    out = str(tmp_path)
+    model = PythonGenerator(os.path.join(_INPUTS, 'Lotka_Volterra_forced.cellml'),
+                            output_dir=out, module_name='lv_ptc', casadi_compat=True).generate()
+    engine = _param_id(out, model, True, 'bdf', ('beta', 'delta'), protocol)
+    p, other = np.array([0.2, 0.2]), np.array([0.25, 0.15])
+    cost, cost_other = engine.get_cost_from_params(p), engine.get_cost_from_params(other)
+    gradient = np.asarray(engine.get_gradient(p), dtype=float)
+    assert engine.get_cost_from_params(p) == pytest.approx(cost, rel=1e-9)
+    assert engine.get_cost_from_params(other) == pytest.approx(cost_other, rel=1e-9)
+    # the gradient and the symbolic cost still hold after numeric runs
+    np.testing.assert_allclose(np.asarray(engine.get_gradient(p), dtype=float), gradient, rtol=1e-9)
+    engine.get_observable_sensitivities(p)
+    assert engine.get_cost_from_params(p) == pytest.approx(cost, rel=1e-9)
+    assert float(engine.get_cost(p)) == pytest.approx(cost, rel=1e-6)

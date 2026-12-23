@@ -21,6 +21,9 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- With a CasADi model, `get_cost_from_params` returned `nan` once the same engine had computed a
+  gradient or `get_cost` (#980). It now returns the simulated cost. Gradient-based calibrations
+  take theirs from `get_cost`, which was right.
 - A CellML derivation in a model's own derivations file that read a global constant written
   `{"parameter": "global/X"}` got no value for it, and the calibration went on as if its
   output were 0 with no error. `global/X` and `X` now both name the global (#949).
