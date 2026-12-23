@@ -207,26 +207,6 @@ PERIOD_SHARE = """<?xml version="1.0" encoding="UTF-8"?>
 """
 
 
-@pytest.mark.integration
-@pytest.mark.parametrize('written', ['global/T', 'T'])
-def test_a_derivation_reads_a_modules_global_written_either_way(tmp_path, written):
-    """A model's own derivation input naming a global constant a module uses, written
-    ``global/X`` or ``X``, reads its value from the parameters file (#949)."""
-    derivations = {'derivations': [
-        {'name': 'T_ac', 'inputs': {'T': {'parameter': written}},
-         'fixed_constants': ['frac'], 'outputs': {'T_part': 'global/T_ac'},
-         'cellml': 'derivations/period_share.cellml'}]}
-    resources, obs_path = _resources(tmp_path, derivations)
-    (resources / 'derivations' / 'period_share.cellml').write_text(PERIOD_SHARE)
-    path = resources / f'{PREFIX}_parameters.json'
-    doc = json.loads(path.read_text())
-    doc['global']['T']['value'] = 0.8
-    path.write_text(json.dumps(doc))
-    model_dir = _generate(_config(resources, obs_path, tmp_path / 'generated'))
-    assert _values(model_dir, ['derivation_T_ac.T_part'])['derivation_T_ac.T_part'] == \
-        pytest.approx(0.25 * 0.8, rel=1e-12)
-
-
 def _period_share(tmp_path, written, rows):
     """Generate the model whose derivation T_ac reads ``written`` as T, with ``rows``
     ({path: row}) added to the parameters file; the value Myokit gives T_ac."""
@@ -244,6 +224,16 @@ def _period_share(tmp_path, written, rows):
     path.write_text(json.dumps(doc))
     model_dir = _generate(_config(resources, obs_path, tmp_path / 'generated'))
     return _values(model_dir, ['derivation_T_ac.T_part'])['derivation_T_ac.T_part']
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize('written', ['global/T', 'T'])
+def test_a_derivation_reads_a_modules_global_written_either_way(tmp_path, written):
+    """A model's own derivation input naming a global constant a module uses, written
+    ``global/X`` or ``X``, reads its value from the parameters file (#949)."""
+    row = {'value': 0.8, 'units': 'second', 'data_reference': 'test'}
+    assert _period_share(tmp_path, written, {'global/T': row}) == \
+        pytest.approx(0.25 * 0.8, rel=1e-12)
 
 
 @pytest.mark.integration
