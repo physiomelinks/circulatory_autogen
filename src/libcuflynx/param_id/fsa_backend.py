@@ -228,6 +228,25 @@ def gradient_available(pid):
             and hasattr(pid.sim_helper, 'enable_fsa'))
 
 
+def refuse_set_calibrated_params(pid):
+    """Myokit FSA follows each calibrated parameter's sensitivity through every
+    sub-experiment, so it cannot represent one where params_to_change sets that parameter to a
+    number (the run does not depend on its calibrated value there): refuse rather than return
+    a wrong gradient. null there is the calibrated value, which FSA follows."""
+    params_to_change = (pid.protocol_info or {}).get('params_to_change') or {}
+    calibrated = {m for names in pid.param_id_info['param_names']
+                  for m in (names if isinstance(names, (list, tuple)) else [names])}
+    set_ = sorted(k for k, rows in params_to_change.items()
+                  if k in calibrated and any(v is not None for row in rows for v in row))
+    if set_:
+        raise NotImplementedError(
+            f'The Myokit CVODES FSA gradient cannot differentiate calibrated parameters that '
+            f'params_to_change sets to a number in some sub-experiment ({", ".join(set_)}): '
+            f'FSA would follow their calibrated value through those sub-experiments too. Use '
+            f'null there (the calibrated value), a CasADi model, finite differences (do_ad: '
+            f'False) or a gradient-free method.')
+
+
 def ensure_setup(pid):
     """Enable CVODES forward sensitivities on the Myokit sim helper (once).
 
@@ -240,6 +259,7 @@ def ensure_setup(pid):
     """
     if getattr(pid, '_fsa_setup_done', False):
         return
+    refuse_set_calibrated_params(pid)
     # One calibrated variable (theta) may govern several model parameters: a grouped row
     # shares one value across all members, a scale modifier applies theta * baseline_i to
     # each. Since #376 set_param_vals moves every member, so the cost is a function of all of
