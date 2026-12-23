@@ -147,7 +147,7 @@ def calc_spike_frequency_windowed(t, V, series_output=False, spike_min_thresh=-1
 
 @series_to_constant
 def calc_spike_count_windowed(t, V, series_output=False, spike_min_thresh=-10,
-                              start_frac=0.0, end_frac=1.0):
+                              start_frac=0.0, end_frac=1.0, min_gap_s=None):
     """The number of spikes in the window -- the count itself, not a rate.
 
     Same peak detection as :func:`calc_spike_frequency_windowed`; that one divides by
@@ -161,11 +161,17 @@ def calc_spike_count_windowed(t, V, series_output=False, spike_min_thresh=-10,
     classifier over the values it takes rather than regressed as a continuous quantity
     -- see ``multi_phase_<name>`` -- and that is only visible if the observable is
     still an integer by the time the emulator sees it.
+
+    ``min_gap_s`` (seconds, with ``t`` in seconds and evenly spaced) counts peaks closer
+    together than that as one spike, so noise or a shoulder on a recorded spike's top is not
+    a second spike. Give a gap longer than a spike's time above ``spike_min_thresh`` and
+    shorter than the closest real spikes. By default every peak counts.
     """
     if series_output:
         return V
     w = _window(t, start_frac, end_frac)
-    peak_idxs, peak_properties = find_peaks(V[w], height=spike_min_thresh)
+    distance = None if min_gap_s is None else max(1, int(round(min_gap_s / (t[1] - t[0]))))
+    peak_idxs, peak_properties = find_peaks(V[w], height=spike_min_thresh, distance=distance)
     return float(len(peak_idxs))
 
 
