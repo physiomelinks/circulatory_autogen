@@ -19,49 +19,8 @@ if(OpenMP_C_FOUND)
 endif()
 
 {% if cvodes %}
-# SUNDIALS (CVODES) 6 or later: its CMake config, else its headers and libraries under SUNDIALS_DIR.
-if(SUNDIALS_DIR)
-    list(APPEND CMAKE_PREFIX_PATH "${SUNDIALS_DIR}")
-endif()
-find_package(SUNDIALS 6 CONFIG QUIET)
-if(SUNDIALS_FOUND AND TARGET SUNDIALS::cvodes)
-    target_link_libraries({{ target }} PRIVATE SUNDIALS::cvodes SUNDIALS::nvecserial SUNDIALS::sunmatrixdense
-                          SUNDIALS::sunlinsoldense)
-    if(TARGET SUNDIALS::core)
-        target_link_libraries({{ target }} PRIVATE SUNDIALS::core)
-    endif()
-else()
-    find_path(SUNDIALS_INCLUDE_DIR cvodes/cvodes.h HINTS ${SUNDIALS_DIR} PATH_SUFFIXES include)
-    if(NOT SUNDIALS_INCLUDE_DIR)
-        message(FATAL_ERROR "SUNDIALS (CVODES) not found: set SUNDIALS_DIR to SUNDIALS 6 or later")
-    endif()
-    target_include_directories({{ target }} PRIVATE ${SUNDIALS_INCLUDE_DIR})
-    # the libraries of the install whose headers were found
-    get_filename_component(SUNDIALS_PREFIX "${SUNDIALS_INCLUDE_DIR}" DIRECTORY)
-    set(SUNDIALS_LIB_SUFFIXES lib lib64 lib/${CMAKE_LIBRARY_ARCHITECTURE})
-    foreach(lib sundials_cvodes sundials_nvecserial sundials_sunmatrixdense sundials_sunlinsoldense)
-        find_library(${lib}_LIB ${lib} PATHS ${SUNDIALS_PREFIX} PATH_SUFFIXES ${SUNDIALS_LIB_SUFFIXES}
-                     NO_DEFAULT_PATH)
-        if(NOT ${lib}_LIB)
-            message(FATAL_ERROR "SUNDIALS library ${lib} not found under ${SUNDIALS_PREFIX}")
-        endif()
-        target_link_libraries({{ target }} PRIVATE ${${lib}_LIB})
-    endforeach()
-    find_library(sundials_core_LIB sundials_core PATHS ${SUNDIALS_PREFIX} PATH_SUFFIXES ${SUNDIALS_LIB_SUFFIXES}
-                 NO_DEFAULT_PATH)
-    include(CheckLibraryExists)
-    if(sundials_core_LIB)
-        set(CMAKE_REQUIRED_LIBRARIES ${sundials_core_LIB})     # SUNDIALS 7 keeps SUNContext there
-    endif()
-    check_library_exists(${sundials_cvodes_LIB} SUNContext_Create "" SUNDIALS_CVODES_HAS_CONTEXT)
-    unset(CMAKE_REQUIRED_LIBRARIES)
-    if(NOT SUNDIALS_CVODES_HAS_CONTEXT)
-        message(FATAL_ERROR "${sundials_cvodes_LIB} is older than SUNDIALS 6: set SUNDIALS_DIR to SUNDIALS 6 or later")
-    endif()
-    if(sundials_core_LIB)
-        target_link_libraries({{ target }} PRIVATE ${sundials_core_LIB})
-    endif()
-endif()
+{% set sundials_libraries = ['cvodes', 'nvecserial', 'sunmatrixdense', 'sunlinsoldense'] %}
+{% include 'sundials.cmake.j2' %}
 
 {% endif %}
 find_library(MATH_LIBRARY m)

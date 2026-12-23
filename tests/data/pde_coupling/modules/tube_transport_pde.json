@@ -1,0 +1,31 @@
+{
+  "pde_definition_version": 1,
+  "name": "tube_transport",
+  "description": "A solute carried along a tube at speed v, diffusing and decaying. The inlet concentration c_in is set by the module upstream; the outlet lets the solute out (no diffusive flux); c_out, the outlet concentration, is read by the module downstream.",
+  "parameters": [
+    {"name": "v", "units": "m_per_s", "description": "flow speed"},
+    {"name": "D", "units": "m2_per_s", "description": "diffusivity"},
+    {"name": "k", "units": "per_s", "description": "decay rate"},
+    {"name": "L", "units": "metre", "description": "tube length"},
+    {
+      "name": "c_in",
+      "units": "mM",
+      "description": "inlet concentration, set by the module upstream"
+    }
+  ],
+  "fields": [{"name": "c", "units": "mM", "initial": "0", "description": "concentration"}],
+  "equations": [{"field": "c", "lhs": "Derivative(c, t)", "rhs": "div(D*grad(c) - v*c) - k*c"}],
+  "domains": [{"name": "tube", "mesh": {"dim": 1, "type": "straight_line", "boundaries": [0, "L"]}}],
+  "boundary_conditions": [
+    {"domain": "tube", "boundary": "start", "field": "c", "type": "dirichlet", "value": "c_in"},
+    {"domain": "tube", "boundary": "end", "field": "c", "type": "neumann", "value": "0"}
+  ],
+  "point_values": [
+    {
+      "name": "c_out",
+      "expression": "c",
+      "point": {"domain": "tube", "coordinates": ["L"]},
+      "description": "outlet concentration"
+    }
+  ]
+}

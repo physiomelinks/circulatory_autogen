@@ -11,6 +11,70 @@ next release; add to that section as you land a change.
   step, as a fraction of each parameter's range. A larger one helps when the cost is uneven at
   small steps. The log now says how the fit stopped, after how many iterations and which
   parameters are at a bound, and a fit that did not converge warns (#960).
+- `distribution_MLE`, one cost for a distribution over many cells: `prob_dist_params` names its
+  `family` (`gaussian`, `poisson`, `negative_binomial`, `poisson_mixture` or `rate_histogram`)
+  and parameters. `cost_kwargs` `absent_at` leaves out a feature the model does not have, such
+  as a silent cell's spike peak. `libcuflynx.funcs.distribution_families` estimates the
+  distributions from one value per cell and compares count families by leave-one-out score.
+- `calc_spike_count_windowed` takes `min_gap_s`: peaks closer together than that many seconds
+  count as one spike, so noise on a recorded spike's top is not a second spike. Without it
+  every peak counts, as before.
+- obs_data `derived_series`: named values computed once from each sub-experiment's outputs,
+  in order, before the items. An entry is `{name, operation, operands, operation_kwargs, unit,
+  reject_if_true}`; its value (a series or a scalar) is read by data_items and prediction_items
+  as an operand and saved with the model outputs, in calibration, sensitivity analysis and
+  predictions alike. Operands are model variables, `time`, earlier entries, or a glob pattern
+  (`axon/V__cable_*`) passed as one 2D array ordered by the number in each name; a string
+  kwarg naming an earlier entry, or a parameter in any spelling (`comp/var`, `comp.var`, with
+  or without `_module`), is its value in that sub-experiment, and is differentiated under
+  CasADi `do_ad`. A true `reject_if_true` entry fails the run (infinite cost), except in
+  CasADi's symbolic cost (gradient optimisers, `do_ad`) and AADC gradients, which refuse a
+  `reject_if_true` entry with an error: calibrate those with CMA-ES or the genetic algorithm.
+  Myokit forward sensitivities and AADC refuse a cost that reads a derived series. Emulators
+  learn items that read derived series like any other (training simulates the model); they
+  cannot apply `reject_if_true`, and training warns when an entry has it (#931).
+- A 1D PDE can be a module of a C++ model (`model_type: cpp`): a module config entry with
+  `"module_format": "pde"` names a PDE definition (`<name>_pde.json`, schema
+  `pde_definition.schema.json`), discretised by finite differences (or, on its own, by finite
+  elements with FEniCSx) and integrated with the 0D model by CVODE. Its values come from the
+  parameters file, as a CellML module's do; a parameter listed as a `boundary_condition` is set
+  by the module connected to it, and its `point_values` are read by the modules connected to
+  them. CellML membranes supply reaction terms on whole domains or on regions of them (#901).
+  The module config's `pde` block gives the cell count `nx` along each domain (a count, or
+  `{domain: count}`); the spacing is the domain's length over it, so a length changes the
+  spacing, not the count. A module-array record's own `pde` block (JSON arrays) replaces its
+  module's keys one by one, e.g. `"pde": {"nx": 49}` for one instance; a model with 1D
+  vessels refuses it, since its 0D part is written as CSV.
+- A PDE definition's domain is a mesh: a `straight_line` from a to b in x (boundaries `start`,
+  `end`) or a 2D `rectangle` (boundaries `left`, `right`, `bottom`, `top`); regions are
+  subdomains of the same shape and points are coordinates. A 2D definition is discretised by
+  finite elements on quadrilaterals, on its own (not yet as a module of a C++ model) (#901).
+- The finite-element discretiser gives derivatives by parameters
+  (`FiniteElement(...).discretise(sensitivities=[...])`): `system.derivatives[symbol]` holds the
+  derivative of every matrix, load, pointwise row, initial value, membrane input and point value
+  (values and basis weights) by that parameter, for a domain's length or corner, a coefficient
+  (constant or varying in space), a region's bound or a boundary value. Forms are differentiated
+  in UFL on the mesh moving with the parameter, so they are exact; they agree with central
+  differences of two discretisations.
+- Every C++ model gets a C interface, version 2 (`model0d_capi`, built on demand), for
+  calibrating it from other programs: whole runs (`cf_run`: the chosen states at given output
+  times from a start time and initial states), the parameters-file constants by name
+  (`cf_constant_index`, `cf_set_constant`; every one, a PDE's lengths included: `cf_run`
+  fails, naming the membrane and node, when the values move a membrane's region onto a node it
+  was left off when generated, or a point value off its two nodes),
+  initial states (`cf_default_states`, `cf_set_initial_states`; a state whose initial value names
+  a constant follows it) and solver tolerances (`cf_set_tolerances`).
+- The C interface, now version 3, gives forward sensitivities: `cf_set_sensitivity_parameters`
+  names constants, and `cf_run_sensitivities` returns `cf_run`'s states and their derivatives by
+  those constants, integrated by CVODES (staggered, with error control) with difference-quotient
+  right-hand sides, PDE modules included. The model links CVODES in place of CVODE when the
+  SUNDIALS install has it; models with delays, exchanging values with external models, or with a
+  PDE point value of a membrane output (read from the last evaluation of the rates) have no
+  sensitivities. A run leaves them off, so `cf_step` integrates the states alone, and a difference
+  step that crosses a region's placement bound fails the run naming the parameter, keeping its value.
+- A PDE point value read between a domain's end node and its end face (the cell grid's last
+  half cell) is interpolated with the ghost node the boundary condition gives, so it meets the
+  condition: a sealed end's face value is its end node's, a dirichlet end's the condition's.
 
 ### Fixed
 
@@ -491,6 +555,8 @@ physiome-modules release libcuflynx pins. It changes input formats and some resu
 - A coupled 0D-1D run starts the 1D solver with the venv of `python_path` even when that venv is
   not activated. The coupler had passed `python` as the interpreter's argv[0], so Python looked it
   up on PATH, found another installation and stopped with `No module named 'numpy'` (#900).
+- The finite-element discretiser orders a rectangle's degrees of freedom by y, then x, for every
+  width: coordinates differing in their last bits are one row (they could split a row before).
 - The `[aadc]` extra requires aadc-ode 0.16.3. Before it, a `gradient_strategy: vbdf` solve whose
   stored Newton LUs exceeded aadc-ode's `max_lu_bytes` (default 1 GiB: long or tight-tolerance
   solves of the larger models) could get a different forward solution and gradient (#892).

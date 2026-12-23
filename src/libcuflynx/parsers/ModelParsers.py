@@ -163,6 +163,11 @@ class CSV0DModelParser(object):
             raise CAInputError(f'{self.vessel_filename}: {named} name port_types for a '
                                f'connection, which a model with 1D vessels cannot use yet. List '
                                f'the connections by name.')
+        with_pde = [r['name'] for r in records if isinstance(r.get('pde'), dict)]
+        if with_pde:
+            raise CAInputError(f'{self.vessel_filename}: {with_pde} set their own pde options, '
+                               f'which a model with 1D vessels cannot carry yet. Set them in '
+                               f'the module config.')
         # strings, with the inp/out lists space-separated, as the code below expects
         vessels_df = vessel_records_to_string_frame(records)
         

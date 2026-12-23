@@ -1,0 +1,618 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/physiomelinks/circulatory_autogen/schemas/pde_definition.schema.json",
+  "title": "libcuflynx PDE definition (<name>_pde.json)",
+  "description": "The mathematics of a system of partial differential equations: its fields, equations, domains, boundary and interface conditions, localised terms, the CellML membrane models evaluated at nodes, and the point values other modules can read. It holds no values: as a module of a module_array, its parameters and the domains' bounds come from the parameters file, and its module config decides which parameters and point values are on ports.",
+  "type": "object",
+  "required": [
+    "pde_definition_version",
+    "fields",
+    "equations",
+    "domains",
+    "boundary_conditions"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "pde_definition_version": {
+      "const": 1,
+      "description": "The version of this file's format."
+    },
+    "name": {
+      "type": "string",
+      "description": "A name for the system, used in generated file names and reports."
+    },
+    "description": {
+      "type": "string",
+      "description": "What the system models, for people reading the file."
+    },
+    "parameters": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/parameter"
+      },
+      "description": "The constants the expressions use: each a parameter (given its value by the parameters file when the definition is a PDE module, or by an optional value here when it is used on its own) or an expression in the other parameters (a derived parameter, such as a Q10 scaling). A domain may set its own value of any of them (domain parameters); derived parameters on that domain then use it."
+    },
+    "fields": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/field"
+      },
+      "description": "The unknowns that vary along x and in time, defined on every domain."
+    },
+    "equations": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/equation"
+      },
+      "description": "One evolution equation per field: lhs = rhs, with lhs a coefficient times the field's first time derivative."
+    },
+    "domains": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/domain"
+      },
+      "description": "The regions of space the fields live on, each a mesh: a straight_line in x or a rectangle in x and y. Every domain of a definition has the same dimension."
+    },
+    "boundary_conditions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/boundary_condition"
+      },
+      "description": "A condition on a field at a domain boundary that no interface joins. Every such boundary needs one for each field whose equation has a second derivative in space."
+    },
+    "interfaces": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/interface"
+      },
+      "description": "Straight-line domain boundaries joined together: each field is continuous across the join and its fluxes sum to zero (Kirchhoff). Not in 2D."
+    },
+    "local_terms": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/local_term"
+      },
+      "description": "Named terms that are nonzero only on given regions of given domains (a stimulus). An equation or a membrane input uses the term by its name; it is 0 elsewhere. A discretiser weights each node by the fraction of its cell (area in 2D) that lies in the region, so results do not depend on where the nodes fall."
+    },
+    "membranes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/membrane"
+      },
+      "description": "CellML models with one instance per node on their domains (the ODE part: ion channels, gates, pools). Each takes field values and other symbols as inputs and returns outputs the equations use."
+    },
+    "point_values": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/point_value"
+      },
+      "description": "Named values of the solution at a point: an expression read at one point of a domain. Its module config may put a point value on a port, for another module to read."
+    },
+    "outputs": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/output"
+      },
+      "description": "Time courses recorded during a solve: an expression at a point of a domain, or at every node of a domain."
+    }
+  },
+  "$defs": {
+    "symbol": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
+      "not": {
+        "enum": [
+          "x",
+          "y",
+          "z",
+          "t"
+        ]
+      },
+      "description": "A name usable in an expression: a letter, then letters, digits or underscores; not x, y, z or t, which are the coordinates and time."
+    },
+    "expression": {
+      "description": "A SymPy expression, written as a string, or a number. laplace(V), div(D*grad(V)) and grad(V) are the coordinate-free operators (on a straight line, Derivative(V, x, 2), Derivative(D*Derivative(V, x), x) and Derivative(V, x)); in 2D laplace(V) is Derivative(V, x, 2) + Derivative(V, y, 2), and grad appears only inside div as a coefficient times grad of a field. Derivative(V, x, 2) may also be written directly. Heaviside, exp, Piecewise and the other SymPy functions are available.",
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "number"
+        }
+      ]
+    },
+    "parameter": {
+      "type": "object",
+      "required": [
+        "name"
+      ],
+      "not": {
+        "required": [
+          "value",
+          "expression"
+        ]
+      },
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/symbol"
+        },
+        "value": {
+          "type": "number",
+          "description": "A value for using the definition on its own (verification, a direct solve). Optional: a PDE module of a module_array takes every parameter's value from the parameters file and ignores this one."
+        },
+        "expression": {
+          "$ref": "#/$defs/expression",
+          "description": "For a derived parameter, in place of value: an expression in the other parameters (no cycles)."
+        },
+        "units": {
+          "type": "string",
+          "description": "Units, for reading only (not checked)."
+        },
+        "description": {
+          "type": "string",
+          "description": "What the parameter is."
+        }
+      }
+    },
+    "field": {
+      "type": "object",
+      "required": [
+        "name",
+        "initial"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/symbol"
+        },
+        "units": {
+          "type": "string",
+          "description": "Units, for reading only (not checked)."
+        },
+        "initial": {
+          "description": "The field at t = 0: an expression in the coordinates (x; x and y in 2D) and the parameters, or steady_state (the field and the membrane states at which every time derivative is zero).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/expression"
+            },
+            {
+              "const": "steady_state"
+            }
+          ]
+        },
+        "description": {
+          "type": "string",
+          "description": "What the field is."
+        }
+      }
+    },
+    "equation": {
+      "type": "object",
+      "required": [
+        "field",
+        "lhs",
+        "rhs"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "field": {
+          "$ref": "#/$defs/symbol",
+          "description": "The field this equation evolves."
+        },
+        "lhs": {
+          "$ref": "#/$defs/expression",
+          "description": "A coefficient (free of derivatives) times Derivative(<field>, t)."
+        },
+        "rhs": {
+          "$ref": "#/$defs/expression",
+          "description": "The right-hand side: may use the operators and derivatives in space of the fields up to second order, the parameters, the local terms and the membranes' outputs."
+        },
+        "description": {
+          "type": "string",
+          "description": "What the equation states."
+        }
+      }
+    },
+    "domain": {
+      "type": "object",
+      "required": [
+        "name",
+        "mesh"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/symbol"
+        },
+        "mesh": {
+          "$ref": "#/$defs/mesh"
+        },
+        "parameters": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/symbol"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/expression"
+          },
+          "description": "Parameter values on this domain only, overriding the defaults: each an expression in the parameters (a = a_pre)."
+        },
+        "description": {
+          "type": "string",
+          "description": "What the domain is."
+        }
+      }
+    },
+    "boundary_condition": {
+      "type": "object",
+      "required": [
+        "domain",
+        "boundary",
+        "field",
+        "type",
+        "value"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "domain": {
+          "$ref": "#/$defs/symbol",
+          "description": "The domain."
+        },
+        "boundary": {
+          "type": "string",
+          "pattern": "^[a-z_]+$",
+          "description": "A boundary of the domain's mesh: start or end of a straight_line; left, right, bottom or top of a rectangle."
+        },
+        "field": {
+          "$ref": "#/$defs/symbol",
+          "description": "The field the condition sets."
+        },
+        "type": {
+          "enum": [
+            "dirichlet",
+            "neumann"
+          ],
+          "description": "dirichlet sets the field's value; neumann sets its derivative along the outward normal (d/dx at a straight line's end, -d/dx at its start; on a rectangle, -d/dx left, d/dx right, -d/dy bottom, d/dy top). A sealed cable end is neumann 0."
+        },
+        "value": {
+          "$ref": "#/$defs/expression",
+          "description": "The value: an expression in t and the parameters."
+        }
+      }
+    },
+    "interface": {
+      "type": "object",
+      "required": [
+        "ends"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "ends": {
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "$ref": "#/$defs/domain_boundary"
+          },
+          "description": "The domain boundaries that meet at the join."
+        }
+      }
+    },
+    "region": {
+      "type": "object",
+      "required": [
+        "domain"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "domain": {
+          "$ref": "#/$defs/symbol",
+          "description": "The domain."
+        },
+        "subdomain": {
+          "$ref": "#/$defs/shape",
+          "description": "The part of the domain: a shape of the same type as its mesh (a straight_line on a straight_line, a rectangle on a rectangle). Default the whole domain."
+        }
+      },
+      "description": "A part of a domain."
+    },
+    "local_term": {
+      "type": "object",
+      "required": [
+        "name",
+        "expression",
+        "regions"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/symbol"
+        },
+        "expression": {
+          "$ref": "#/$defs/expression",
+          "description": "Its value on its regions: an expression in the coordinates, t, the fields and the parameters."
+        },
+        "regions": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/region"
+          },
+          "description": "Where the term is nonzero."
+        },
+        "description": {
+          "type": "string",
+          "description": "What the term is."
+        }
+      }
+    },
+    "point": {
+      "type": "object",
+      "required": [
+        "domain",
+        "coordinates"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "domain": {
+          "$ref": "#/$defs/symbol",
+          "description": "The domain."
+        },
+        "coordinates": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 3,
+          "items": {
+            "$ref": "#/$defs/expression"
+          },
+          "description": "The point: one expression in the parameters per coordinate of the domain ([x], or [x, y] in 2D)."
+        }
+      }
+    },
+    "cellml_variable": {
+      "type": "string",
+      "pattern": "^[A-Za-z_][A-Za-z0-9_]*/[A-Za-z_][A-Za-z0-9_]*$",
+      "description": "A variable of the CellML model as component/variable."
+    },
+    "membrane": {
+      "type": "object",
+      "required": [
+        "cellml",
+        "inputs",
+        "outputs"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/symbol",
+          "description": "A name for the membrane, used in reports."
+        },
+        "cellml": {
+          "type": "string",
+          "description": "The CellML file, relative to this file."
+        },
+        "domains": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/symbol"
+          },
+          "description": "The domains with an instance of this model at every node."
+        },
+        "regions": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/region"
+          },
+          "description": "In place of domains: the regions with an instance of this model at every node whose cell they overlap. Its outputs there are weighted by the fraction of the node's cell inside the regions, and are 0 at every other node."
+        },
+        "inputs": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/cellml_variable"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/expression"
+          },
+          "description": "CellML variable to the expression that sets it at each node: in the fields, the parameters, the coordinates, t and the local terms."
+        },
+        "outputs": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/symbol"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/cellml_variable"
+          },
+          "description": "Symbol the equations use to the CellML variable that gives it at each node (I_ion: membrane/I_ion)."
+        }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "domains"
+          ]
+        },
+        {
+          "required": [
+            "regions"
+          ]
+        }
+      ],
+      "description": "A CellML model evaluated at every node of its domains or regions. Two membranes may share a node when they give different outputs."
+    },
+    "output": {
+      "type": "object",
+      "required": [
+        "name",
+        "expression"
+      ],
+      "oneOf": [
+        {
+          "required": [
+            "point"
+          ]
+        },
+        {
+          "required": [
+            "domain"
+          ]
+        }
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/symbol"
+        },
+        "expression": {
+          "$ref": "#/$defs/expression",
+          "description": "What is recorded: an expression in the fields, the membranes' outputs and the parameters."
+        },
+        "point": {
+          "$ref": "#/$defs/point",
+          "description": "Where it is recorded (one time course)."
+        },
+        "domain": {
+          "$ref": "#/$defs/symbol",
+          "description": "In place of point: the domain at every node of which it is recorded (one time course per node)."
+        }
+      }
+    },
+    "point_value": {
+      "type": "object",
+      "required": [
+        "name",
+        "expression",
+        "point"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/symbol"
+        },
+        "expression": {
+          "$ref": "#/$defs/expression",
+          "description": "The value: an expression in the fields, the membranes' outputs and the parameters, read at point (interpolated between nodes)."
+        },
+        "point": {
+          "$ref": "#/$defs/point",
+          "description": "Where it is read."
+        },
+        "units": {
+          "type": "string",
+          "description": "Units, for reading only (not checked)."
+        },
+        "description": {
+          "type": "string",
+          "description": "What the value is."
+        }
+      }
+    },
+    "straight_line": {
+      "type": "object",
+      "required": [
+        "type",
+        "boundaries"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "dim": {
+          "const": 1,
+          "description": "The dimension: 1."
+        },
+        "type": {
+          "const": "straight_line",
+          "description": "The shape: straight_line."
+        },
+        "boundaries": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "$ref": "#/$defs/expression"
+          },
+          "description": "[a, b]: x runs from a (the boundary start) to b (the boundary end), expressions in the parameters."
+        }
+      },
+      "description": "A straight line in x from a to b; its boundaries are start (x = a) and end (x = b)."
+    },
+    "rectangle": {
+      "type": "object",
+      "required": [
+        "type",
+        "corners"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "dim": {
+          "const": 2,
+          "description": "The dimension: 2."
+        },
+        "type": {
+          "const": "rectangle",
+          "description": "The shape: rectangle."
+        },
+        "corners": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "items": {
+              "$ref": "#/$defs/expression"
+            }
+          },
+          "description": "[[x0, y0], [x1, y1]]: the lower-left and upper-right corners, expressions in the parameters."
+        }
+      },
+      "description": "A rectangle [x0, x1] x [y0, y1]; its boundaries are left (x = x0), right (x = x1), bottom (y = y0) and top (y = y1)."
+    },
+    "shape": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/straight_line"
+        },
+        {
+          "$ref": "#/$defs/rectangle"
+        }
+      ]
+    },
+    "mesh": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/shape"
+        }
+      ],
+      "required": [
+        "dim"
+      ],
+      "description": "A domain's mesh: its dimension (dim), shape (type) and bounds. Shapes: straight_line (1D), rectangle (2D); more shapes (a box in 3D, a mesh read from a vtk file) can be added as types."
+    },
+    "domain_boundary": {
+      "type": "object",
+      "required": [
+        "domain",
+        "boundary"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "domain": {
+          "$ref": "#/$defs/symbol",
+          "description": "The domain."
+        },
+        "boundary": {
+          "type": "string",
+          "pattern": "^[a-z_]+$",
+          "description": "A boundary of the domain's mesh: start or end of a straight_line; left, right, bottom or top of a rectangle."
+        }
+      }
+    }
+  }
+}

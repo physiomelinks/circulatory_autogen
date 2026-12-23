@@ -12,6 +12,7 @@ import re
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 from libcuflynx.errors import CAInputError
+from libcuflynx.protocol_runners.derived_series import rejecting_entries
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -46,7 +47,7 @@ def distribution_reference_lines(prob_dist_params):
     """Horizontal reference values summarising a distribution ground truth, as (value, label).
 
     A data_item scored against a distribution (kernel_density_estimation, multimodal_gaussian,
-    poisson_MLE) has no single ``value`` to draw a ground-truth line at, so draw what the
+    poisson_MLE, distribution_MLE) has no single ``value`` to draw a ground-truth line at, so draw what the
     distribution says instead: its modes if it names them, otherwise the spread of the samples
     it was built from. Quantiles rather than a mean, because the whole point of these costs is
     that the target need not be unimodal -- the mean of a bimodal sample sits where no
@@ -66,6 +67,9 @@ def distribution_reference_lines(prob_dist_params):
                 (float(hi), "gt 95th pct")]
     if "k" in prob_dist_params:
         return [(float(prob_dist_params["k"]), "gt count")]
+    if "family" in prob_dist_params:
+        return [(float(prob_dist_params[key]), f"gt {key}")
+                for key in ("mean", "mean1", "mean2") if key in prob_dist_params]
     return []
 
 
@@ -249,7 +253,8 @@ class ParamIDPlotOutputs:
         model_type = self.client.model_type
         best = param_id.best_param_vals
 
-        if model_type == "casadi_python":
+        # The symbolic graph cannot apply reject_if_true; the simulated path below can.
+        if model_type == "casadi_python" and not rejecting_entries(self.client.protocol_info):
             _cost = param_id.get_cost_ca(best)
             return param_id.get_obs_ca(best, get_all_series=True)
 

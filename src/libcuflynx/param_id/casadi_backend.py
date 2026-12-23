@@ -23,6 +23,8 @@ import hashlib
 
 import numpy as np
 
+from libcuflynx.protocol_runners.derived_series import refuse_symbolic_rejects
+
 try:
     import casadi as ca
 except ImportError:
@@ -94,9 +96,10 @@ def functions_cache_key(pid, param_names, get_all_series):
     The free parameters enter the graph symbolically, so the key deliberately does NOT
     include their numeric values. Everything else does, because get_cost_and_obs_from_params
     bakes it into the SX graph as literal constants: the ground truth, the standard
-    deviations, the per-experiment/sub weights, the cost type, and the params_to_change
-    protocol values. Those are all reachable through public setters (set_ground_truth_data,
-    set_obs_info, set_protocol_info) and by direct mutation of obs_info, so without them in
+    deviations, the per-experiment/sub weights, the cost type, the params_to_change
+    protocol values and the derived series. Those are all reachable through public setters
+    (set_ground_truth_data, set_obs_info, set_protocol_info) and by direct mutation of
+    obs_info, so without them in
     the key a flow that re-points the data -- `set_ground_truth_data(A); run();
     set_ground_truth_data(B); run()`, a staged re-calibration, MCMC after calibration --
     would hit the cache and silently keep optimising against the *previous* data while
@@ -113,7 +116,7 @@ def functions_cache_key(pid, param_names, get_all_series):
         obs.get('data_types'), obs.get('cost_type'), pid.cost_type,
         proto.get('scaled_weight_const_from_exp_sub'),
         proto.get('scaled_weight_series_from_exp_sub'),
-        proto.get('params_to_change'),
+        proto.get('params_to_change'), proto.get('derived_series'),
     ])
     return (pnames, bool(get_all_series), float(pid.dt),
             repr(proto.get('sim_times')), repr(proto.get('pre_times')),
@@ -202,6 +205,7 @@ def fold_entry_rows(matrix, entry_map, n_entries):
 
 def build_functions(pid, param_names, param_vals=None, get_all_series=False):
     require_casadi()
+    refuse_symbolic_rejects(getattr(pid, 'protocol_info', None))
     # Flat member names + expanded values: a modifier's theta becomes fn(theta, baseline_i)
     # per target, exactly as the numeric protocol run does (expand_modifier_param_vals), so
     # the symbolic evaluation point and the simulated one are the same point.

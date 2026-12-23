@@ -33,6 +33,7 @@ class ModelRef:
     kind: str = None  # 'state' | 'variable'
     index: int = None
     symbol: str = None  # named index in the generated C, e.g. S_heart_module_q_lv / V_heart_u_lv_ext
+    constant: bool = False  # a constant or computed constant (constant in time)
 
     @property
     def name(self):

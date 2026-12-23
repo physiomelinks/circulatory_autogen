@@ -158,6 +158,7 @@ def run_prediction_items(model, obs, dt, solver_info=None, solver='CVODE_myokit'
                             solver=solver, model_type=model_type)
     runner._apply_protocol_info(protocol_info)
     funcs = get_operation_funcs_dict_for_mode('numpy', operation_funcs_path)
+    runner._executor.operation_funcs_dict = funcs
     result = predict_on(runner._executor, protocol_info, prediction_info, funcs,
                         id_param_names=param_names, id_param_vals=param_vals,
                         model_path=model)

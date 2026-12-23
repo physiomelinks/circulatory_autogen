@@ -1,0 +1,30 @@
+{
+  "pde_definition_version": 1,
+  "name": "diffusion_2d",
+  "description": "Diffusion on a rectangle, held at 0 on its left and right sides and sealed on its bottom and top, started in a mode that decays as it stands: u = u0 sin(pi x / Lx) cos(pi y / Ly) exp(-D pi^2 (1/Lx^2 + 1/Ly^2) t).",
+  "parameters": [
+    {"name": "D", "value": 0.1, "units": "cm2/s", "description": "diffusivity"},
+    {"name": "Lx", "value": 2.0, "units": "cm", "description": "width"},
+    {"name": "Ly", "value": 1.0, "units": "cm", "description": "height"},
+    {"name": "u0", "value": 1.0, "units": "mM", "description": "initial amplitude"}
+  ],
+  "fields": [
+    {"name": "u", "units": "mM", "initial": "u0*sin(pi*x/Lx)*cos(pi*y/Ly)", "description": "concentration"}
+  ],
+  "equations": [
+    {"field": "u", "lhs": "Derivative(u, t)", "rhs": "div(D*grad(u))", "description": "diffusion"}
+  ],
+  "domains": [
+    {"name": "sheet", "mesh": {"dim": 2, "type": "rectangle", "corners": [[0, 0], ["Lx", "Ly"]]}}
+  ],
+  "boundary_conditions": [
+    {"domain": "sheet", "boundary": "left", "field": "u", "type": "dirichlet", "value": 0},
+    {"domain": "sheet", "boundary": "right", "field": "u", "type": "dirichlet", "value": 0},
+    {"domain": "sheet", "boundary": "bottom", "field": "u", "type": "neumann", "value": 0},
+    {"domain": "sheet", "boundary": "top", "field": "u", "type": "neumann", "value": 0}
+  ],
+  "outputs": [
+    {"name": "u_centre", "expression": "u", "point": {"domain": "sheet", "coordinates": ["Lx/2", "Ly/4"]}},
+    {"name": "u_all", "expression": "u", "domain": "sheet"}
+  ]
+}

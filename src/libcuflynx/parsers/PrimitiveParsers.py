@@ -3879,10 +3879,12 @@ class JSONFileParser(object):
     def append_module_config_info_to_vessel_df(self, vessel_df, module_df, version_renames=None):
         """Add each module's config columns to ``vessel_df``. A module the configs lack, but
         ``version_renames`` (``ModuleSources.version_renames``) says was renamed, raises
-        CAInputError naming its new type and version."""
+        CAInputError naming its new type and version. A record's own ``pde`` block replaces
+        its module's keys one by one."""
 
         add_on_lists = {column:[] for column in module_df.columns[2:]}
-        for vessel_tup in vessel_df.itertuples():
+        own_pde = list(vessel_df['pde']) if 'pde' in vessel_df.columns else [None] * len(vessel_df)
+        for vessel_tup, own in zip(vessel_df.itertuples(), own_pde):
             module_type = vessel_tup.module_type
             module_subtype = vessel_tup.module_subtype
             if len(module_subtype) <1 or len(module_type) <1:
@@ -3913,6 +3915,9 @@ class JSONFileParser(object):
                 except Exception:
                     is_na = False
 
+                if column == 'pde' and isinstance(own, dict):
+                    val = {**(val if isinstance(val, dict) else {}), **own}
+                    is_na = False
                 if is_na:
                     add_on_lists[column].append("None")
                 else:
@@ -4535,6 +4540,15 @@ class ObsAndParamDataParser(object):
         # read by nothing that scores, plots or validates.
         input_items = parse_input_items(json_obj)
         check_data_item_names_unique(gt_df, prediction_info, input_items)
+        # Served to the executor with the protocol, so every run_protocol caller computes them.
+        if isinstance(json_obj, dict) and json_obj.get('derived_series'):
+            from libcuflynx.protocol_runners.derived_series import check_derived_series
+            item_names = set(input_items) | set((prediction_info or {}).get('data_item_names')
+                                                or [])
+            if gt_df is not None and 'data_item_name' in getattr(gt_df, 'columns', ()):
+                item_names |= set(gt_df['data_item_name'].tolist())
+            protocol_info['derived_series'] = check_derived_series(
+                copy.deepcopy(json_obj['derived_series']), item_names)
         check_prediction_operation_references(gt_df, prediction_info)
         # Figures across experiments (#568): checked structurally here; that each item is a
         # scalar feature needs the operation funcs, so plot_prediction_plots checks it.

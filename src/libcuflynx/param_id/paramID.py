@@ -26,6 +26,7 @@ from libcuflynx.utilities.utility_funcs import Normalise_class
 from libcuflynx.utilities.paths import default_param_id_output_dir, default_resources_dir
 from libcuflynx.solver_wrappers import get_simulation_helper
 from libcuflynx.protocol_runners.protocol_executor import ProtocolExecutor
+from libcuflynx.protocol_runners.derived_series import rejecting_entries
 from libcuflynx.parsers.PrimitiveParsers import scriptFunctionParser, cost_experiment_idxs
 from libcuflynx.param_id.held_entries import HeldEntries
 from libcuflynx.param_id import validation
@@ -2367,7 +2368,7 @@ class ParamID():
         self.emulates_features = bool(getattr(self.sim_helper, 'emulates_features', False))
         if self.emulates_features:
             self._configure_emulator()
-        self._protocol_executor = ProtocolExecutor(self.sim_helper)
+        self._protocol_executor = ProtocolExecutor(self.sim_helper, self.operation_funcs_dict)
 
         # Resolve modifier baselines here and nowhere else: the helper exists and nothing has
         # written a parameter yet. Deriving them later would read values the optimiser had
@@ -4471,7 +4472,8 @@ A caller that steps through the segments in order does so inside
             #     obs_dicts.append(obs_dict)
             #     obs_arrays.append(None)
 
-        if self.model_type == 'casadi_python':
+        # The symbolic graph cannot apply reject_if_true; keep the simulated values then.
+        if self.model_type == 'casadi_python' and not rejecting_entries(self.protocol_info):
             cost_check = self.get_cost_ca(param_vals)
             obs_dicts = self.get_obs_ca(param_vals)
 

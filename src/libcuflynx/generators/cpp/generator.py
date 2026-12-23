@@ -217,7 +217,10 @@ class CVS0DCppGenerator(object):
         self.coupler_pipe_dir = inp_data_dict.get('coupler_pipe_dir')
         if inp_data_dict.get('input_param_file') and inp_data_dict.get('resources_dir'):
             self.parameters_file = os.path.join(inp_data_dict['resources_dir'], inp_data_dict['input_param_file'])
+        from libcuflynx.generators.cpp import pde_modules  # imports the generator
+        stubs = pde_modules.write_stubs(self.model.vessels_df, self.generated_model_subdir)
         cellml_generator = CVS0DCellMLGenerator(self.model, inp_data_dict)
+        cellml_generator.module_scripts = list(cellml_generator.module_scripts) + stubs
         cellml_generator.generate_files()
 
     def annotate_cellml(self):
@@ -232,8 +235,7 @@ class CVS0DCppGenerator(object):
         '''The generated Model0d::set_ode_solver body, as source text (solver_info reaches it).'''
         env = template_environment()
         return env.get_template('solver_init.j2').render(
-            solver=self.solver, n_max_steps=self.nMaxSteps, dt_solver=self.dtSolver,
-            reltol=self.reltol, abstol=self.abstol)
+            solver=self.solver, n_max_steps=self.nMaxSteps, dt_solver=self.dtSolver, pde=())
 
     def generate_cpp(self):
         if self.solver == 'PETSC':
@@ -258,7 +260,13 @@ class CVS0DCppGenerator(object):
             raise CppGenerationError('A model coupled to Python external models (api transport "python") cannot '
                                      'also be coupled to the 1D solver or to a cpp_class provider yet.')
 
+        from libcuflynx.generators.cpp import pde_modules  # imports the generator
+        pdes = pde_modules.collect(vessels_df, flat_model, self._initial_value)
+        if pdes and (connections or providers or exchange):
+            raise CppGenerationError('A model with PDE modules cannot be coupled to the 1D solver, a '
+                                     'provider api or Python external models yet.')
         externals = list(pipe_externals) + list(delays)
+        externals += [spec for m in pdes for spec in m.out_specs if spec is not None]
         for x in exchange:
             for spec in x.specs:
                 # start from the parameter value of the boundary condition until the external sets it
@@ -300,6 +308,8 @@ class CVS0DCppGenerator(object):
             refs += list(prov['get_refs'].values()) + list(prov['state_refs'].values())
         for x in exchange:
             refs += x.refs
+        for m in pdes:
+            refs += m.refs()
         for r in refs:
             self._resolve(r)
         for spec in externals:
@@ -318,7 +328,8 @@ class CVS0DCppGenerator(object):
 
         self._write_core(am)
         self._render_all(pipes, hooks, externals, delays, providers, len(connections),
-                         len(connections) + len(volume_specs), exchange)
+                         len(connections) + len(volume_specs), exchange, pdes,
+                         self._capi_constants(flat_model))
         if exchange:
             self._write_external_models(python_externals, exchange)
         if process_api is not None:
@@ -450,6 +461,7 @@ class CVS0DCppGenerator(object):
         for av, index in cellml.analyser_variables(am):
             if am.areEquivalentVariables(av.variable(), ref.variable):
                 ref.kind, ref.index = 'variable', index
+                ref.constant = index < len(am.constants()) + len(am.computedConstants())
                 ref.symbol = self.variable_symbols[ref.index] if self.human_readable else None
                 return ref
         raise CppGenerationError(f'{ref.label} is not a state or variable of the analysed model.')
@@ -607,7 +619,57 @@ class CVS0DCppGenerator(object):
         # next to the generated C++ model, coupled to 1D or not
         return os.path.join(os.path.abspath(self.cpp_generated_models_dir), 'simulation_outputs_cpp', '')
 
-    def _render_all(self, pipes, hooks, externals, delays, providers, n_conn, n_conn_tot, exchange=()):
+    def _capi_constants(self, flat_model):
+        '''What the C interface sets by name: the model's parameters that are CellML constants,
+        each {'name' (as in its parameters file), 'ref'}; and the states whose initial value is a
+        constant, each (state ref, constant ref), to follow it.'''
+        from libcuflynx.utilities.parameter_names import PARAMETER_COMPONENTS
+        am = self.analysed_model
+        n_constants = len(am.constants())
+        params = getattr(self.model, 'parameters_array', None)
+        names = getattr(self.model, 'parameter_file_names', {})
+        components = [c for c in (flat_model.component(n, True) for n in PARAMETER_COMPONENTS) if c]
+        constants = []
+        for mn in ([] if params is None else params['variable_name']):
+            var = next((v for v in (c.variable(str(mn)) for c in components) if v is not None), None)
+            if var is None:
+                continue
+            ref = self._resolve(ext.ModelRef(var, str(names.get(mn, mn))))
+            if ref.kind == 'variable' and ref.index < n_constants:
+                constants.append({'name': ref.label, 'ref': ref})
+        followers = []
+        for astate in am.states():
+            v = astate.variable()
+            try:
+                float(v.initialValue())
+                continue
+            except ValueError:
+                pass
+            source = v.parent().variable(v.initialValue())
+            ref = self._resolve(ext.ModelRef(source, f'{v.parent().name()}/{source.name()}'))
+            if ref.kind == 'variable' and ref.index < n_constants:
+                state = ext.ModelRef(v, f'{v.parent().name()}/{v.name()}', 'state', astate.index(),
+                                 self.state_symbols[astate.index()] if self.human_readable else None)
+                followers.append((state, ref))
+        return {'constants': constants, 'state_initialisers': followers}
+
+    def _no_sensitivities(self, pipes, hooks, delays, providers, exchange, pdes=()):
+        '''Why the model has no forward sensitivities (C interface cf_run_sensitivities), or ''.'''
+        if self.solver != 'CVODE':
+            return 'the model was generated without CVODE'
+        if delays:
+            return 'the model has delays, whose sensitivities would need their own histories'
+        if pipes or providers or exchange or any(hooks.values()):
+            return 'the model exchanges values with external models'
+        lagged = [f'{m.row}/{name}' for m in pdes for name in m.code.lagged_point_values]
+        if lagged:
+            return (f'point value {", ".join(lagged)} reads a membrane output from the previous evaluation '
+                    f'of the rates, which would bias the sensitivities\' difference quotients')
+        return ''
+
+    def _render_all(self, pipes, hooks, externals, delays, providers, n_conn, n_conn_tot, exchange=(),
+                    pdes=(), capi=None):
+        from libcuflynx.generators.cpp import pde_modules  # imports the generator
         env = template_environment()
         pre = float(self.pre_time) if self.pre_time is not None else None
         sim = float(self.sim_time) if self.sim_time is not None else None
@@ -637,7 +699,12 @@ class CVS0DCppGenerator(object):
             default_save_time=pre if pre is not None else 0.0,
             cmake_project=''.join(c if c.isalnum() else '_' for c in self._model_name()) or 'model0d',
             extra_targets=[],
+            n_histories=len(delays),
+            no_sensitivities=self._no_sensitivities(pipes, hooks, delays, providers, exchange, pdes),
+            **pde_modules.context(pdes),
+            **(capi or {'constants': [], 'state_initialisers': []}),
         )
+        ctx['sensitivities'] = not ctx['no_sensitivities']
 
         files = {
             'model0d.h': env.get_template('model0d.h.j2').render(**ctx),
@@ -655,20 +722,20 @@ class CVS0DCppGenerator(object):
                 'add_executable(api_test_driver api_test_driver.cpp)\n'
                 'target_link_libraries(api_test_driver PRIVATE circulation_api)'
             ]
-        if exchange:
-            files['model0d_capi.cpp'] = env.get_template('model0d_capi.cpp.j2').render(
-                **ctx, exchange=exchange, capi_version=CAPI_VERSION)
-            ctx['extra_targets'] = ctx['extra_targets'] + [
-                '# C interface for Python external models (libcuflynx.coupling loads it with ctypes):\n'
-                '# only the cf_* functions are exported, so several models can share one process.\n'
-                'add_library(model0d_capi SHARED model0d_capi.cpp)\n'
-                'target_link_libraries(model0d_capi PRIVATE model0d)\n'
-                'set_target_properties(model0d_capi PROPERTIES CXX_VISIBILITY_PRESET hidden\n'
-                '                      VISIBILITY_INLINES_HIDDEN ON)\n'
-                'if(CMAKE_SYSTEM_NAME STREQUAL "Linux")\n'
-                '    target_link_options(model0d_capi PRIVATE "LINKER:--exclude-libs,ALL")\n'
-                'endif()'
-            ]
+        files['model0d_capi.cpp'] = env.get_template('model0d_capi.cpp.j2').render(
+            **ctx, exchange=exchange, capi_version=CAPI_VERSION)
+        ctx['extra_targets'] = ctx['extra_targets'] + [
+            '# The C interface (libcuflynx.coupling loads it with ctypes for Python external\n'
+            '# models; built by default only for them, else: cmake --build build --target model0d_capi).\n'
+            '# Only the cf_* functions are exported, so several models can share one process.\n'
+            f'add_library(model0d_capi SHARED {"" if exchange else "EXCLUDE_FROM_ALL "}model0d_capi.cpp)\n'
+            'target_link_libraries(model0d_capi PRIVATE model0d)\n'
+            'set_target_properties(model0d_capi PROPERTIES CXX_VISIBILITY_PRESET hidden\n'
+            '                      VISIBILITY_INLINES_HIDDEN ON)\n'
+            'if(CMAKE_SYSTEM_NAME STREQUAL "Linux")\n'
+            '    target_link_options(model0d_capi PRIVATE "LINKER:--exclude-libs,ALL")\n'
+            'endif()'
+        ]
         files['CMakeLists.txt'] = env.get_template('CMakeLists.txt.j2').render(**ctx)
         for name, text in files.items():
             with open(os.path.join(self.cpp_generated_models_dir, name), 'w') as f:

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<model xmlns="http://www.cellml.org/cellml/2.0#" xmlns:cellml="http://www.cellml.org/cellml/2.0#" name="synapse_current_membrane">
+  <!-- The synaptic current through the receptors open in fraction r_syn: I_syn = g_syn*r_syn*(V - E_syn). -->
+  <component name="synapse_current">
+    <variable name="V" units="dimensionless" initial_value="0" interface="public_and_private"/>
+    <variable name="r_syn" units="dimensionless" initial_value="0" interface="public_and_private"/>
+    <variable name="g_syn" units="dimensionless" initial_value="1" interface="public_and_private"/>
+    <variable name="E_syn" units="dimensionless" initial_value="1" interface="public_and_private"/>
+    <variable name="I_syn" units="dimensionless" interface="public_and_private"/>
+    <math xmlns="http://www.w3.org/1998/Math/MathML">
+      <apply><eq/><ci>I_syn</ci>
+        <apply><times/><ci>g_syn</ci><ci>r_syn</ci><apply><minus/><ci>V</ci><ci>E_syn</ci></apply></apply></apply>
+    </math>
+  </component>
+</model>

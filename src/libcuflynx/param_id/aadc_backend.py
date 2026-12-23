@@ -23,6 +23,7 @@ import numpy as np
 # parsers.PrimitiveParsers alongside SOLVER_SCHEMA['ad_suitable_methods'], which is derived from
 # it, so the advertised menu and the check enforced here cannot drift.
 from libcuflynx.parsers.PrimitiveParsers import AADC_TAPE_CONSISTENT_METHODS as TAPE_CONSISTENT_METHODS
+from libcuflynx.protocol_runners.derived_series import refuse_derived_operands
 from libcuflynx.solver_wrappers.param_grouping import as_name_list
 from libcuflynx.solver_wrappers.computed_states import recompute_computed_constants
 BDF_NEWTON_METHOD = 'bdf_newton'
@@ -184,6 +185,8 @@ def cost_and_grad(pid, param_vals):
     # Before the method dispatch, so bdf_newton and semi_implicit_signed refuse too: they read
     # only the first segment's observables and weights (#258).
     refuse_multi_segment_protocol(getattr(pid, 'protocol_info', None))
+    # The tape computes its own cost and operands, so it never sees a derived series.
+    refuse_derived_operands(pid, "AADC (model_type aadc_python with do_ad)", rejects_too=True)
     # Common setup: resolve param names and set values
     param_names_raw = pid.param_id_info["param_names"]
     param_names = []

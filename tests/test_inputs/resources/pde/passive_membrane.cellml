@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<model xmlns="http://www.cellml.org/cellml/2.0#" name="passive_membrane">
+  <units name="mV"><unit prefix="milli" units="volt"/></units>
+  <units name="mS_per_cm2"><unit prefix="milli" units="siemens"/><unit prefix="centi" units="metre" exponent="-2"/></units>
+  <units name="uA_per_cm2"><unit prefix="micro" units="ampere"/><unit prefix="centi" units="metre" exponent="-2"/></units>
+  <component name="membrane">
+    <variable name="V" units="mV" initial_value="0" interface="public_and_private"/>
+    <variable name="g_L" units="mS_per_cm2" initial_value="0.1" interface="public_and_private"/>
+    <variable name="E_L" units="mV" initial_value="0" interface="public_and_private"/>
+    <variable name="I_ion" units="uA_per_cm2" interface="public_and_private"/>
+    <math xmlns="http://www.w3.org/1998/Math/MathML">
+      <apply><eq/><ci>I_ion</ci><apply><times/><ci>g_L</ci><apply><minus/><ci>V</ci><ci>E_L</ci></apply></apply></apply>
+    </math>
+  </component>
+</model>

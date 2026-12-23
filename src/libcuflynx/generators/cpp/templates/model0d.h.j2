@@ -16,16 +16,45 @@ extern "C" {
 {% if solver == 'CVODE' %}
 
 #include <sundials/sundials_config.h>
+#ifdef CF_CVODES
+#include <cvodes/cvodes.h>
+#else
 #include <cvode/cvode.h>
+#endif
 #include <nvector/nvector_serial.h>
 #include <sunmatrix/sunmatrix_dense.h>
 #include <sunlinsol/sunlinsol_dense.h>
+{% if pde %}
+#include <sunmatrix/sunmatrix_sparse.h>
+#include <sunlinsol/sunlinsol_klu.h>
+{% endif %}
 #if SUNDIALS_VERSION_MAJOR < 6
 typedef realtype sunrealtype;
 #endif
 {% endif %}
 
-{% if delays %}
+// Every state the solver integrates: the CellML states, then each PDE module's.
+{% if pde %}
+#define PDE_STATE_COUNT {{ pde_state_count }}
+#define N_STATES (STATE_COUNT + PDE_STATE_COUNT)
+extern const char *PDE_STATE_NAMES[];
+{% for m in pde %}
+
+// The parameters, coefficients, in variables, membrane outputs and point values of PDE module {{ m.row }}.
+struct PdeData{{ m.k }}
+{
+    double p[{{ m.n_parameters }} + 1], c[{{ m.n_coefficients }} + 1], inp[{{ m.n_in_variables }} + 1];
+    double mo[{{ m.n_outputs }} + 1], out[{{ m.n_out }} + 1];
+{% for mb in m.membranes %}
+    double v{{ loop.index0 }}[{{ mb.size }} + 1];
+{% endfor %}
+};
+{% endfor %}
+
+{% else %}
+#define N_STATES STATE_COUNT
+{% endif %}
+{% if n_histories %}
 // History of one delayed variable: (time, value) pairs stored once per accepted step.
 class DelayHistory
 {
@@ -67,6 +96,28 @@ public:
     // One step of dtLoc. Returns 0, or non-zero on a solver failure or a non-finite state; the
     // message is then in lastError() and the model is left at the last good state's time.
     int solveOneStep(double dtLoc);
+
+    // Constants set from outside: (variables index, value), applied over the CellML values at
+    // every initialisation, before the computed constants and the PDE coefficients. States whose
+    // CellML initial value is a constant's name then follow it.
+    std::vector<std::pair<size_t, double>> constantOverrides;
+    // Solver settings: CVODE's tolerances, largest step and steps between two output times (run)
+    // or to the end of a step (solveOneStep); the explicit solvers step by maxStep in run().
+    double rtol = {{ reltol }};
+    double atol = {{ abstol }};
+    double maxStep = {{ dt_solver }};
+    long int maxNumSteps = {{ n_max_steps }};
+    void applySolverSettings();
+    // Start again at t0 from the states y (N_STATES): the variables, the PDE point values and the
+    // delay histories (cleared, then seeded from y) recomputed, the solver restarted.
+    void resetTo(double t0, const double *y);
+    // Integrate from the current states over times[0..nTimes-1] (increasing, from voi), writing
+    // out[k * nIdx + j] = state idx[j] at times[k]. CVODE takes one internal step at a time (stop
+    // time the last output time), storing the delay histories after every accepted step, and
+    // the outputs come from its interpolant. Returns 0, or non-zero with lastError() set.
+    // With outS (CVODE, after startSensitivities): outS[(k * nS + i) * nIdx + j] = d(state idx[j])/d(constant
+    // sensParams[i]) at times[k], nS = sensParams.size().
+    int run(const double *times, int nTimes, const int *idx, int nIdx, double *out, double *outS = nullptr);
     const std::string &lastError() const { return lastError_; }
 
     // Output / input of model values.
@@ -85,7 +136,7 @@ public:
     {
         std::vector<double> states, rates, variables, ext;
         double voi = 0.0;
-{% if delays %}
+{% if n_histories %}
         std::vector<DelayHistory> delays;
 {% endif %}
     };
@@ -121,10 +172,35 @@ public:
     double tOld = 0.0;
     // Forget the last reported attempt, after a CVodeReInit (which restarts the step count).
     void resetStepReport() { nstOld = -1; hOld = 0.0; }
+{% if sensitivities %}
+#ifdef CF_CVODES
+
+    // Forward sensitivities of the states to the constants variables[sensParams[i]] (CVODES, staggered, with
+    // error control). Their right-hand sides are centred differences along (yS_i, e_i), as CVODES' own
+    // difference quotients take them, with the computed constants and the PDE coefficients recomputed at
+    // each perturbed constant.
+    std::vector<size_t> sensParams;
+    std::vector<std::string> sensNames; // their names, for messages
+    // The initial sensitivities (N_STATES per parameter) by centred differences of the initialisation.
+    std::vector<double> initialSensitivities();
+    // Call after resetTo: run() then integrates the sensitivities too, from yS0.
+    void startSensitivities(const std::vector<double> &yS0);
+    void stopSensitivities();
+    // Why the difference step of parameter i to value refused: what (the value set itself runs).
+    std::string sensitivityStepError(size_t i, double value, const std::string &what) const;
+    int sensitivityRates(double t, N_Vector yv, N_Vector *yS, N_Vector *ySdot, N_Vector tmp1, N_Vector tmp2);
+#endif
+{% endif %}
+{% if pde %}
+    // The Jacobian for KLU, by forward differences on the columns of each colour.
+    int pdeJacobian(double t, N_Vector yv, N_Vector fy, SUNMatrix J, N_Vector tmp1, N_Vector tmp2);
+    long int jacobianRates = 0; // the rates evaluations pdeJacobian made
+{% endif %}
 {% endif %}
 
 private:
     std::string lastError_;
+    int checkStates(); // 0, or -2 with lastError_ naming a non-finite state
     void hookInit();
     void hookStepStart();
     void hookRhsStart(double voiLoc, double dtLoc, double *s, double *v);
@@ -148,10 +224,29 @@ private:
     std::ifstream {{ p.member }};
 {% endfor %}
 {% endif %}
-{% if delays %}
+{% if n_histories %}
 
-    std::vector<DelayHistory> delayHistories = std::vector<DelayHistory>({{ delays|length }});
+    std::vector<DelayHistory> delayHistories = std::vector<DelayHistory>({{ n_histories }});
     void storeDelays(double t, double *s, double *v);
+{% endif %}
+{% if pde %}
+
+{% for m in pde %}
+    PdeData{{ m.k }} pde{{ m.k }}{};
+{% endfor %}
+    void pdeInVariables(double *s, double *v);
+    void pdeInit(double voiLoc, double *s, double *v);
+    void pdeParameters(double *v); // each module's parameters from v, checked, and its coefficients
+    void pdeOutputs(double voiLoc, double *s, double *v);
+    void pdeRates(double voiLoc, double *s, double *r, double *v);
+{% if solver == 'CVODE' %}
+    // The Jacobian's pattern (compressed columns) and its columns by colour: no two columns of
+    // one colour share a row.
+    void pdeSparsity();
+    std::vector<sunindextype> jacColptr, jacRows;
+    std::vector<std::vector<int>> jacColours;
+    std::vector<double> jacInc;
+{% endif %}
 {% endif %}
 {% if solver == 'CVODE' %}
 
@@ -162,5 +257,15 @@ private:
     N_Vector y = nullptr;
     SUNMatrix matrix = nullptr;
     SUNLinearSolver linearSolver = nullptr;
+{% if sensitivities %}
+#ifdef CF_CVODES
+    void setConstant(size_t index, double value); // and the computed constants and PDE coefficients from it
+    std::vector<double> sensPbar;                 // each parameter's scale, |value| or 1
+    N_Vector *sensVectors = nullptr;
+    int sensCount = 0;                            // the sensitivities CVodeSensInit was called with
+    bool sensOn = false;
+    N_Vector sensEwt = nullptr;
+#endif
+{% endif %}
 {% endif %}
 };

@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <cfloat>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -10,6 +11,7 @@
 #include <iostream>
 #include <map>
 #include <sstream>
+#include <stdexcept>
 #include <sys/stat.h>
 #include <sys/types.h>
 
@@ -77,9 +79,30 @@ static int cvodeRhs(sunrealtype voi_, N_Vector y, N_Vector yDot, void *userData)
                         model->variables);
     return 0;
 }
+{% if sensitivities %}
+#ifdef CF_CVODES
+
+static int cvodeSensRhs(int ns, sunrealtype t, N_Vector y, N_Vector yDot, N_Vector *yS, N_Vector *ySDot,
+                        void *userData, N_Vector tmp1, N_Vector tmp2)
+{
+    (void)ns;
+    (void)yDot;
+    return static_cast<Model0d *>(userData)->sensitivityRates(t, y, yS, ySDot, tmp1, tmp2);
+}
+#endif
+{% endif %}
+{% if pde %}
+
+static int cvodeJac(sunrealtype t, N_Vector y, N_Vector fy, SUNMatrix J, void *userData, N_Vector tmp1,
+                    N_Vector tmp2, N_Vector tmp3)
+{
+    (void)tmp3;
+    return static_cast<Model0d *>(userData)->pdeJacobian(t, y, fy, J, tmp1, tmp2);
+}
+{% endif %}
 
 {% endif %}
-{% if delays %}
+{% if n_histories %}
 void DelayHistory::store(double t, double value)
 {
     if (!mTimes.empty() && t <= mTimes.back()) {
@@ -108,6 +131,14 @@ double DelayHistory::at(double t) const
     return (1.0 - w) * mValues[i - 1] + w * mValues[i];
 }
 
+{% if pde %}
+namespace {
+{% for m in pde %}
+void pde{{ m.k }}Out(PdeData{{ m.k }} &M, double t, const double *y);
+{% endfor %}
+}
+
+{% endif %}
 void Model0d::storeDelays(double t, double *s, double *v)
 {
 {% for d in delays %}
@@ -118,27 +149,42 @@ void Model0d::storeDelays(double t, double *s, double *v)
 {% endif %}
 Model0d::Model0d()
 {
+{% if pde %}
+    states = static_cast<double *>(malloc(N_STATES * sizeof(double)));
+    rates = static_cast<double *>(malloc(N_STATES * sizeof(double)));
+{% else %}
     states = createStatesArray();
     rates = createStatesArray();
+{% endif %}
     variables = createVariablesArray();
     // libCellML fills new arrays with NaN; start from zero so nothing unset leaks into output.
-    std::fill(states, states + STATE_COUNT, 0.0);
-    std::fill(rates, rates + STATE_COUNT, 0.0);
+    std::fill(states, states + N_STATES, 0.0);
+    std::fill(rates, rates + N_STATES, 0.0);
     std::fill(variables, variables + VARIABLE_COUNT, 0.0);
     ext_cache.assign(VARIABLE_COUNT, 0.0);
 {% for e in externals if e.initial is not none %}
     ext_cache[{{ e.ref.name }}] = {{ e.initial }}; // {{ e.ref.label }}
 {% endfor %}
-    states0.assign(STATE_COUNT, 0.0);
-    k1.assign(STATE_COUNT, 0.0);
-    k2.assign(STATE_COUNT, 0.0);
-    k3.assign(STATE_COUNT, 0.0);
-    k4.assign(STATE_COUNT, 0.0);
+    states0.assign(N_STATES, 0.0);
+    k1.assign(N_STATES, 0.0);
+    k2.assign(N_STATES, 0.0);
+    k3.assign(N_STATES, 0.0);
+    k4.assign(N_STATES, 0.0);
 }
 
 Model0d::~Model0d()
 {
 {% if solver == 'CVODE' %}
+{% if sensitivities %}
+#ifdef CF_CVODES
+    if (sensVectors != nullptr) {
+        N_VDestroyVectorArray(sensVectors, sensCount);
+    }
+    if (sensEwt != nullptr) {
+        N_VDestroy(sensEwt);
+    }
+#endif
+{% endif %}
     if (solver != nullptr) {
         CVodeFree(&solver);
     }
@@ -173,12 +219,12 @@ void Model0d::setExternal(size_t index, double value)
 Model0d::Snapshot Model0d::snapshot() const
 {
     Snapshot snap;
-    snap.states.assign(states, states + STATE_COUNT);
-    snap.rates.assign(rates, rates + STATE_COUNT);
+    snap.states.assign(states, states + N_STATES);
+    snap.rates.assign(rates, rates + N_STATES);
     snap.variables.assign(variables, variables + VARIABLE_COUNT);
     snap.ext = ext_cache;
     snap.voi = voi;
-{% if delays %}
+{% if n_histories %}
     snap.delays = delayHistories;
 {% endif %}
     return snap;
@@ -191,7 +237,7 @@ void Model0d::restore(const Snapshot &snap)
     std::copy(snap.variables.begin(), snap.variables.end(), variables);
     ext_cache = snap.ext;
     voi = snap.voi;
-{% if delays %}
+{% if n_histories %}
     delayHistories = snap.delays;
 {% endif %}
     reinitialiseSolver();
@@ -243,10 +289,21 @@ void Model0d::initialiseVariablesAndComputeConstants()
 {
     gCurrentModel = this;
     initialise(voi, states, rates, variables, initStatesPath, initVarsPath, false);
+    if (!constantOverrides.empty()) {
+        for (const auto &c : constantOverrides) {
+            variables[c.first] = c.second;
+        }
+{% for state, constant in state_initialisers %}
+        states[{{ state.name }}] = variables[{{ constant.name }}]; // {{ state.label }} starts at {{ constant.label }}
+{% endfor %}
+    }
     computeComputedConstants(voi, states, rates, variables);
     hookInit();
+{% if pde %}
+    pdeInit(voi, states, variables);
+{% endif %}
     computeVariables(voi, states, rates, variables);
-{% if delays %}
+{% if n_histories %}
     for (auto &h : delayHistories) {
         h.clear();
     }
@@ -279,6 +336,10 @@ void Model0d::computeRates(double voiLoc, double dtLoc, double *statesLoc, doubl
     hookRhs(voiLoc, dtLoc, statesLoc, varLoc);
     // ...then the rates, which read the externals just received.
     ::computeRates(voiLoc, statesLoc, ratesLoc, varLoc{{ CB }});
+{% if pde %}
+    // ...and the PDE modules' rates, which read their in ports just computed.
+    pdeRates(voiLoc, statesLoc, ratesLoc, varLoc);
+{% endif %}
 }
 
 int Model0d::solveOneStep(double dtLoc)
@@ -321,48 +382,48 @@ int Model0d::solveOneStep(double dtLoc)
         double *r2 = k2.data();
         double *r3 = k3.data();
         double *r4 = k4.data();
-        std::copy(states, states + STATE_COUNT, s0);
+        std::copy(states, states + N_STATES, s0);
         if (solver_0d == "explEul") {
             computeRates(voi, 0.0 * dt, s0, r1, variables);
-            for (size_t i = 0; i < STATE_COUNT; ++i) {
+            for (size_t i = 0; i < N_STATES; ++i) {
                 rates[i] = r1[i];
                 states[i] = s0[i] + dt * rates[i];
             }
         } else if (solver_0d == "Heun") {
             computeRates(voi, 0.0 * dt, s0, r1, variables);
-            for (size_t i = 0; i < STATE_COUNT; ++i) {
+            for (size_t i = 0; i < N_STATES; ++i) {
                 states[i] = s0[i] + dt * r1[i];
             }
             computeRates(voi + dt, dt, states, r2, variables);
-            for (size_t i = 0; i < STATE_COUNT; ++i) {
+            for (size_t i = 0; i < N_STATES; ++i) {
                 rates[i] = 0.5 * (r1[i] + r2[i]);
                 states[i] = s0[i] + dt * rates[i];
             }
         } else if (solver_0d == "midpoint") {
             computeRates(voi, 0.0 * dt, s0, r1, variables);
-            for (size_t i = 0; i < STATE_COUNT; ++i) {
+            for (size_t i = 0; i < N_STATES; ++i) {
                 states[i] = s0[i] + 0.5 * dt * r1[i];
             }
             computeRates(voi + 0.5 * dt, 0.5 * dt, states, r2, variables);
-            for (size_t i = 0; i < STATE_COUNT; ++i) {
+            for (size_t i = 0; i < N_STATES; ++i) {
                 rates[i] = r2[i];
                 states[i] = s0[i] + dt * r2[i];
             }
         } else if (solver_0d == "RK4") {
             computeRates(voi, 0.0 * dt, s0, r1, variables);
-            for (size_t i = 0; i < STATE_COUNT; ++i) {
+            for (size_t i = 0; i < N_STATES; ++i) {
                 states[i] = s0[i] + 0.5 * dt * r1[i];
             }
             computeRates(voi + 0.5 * dt, 0.5 * dt, states, r2, variables);
-            for (size_t i = 0; i < STATE_COUNT; ++i) {
+            for (size_t i = 0; i < N_STATES; ++i) {
                 states[i] = s0[i] + 0.5 * dt * r2[i];
             }
             computeRates(voi + 0.5 * dt, 0.5 * dt, states, r3, variables);
-            for (size_t i = 0; i < STATE_COUNT; ++i) {
+            for (size_t i = 0; i < N_STATES; ++i) {
                 states[i] = s0[i] + dt * r3[i];
             }
             computeRates(voi + dt, dt, states, r4, variables);
-            for (size_t i = 0; i < STATE_COUNT; ++i) {
+            for (size_t i = 0; i < N_STATES; ++i) {
                 rates[i] = wRK4[0] * r1[i] + wRK4[1] * r2[i] + wRK4[2] * r3[i] + wRK4[3] * r4[i];
                 states[i] = s0[i] + dt * rates[i];
             }
@@ -376,23 +437,339 @@ int Model0d::solveOneStep(double dtLoc)
     }
     hookStepEnd();
     computeVariables(voi, states, rates, variables);
-{% if delays %}
+{% if n_histories %}
     storeDelays(voi, states, variables);
 {% endif %}
 {% if solver == 'CVODE' %}
     tOld = voi;
 {% endif %}
     dt = dtRequested;
-    for (size_t i = 0; i < STATE_COUNT; ++i) {
+    return checkStates();
+}
+
+int Model0d::checkStates()
+{
+    for (size_t i = 0; i < N_STATES; ++i) {
         if (!std::isfinite(states[i])) {
+{% if pde %}
+            std::string name = i < STATE_COUNT ? std::string(STATE_INFO[i].component) + "/" + STATE_INFO[i].name
+                                               : std::string(PDE_STATE_NAMES[i - STATE_COUNT]);
+            lastError_ = "state " + name + " is not finite at t = " + std::to_string(voi) + " s";
+{% else %}
             lastError_ = "state " + std::string(STATE_INFO[i].component) + "/" + STATE_INFO[i].name +
                          " is not finite at t = " + std::to_string(voi) + " s";
+{% endif %}
             return -2;
         }
     }
     return 0;
 }
 
+void Model0d::resetTo(double t0, const double *y)
+{
+    gCurrentModel = this;
+    voi = t0;
+    std::copy(y, y + N_STATES, states);
+    computeVariables(voi, states, rates, variables);
+{% if pde %}
+    // the membrane outputs at these states, then the point values they give
+    pdeRates(voi, states, rates, variables);
+    hookRhsStart(voi, 0.0, states, variables);
+    computeVariables(voi, states, rates, variables);
+{% endif %}
+{% if n_histories %}
+    for (auto &h : delayHistories) {
+        h.clear();
+    }
+    storeDelays(voi, states, variables);
+    hookRhsStart(voi, 0.0, states, variables); // the delayed values: their sources at t0
+    computeVariables(voi, states, rates, variables);
+{% endif %}
+    reinitialiseSolver();
+}
+
+int Model0d::run(const double *times, int nTimes, const int *idx, int nIdx, double *out, double *outS)
+{
+    gCurrentModel = this;
+    lastError_.clear();
+    auto record = [&](int k, const double *s) {
+        for (int j = 0; j < nIdx; ++j) {
+            out[k * nIdx + j] = s[idx[j]];
+        }
+    };
+{% if sensitivities %}
+#ifdef CF_CVODES
+    const int nS = outS != nullptr ? static_cast<int>(sensParams.size()) : 0;
+    if (outS != nullptr && (!sensOn || solver_0d != "CVODE")) {
+        lastError_ = "sensitivities need CVODE and startSensitivities after resetTo";
+        return -1;
+    }
+    auto recordS = [&](int k, N_Vector *vs) {
+        for (int i = 0; i < nS; ++i) {
+            const double *s = N_VGetArrayPointer_Serial(vs[i]);
+            for (int j = 0; j < nIdx; ++j) {
+                outS[(k * nS + i) * nIdx + j] = s[idx[j]];
+            }
+        }
+    };
+#else
+    if (outS != nullptr) {
+        lastError_ = "sensitivities need SUNDIALS' CVODES, which this model was not built with";
+        return -1;
+    }
+#endif
+{% else %}
+    if (outS != nullptr) {
+        lastError_ = "this model has no sensitivities";
+        return -1;
+    }
+{% endif %}
+    int k = 0;
+    for (; k < nTimes && times[k] <= voi + tolTime; ++k) {
+        record(k, states);
+{% if sensitivities %}
+#ifdef CF_CVODES
+        if (nS) {
+            recordS(k, sensVectors);
+        }
+#endif
+{% endif %}
+    }
+    if (k == nTimes) {
+        return 0;
+    }
+{% if solver == 'CVODE' %}
+    if (solver_0d == "CVODE") {
+        const sunrealtype tEnd = times[nTimes - 1];
+        CVodeSetStopTime(solver, tEnd);
+        N_Vector yk = N_VClone(y);
+{% if sensitivities %}
+#ifdef CF_CVODES
+        // sensVectors is CVodeSensInit's yS0, free to reuse for the output sensitivities
+        N_Vector *ykS = sensVectors;
+#endif
+{% endif %}
+        long int steps = 0;
+        int retries = 0;
+        int flag = 0;
+        while (k < nTimes) {
+            sunrealtype tReached = voi;
+            flag = CVode(solver, tEnd, y, &tReached, CV_ONE_STEP);
+            voi = tReached;
+            if ((flag == CV_ERR_FAILURE || flag == CV_CONV_FAILURE) && retries < 2) {
+                // as in solveOneStep: restart at the last good time (order 1, small step)
+                ++retries;
+                CVodeReInit(solver, voi, y);
+{% if sensitivities %}
+#ifdef CF_CVODES
+                if (nS) {
+                    CVodeGetSensDky(solver, voi, 0, ykS);
+                    CVodeSensReInit(solver, CV_STAGGERED, ykS);
+                }
+#endif
+{% endif %}
+                resetStepReport();
+                CVodeSetStopTime(solver, tEnd);
+                continue;
+            }
+            if (flag >= 0 && ++steps > maxNumSteps) {
+                flag = CV_TOO_MUCH_WORK;
+            }
+            if (flag < 0) {
+                const std::string why = lastError_; // a sensitivity right-hand side's reason
+                lastError_ = "CVODE failed at t = " + std::to_string(voi) + " s with flag " + std::to_string(flag) +
+                             " (" + CVodeGetReturnFlagName(flag) + ")" + (why.empty() ? "" : ": " + why);
+                N_VDestroy(yk);
+                return flag;
+            }
+            retries = 0;
+            computeVariables(voi, states, rates, variables);
+{% if n_histories %}
+            storeDelays(voi, states, variables);
+{% endif %}
+            if (checkStates() != 0) {
+                N_VDestroy(yk);
+                return -2;
+            }
+            for (; k < nTimes && times[k] <= voi + tolTime; ++k) {
+                CVodeGetDky(solver, std::min<sunrealtype>(times[k], voi), 0, yk);
+                record(k, N_VGetArrayPointer_Serial(yk));
+{% if sensitivities %}
+#ifdef CF_CVODES
+                if (nS) {
+                    CVodeGetSensDky(solver, std::min<sunrealtype>(times[k], voi), 0, ykS);
+                    recordS(k, ykS);
+                }
+#endif
+{% endif %}
+                steps = 0;
+            }
+        }
+        N_VDestroy(yk);
+        tOld = voi;
+        return 0;
+    }
+{% endif %}
+    while (k < nTimes) {
+        if (times[k] - voi <= tolTime) {
+            record(k++, states);
+            continue;
+        }
+        int flag = solveOneStep(std::min(maxStep, times[k] - voi));
+        if (flag != 0) {
+            return flag;
+        }
+    }
+    return 0;
+}
+
+{% if sensitivities %}
+#ifdef CF_CVODES
+void Model0d::setConstant(size_t index, double value)
+{
+    variables[index] = value;
+    computeComputedConstants(voi, states, rates, variables);
+{% if pde %}
+    pdeParameters(variables);
+{% endif %}
+}
+
+std::vector<double> Model0d::initialSensitivities()
+{
+    const auto saved = constantOverrides;
+    const size_t nS = sensParams.size();
+    std::vector<double> yS(nS * N_STATES), plus(N_STATES);
+    for (size_t i = 0; i < nS; ++i) {
+        const double p = variables[sensParams[i]];
+        const double h = std::cbrt(DBL_EPSILON) * (p != 0.0 ? std::fabs(p) : 1.0);
+        for (double sign : {1.0, -1.0}) try {
+            constantOverrides = saved;
+            auto it = std::find_if(constantOverrides.begin(), constantOverrides.end(),
+                                   [&](const std::pair<size_t, double> &c) { return c.first == sensParams[i]; });
+            if (it != constantOverrides.end()) {
+                it->second = p + sign * h;
+            } else {
+                constantOverrides.emplace_back(sensParams[i], p + sign * h);
+            }
+            initialiseVariablesAndComputeConstants();
+            for (size_t k = 0; k < N_STATES; ++k) {
+                if (sign > 0.0) {
+                    plus[k] = states[k];
+                } else {
+                    yS[i * N_STATES + k] = (plus[k] - states[k]) / (2.0 * h);
+                }
+            }
+        } catch (const std::exception &e) {
+            constantOverrides = saved;
+            initialiseVariablesAndComputeConstants();
+            throw std::runtime_error(sensitivityStepError(i, p + sign * h, e.what()));
+        }
+    }
+    constantOverrides = saved;
+    initialiseVariablesAndComputeConstants();
+    return yS;
+}
+
+void Model0d::startSensitivities(const std::vector<double> &yS0)
+{
+    const int nS = static_cast<int>(sensParams.size());
+    if (sensEwt == nullptr) {
+        sensEwt = N_VClone(y);
+    }
+    const bool fresh = nS != sensCount;
+    if (fresh) {
+        if (sensVectors != nullptr) {
+            CVodeSensFree(solver);
+            N_VDestroyVectorArray(sensVectors, sensCount);
+        }
+        sensVectors = N_VCloneVectorArray(nS, y);
+        sensCount = nS;
+    }
+    sensPbar.resize(nS);
+    for (int i = 0; i < nS; ++i) {
+        std::copy(yS0.begin() + i * N_STATES, yS0.begin() + (i + 1) * N_STATES, N_VGetArrayPointer_Serial(sensVectors[i]));
+        const double p = variables[sensParams[i]];
+        sensPbar[i] = p != 0.0 ? std::fabs(p) : 1.0;
+    }
+    if (fresh) {
+        CVodeSensInit(solver, nS, CV_STAGGERED, cvodeSensRhs, sensVectors);
+    } else {
+        CVodeSensReInit(solver, CV_STAGGERED, sensVectors);
+    }
+    CVodeSensEEtolerances(solver);
+    CVodeSetSensErrCon(solver, SUNTRUE);
+    CVodeSetSensParams(solver, nullptr, sensPbar.data(), nullptr);
+    sensOn = true;
+}
+
+std::string Model0d::sensitivityStepError(size_t i, double value, const std::string &what) const
+{
+    std::ostringstream msg;
+    msg.precision(10);
+    msg << "the sensitivity to " << (i < sensNames.size() ? sensNames[i] : std::string("a parameter"))
+        << " takes a difference step to " << value << ", where " << what
+        << " (the value set runs, but lies within the step of that bound)";
+    return msg.str();
+}
+
+void Model0d::stopSensitivities()
+{
+    if (sensOn) {
+        CVodeSensToggleOff(solver);
+        sensOn = false;
+    }
+}
+
+int Model0d::sensitivityRates(double t, N_Vector yv, N_Vector *yS, N_Vector *ySdot, N_Vector tmp1, N_Vector tmp2)
+{
+    // A centred simultaneous difference quotient: one increment d for the states (along yS_i) and the constant,
+    // moving each by about cbrt(eps) relatively (the states measured as CVODE's error weights scale them, with
+    // atol / rtol the scale of a state near zero). CVODES' own increment moves the states by one error weight,
+    // where rounding swamps the quotient at tight tolerances and its steps collapse.
+    try {
+        const double *ys = N_VGetArrayPointer_Serial(yv);
+        double *yp = N_VGetArrayPointer_Serial(tmp1), *fp = N_VGetArrayPointer_Serial(tmp2);
+        CVodeGetErrWeights(solver, sensEwt);
+        const double delta = std::cbrt(DBL_EPSILON);
+        for (size_t i = 0; i < sensParams.size(); ++i) {
+            const size_t index = sensParams[i];
+            const double p = variables[index], pbar = sensPbar[i];
+            const double norm = N_VWrmsNorm(yS[i], sensEwt) * rtol; // yS_i relative to the states
+            const double d = norm > 0.0 ? std::fmin(delta / norm, pbar * delta) : pbar * delta;
+            const double *s = N_VGetArrayPointer_Serial(yS[i]);
+            double *out = N_VGetArrayPointer_Serial(ySdot[i]);
+            for (size_t k = 0; k < N_STATES; ++k) {
+                yp[k] = ys[k] + d * s[k];
+            }
+            double step = p + d;
+            try {
+                setConstant(index, step);
+                computeRates(t, 0.0, yp, fp, variables);
+                for (size_t k = 0; k < N_STATES; ++k) {
+                    yp[k] = ys[k] - d * s[k];
+                }
+                step = p - d;
+                setConstant(index, step);
+                computeRates(t, 0.0, yp, out, variables);
+            } catch (const std::exception &e) {
+                setConstant(index, p);
+                lastError_ = sensitivityStepError(i, step, e.what());
+                return -1;
+            }
+            setConstant(index, p);
+            for (size_t k = 0; k < N_STATES; ++k) {
+                out[k] = (fp[k] - out[k]) / (2.0 * d);
+            }
+        }
+    } catch (const std::exception &e) {
+        lastError_ = std::string("sensitivities: ") + e.what();
+        return -1;
+    }
+    return 0;
+}
+#endif
+
+{% endif %}
 // ---------------------------------------------------------------------------------------------
 // External-variable hooks (generated from the model's delays and api blocks)
 // ---------------------------------------------------------------------------------------------
@@ -437,6 +814,9 @@ void Model0d::hookRhsStart(double voiLoc, double dtLoc, double *s, double *v)
     (void)dtLoc;
     (void)s;
     (void)v;
+{% if pde %}
+    pdeOutputs(voiLoc, s, v);
+{% endif %}
 {% for d in delays %}
     setExternal({{ d.ref.name }}, delayHistories[{{ loop.index0 }}].at(voiLoc - v[{{ d.meta.amount.name }}])); // {{ d.ref.label }}, delayed by {{ d.meta.amount.label }}
 {% endfor %}
@@ -492,5 +872,9 @@ void Model0d::hookStepEnd()
 }
 
 {% include 'pipes.j2' %}
+{% if pde %}
+
+{% include 'pde.j2' %}
+{% endif %}
 
 {% include 'io.j2' %}

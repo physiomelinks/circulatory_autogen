@@ -1353,6 +1353,17 @@ class SimulationHelper(ExperimentTimeMixin):
 
         self._do_ad = True  # switch get_results to symbolic mode for AD
 
+    def symbolic_param_value(self, name):
+        """Under do_ad, the SX symbol of calibrated parameter ``name`` (any spelling), which the
+        cost graph is differentiated against; otherwise None."""
+        if not self._do_ad:
+            return None
+        kind, var_idx = self._resolve_name(name)
+        if kind != 'var' or self._var_idx_to_const_pos(var_idx) not in (
+                getattr(self, '_calib_const_positions', None) or []):
+            return None
+        return self.variables_all_symb[var_idx]
+
     # ---- reset helpers ----
     def run_offline_pre_and_set_default_state(self, offline_pre_time):
         """Run unlogged warmup once; use end state as default for reset_states()."""

@@ -151,7 +151,9 @@ The body of `set_ode_solver()`. `CVS0DCppGenerator._build_solver_init_function()
 
 - **CVODE:**
   - creates the context: `SUN_COMM_NULL` on SUNDIALS 7, `NULL` on 6, none on 5;
-  - creates the BDF solver, a dense matrix and a dense linear solver;
+  - creates the BDF solver, a dense matrix and a dense linear solver; with PDE modules, a sparse
+    matrix and KLU instead, on the pattern `pdeSparsity()` (`pde.j2`) assembles, filled by
+    `pdeJacobian()` with one rates evaluation per colour of columns;
   - applies `MaximumNumberOfSteps`, `dt_solver` as the maximum step, and `rtol`/`atol`.
 - **Explicit schemes** only set the RK4 weights. A CVODE build still runs the explicit schemes when `ODEsolver` asks for one.
 
@@ -263,6 +265,7 @@ The full description is in `tutorial/docs/design-model.md`; validation is in `..
 - **Python external model** (`role: provider`, `transport: python`): a Python class (e.g. FEniCS) stepped with the model.
   - `externals.collect_python_exchange` maps the row's port variables to every connected CellML module, and decides each direction from an analysis of the flat model: a constant (boundary condition) is set by the class and becomes an external variable; anything computed is read by it.
   - `model0d_capi.cpp.j2` renders a C interface over `Model0d` (exchange table, get/set/step/snapshot/restore/output, status codes), built as the shared library `model0d_capi` (only `cf_*` exported); `external_models.json` says what to run. `libcuflynx.coupling` loads both.
+  - Every cpp model renders `model0d_capi.cpp` (target `model0d_capi`, `EXCLUDE_FROM_ALL` unless a Python exchange needs it). For calibration it also exposes the parameters-file constants (`cf_set_constant`; `Model0d::constantOverrides`, applied in `initialiseVariablesAndComputeConstants`), initial states and tolerances (`applySolverSettings`), and `cf_run`, a whole run (`Model0d::run`: CVODE one step at a time, outputs interpolated with `CVodeGetDky`). `cf_run_sensitivities` adds forward sensitivities to `cf_set_sensitivity_parameters`' constants (`CF_CVODES`, defined when CMake links CVODES; `Model0d::startSensitivities`, `sensitivityRates`: centred differences along (yS_i, e_i) with `setConstant` recomputing the computed constants and PDE coefficients); the generator's `_no_sensitivities` says why a model has none.
   - The tutorial's "Coupling to External Models" describes it from the user's side.
 - **Process** (`role: process`, e.g. `FV1D_solver` in `resources/coupling_modules_config.json`): a program run alongside the model.
   - **`program`:** what to launch (`package` + `script`, or `path` + `script`); **`coordinator`:** `coupler`.
