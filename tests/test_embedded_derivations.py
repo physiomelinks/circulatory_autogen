@@ -191,3 +191,22 @@ def test_units_a_derivation_defines_unlike_the_model_are_refused(tmp_path):
                          '<unit units="second" exponent="-1"/></units>')]
     names = [name for name, _ in units_blocks(plan, same)]
     assert 'm3_per_s' not in names and {'mmHg', 'per_minute', 'per_second', 'J_s_per_m6'} <= set(names)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize('written', ['global/CO', 'CO'])
+def test_a_derivation_reads_a_global_written_either_way(tmp_path, written):
+    """A model's own derivation input naming a global constant, as ``global/X`` or ``X``, reads
+    its value from the parameters file (#949)."""
+    derivations = {'derivations': [
+        {'name': 'Q_T0', 'inputs': {'CO': {'parameter': written}},
+         'fixed_constants': ['frac'], 'outputs': {'Q': 'systemic_T/Q_T0'},
+         'cellml': 'derivations/flow_share.cellml'}]}
+    resources, obs_path = _resources(tmp_path, derivations)
+    path = resources / f'{PREFIX}_parameters.json'
+    doc = json.loads(path.read_text())
+    doc['global']['CO'] = {'value': 2e-4, 'units': 'm3_per_s', 'data_reference': 'test'}
+    path.write_text(json.dumps(doc))
+    model_dir = _generate(_config(resources, obs_path, tmp_path / 'generated'))
+    assert _values(model_dir, ['derivation_Q_T0.Q'])['derivation_Q_T0.Q'] == \
+        pytest.approx(0.8 * 2e-4, rel=1e-12)
