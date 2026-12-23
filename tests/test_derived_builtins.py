@@ -33,11 +33,18 @@ def test_arithmetic_on_numbers_and_arrays():
     assert U.expression(expr="L * s", L=3.0, s=0.5) == 1.5
 
 
+def test_a_power_that_is_not_real_is_nan():
+    assert np.isnan(eval_arithmetic("a ** 0.5", {"a": -8.0}))
+    assert np.isnan(eval_arithmetic("1 + (-8) ** 0.5", {}))
+    assert eval_arithmetic("(-2) ** 3", {}) == -8.0
+
+
 @pytest.mark.parametrize("expr, match", [
     ("L * q", "'q' has no value"),
     ("__import__('os')", "Call is not supported"),
     ("L.real", "Attribute is not supported"),
     ("L *", "not valid arithmetic"),
+    ("L\0", "not valid arithmetic"),
     ("'a' + L", "not a number"),
 ])
 def test_arithmetic_refuses_anything_else(expr, match):

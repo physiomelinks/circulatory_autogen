@@ -452,6 +452,12 @@ def test_a_division_by_zero_yields_no_default():
     assert eval_prior_default("max / prior_lambda", {"max": 1.0}, {"prior_lambda": 0.0}) is None
 
 
+def test_a_default_that_is_not_a_real_number_is_none():
+    assert eval_prior_default("min ** 0.5", {"min": -8.0}) is None
+    assert eval_prior_default("min + 1", {"min": "low"}) is None
+    assert eval_prior_default("min\0", {"min": 1.0}) is None
+
+
 # ---------------------------------------------------------------------------
 # The exponential's scale, and its unbounded form
 # ---------------------------------------------------------------------------
