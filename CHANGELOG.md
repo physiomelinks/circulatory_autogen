@@ -47,7 +47,6 @@ format, dependency or minimum-Python changes (Python >=3.10; `[emulation]` and `
 
 Fixes two calibration errors that gave wrong results with no warning. No input format,
 dependency or minimum-Python changes (Python >=3.10; `[emulation]` and `[all]` need <3.13).
-Pairs with CUFLynx 0.8.0, which pins it.
 
 ### Results that change
 
