@@ -72,7 +72,7 @@ DRAWN_VALUES = 6
 DRAWN_STEP_VALUES = 4
 
 _SOURCE_KEYS = ('fixed_from', 'priors_from', 'emulator_from', 'result_from', 'sensitivity_from',
-                'params_for_id_from', 'start_from', 'combine_from')
+                'params_for_id_from', 'obs_data_from', 'start_from', 'combine_from')
 _MARK_LABELS = {CALIBRATED: 'calibrated', MEASURED: 'measured', DERIVED: 'derived',
                 INHERITED: 'inherited', SET_BY_HAND: 'set by hand', UNCLASSIFIED: 'unclassified',
                 MIXED: 'mixed'}
@@ -185,6 +185,7 @@ def _graph_steps(run):
             'store_distribution': bool(raw.get('store_distribution')),
             'reduction': (raw.get('settings') or {}).get('param_reduction_options'),
             'by_hand': _chosen_by_hand(raw),
+            'estimate_distribution': raw.get('estimate_distribution'),
             'set': raw.get('set'), 'sweep': raw_sweep(raw), 'combine': raw.get('combine'),
             'parts': raw.get('parts'), 'tie': raw.get('tie'),
             'figure': _figure(raw) if raw.get('kind') == 'figure' else None,

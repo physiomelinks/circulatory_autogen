@@ -1810,6 +1810,7 @@ step's `model` (an external Python model).
 | `calibration` | a param_id run; MCMC with `store_distribution` | | `fixed_from`, `priors_from`, `start_from`, `emulator_from`, `params_for_id_from` |
 | `sensitivity` | Sobol or local sensitivity analysis | `sa_options` in its settings | `fixed_from`, `emulator_from`, `result_from` |
 | `reduction` | keeps the parameters a Sobol step found most influential, or those chosen by hand (`"method": "manual"`) | `sensitivity_from`, `param_reduction_options` in its settings; no model or files (chosen by hand: `params_for_id`, and no `sensitivity_from`) | |
+| `estimate_distribution` | estimates a distribution over many cells for each feature of a template obs_data ([below](#distributions-over-many-cells)) | `obs_data` (the cells), `template`, `estimate_distribution`; no model | |
 | `emulation` | trains an emulator of the observables | `emulator_settings` (optional) | `fixed_from`, `params_for_id_from` |
 | `identifiability` | Identifiability analysis (Laplace or a profile likelihood) at a step's values, or at the model's own | `ia_options` | `fixed_from`, `result_from` |
 | `uq` | MCMC or a Laplace approximation at a step's values, or at the model's own, with no fit of its own; stores the distribution. With no model, MCMC of a shared fit step's parts ([below](#values-several-calibrations-share)) | `UQ_options` with `method` `mcmc` (default) or `laplace` | `fixed_from`, `result_from`, `emulator_from` |
@@ -1832,6 +1833,7 @@ The keys that pass something on, each naming one step of the kind shown:
 | `emulator_from` | emulation | its emulator, which this step (a calibration or sensitivity) runs on instead of the model. The step names the same model, obs_data and params_for_id as the emulation step (an emulator answers only for what it was trained on) and has no `fixed_from` or `result_from`: it runs on a copy of that step's model, with the values that step was given. One exception: a calibration may take a reduction's parameters (`params_for_id_from`) on the emulator of the params_for_id they were reduced from. It calibrates the parameters the reduction kept and holds the emulator's other parameters at their values in the emulation step's model, so the emulator is always evaluated at every parameter it was trained on and no second emulator is trained. Its result lists the held parameters and their values under `held`, and the run directory has `held_entries.json`. A held value must be inside its params_for_id bounds. Such a step has no `store_distribution` or `priors_from` |
 | `sensitivity_from` | sensitivity (Sobol) | a reduction's indices |
 | `emulator_dir` | (a path, not a step) | an emulator trained outside the workflow, as `emulator_from` gives one: a directory holding `emulator_metadata.json` (`cuflynx-train-emulator`'s, or an emulation step's of another run), relative to the workflow file. Not with `emulator_from`. Its files are hashed into the step's inputs, so a retrained emulator makes the step stale, and a pack copies it to `inputs/<step_id>/`. It must have been trained on the step's model, obs_data and params_for_id. The step's `result_from` point is only where the emulator is evaluated: it is not written into the step's model, which stays the one the emulator was trained on |
+| `obs_data_from` | estimate_distribution | the obs_data that step wrote, in place of the step's own (a calibration, sensitivity, emulation, identifiability or uq step) |
 | `params_for_id_from` | reduction | the params_for_id the reduction wrote, in place of the step's own (a calibration or emulation of the same model as the sensitivity step, or of a model with the parameters chosen by hand; a step on that emulator names the same reduction) |
 
 A calibration with **`start_from`** starts its fit at the values that step calibrated or set
@@ -2131,6 +2133,43 @@ ParamReduction.from_options({'method': 'pca'}).reduce(
 An emulator can be trained on the kept parameters alone, and MCMC run on it: an `emulation`
 step with `"params_for_id_from": "keep"`, then a calibration with the same
 `params_for_id_from`, `"emulator_from"` that step and `"store_distribution": true`.
+
+
+#### Distributions over many cells
+
+When the data are many cells (or subjects) measured once each, a model is scored against the
+distribution of each feature over them, with the cost `distribution_MLE`. An
+`estimate_distribution` step estimates those distributions; it runs no model.
+
+```json
+{"id": "rat_cells", "kind": "estimate_distribution",
+ "obs_data": "rat_cells_obs_data.json", "template": "population_template.json",
+ "estimate_distribution": {
+   "match": {"parameter": "soma/I_in", "tolerance": 0.004},
+   "features": {
+     "n_10pA": {"family": "count"},
+     "V_peak_50pA": {"family": "gaussian", "min_sd": 2.0},
+     "n_spont": {"no_data": "the recordings have no 5 s at rest"}}}},
+{"id": "rat", "kind": "uq", "model": {...}, "obs_data_from": "rat_cells", "params_for_id": "..."}
+```
+
+- `obs_data` holds the cells: a constant item per feature of each recording, each recording an
+  experiment whose `protocol_info.experiment_ids` entry is `<cell>_sw<sweep>`, as CUFLynx's
+  Extract writes it.
+- `template` is what the model is run through and scored on: the declared protocol, and the items,
+  those to estimate with `"cost_type": "distribution_MLE"` and `"prob_dist_params": null`. Cell
+  lines that share a template share one protocol, and so one emulator.
+- Each feature names its `family`. `count` is a negative binomial below 10 cells and a two-Poisson
+  mixture from 10. The cells' items are those with the template item's operation (or `operation`),
+  in the experiments whose `match` parameter is within `tolerance` of the template's (or
+  `experiments`: `"all"`, or a list of `experiment_ids` patterns). A gaussian averages a cell's
+  sweeps; a count takes one per cell.
+- A cell whose value is the item's `cost_kwargs.absent_at` does not have the feature and is left
+  out. `no_data` keeps the item at weight 0.
+
+The step's directory has `<step>_obs_data.json`; `distributions.json`, with every cell's value,
+each count family's leave-one-out score (higher predicts an unseen cell better) and the recorded
+against the simulated input; and `distributions.png`.
 
 ### How values move between models
 

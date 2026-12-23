@@ -111,6 +111,13 @@ def build_metric(pid, y_scale, y_train=None, name='cost_weighted_error'):
     spans = np.asarray((y_scale or {}).get('span', 1.0), dtype=float).reshape(-1)
     if spans.size == 1:
         spans = np.full(np.asarray(stds, dtype=float).reshape(-1).shape, spans[0])
+    # a gaussian distribution_MLE item gives its sigma in prob_dist_params
+    stds = np.array(stds, dtype=float).reshape(-1)
+    params = obs.get('ground_truth_prob_dist_params') or []
+    for const_idx, obs_idx in enumerate(obs.get('const_idx_to_obs_idx', ())):
+        given = params[obs_idx] if obs_idx < len(params) else None
+        if given and given.get('family') == 'gaussian':
+            stds[const_idx] = given['sd']
     try:
         weights_vec, fell_back = sigma_weights(stds, weights, spans, y_train=y_train)
     except ValueError as error:

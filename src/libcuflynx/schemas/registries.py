@@ -27,6 +27,7 @@ PHYSIOME_CHANGE = ('{schema} is physiome_schemas\': change it there by PR, then 
 
 
 def _registries():
+    from libcuflynx.calibration_workflow.estimate_distribution import FEATURE_FAMILIES
     from libcuflynx.calibration_workflow.figures import INPUT_KINDS
     from libcuflynx.calibration_workflow.spec import ALLOWED_SETTINGS, PRIOR_KINDS, STEP_KINDS
     from libcuflynx.param_id.prediction_plots import (FEATURE_KINDS, KINDS, REDUCE_MODES,
@@ -56,6 +57,8 @@ def _registries():
         (PARAMS_FOR_ID_SCHEMA, '/$defs/entryKeys/properties/prior/anyOf/0/enum'):
             list(PARAM_PRIOR_TYPES),
         (CALIBRATION_WORKFLOW_SCHEMA, '/$defs/step/properties/kind/enum'): list(STEP_KINDS),
+        (CALIBRATION_WORKFLOW_SCHEMA,
+         '/$defs/distribution_feature/properties/family/enum'): list(FEATURE_FAMILIES),
         # the kinds of input a figure step may name
         (CALIBRATION_WORKFLOW_SCHEMA, '/$defs/figure_input/propertyNames/enum'):
             list(INPUT_KINDS),

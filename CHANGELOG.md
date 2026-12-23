@@ -7,6 +7,12 @@ next release; add to that section as you land a change.
 
 ### Added
 
+- `estimate_distribution`, a workflow step that estimates a distribution over many cells for each
+  feature of a template obs_data (the declared protocol and items) from the cells' own obs_data,
+  and writes the obs_data that later steps name as their `obs_data_from`. It runs no model. It
+  also writes each cell's value, each count family's leave-one-out score, the recorded against
+  the simulated input, and a figure. `WorkflowBuilder.add_estimate_distribution`.
+- An emulator's cost-weighted metric weights a `gaussian` `distribution_MLE` item by its `sd`.
 - `distribution_MLE`, one cost for a distribution over many cells: `prob_dist_params` names its
   `family` (`gaussian`, `poisson`, `negative_binomial`, `poisson_mixture` or `rate_histogram`)
   and parameters. `cost_kwargs` `absent_at` leaves out a feature the model does not have, such

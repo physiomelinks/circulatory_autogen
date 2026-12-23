@@ -448,6 +448,8 @@ KIND_NAMES = {'calibration': ('calibration', 'calibrations'),
               'identifiability': ('identifiability analysis', 'identifiability analyses'),
               'set': ('step of values set by hand', 'steps of values set by hand'),
               'combine': ('combination of steps', 'combinations of steps'),
+              'estimate_distribution': ('estimation of distributions over cells',
+                                        'estimations of distributions over cells'),
               'shared_fit': ('shared fit calibration', 'shared fit calibrations'),
               'sweep': ('parameter sweep', 'parameter sweeps'),
               'uq': ('uncertainty quantification', 'uncertainty quantifications'),
@@ -484,7 +486,8 @@ def _step_section(step, symbols, entries=()):
     out.append(step.get('intro') or _step_intro(step))
     if step.get('description'):
         out.append(_sentence(step['description']))
-    if _kind(step) in ('reduction', 'set', 'combine', 'shared_fit', 'figure'):
+    if _kind(step) in ('reduction', 'set', 'combine', 'shared_fit', 'figure',
+                       'estimate_distribution'):
         return '\n\n'.join(out)
     if step.get('emulator_from'):
         out.append(f'It runs on the emulator trained in step {escape(step["emulator_from"])} '
@@ -644,6 +647,19 @@ def _step_intro(step):
     if _kind(step) == 'set':
         lines = [flowchart.latex(flowchart.set_line(entry)) for entry in step['set']]
         return 'This step sets values by hand: ' + '; '.join(lines) + '.'
+    if _kind(step) == 'estimate_distribution':
+        done = (step.get('result') or {}).get('distributions') or {}
+        lines = []
+        for name, feature in step['estimate_distribution']['features'].items():
+            if 'no_data' in feature:
+                lines.append(f'{_tt(name)}: not scored ({escape(feature["no_data"].rstrip("."))})')
+                continue
+            family = done.get(name, {}).get('family', feature['family']).replace('_', ' ')
+            cells = f' ({done[name]["n_cells"]} cells)' if name in done else ''
+            lines.append(f'{_tt(name)}: {escape(family)}{cells}')
+        return ('This step estimates, by maximum likelihood, the distribution over the recorded '
+                'cells of each feature, which later steps score the model against: '
+                + '; '.join(lines) + '. It runs no simulation.')
     if _kind(step) == 'combine':
         inputs = _join([escape(s) for s in step['combine_from']])
         result = step.get('result') or {}
@@ -767,6 +783,7 @@ def workflow_methods_latex(workflow_path, run_dir=None, mapping=None, module_lib
             'params_for_id_from': step.params_for_id_from, 'reduction': step.reduction,
             'set': step.set_values + step.set_thetas, 'sweep': step.sweep,
             'on_target': step.on_target,
+            'estimate_distribution': step.estimate, 'obs_data_from': step.obs_data_from,
             'combine': step.combine, 'combine_from': list(step.combine_from),
             'parts': [{'id': part.part_id, 'model': part.model.as_dict(),
                        'n_params': len(read_params_for_id(part.params_for_id))}
