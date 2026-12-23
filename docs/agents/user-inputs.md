@@ -50,6 +50,6 @@ A `params_to_change` value is a **float** (constant) or a **string** (trace key 
 
 **Timeline conventions** (subtle — get these right):
 - `pre_times[j]` is the **unlogged pre-pass** before the first sub-experiment of experiment `j`; `sim_times[j][k]` is the duration of sub-experiment `(j, k)`.
-- `protocol_traces[...].t` are **seconds from the start of the Myokit segment** where the trace applies; match or exceed the segment length in `sim_times[j][k]`.
+- `protocol_traces[...].t` are **seconds from the start of the sub-experiment** (after any `pre_time`), not the model's own time, which continues across sub-experiments; match or exceed the segment length in `sim_times[j][k]`.
 - Myokit (`myokit_helper`): each `update_times` calls `simulation.reset()`; logging instants are shifted so the first requested output time aligns with `simulation.time()` after `pre(pre_time)`.
 - **`offline_pre_time`**: a generic steady state can be reached **offline** once and reused, so per-run `pre_time` only needs to cover parameter-specific settling — speeds up calibration. See obs_data / tutorial docs for `offline_pre_time`, `val_path`, `t_path`.

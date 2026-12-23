@@ -5,6 +5,18 @@ next release; add to that section as you land a change.
 
 ## Unreleased
 
+### Results that change
+
+- On `CVODE_myokit`, `BE_batched_c` and `CVODES_batched_c`, a model whose equations read time
+  gave a wrong result from the second sub-experiment on, with no warning: its clock went back
+  to 0 at the start of each one (#987). Its time now continues from the start of the
+  experiment's warm-up, as on the other solvers. Runs with several sub-experiments of a model
+  with, for example, a periodic stimulus or inflow given as a function of time change, unless
+  each earlier sub-experiment (with its warm-up) lasted whole periods. Models whose equations
+  do not read time, and experiments with one sub-experiment, are unchanged.
+- On `BE_batched_c` and `CVODES_batched_c`, a protocol trace in an experiment with a `pre_time`
+  now starts after the warm-up, as on `CVODE_myokit`, not at its beginning (#987).
+
 ### Fixed
 
 - Generation failed with `UnboundLocalError` for a module whose CellML file has a comment
