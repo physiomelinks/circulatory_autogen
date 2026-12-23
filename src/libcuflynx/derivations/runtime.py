@@ -143,6 +143,19 @@ class PythonDerivations:
         gave it; another parameter, ``value`` (its value in the model).'''
         return self.start.get(self.key(name), value)
 
+    def downstream(self, param_names):
+        '''The outputs (model names) that depend on any of ``param_names``, also through another
+        derivation.'''
+        reached = {self.key(name) for name in param_names}
+        found = set()
+        while True:
+            new = {name for e in self.entries if reached.intersection(e['inputs'].values())
+                   for name in e['outputs'].values()} - found
+            if not new:
+                return found
+            found |= new
+            reached |= new
+
     def evaluate(self, param_names, param_vals):
         '''``{helper name: value}`` of every parameter a derivation sets, with every derivation
         run at the values last set, ``param_names`` set to ``param_vals`` over them (names and
