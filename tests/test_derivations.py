@@ -587,6 +587,72 @@ def test_derive_never_checks_or_overwrites_a_calibrated_or_set_by_hand_value(toy
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize('origin', [None, 'calibrated', 'set_by_hand'])
+def test_a_later_derivation_reads_a_kept_value_as_the_model_does(toy, origin):
+    """R_T0 reads Q_T0. A calibrated or set-by-hand Q_T0 is what the model uses, so R_T0 is
+    derived from it, not from Q_T0's own derivation; a derived Q_T0 gives what it gave before."""
+    q = Q
+    if origin:
+        q = 2e-4
+        params = _read(toy['parameters'])
+        params['Systemic_T']['Q_T0'] = {'value': q, 'units': 'm3_per_s', 'origin': origin,
+                                        'data_reference': 'for the test', 'reason': 'test'}
+        _write(toy['parameters'], params)
+    values = _values(_evaluate(toy)[0])
+    assert values['Systemic_T/Q_T0'] == pytest.approx(Q, rel=1e-12)
+    assert values['Systemic_T/R_T0'] == pytest.approx((93.0 - 5.0) * MMHG / q, rel=1e-12)
+
+
+DOUBLE_CELLML = """<?xml version="1.0" encoding="UTF-8"?>
+<model xmlns="http://www.cellml.org/cellml/2.0#" name="double">
+  <component name="derivation">
+    <variable name="a" units="second" initial_value="0"/>
+    <variable name="H" units="second"/>
+    <math xmlns="http://www.w3.org/1998/Math/MathML">
+      <apply><eq/><ci>H</ci><apply><times/><cn cellml:units="dimensionless"
+        xmlns:cellml="http://www.cellml.org/cellml/2.0#">2</cn><ci>a</ci></apply></apply>
+    </math>
+  </component>
+</model>
+"""
+
+TRIPLE_MS_CELLML = """<?xml version="1.0" encoding="UTF-8"?>
+<model xmlns="http://www.cellml.org/cellml/2.0#" name="triple">
+  <units name="ms"><unit prefix="milli" units="second"/></units>
+  <component name="derivation">
+    <variable name="H" units="ms" initial_value="0"/>
+    <variable name="K" units="ms"/>
+    <math xmlns="http://www.w3.org/1998/Math/MathML">
+      <apply><eq/><ci>K</ci><apply><times/><cn cellml:units="dimensionless"
+        xmlns:cellml="http://www.cellml.org/cellml/2.0#">3</cn><ci>H</ci></apply></apply>
+    </math>
+  </component>
+</model>
+"""
+
+
+@pytest.mark.unit
+def test_an_output_with_no_units_is_read_in_its_variables_units(tmp_path):
+    """An output whose leaf gives no units (a global only another derivation reads, as the
+    workflow's target fills it) is passed on in its CellML variable's units: H = 2 a = 3 s
+    reaches the next derivation as 3000 ms, so K = 3 H = 9000 ms."""
+    (tmp_path / 'double.cellml').write_text(DOUBLE_CELLML)
+    (tmp_path / 'triple.cellml').write_text(TRIPLE_MS_CELLML)
+    _write(str(tmp_path / 'd_derivations.json'), {'derivations': [
+        {'name': 'k', 'inputs': {'H': {'parameter': 'global/H'}}, 'outputs': {'K': 'global/K'},
+         'cellml': 'triple.cellml'},
+        {'name': 'h', 'inputs': {'a': {'parameter': 'global/A'}}, 'outputs': {'H': 'global/H'},
+         'cellml': 'double.cellml'}]})
+    doc = {'global': {'A': {'value': 1.5, 'units': 'second', 'data_reference': 'test'},
+                      'H': {'value': None, 'units': ''},
+                      'K': {'value': None, 'units': 'ms'}}}
+    values = _values(evaluate_derivations(load_derivations(str(tmp_path / 'd_derivations.json')),
+                                          doc))
+    assert values['global/H'] == pytest.approx(3.0)
+    assert values['global/K'] == pytest.approx(9000.0)
+
+
+@pytest.mark.unit
 def test_a_calibrated_value_drops_its_derivation_so_derive_write_keeps_it(toy):
     """write_calibrated_parameters marks a calibrated leaf calibrated and drops its
     derivation; cuflynx-derive --write on that file then leaves the calibrated value, and the

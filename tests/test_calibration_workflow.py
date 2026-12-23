@@ -1296,6 +1296,77 @@ def test_a_cellml_derivations_value_at_the_fit_reaches_the_target(library, tmp_p
     assert 'H' not in target
 
 
+DOUBLE_CELLML = GAIN_CELLML.replace('name="gain"', 'name="double"').replace(
+    '<variable name="K" units="dimensionless" initial_value="0"/>\n', '').replace(
+    '<variable name="frac" units="dimensionless" initial_value="0.8"/>\n', '').replace(
+    '<variable name="H" units="dimensionless" initial_value="0"/>',
+    '<variable name="a" units="dimensionless" initial_value="0"/>').replace(
+    '<variable name="k" units="dimensionless"/>', '<variable name="H" units="dimensionless"/>').replace(
+    '<apply><eq/><ci>k</ci><apply><times/><ci>frac</ci><ci>K</ci><ci>H</ci></apply></apply>',
+    '<apply><eq/><ci>H</ci><apply><plus/><ci>a</ci><ci>a</ci></apply></apply>')
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize('case', ['python_H', 'kept_H', 'intermediate_H'])
+def test_a_cellml_derivation_reading_another_derivations_value_reaches_the_target(
+        library, tmp_path, case):
+    """C/k = frac K H (the CellML derivation k_C), with H from a derivation h: a Python one
+    (H = 2 a), a CellML one whose H the parameters file sets by hand (so the model uses the
+    file's 1, not h's 2 a), or a CellML one setting a global H with no row. In each the model
+    has H = 1, so the fit gives q = 2, and the target gets the k the model had (#954)."""
+    arrays = library['arrays']
+    os.makedirs(os.path.join(arrays, 'derivations'))
+    with open(os.path.join(arrays, 'derivations', 'gain.cellml'), 'w') as f:
+        f.write(GAIN_CELLML)
+    with open(os.path.join(arrays, 'derivations', 'double.cellml'), 'w') as f:
+        f.write(DOUBLE_CELLML)
+    with open(os.path.join(arrays, 'derivations', 'double.py'), 'w') as f:
+        f.write("def double(inputs, units):\n    return {'H': 2 * inputs['a']}\n")
+    a = 3.0 if case == 'kept_H' else 0.5
+    h = {'name': 'h', 'inputs': {'a': {'input_item': 'a'}}, 'outputs': {'H': 'global/H'}}
+    h.update({'python': 'derivations/double.py:double'} if case == 'python_H'
+             else {'cellml': 'derivations/double.cellml'})
+    _write_json(os.path.join(arrays, 'chain_derivations.json'), {'derivations': [
+        {'name': 'k_C', 'inputs': {'K': {'input_item': 'K'}, 'H': {'parameter': 'global/H'}},
+         'fixed_constants': ['frac'], 'outputs': {'k': 'C/k'},
+         'cellml': 'derivations/gain.cellml'}, h]})
+    parameters_path = os.path.join(arrays, 'chain_parameters.json')
+    parameters = _read_json(parameters_path)
+    parameters['derivation_k_C'] = {'frac': {'value': 0.5, 'units': 'dimensionless',
+                                             'data_reference': 'for the test'}}
+    if case == 'python_H':
+        # a stale stored value: the model and the target take the derivation's
+        parameters.setdefault('global', {})['H'] = {
+            'value': 7.0, 'units': 'dimensionless', 'data_reference': 'derived; derivation h',
+            'origin': 'derived', 'derivation': 'h'}
+    elif case == 'kept_H':
+        parameters.setdefault('global', {})['H'] = {
+            'value': 1.0, 'units': 'dimensionless', 'data_reference': 'for the test',
+            'origin': 'set_by_hand', 'reason': 'for the test'}
+    _write_json(parameters_path, parameters)
+    obs_path = os.path.join(arrays, 'data', 'chain_obs.json')
+    obs = _read_json(obs_path)
+    k = (Z_C - 2.0) / 4.0
+    obs['input_items'] = [
+        {'data_item_name': name, 'value': value, 'std': 0.1, 'unit': 'dimensionless',
+         'data_reference': 'for the test'} for name, value in (('K', 2 * k), ('a', a))]
+    _write_json(obs_path, obs)
+    raw = _read_json(library['chain_array'])
+    raw['steps'] = [dict(raw['steps'][1], fixed_from=[])]
+    path = os.path.join(arrays, 'chain_k.json')
+    _write_json(path, raw)
+
+    result = run_calibration_workflow(path, output_dir=str(tmp_path / 'run'))
+    assert _merged(result)['C/q'] == pytest.approx(2.0, rel=1e-4)
+    from libcuflynx.utilities.parameters_file import read_parameter_rows
+    target = {r['variable_name']: r for r in
+              read_parameter_rows(result['target_model']['parameters_path'])}
+    (row,) = [r for r in result['merged_parameters'] if r['parameterisation_name'] == 'C/k']
+    assert float(target[row['host_name']]['value']) == pytest.approx(k, rel=1e-6)
+    if case == 'intermediate_H':
+        assert 'H' not in target
+
+
 @pytest.mark.unit
 def test_calibrated_values_replace_their_rows_and_new_ones_are_added(tmp_path):
     from libcuflynx.calibration_workflow.runner import write_calibrated_parameters
