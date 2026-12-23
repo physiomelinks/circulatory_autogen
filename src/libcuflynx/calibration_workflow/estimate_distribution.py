@@ -35,6 +35,8 @@ FEATURE_FAMILIES = (COUNT, 'gaussian') + families.COUNT_FAMILIES + ('rate_histog
 _FAMILY_OPTIONS = {'within_sd': ('gaussian',), 'min_sd': ('gaussian',),
                    'edges_hz': ('rate_histogram',), 'pseudocount': ('rate_histogram',)}
 REPORT_FILE = 'distributions.json'
+#: the units a cell's rate may be in for a rate_histogram, whose edges are in Hz
+RATE_UNITS = ('hertz', 'Hz', 'per_s', '1/s')
 _SWEEP_SUFFIX = re.compile(r'_sw\d+$')
 
 
@@ -115,6 +117,10 @@ def _cell_values(name, item, feature, cells, template, match):
     if not ids:
         raise ValueError('the cells\' obs_data has no protocol_info.experiment_ids, so which '
                          'cell each experiment is of is not known.')
+    n_experiments = len(cells['protocol_info']['sim_times'])
+    if len(ids) != n_experiments:
+        raise ValueError(f'the cells\' obs_data has {n_experiments} experiments (sim_times) and '
+                         f'{len(ids)} protocol_info.experiment_ids: give one id per experiment.')
     operation = feature.get('operation', item.get('operation'))
     wanted = feature.get('experiments', 'matching' if match else 'all')
     absent_at = (item.get('cost_kwargs') or {}).get('absent_at')
@@ -135,12 +141,22 @@ def _cell_values(name, item, feature, cells, template, match):
         elif wanted != 'all' and not any(fnmatch.fnmatchcase(experiment_id, pattern)
                                          for pattern in wanted):
             continue
-        if cell_item['unit'] != item['unit'] and feature.get('family') != 'rate_histogram':
+        value = cell_item['value']
+        if not isinstance(value, (int, float)) or not np.isfinite(value):
+            raise ValueError(f'the cells\' "{cell_item["data_item_name"]}" has the value '
+                             f'{value!r}, which is not one finite number. Leave the item out, or '
+                             f'its value null, if it was not measured.')
+        if feature['family'] == 'rate_histogram':
+            if cell_item['unit'] not in RATE_UNITS:
+                raise ValueError(f'the cells\' "{cell_item["data_item_name"]}" is in '
+                                 f'{cell_item["unit"]}, and a rate_histogram is estimated from '
+                                 f'rates ({", ".join(RATE_UNITS)}).')
+        elif cell_item['unit'] != item['unit']:
             raise ValueError(f'the cells\' "{cell_item["data_item_name"]}" is in '
                              f'{cell_item["unit"]} and the template item in {item["unit"]}.')
         found.setdefault(_SWEEP_SUFFIX.sub('', experiment_id), []).append(
             {'item': cell_item['data_item_name'], 'experiment': experiment_id,
-             'value': float(cell_item['value']), 'input': given})
+             'value': float(value), 'input': given})
     if not found:
         at = '' if target is None else (
             f' with {match["parameter"]} within {match["tolerance"]:g} of {target:g} (the cells '

@@ -2155,7 +2155,7 @@ distribution of each feature over them, with the cost `distribution_MLE`. An
 
 - `obs_data` holds the cells: a constant item per feature of each recording, each recording an
   experiment whose `protocol_info.experiment_ids` entry is `<cell>_sw<sweep>`, as CUFLynx's
-  Extract writes it.
+  Extract writes it. A cell recorded in two files under two names counts as two cells.
 - `template` is what the model is run through and scored on: the declared protocol, and the items,
   those to estimate with `"cost_type": "distribution_MLE"` and `"prob_dist_params": null`. Cell
   lines that share a template share one protocol, and so one emulator.
@@ -2165,7 +2165,8 @@ distribution of each feature over them, with the cost `distribution_MLE`. An
   `experiments`: `"all"`, or a list of `experiment_ids` patterns). A gaussian averages a cell's
   sweeps; a count takes one per cell.
 - A cell whose value is at or above the item's `cost_kwargs.absent_at` does not have the feature and is left
-  out. `no_data` keeps the item at weight 0.
+  out; a NaN or infinite value is refused. `no_data` keeps the item at weight 0.
+- A `rate_histogram` is estimated from rates in Hz (unit `hertz`, `Hz`, `per_s` or `1/s`).
 
 The step's directory has `<step>_obs_data.json`; `distributions.json`, with every cell's value,
 each count family's leave-one-out score (higher predicts an unseen cell better) and the recorded

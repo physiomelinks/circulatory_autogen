@@ -152,6 +152,30 @@ def test_every_open_item_needs_a_feature_and_every_cell_a_name():
         estimate_distributions(cells, _template(), _options())
 
 
+@pytest.mark.parametrize('item, value', [('cell_a_sw5_count', [1, 2]), ('cell_a_sw5_count', '4'),
+                                         ('cell_a_sw5_peak', float('nan')),
+                                         ('cell_a_sw5_peak', float('inf'))])
+def test_a_value_that_is_not_one_finite_number_is_refused_not_taken_as_absent(item, value):
+    cells = _cells()
+    next(i for i in cells['data_items'] if i['data_item_name'] == item)['value'] = value
+    with pytest.raises(ValueError, match=f'"{item}" has the value .* not one finite number'):
+        estimate_distributions(cells, _template(), _options())
+
+
+def test_every_experiment_of_the_cells_needs_an_id():
+    cells = _cells()
+    del cells['protocol_info']['experiment_ids'][3:]
+    with pytest.raises(ValueError, match='6 experiments .* 3 protocol_info.experiment_ids'):
+        estimate_distributions(cells, _template(), _options())
+
+
+@pytest.mark.parametrize('operation, unit', [('count', 'dimensionless'), ('peak', 'milliV')])
+def test_a_rate_histogram_takes_only_rates(operation, unit):
+    with pytest.raises(ValueError, match=f'is in {unit}, and a rate_histogram'):
+        estimate_distributions(_cells(), _template(), _options(n_50={
+            'family': 'rate_histogram', 'operation': operation, 'edges_hz': [1, 10, 150]}))
+
+
 def test_an_emulator_weights_a_gaussian_by_its_sd():
     class Pid:
         obs_info = {'std_const_vec': np.array([np.nan, 2.0]),
