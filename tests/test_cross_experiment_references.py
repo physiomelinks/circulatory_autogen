@@ -222,3 +222,57 @@ def test_the_best_fit_plots_and_errors_see_the_cross_segment_value(temp_output_d
     num_sub = engine.protocol_info['num_sub_per_exp']
     flat = int(sum(num_sub[:int(obs['experiment_idxs'][idx])]) + int(obs['subexperiment_idxs'][idx]))
     assert float(obs_dicts[flat]['const'][const_idx]) == pytest.approx(expected, rel=1e-9)
+
+
+@pytest.fixture(scope='module')
+def client_and_values(tmp_path_factory):
+    """A client, a parameter vector, and the three items' values as the cost computes them."""
+    client = _param_id(tmp_path_factory.mktemp('cross_segment'))
+    theta = _midpoint(client.param_id)
+    client.param_id.get_cost_obs_and_pred_from_params(theta)
+    values = [float(client.param_id.temp_results[name]) for name in (UNFORCED, FORCED, RESPONSE)]
+    assert values[2] != pytest.approx(0.0, abs=1e-6)
+    return client, theta, values
+
+
+@pytest.mark.integration
+def test_the_posterior_predictive_check_sees_the_cross_segment_value(client_and_values):
+    """The predictive check scores the value the calibration fitted, not 0.0."""
+    from libcuflynx.param_id import posterior_predictive
+
+    client, theta, values = client_and_values
+    predicted = posterior_predictive.predicted_constants(
+        client.param_id, client.obs_info, client.protocol_info, theta)
+    assert predicted == pytest.approx(values, rel=1e-9)
+
+
+@pytest.mark.integration
+def test_the_posterior_predictive_plots_see_the_cross_segment_value(client_and_values):
+    client, theta, values = client_and_values
+    collected = client._posterior_predictive_values(np.tile(theta, (2, 1)), n_sims=2)
+    response = [per_exp[1] for name, per_exp in collected.items() if 'difference' in name]
+    assert response == [pytest.approx([values[2]] * 2, rel=1e-9)]
+
+
+@pytest.mark.integration
+def test_features_for_sensitivities_and_emulators_see_the_cross_segment_value(client_and_values):
+    """``observable_features`` (finite-difference sensitivities, emulator training) evaluates a
+    backward reference; it used to be refused as "not computed yet"."""
+    from libcuflynx.param_id import fd_backend
+
+    client, theta, values = client_and_values
+    assert fd_backend.observable_features(client.param_id, theta) == pytest.approx(values, rel=1e-9)
+
+
+@pytest.mark.integration
+def test_a_prediction_plot_of_a_cross_segment_item_runs_the_experiment_it_reads(
+        client_and_values, monkeypatch):
+    """Only the plotted item's experiment (1) is asked for; it reads one in experiment 0."""
+    from libcuflynx.param_id import prediction_plots
+
+    client, theta, values = client_and_values
+    monkeypatch.setattr(client, '_best_fit', lambda: theta, raising=False)
+    monkeypatch.setattr(prediction_plots, 'item_groups',
+                        lambda *_: {'response': [{'index': 2, 'source': 'data_items'}]})
+    assert client._data_item_feature_values([{'x': 'response'}]) == {
+        RESPONSE: pytest.approx(values[2], rel=1e-9)}

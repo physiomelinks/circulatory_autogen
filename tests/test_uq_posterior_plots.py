@@ -28,8 +28,8 @@ class _StubEngine:
         self._call += 1
         return 0.0, [{'const': [value]}]
 
-    def get_obs_output_dict(self, obs_item):
-        return obs_item
+    def obs_output_dicts_per_segment(self, obs_items):
+        return obs_items
 
     def reset_and_clear(self):
         self.resets += 1
