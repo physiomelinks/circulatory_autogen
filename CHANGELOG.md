@@ -77,6 +77,10 @@ next release; add to that section as you land a change.
 - Generation failed with `UnboundLocalError` for a module whose CellML file has a comment
   containing the word "component" above its first component (#946). The header is now
   skipped up to the first `<component name`.
+- A module CellML file whose `<component>` gave `name` after another attribute (`id`,
+  `cmeta:id`), on the next line or in single quotes was not copied into the generated model,
+  so generation failed with "requires component named ... which cannot be found" (#955).
+  A component is now found by its start tag wherever `name` stands.
 
 ## 0.9.2 — 2026-12-23
 
