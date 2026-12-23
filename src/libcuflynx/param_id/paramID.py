@@ -2603,11 +2603,20 @@ class ParamID():
     def set_best_param_vals(self, best_param_vals):
         self.best_param_vals = best_param_vals
     
+    def _reset_to_model_values(self):
+        """Put every constant and state back at its value in the model. Called when the set of
+        calibrated parameters changes: a CasADi gradient leaves its parameters' values in the
+        solver helper, and one no longer calibrated would keep its last value."""
+        if getattr(self, 'sim_helper', None) is not None:
+            self.sim_helper.reset_and_clear()
+
     def set_param_names(self, param_names):
+        self._reset_to_model_values()
         self.param_id_info["param_names"] = param_names
         self.num_params = len(self.param_id_info["param_names"])
     
     def set_param_id_info(self, param_id_info):
+        self._reset_to_model_values()
         self.param_id_info = param_id_info
         self.num_params = len(self.param_id_info["param_names"])
         self.param_norm_obj = Normalise_class(self.param_id_info["param_mins"], self.param_id_info["param_maxs"])
@@ -2658,6 +2667,7 @@ class ParamID():
     
     def remove_params_by_idx(self, param_idxs_to_remove):
         if len(param_idxs_to_remove) > 0:
+            self._reset_to_model_values()
             self.param_id_info["param_names"] = [self.param_id_info["param_names"][II] for II in range(self.num_params) if II not in param_idxs_to_remove]
             self.num_params = len(self.param_id_info["param_names"])
             if self.best_param_vals is not None:

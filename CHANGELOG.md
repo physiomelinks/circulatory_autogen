@@ -18,6 +18,12 @@ next release; add to that section as you land a change.
   one value, in 0.3.0 to 0.9.2 (#961). From the second evaluation on, the cost, its gradient and the
   observable sensitivities used wrong values for some parameters, so the best fit and its
   reported cost were wrong. Modifiers, other solvers and `do_ad: false` were right.
+- **CasADi fits done in stages on one engine were wrong from the second stage; run them again.**
+  This affects your own Python scripts, in 0.9.2 and earlier, that use `casadi_python` with
+  `do_ad: true` and change the calibrated parameters on one `CVS0DParamID` after a fit or a
+  gradient (`set_params_for_id`, `remove_params_by_name`). A parameter no longer calibrated kept
+  its last value instead of the model's, so the cost, gradient and best fit were wrong, often
+  with a small reported cost (#980). The console commands and CUFLynx do not do this.
 
 ### Fixed
 

@@ -4,6 +4,7 @@ Every sub-experiment's trajectory must carry its own params_to_change values: th
 is evaluated once, at the values set last, so it used to evaluate every sub-experiment at the
 last sub-experiment's gamma (cost 340.2 against 194.2 by simulation on this case). A state
 named in params_to_change must start each experiment at its own value too (#962)."""
+import copy
 import json
 import os
 
@@ -22,7 +23,11 @@ _STATE_PER_EXPERIMENT = {'pre_times': [0.0, 0.0], 'sim_times': [[1.0], [1.0]],
                          'params_to_change': {_LV + 'x': [[12.0], [6.0]]}}
 
 
-def _param_id(out, model, do_ad, method, calibrated, protocol=_GAMMA_PER_SUB):
+def _param_id(*args, **kwargs):
+    return _study(*args, **kwargs).param_id
+
+
+def _study(out, model, do_ad, method, calibrated, protocol=_GAMMA_PER_SUB):
     segments = [(e, s) for e, subs in enumerate(protocol['sim_times']) for s in range(len(subs))]
     obs = {'protocol_info': protocol,
            'data_items': [{'data_item_name': f'b{exp}{sub}', 'data_type': 'constant',
@@ -46,7 +51,7 @@ def _param_id(out, model, do_ad, method, calibrated, protocol=_GAMMA_PER_SUB):
         pre_time=0.0, solver_info={'solver': 'casadi_integrator', 'method': method,
                                    'max_step_size': 0.05},
         dt=0.01, optimiser_options=None, do_ad=do_ad, DEBUG=False,
-        param_id_output_dir=out, resources_dir=_INPUTS).param_id
+        param_id_output_dir=out, resources_dir=_INPUTS)
 
 
 @pytest.mark.integration
@@ -109,6 +114,11 @@ def test_a_simulated_cost_after_a_gradient_is_a_number(protocol, tmp_path):
     assert float(engine.get_cost(p)) == pytest.approx(cost, rel=1e-6)
 
 
+def _sensitivities(engine, at):
+    return np.array([list(row.values())
+                     for row in engine.get_observable_sensitivities(at).values()])
+
+
 @pytest.mark.integration
 @pytest.mark.solver
 @pytest.mark.parametrize('method', ['cvodes', 'bdf'])
@@ -127,8 +137,7 @@ def test_sensitivities_are_unchanged_by_a_simulation(method, tmp_path):
     laplace.param_id, laplace.best_param_vals = engine, p
 
     def sensitivities(at):
-        return np.array([list(row.values())
-                         for row in engine.get_observable_sensitivities(at).values()])
+        return _sensitivities(engine, at)
 
     before, before_other = sensitivities(p), sensitivities(other)
     fisher = laplace._fisher_information_matrix('AD')
@@ -137,3 +146,64 @@ def test_sensitivities_are_unchanged_by_a_simulation(method, tmp_path):
     np.testing.assert_allclose(sensitivities(p), before, rtol=1e-6)
     np.testing.assert_allclose(sensitivities(other), before_other, rtol=1e-6)
     np.testing.assert_allclose(laplace._fisher_information_matrix('AD'), fisher, rtol=1e-6)
+
+
+@pytest.mark.integration
+@pytest.mark.solver
+@pytest.mark.parametrize('change', ['set_param_id_info', 'remove_params_by_idx'])
+@pytest.mark.parametrize('first', ['get_gradient', 'get_cost', 'get_observable_sensitivities'])
+@pytest.mark.parametrize('method', ['cvodes', 'bdf'])
+def test_a_parameter_no_longer_calibrated_is_back_at_its_model_value(
+        method, first, change, tmp_path):
+    """The parameters of an earlier gradient kept their values when others were calibrated on the
+    same engine, in simulated and symbolic costs (#980)."""
+    pytest.importorskip('casadi')
+    from libcuflynx.generators.PythonGenerator import PythonGenerator
+    out = str(tmp_path)
+    model = PythonGenerator(os.path.join(_INPUTS, 'Lotka_Volterra_forced.cellml'),
+                            output_dir=out, module_name='lv_ptc', casadi_compat=True).generate()
+    fresh = _param_id(out, model, True, method, ('beta',))
+    p = np.array([0.2])
+    cost = fresh.get_cost_from_params(p)
+    gradient = np.asarray(fresh.get_gradient(p), dtype=float)
+
+    def changed():
+        engine = _param_id(out, model, True, method, ('alpha', 'beta'))
+        names = [name for entry in engine.param_id_info['param_names'] for name in entry]
+        getattr(engine, first)(np.array([0.2, 0.2]))
+        if change == 'set_param_id_info':
+            engine.set_param_id_info(copy.deepcopy(fresh.param_id_info))
+        else:
+            engine.remove_params_by_idx([names.index(_LV + 'alpha')])
+        return engine
+
+    assert changed().get_cost_from_params(p) == pytest.approx(cost, rel=1e-9)
+    engine = changed()
+    np.testing.assert_allclose(np.asarray(engine.get_gradient(p), dtype=float), gradient, rtol=1e-6)
+    assert float(engine.get_cost(p)) == pytest.approx(cost, rel=1e-6)
+    assert _sensitivities(changed(), p) == pytest.approx(_sensitivities(fresh, p), rel=1e-6)
+
+
+@pytest.mark.integration
+@pytest.mark.solver
+def test_a_second_fit_on_one_engine_equals_a_fit_on_a_fresh_one(tmp_path):
+    """The second fit kept the first one's alpha, and reported a tiny cost for a wrong answer."""
+    pytest.importorskip('casadi')
+    from libcuflynx.generators.PythonGenerator import PythonGenerator
+    out = str(tmp_path)
+    model = PythonGenerator(os.path.join(_INPUTS, 'Lotka_Volterra_forced.cellml'),
+                            output_dir=out, module_name='lv_ptc', casadi_compat=True).generate()
+
+    def fit(study):
+        study.set_param_id_method('sp_minimize')
+        study.set_optimiser_options({'num_calls_to_function': 200})
+        study.run()
+        return np.ravel(study.param_id.best_param_vals)
+
+    fresh = _study(out, model, True, 'bdf', ('beta', 'delta'))
+    second = _study(out, model, True, 'bdf', ('alpha', 'beta'))
+    fit(second)
+    second.param_id.set_param_id_info(copy.deepcopy(fresh.param_id.param_id_info))
+    np.testing.assert_allclose(fit(second), fit(fresh), rtol=1e-6)
+    assert float(second.param_id.best_cost) == pytest.approx(
+        float(fresh.param_id.best_cost), rel=1e-6)
