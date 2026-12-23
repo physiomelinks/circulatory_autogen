@@ -250,5 +250,5 @@ def test_a_global_only_a_derivation_reads_has_its_files_value(tmp_path, written)
 def test_a_derivation_input_the_parameters_file_lacks_is_refused(tmp_path, written):
     """A derivation input naming a parameter the parameters file does not hold is an error,
     not an unset value (#949)."""
-    with pytest.raises(CAInputError, match='T_none'):
+    with pytest.raises(CAInputError, match="T_none', which is not a parameter of any module"):
         _period_share(tmp_path, written, {})
