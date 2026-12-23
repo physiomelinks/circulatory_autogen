@@ -282,6 +282,45 @@ def test_a_calibration_is_scored_against_the_estimated_distribution(study, tmp_p
 
 
 @pytest.mark.integration
+def test_the_methods_show_what_a_step_is_scored_against(study, tmp_path):
+    raw = copy.deepcopy(study['raw'])
+    raw['steps'][0]['estimate_distribution']['features']['not_recorded'] = {
+        'no_data': 'not in these recordings'}
+    path = os.path.join(study['base'], 'template.json')
+    with open(path) as f:
+        template = json.load(f)
+    template['data_items'].append({**template['data_items'][0],
+                                   'data_item_name': 'not_recorded'})
+    for name, document in (('template', template), ('with_no_data', raw)):
+        with open(os.path.join(study['base'], f'{name}.json'), 'w') as f:
+            json.dump(document, f)
+    workflow = os.path.join(study['base'], 'with_no_data.json')
+
+    def shown(text):
+        '''``{item: (observed, weight)}`` of fit_a's observables table.'''
+        rows = [line.split(' & ') for line in text.splitlines() if line.count(' & ') == 4]
+        return {row[0].replace('\\', ''): (row[2], row[3]) for row in rows}
+
+    before = workflow_methods_latex(workflow)
+    assert shown(before)[study['feature']] == ('estimated in step cells', '1')
+    assert shown(before)['not_recorded'] == ('--', '0')
+
+    out = str(tmp_path / 'run')
+    run_calibration_workflow(workflow, output_dir=out)
+    after = workflow_methods_latex(workflow, run_dir=out)
+    observed, weight = shown(after)[study['feature']]
+    with open(os.path.join(out, 'cells', 'step_result.json')) as f:
+        estimated = json.load(f)['distributions'][study['feature']]['distribution']
+    assert estimated['mean'] == pytest.approx(np.mean(VALUES))
+    assert str(estimated['mean']) in observed and str(estimated['sd']) in observed
+    assert weight == '1'
+    assert shown(after)['not_recorded'] == ('--', '0')
+    for text in (before, after):
+        assert 'against the distributions estimated in step cells' in text
+        assert 'against the observations in' not in text
+
+
+@pytest.mark.integration
 @pytest.mark.parametrize('view', ['fit_a', 'target'])
 def test_a_view_before_the_estimate_has_run_waits_for_it(study, tmp_path, view):
     # the step calibrates the target, so the target's view shows its obs_data too
