@@ -2164,7 +2164,7 @@ distribution of each feature over them, with the cost `distribution_MLE`. An
   in the experiments whose `match` parameter is within `tolerance` of the template's (or
   `experiments`: `"all"`, or a list of `experiment_ids` patterns). A gaussian averages a cell's
   sweeps; a count takes one per cell.
-- A cell whose value is the item's `cost_kwargs.absent_at` does not have the feature and is left
+- A cell whose value is at or above the item's `cost_kwargs.absent_at` does not have the feature and is left
   out. `no_data` keeps the item at weight 0.
 
 The step's directory has `<step>_obs_data.json`; `distributions.json`, with every cell's value,

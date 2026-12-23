@@ -71,7 +71,7 @@ def _template():
                            open_item('n_10', 'count', 'dimensionless', 0),
                            open_item('n_50', 'count', 'dimensionless', 1),
                            open_item('peak_50', 'peak', 'milliV', 1,
-                                     cost_kwargs={'absent_at': 100.0}),
+                                     cost_kwargs={'absent_at': 50.0}),
                            _item('partial', 'partial', 'dimensionless', 1, value=0.0, std=1.0)]}
 
 

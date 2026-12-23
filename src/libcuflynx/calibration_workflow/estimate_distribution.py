@@ -110,7 +110,7 @@ def _input_value(obs, parameter, item):
 def _cell_values(name, item, feature, cells, template, match):
     '''The feature's values: ``(rows, absent, target)``. ``rows`` are ``{cell, value, items}``
     (a list of values where a cell has several), ``absent`` the cells that do not have the
-    feature (their value is the item's ``absent_at``), ``target`` the input the model gets.'''
+    feature (their value is at or above the item's ``absent_at``), ``target`` the input the model gets.'''
     ids = cells['protocol_info'].get('experiment_ids')
     if not ids:
         raise ValueError('the cells\' obs_data has no protocol_info.experiment_ids, so which '
@@ -153,7 +153,8 @@ def _cell_values(name, item, feature, cells, template, match):
         if len(set(experiments)) < len(experiments):
             raise ValueError(f'cell "{cell}" has several items of operation "{operation}" in one '
                              f'experiment ({[m["item"] for m in measured]}): choose with "items".')
-        present = [m for m in measured if m['value'] != absent_at]
+        # as distribution_MLE reads absent_at
+        present = [m for m in measured if absent_at is None or m['value'] < absent_at]
         if not present:
             absent.append(cell)
             continue
@@ -166,7 +167,7 @@ def _cell_values(name, item, feature, cells, template, match):
                      'items': present})
     if not rows:
         raise ValueError(f'none of the {len(absent)} cells has the feature (every value is '
-                         f'absent_at, {absent_at:g}): give {{"no_data": "<why>"}}.')
+                         f'at or above absent_at, {absent_at:g}): give {{"no_data": "<why>"}}.')
     return rows, absent, target
 
 
@@ -251,7 +252,7 @@ def draw(report, path):
     for axis, (name, entry) in zip(axes, drawn.items()):
         distribution = entry['distribution']
         x = np.array([row['value'] for row in entry['cells']])
-        label = f'{entry["n_cells"]} cells'
+        label = f'{entry["n_cells"]} cell{"s" if entry["n_cells"] > 1 else ""}'
         if entry['family'] == 'gaussian':
             mean, sd = distribution['mean'], distribution['sd']
             grid = np.linspace(min(x.min(), mean - 3.5 * sd), max(x.max(), mean + 3.5 * sd), 300)
@@ -280,9 +281,10 @@ def draw(report, path):
                       ms=3, color='C1', label=entry['family'])
             axis.set_ylabel('fraction of cells')
             axis.set_xlabel('count')
+            axis.xaxis.get_major_locator().set_params(integer=True)
         # names are LaTeX in some files and not in others, so they are drawn as written
         axis.set_title(name, fontsize=9, parse_math=False)
-        axis.legend(fontsize=7, frameon=False)
+        axis.legend(fontsize=7, frameon=False, markerscale=0.5)
     for axis in axes[len(drawn):]:
         axis.set_visible(False)
     figure.savefig(path, dpi=150)
