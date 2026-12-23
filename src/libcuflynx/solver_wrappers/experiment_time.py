@@ -36,12 +36,16 @@ class ExperimentTimeMixin:
         those indexed in ``keep_states``, and return the indices of the states set. After an
         offline warm-up reset_states() still returns to the warm-up's end state, as in Myokit's
         helper."""
-        if self._initial_value_links is None:
-            self._initial_value_links = initial_value_links(self.model)
-        moved = {state_idx for state_idx, source_idx in self._initial_value_links.items()
+        moved = {state_idx for state_idx, source_idx in self._state_links().items()
                  if source_idx == var_idx and state_idx not in keep_states}
         self._start_states_at(dict.fromkeys(moved, float(val)))
         return moved
+
+    def _state_links(self):
+        """``initial_value_links`` of the model, read once."""
+        if self._initial_value_links is None:
+            self._initial_value_links = initial_value_links(self.model)
+        return self._initial_value_links
 
     def _set_states_computed_from(self, variables, changed, keep_states=()):
         """Refresh the computed constants in ``variables``, and start the states the model

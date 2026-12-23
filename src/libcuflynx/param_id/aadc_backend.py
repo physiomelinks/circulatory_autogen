@@ -606,15 +606,8 @@ def _cost_and_grad_bdf_newton(pid, param_vals):
 
     # Forward + accumulated sensitivity
     x = np.array(sim_helper.states[:n], dtype=float)
-    S = np.zeros((n, n_p))  # accumulated dx/dp
-
-    # Initialize S for parameters that set a state's initial value: the helper's own link
-    # (init_state_index, read from the model), the one set_param_vals applies to the forward.
-    for k in range(n_p):
-        s_idx = sim_helper.init_state_index(ad_indices[k]) \
-            if hasattr(sim_helper, 'init_state_index') else None
-        if s_idx is not None:
-            S[s_idx, k] = 1.0
+    # accumulated dx/dp, from how the parameters set the starting states
+    S = sim_helper.start_state_sensitivities([[idx] for idx in ad_indices])
 
     traj_sim = []
     S_history = []  # sensitivity at each sim trajectory point
@@ -911,7 +904,8 @@ def _cost_and_grad_bdf_tape(pid, param_vals):
     cache_key = content_hash([
         getattr(sim_helper, 'model_path', '') or '', float(dt), max_step, pre_steps, n_sim,
         list(ad_indices), np.asarray(variables_all, dtype=float), obs_list,
-        weighted_obs_denom, needs_compute_variables])
+        weighted_obs_denom, needs_compute_variables,
+        sim_helper.start_states_on_tape(list(sim_helper.states), variables_all, ad_indices)])
     cached = _tape_cache.get(cache_key)
     if cached is not None:
         funcs = cached['funcs']
@@ -932,14 +926,10 @@ def _cost_and_grad_bdf_tape(pid, param_vals):
         for k in range(n_p):
             id_v[ad_indices[k]] = aadc.idouble(float(param_vals[k]))
             p_args.append(id_v[ad_indices[k]].mark_as_input())
-        # computed constants as functions of the calibrated ones, and every state initialised
-        # from a calibrated constant seeded from its input (else both gradients are zero)
+        # computed constants, and the starts taken from a calibrated constant, as functions of
+        # the inputs (else both gradients are zero)
         recompute_computed_constants(model, id_v)
-        for k in range(n_p):
-            s_idx = sim_helper.init_state_index(ad_indices[k]) \
-                if hasattr(sim_helper, 'init_state_index') else None
-            if s_idx is not None:
-                x[s_idx] = id_v[ad_indices[k]]
+        sim_helper.start_states_on_tape(x, id_v, ad_indices)
 
         h_fd = aadc.idouble(1e-7)
 
@@ -1222,12 +1212,11 @@ def _cost_and_grad_bdf_kernel(pid, param_vals):
     y0_args = [v.mark_as_input() for v in y0]
     p_tape = [aadc.idouble(param_values[i]) for i in range(n_p)]
     p_args = [v.mark_as_input() for v in p_tape]
-    # a state initialised from a calibrated constant starts from that constant's input
+    # a state started from a calibrated constant is a function of that constant's input
+    start_vars = list(variables_all)
     for k, idx in enumerate(ad_indices):
-        s_idx = sim_helper.init_state_index(idx) if hasattr(sim_helper, 'init_state_index') \
-            else None
-        if s_idx is not None:
-            y0[s_idx] = p_tape[k]
+        start_vars[idx] = p_tape[k]
+    sim_helper.start_states_on_tape(y0, start_vars, ad_indices)
 
     if needs_variables:
         id_v = [aadc.idouble(float(v) if v == v else 0.0) for v in variables_all]
@@ -1474,7 +1463,6 @@ def _cost_and_grad_vbdf(pid, param_vals):
     # as _ad_param_var_indices does -- differentiates one vessel of the group: on
     # simple_physiological's two-sided leg/arm/head resistances that halved the gradient.)
     ad_groups = []    # param index -> [variable indices it sets]
-    init_state = {}   # param index -> [state indices it seeds] (the *_init links)
     for k, name_or_list in enumerate(param_names_raw):
         idxs = []
         for target in as_name_list(name_or_list):
@@ -1484,26 +1472,16 @@ def _cost_and_grad_vbdf(pid, param_vals):
                     f"gradient_strategy='vbdf': parameter target '{target}' resolves to "
                     f"{kind or 'nothing'}, not a model variable.")
             idxs.append(idx)
-            # A parameter may set a variable (into the rates) AND a state's initial value;
-            # the latter's gradient flows through the adjoint's initial-state seed. The link is
-            # the helper's own (init_state_index), so it is exactly the one set_param_vals
-            # applies to the forward solve.
-            si = sim_helper.init_state_index(idx) if hasattr(sim_helper, 'init_state_index') \
-                else None
-            if si is not None:
-                init_state.setdefault(k, []).append(si)
         ad_groups.append(idxs)
 
     variables_all = list(sim_helper._numeric_variables_all)
     for ci, idx in enumerate(sim_helper.constant_indices):
         variables_all[idx] = sim_helper.variables[ci]
 
-    def _x0(pv):
-        x = np.array([float(s) for s in sim_helper.states[:n]], float)
-        for kk, sis in init_state.items():
-            for si in sis:
-                x[si] = pv[kk]
-        return x
+    # The states already start where the parameters put them (set_param_vals). A parameter may
+    # also enter the rates; the gradient through the start flows through the initial-state seed.
+    x0 = [float(v) for v in sim_helper.states[:n]]
+    dx0_dp = sim_helper.start_state_sensitivities(ad_groups)
 
     # ---- Observables: the constant observables, their operand (state or
     # algebraic var) and reduction. Refuse anything the sampled-operand cost
@@ -1681,10 +1659,8 @@ def _cost_and_grad_vbdf(pid, param_vals):
                     model.compute_computed_constants(aadc.idouble(0.0), v)
             return v
 
-        x0_num = [float(s) for s in _x0(p_values)]
-
         f_kernel = aadc_ode.Kernel()
-        xs, ps = f_kernel.begin(n_states=n, n_params=n_p, y0=x0_num, p0=list(p_values))
+        xs, ps = f_kernel.begin(n_states=n, n_params=n_p, y0=x0, p0=list(p_values))
         v = _vars_tape(ps)
         r = [aadc.idouble(0.0)] * n
         model.compute_rates(aadc.idouble(0.0), list(xs), r, v)
@@ -1693,7 +1669,7 @@ def _cost_and_grad_vbdf(pid, param_vals):
         f_kernel.compile()
 
         g_kernel = aadc_ode.Kernel()
-        xs2, ps2 = g_kernel.begin(n_states=n, n_params=n_p, y0=x0_num, p0=list(p_values))
+        xs2, ps2 = g_kernel.begin(n_states=n, n_params=n_p, y0=x0, p0=list(p_values))
         v2 = _vars_tape(ps2)
         r2 = [aadc.idouble(0.0)] * n
         model.compute_rates(aadc.idouble(0.0), list(xs2), r2, v2)
@@ -1727,7 +1703,7 @@ def _cost_and_grad_vbdf(pid, param_vals):
     if cache.get('scale') is None or cache.get('scale_floor') != scale_floor:
         try:
             cache['scale'] = list(aadc_ode.vbdf.nominal_scale(
-                f_kernel, _x0(p_values).tolist(), list(p_values), dt, total_steps,
+                f_kernel, x0, list(p_values), dt, total_steps,
                 rtol=1e-4, switch_stops='auto', floor_rel=scale_floor))
         except Exception as e:
             warnings.warn(f"gradient_strategy='vbdf': the per-state scale pre-run failed ({e}); "
@@ -1752,7 +1728,7 @@ def _cost_and_grad_vbdf(pid, param_vals):
     # signal that a forward or a gradient is not to be trusted. Python's default filter
     # shows each once per call site, so a calibration loop is not flooded.
     it = aadc_ode._aadcode.VbdfIntegrator(f_kernel, g_kernel)
-    it.forward(_x0(p_values).tolist(), list(p_values), options)
+    it.forward(x0, list(p_values), options)
 
     S = np.asarray(it.samples(), float)        # [n_samples, n_operands]
     n_samples = S.shape[0]
@@ -1824,20 +1800,14 @@ def _cost_and_grad_vbdf(pid, param_vals):
 
     if _resolve_vbdf_gradient(sim_helper.solver_info) == 'tangent':
         # Forward sensitivities along one direction per calibrated value: d(y0, p)/d theta_k
-        # is e_k in p plus the states it initialises (*_init). dcost/dtheta = seed . dS/dtheta.
+        # is e_k in p plus how it moves the starting states. dcost/dtheta = seed . dS/dtheta.
         seeds = np.zeros((n_p, n + n_p))
         for k in range(n_p):
             seeds[k, n + k] = 1.0
-            for si in init_state.get(k, []):
-                seeds[k, si] = 1.0
+        seeds[:, :n] = dx0_dp.T
         J = np.asarray(it.tangent(np.ascontiguousarray(seeds)), float)   # [samples, operands, k]
         return float(cost), np.einsum('so,sok->k', seed, J)
 
     # One multi-seed reverse walk: dcost/dy0 and dcost/dp of the discrete map.
     dy0, dp = it.adjoint_multi(seed[None])
-    grad = np.asarray(dp[0], float).copy()
-    xb0 = np.asarray(dy0[0], float)
-    for kk, sis in init_state.items():       # add the initial-state links (*_init)
-        for si in sis:
-            grad[kk] += xb0[si]
-    return float(cost), grad
+    return float(cost), np.asarray(dp[0], float) + np.asarray(dy0[0], float) @ dx0_dp

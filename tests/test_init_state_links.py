@@ -118,14 +118,19 @@ def test_a_protocol_starts_a_state_at_its_own_entry_in_either_order(
 
 
 @pytest.mark.unit
-def test_aadc_init_state_index_reads_the_model(tmp_path):
-    """The AADC vbdf driver differentiates through the same link (init_state_index)."""
+def test_aadc_start_sensitivities_read_the_model(tmp_path):
+    """The AADC gradients differentiate through the link set_param_vals applies."""
     h = _helper(tmp_path, "aadc_python")
     kx, ix = h._resolve_name("m/x")
     kv, iv = h._resolve_name("m/x_start")
     kk, ik = h._resolve_name("m/k")
-    assert h.init_state_index(iv) == ix
-    assert h.init_state_index(ik) is None
+    for groups, column in (([[iv], [ik]], [1.0, 0.0]), ([[ik, iv]], [1.0])):
+        sens = h.start_state_sensitivities(groups)
+        assert sens[ix].tolist() == column and np.count_nonzero(sens) == 1
+    h.set_param_vals(["m/x"], [4.0])   # x set by name no longer follows its constant
+    assert not h.start_state_sensitivities([[iv]]).any()
+    h.reset_states()
+    assert h.start_state_sensitivities([[iv]])[ix, 0] == 1.0
 
 
 @pytest.mark.unit
@@ -403,8 +408,8 @@ def test_aadc_keeps_the_warm_up(tmp_path, monkeypatch, computed):
     assert _state(h, "m/x") == 4.0
     h.reset_states()
     assert _state(h, "m/x") == warm
-    _, idx = h._resolve_name("m/x_start")
-    assert h.init_state_index(idx) is None   # no gradient seed: the start is the warm-up's end
+    _, idx = h._resolve_name("m/b" if computed else "m/x_start")
+    assert not h.start_state_sensitivities([[idx]]).any()   # the start is the warm-up's end
 
 
 @pytest.mark.integration
@@ -430,3 +435,41 @@ def test_helpers_without_a_model_refuse_by_name_only(module):
     helper_cls = import_module(f"libcuflynx.solver_wrappers.{module}").SimulationHelper
     info = {"param_names": [["tank/k"], ["tank/x_init"]]}
     assert params_that_set_initial_states(info, object.__new__(helper_cls)) == ["tank/x_init"]
+
+
+# solver_info of each AADC gradient, and its relative difference from Myokit's: the fixed-step
+# ones are first order in their 0.01 s sample step
+_AADC_GRADIENTS = {
+    "rk4": ({"method": "rk4"}, 1e-3),
+    "bdf_newton": ({"method": "bdf_newton", "max_step": 0.001}, 5e-2),
+    "tape": ({"method": "semi_implicit_signed", "gradient_strategy": "tape", "max_step": 0.001}, 5e-2),
+    "kernel": ({"method": "semi_implicit_signed", "gradient_strategy": "kernel", "max_step": 0.001}, 5e-2),
+    "vbdf": ({"method": "semi_implicit_signed", "gradient_strategy": "vbdf"}, 1e-3),
+    "vbdf_tangent": ({"method": "semi_implicit_signed", "gradient_strategy": "vbdf",
+                      "vbdf_gradient": "tangent"}, 1e-3)}
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("gradient", list(_AADC_GRADIENTS))
+@pytest.mark.parametrize("computed,target,own_x", [(False, "x0", False), (True, "b", False),
+                                                   (True, "k", False), (False, "x0", True)],
+                         ids=["two_starts", "computed_start", "not_a_start", "one_start_overridden"])
+def test_aadc_moves_every_start(tmp_path, monkeypatch, gradient, computed, target, own_x):
+    """AADC moves both states x0 starts, and its gradient follows them, whether the start is the
+    constant or computed from it; a state set in params_to_change keeps its own start (#969)."""
+    pytest.importorskip("aadc")
+    if gradient != "rk4":
+        pytest.importorskip("aadc_ode")
+    solver_info, rel = _AADC_GRADIENTS[gradient]
+    monkeypatch.setitem(_SOLVERS, "aadc_semi_implicit", ("aadc_python", solver_info))
+    monkeypatch.setattr(sys.modules[__name__], "_SHARED", _COMPUTED if computed else _SHARED)
+    kwargs = dict(values=[3.0], sim_times=[1.0], target=target,
+                  params_to_change={"tank/x": [[3.0]]} if own_x else None)
+    engine = _engine(tmp_path, "aadc_semi_implicit", do_ad=True, **kwargs)
+    myokit = _engine(tmp_path / "cost", "CVODE_myokit", **kwargs)
+    for value in (2.5, 3.0):   # the second reuses what the first recorded
+        assert _cost(engine, value) == pytest.approx(_cost(myokit, value), rel=1e-2)
+        slope = (_cost(myokit, value + 1e-3) - _cost(myokit, value - 1e-3)) / 2e-3
+        with contextlib.redirect_stdout(io.StringIO()):
+            grad = float(np.ravel(engine.param_id.get_gradient(np.array([value])))[0])
+        assert grad == pytest.approx(slope, rel=rel)

@@ -32,10 +32,9 @@ kernel loop of the `'kernel'` strategy.
   to be, and why the defaults are what they are).
 - Every target of a **grouped** params_for_id row (one value driving several
   vessels) is differentiated; `dJ/dθ` is the sum over the row's targets.
-- **`*_init` parameters** get their gradient through the adjoint's initial-state
-  seed, using the same initial-value link the forward's `set_param_vals` applies (read from the model's
-  `initialise_variables`)
-  (`SimulationHelper.init_state_index`).
+- **Parameters that start states**, directly or through computed constants, get their
+  gradient through the adjoint's initial-state seed, by the same rule the forward's
+  `set_param_vals` applies (`SimulationHelper.start_state_sensitivities`).
 - **Computed constants** (e.g. 3compartment `R_v = 0.01 / C`) are recomputed on the
   kernel tape from the calibrated parameters, so a parameter acting only through
   one gets its gradient. (The AADC helper's forward now refreshes them too; before,

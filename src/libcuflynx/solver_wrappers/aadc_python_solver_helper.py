@@ -24,7 +24,7 @@ import copy
 import warnings
 import numpy as np
 
-from libcuflynx.solver_wrappers.computed_states import (computed_initial_states, initial_value_links,
+from libcuflynx.solver_wrappers.computed_states import (computed_initial_states,
                                                        recompute_computed_constants)
 from libcuflynx.solver_wrappers.param_grouping import pair_names_with_values
 from libcuflynx.parsers.PrimitiveParsers import AADC_FORWARD_METHODS
@@ -212,6 +212,7 @@ class SimulationHelper(ExperimentTimeMixin):
         self.rates = list(_r0)
         self.variables = np.array([_v0[i] for i in self.constant_indices], dtype=float)
 
+        self._named_states = frozenset()
         self.default_constants = list(self.variables)
         self.loaded_states = list(self.states)  # never rewritten, unlike default_state_inits
         self.default_state_inits = list(self.states)
@@ -342,8 +343,8 @@ class SimulationHelper(ExperimentTimeMixin):
                     "set_param_vals(change_states=False) cannot set states directly, but was "
                     f"given: {', '.join(offenders)}. change_states=False exists for mid-protocol "
                     "updates that must preserve the evolved state.")
-        named_states = set()  # their own value wins over their initial-value constant's
-        set_states = set()  # these and those started from a constant: not refreshed
+        named_states = set()  # their own value wins over that of the constant they start from
+        moved_states = set()  # started from a constant
         set_vars = set()    # variables named directly: a computed constant named here is kept
         for idx, name_or_list in enumerate(param_names):
             # A grouped entry (N names) takes one shared value for all its names, or one value
@@ -366,53 +367,67 @@ class SimulationHelper(ExperimentTimeMixin):
                 kind, idx_res = self._resolve_name(name)
                 if kind == "state":
                     self.states[idx_res] = val
-                    set_states.add(idx_res)
                     named_states.add(idx_res)
                 elif kind == "var":
                     set_vars.add(idx_res)
                     self.variables[self._var_idx_to_const_pos(idx_res)] = val
-                    state_idx = self._init_state_links().get(idx_res) if change_states else None
-                    if state_idx is not None and state_idx not in named_states:
-                        self._start_states_at({state_idx: val})
-                        set_states.add(state_idx)
+                    if change_states:
+                        moved_states |= self._set_states_initialised_by(
+                            idx_res, val, keep_states=named_states)
                 else:
                     raise ValueError(f"parameter name {name} not found")
-        self._refresh_computed_constants(keep_vars=set_vars,
-                                         keep_states=set_states if change_states else None)
+        moved_states |= self._refresh_computed_constants(
+            keep_vars=set_vars, keep_states=named_states if change_states else None)
+        self._named_states = (self._named_states - moved_states) | named_states
 
-    def init_state_index(self, var_idx):
-        """The state whose start depends on this constant in every evaluation, or None: the
-        initial-state seed of every AADC gradient. It is the link set_param_vals applies, except
-        after an offline warm-up, where every evaluation starts from the warm-up's end state."""
+    _named_states = frozenset()  # states set by name since the last reset_states()
+
+    def start_states_on_tape(self, states, variables, var_indices):
+        """Put into ``states`` the starting values the model takes from the constants
+        ``var_indices``, as functions of ``variables`` (tape inputs or numbers), and return the
+        indices of those states. It is the rule set_param_vals applies, for every gradient. The
+        other states keep their entry: among them one set by name, and every state after an
+        offline warm-up, since each evaluation then starts from the warm-up's end."""
         if self._pre_offline_state_inits is not None:
-            return None
-        return self._init_state_links().get(var_idx)
+            return []
+        starts = {state_idx: variables[var_idx]
+                  for state_idx, var_idx in self._state_links().items() if var_idx in var_indices}
+        starts.update(computed_initial_states(self.model, list(variables), var_indices))
+        moved = sorted(set(starts) - self._named_states)
+        for state_idx in moved:
+            states[state_idx] = starts[state_idx]
+        return moved
 
-    def _init_state_links(self):
-        links = getattr(self, '_init_links', None)
-        if links is None:
-            links = self._init_links = self._discover_init_links()
-        return links
-
-    def _discover_init_links(self):
-        """{variable index: state index} of the states initialised to a constant. Read from
-        the model's initialise_variables (any name); the ``<state>_init`` name rule is kept as
-        a fallback for a model that cannot be probed."""
-        try:
-            links = {}
-            for state_idx, var_idx in initial_value_links(self.model).items():
-                links.setdefault(var_idx, state_idx)
-            return links
-        except Exception:
-            pass
-        links = {}
-        for var_idx, var_name in self.var_idx_to_name.items():
-            var_part = var_name.split("/")[-1] if "/" in var_name else var_name
-            if var_part.endswith("_init"):
-                state_kind, state_idx = self._resolve_name(var_part[:-5])
-                if state_kind == "state":
-                    links[var_idx] = state_idx
-        return links
+    def start_state_sensitivities(self, groups):
+        """d(starting state)/d(parameter), shape (states, parameters), at the current constants.
+        ``groups`` lists the variable indices each parameter sets."""
+        variables = [float(v) for v in self._numeric_variables_all]
+        for pos, idx in enumerate(self.constant_indices):
+            variables[idx] = float(self.variables[pos])
+        var_indices = [idx for group in groups for idx in group]
+        sens = np.zeros((self.STATE_COUNT, len(groups)))
+        if not self.start_states_on_tape(list(self.states), variables, var_indices):
+            return sens
+        self._patch_math_functions()
+        funcs = aadc.Functions()
+        funcs.start_recording()
+        params, inputs = [], {}
+        for group in groups:
+            param = aadc.idouble(variables[group[0]])
+            params.append(param.mark_as_input())
+            inputs[params[-1]] = variables[group[0]]
+            for idx in group:
+                variables[idx] = param
+        states = [aadc.idouble(float(v)) for v in self.states]
+        outputs = {state_idx: (states[state_idx] + 0.0).mark_as_output()
+                   for state_idx in self.start_states_on_tape(states, variables, var_indices)}
+        funcs.stop_recording()
+        self._unpatch_math_functions()
+        grads = aadc.evaluate(funcs, {out: params for out in outputs.values()}, inputs,
+                              self._aad_workers)[1]
+        for state_idx, out in outputs.items():
+            sens[state_idx] = [float(np.asarray(grads[out][param]).flat[0]) for param in params]
+        return sens
 
     def _refresh_computed_constants(self, keep_vars=(), keep_states=None):
         """Recompute the computed constants from the current constants.
@@ -422,25 +437,29 @@ class SimulationHelper(ExperimentTimeMixin):
         calibrated ``C`` moved ``C`` but integrated the stale ``R_v``. A computed constant named
         directly in the same set_param_vals call (``keep_vars``) is an explicit override and is
         kept. With ``keep_states`` (a set) the states libCellML computes from ``keep_vars``, the
-        constants just set, start at their new values as well, except those indices; ``None`` leaves every state alone (mid-protocol
-        updates, change_states=False).
+        constants just set, start at their new values as well, except those indices; ``None``
+        leaves every state alone (mid-protocol updates, change_states=False). Returns the
+        indices of the states set.
         """
         computed = getattr(self, '_computed_constant_indices', None)
         if computed is None:
             computed = [i for i, info in enumerate(self.VARIABLE_INFO)
                         if info["type"].name == "COMPUTED_CONSTANT"]
             self._computed_constant_indices = computed
-        if not computed and keep_states is None:
-            return
+        if not computed:
+            return set()
         full = [float(v) for v in self._numeric_variables_all]
         for pos, idx in enumerate(self.constant_indices):
             full[idx] = float(self.variables[pos])
-        starts = computed_initial_states(self.model, full, keep_vars)
+        if keep_states is None:
+            moved = set()
+            recompute_computed_constants(self.model, full)
+        else:
+            moved = self._set_states_computed_from(full, keep_vars, keep_states=keep_states)
         for idx in computed:
             if idx not in keep_vars:
                 self.variables[self._var_idx_to_const_pos(idx)] = full[idx]
-        if keep_states is not None:
-            self._start_states_at({i: v for i, v in starts.items() if i not in keep_states})
+        return moved
 
     # ---- ODE integration ----
     def _integrate_implicit_euler_ift(self, states, variables_all, total_steps, dt):
@@ -1413,19 +1432,6 @@ class SimulationHelper(ExperimentTimeMixin):
         self._rhs_r_rates = r_rates
         self._rhs_workers = aadc.ThreadPool(1)
 
-    def _states_off_initial_values(self, variables_all):
-        """Indices of the states whose current value is not the one initialise_variables
-        gives for ``variables_all`` -- set by an offline warm-up or by a state override."""
-        s0 = self.model.create_states_array()
-        r0 = self.model.create_states_array()
-        v0 = list(variables_all)
-        self.model.initialise_variables(s0, r0, v0)
-        for idx, val in computed_initial_states(self.model, v0).items():
-            s0[idx] = val
-        cold = np.array(s0, dtype=float)
-        now = np.array(self.states[:self.STATE_COUNT], dtype=float)
-        return [int(i) for i in np.where(~np.isclose(now, cold, rtol=1e-12, atol=0.0))[0]]
-
     def compute_gradient_tape(self, cost_func_idouble):
         """dJ/dp only. See compute_cost_and_gradient_tape, which this delegates to.
 
@@ -1469,13 +1475,14 @@ class SimulationHelper(ExperimentTimeMixin):
 
         # Record full ODE integration on tape -- again whenever what it bakes in changed: the
         # non-AD variables, the times, the method, the observed variables (#265), or the states
-        # seeded as floats below -- a warm state or a state override (#267).
-        warm_seed = self._states_off_initial_values(variables_all)
-        warm_seed = (tuple(warm_seed), tuple(float(self.states[i]) for i in warm_seed))
+        # that start at a number -- all but those started from an AD parameter (#267).
+        moved = self.start_states_on_tape(list(self.states), variables_all,
+                                          self._ad_param_var_indices)
+        fixed_starts = [(i, float(self.states[i])) for i in range(n) if i not in moved]
         tape_key = recording_key(
             variables_all, self._ad_param_var_indices, float(dt), int(self.pre_steps),
             int(self.n_steps), str(self.solver_info.get('method', 'adaptive_rk45')),
-            [int(i) for i in getattr(self, '_needed_var_indices', [])], list(warm_seed))
+            [int(i) for i in getattr(self, '_needed_var_indices', [])], fixed_starts)
         if getattr(self, '_tape_funcs', None) is None or getattr(self, '_tape_key', None) != tape_key:
             self._patch_math_functions()
 
@@ -1499,35 +1506,11 @@ class SimulationHelper(ExperimentTimeMixin):
             # parameter acting only through one gets its derivative
             recompute_computed_constants(self.model, vars_rec)
 
-            # Initial state seeded ON the tape via initialise_variables, so a parameter that
-            # sets a state's initial value (e.g. an *_init constant) propagates to the
-            # gradient. Seeding from frozen floats (self.states) would leave such parameters
-            # disconnected from the tape and give them a spurious zero gradient column. A copy
-            # of vars_rec is passed so initialise_variables cannot clobber the idouble
-            # parameter entries used by the integration below.
-            st = [aadc.idouble(0.0) for _ in range(n)]
-            rates_seed = [aadc.idouble(0.0) for _ in range(n)]
-            self.model.initialise_variables(st, rates_seed, list(vars_rec))
-            # ...except where the forward solve starts somewhere else (#267): an offline
-            # warm-up's end state, or a state set by params_to_change. Those states are
-            # constants with respect to the AD parameters (apply_offline_pre_time refuses a
-            # parameter that sets an initial state), so they are seeded as floats. Seeding all
-            # of them from initialise_variables made the tape integrate from the cold initial
-            # values while the forward cost started from the warmed state.
-            for i, value in zip(*warm_seed):
-                st[i] = aadc.idouble(value)
-            # A calibrated initial-value parameter seeds its state from the tape input itself.
-            # initialise_variables does not do it: the generated code assigns the parameter's
-            # literal default to the variable before copying it into the state (3compartment:
-            # q_lv_init = 0.001; q_lv = q_lv_init), so on the copy of vars_rec it reads its own
-            # literal and the state did not depend on the input -- cost and gradient were both
-            # blind to the parameter (dJ/dq_lv_init = 0 against a finite difference of the
-            # forward cost of 7.6e6). The link is the one set_param_vals applies
-            # (init_state_index, read from the model), whatever the constant is called.
-            for k, var_idx in enumerate(self._ad_param_var_indices):
-                state_idx = self.init_state_index(var_idx)
-                if state_idx is not None:
-                    st[state_idx] = id_p[k]
+            # The states start where the forward solve starts them (an offline warm-up's end, a
+            # value set by params_to_change), except those started from an AD parameter, which
+            # are functions of its input.
+            st = [aadc.idouble(float(v)) for v in self.states[:n]]
+            self.start_states_on_tape(st, vars_rec, self._ad_param_var_indices)
 
             if tape_method == 'implicit_euler_ift':
                 st = self._integrate_implicit_euler_ift_on_tape(
@@ -2029,6 +2012,7 @@ class SimulationHelper(ExperimentTimeMixin):
 
     def reset_states(self):
         self.states = list(self.default_state_inits)
+        self._named_states = frozenset()
 
     def close_simulation(self):
         pass

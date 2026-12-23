@@ -7,6 +7,12 @@ next release; add to that section as you land a change.
 
 ### Results that change
 
+- **AADC calibrations were wrong when one constant starts several states, or when the model
+  computes a state's initial value from constants; run them again.** Only the first of several
+  states moved, so the cost was wrong. With a computed initial value the gradient was wrong: with
+  the taped methods (e.g. `rk4`) for every parameter, with the others for the constants it is
+  computed from. Also, a state set in `params_to_change` beside its calibrated constant is now
+  left out of the gradient, as it is of the cost (#969).
 - **Calibrations with `offline_pre_time` on `solve_ivp`, `casadi_integrator` or AADC were wrong when
   the model computes a state's initial value from constants (`x(0) = x0`, `x0 = 2 b`); run them
   again.** Setting any parameter put those states back to their cold start, so the cost and best fit
