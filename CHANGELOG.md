@@ -16,8 +16,8 @@ next release; add to that section as you land a change.
   A component is now found by its start tag wherever `name` stands.
 - A trace that steps exactly at the end of its sub-experiment was read after the step by a
   prediction plot's `reduce` and input axis, and by the workflow's input figure, which drew a
-  ramp to that value (#996). They now read the value before it, as the solvers do; the
-  simulations were already right.
+  ramp to that value (#996). They now read the value before it. A step up there was already
+  simulated correctly; a step down was simulated as a ramp too, a separate fault (#989).
 
 ## 0.9.2 — 2026-12-23
 
