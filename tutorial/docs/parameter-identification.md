@@ -953,7 +953,7 @@ To run the parameter identification we need to set a few entries in the `[CA_dir
     sp_minimize specific options:
 
     - **do_ad**: Boolean value to determine whether to use automatic differentiation for gradient calculation. If it's set to *False*, gradients will be estimated using finite difference approximation.
-    - **fd_step**: The finite-difference step, as a fraction of each parameter's range (default: 1e-4). A cost from an ODE solve is often uneven at small steps, and then the default step measures the unevenness instead of the slope: the fit stops early or runs to a bound. Try 1e-3 or 1e-2.
+    - **fd_step**: The finite-difference step, as a fraction of each parameter's range (default: 1e-4). A cost from an ODE solve is often uneven at small steps, and then the default step measures the unevenness instead of the slope: the fit stops early or runs to a bound. On a smooth cost a larger step is less accurate, because the slope is measured on one side only. If a fit stops early, try a larger and a smaller step (e.g. 1e-3 and 1e-5) and keep the fit with the lowest cost.
     - The log says how the fit stopped, after how many iterations, and which parameters ended at a bound. L-BFGS-B can report convergence when a small step gave a wrong gradient, so check these too.
 
     multi_start_sp_minimize specific options:

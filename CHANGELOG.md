@@ -9,8 +9,11 @@ next release; add to that section as you land a change.
 
 - `sp_minimize` has the `fd_step` option `multi_start_sp_minimize` has: the finite-difference
   step, as a fraction of each parameter's range. A larger one helps when the cost is uneven at
-  small steps. The log now says how the fit stopped, after how many iterations and which
-  parameters are at a bound, and a fit that did not converge warns (#960).
+  small steps, a smaller one when it is smooth. An `fd_step` in the file that is `null`, 0 or
+  less, or above 0.5 is now refused for `sp_minimize`, also with `do_ad: true`; before, it was
+  ignored. The log now says how the fit stopped, after how many iterations and which parameters
+  are at a bound. A fit that did not converge warns, and so does one that ends at a cost that is
+  not finite or cannot leave its start because of one (#960).
 - `distribution_MLE`, one cost for a distribution over many cells: `prob_dist_params` names its
   `family` (`gaussian`, `poisson`, `negative_binomial`, `poisson_mixture` or `rate_histogram`)
   and parameters. `cost_kwargs` `absent_at` leaves out a feature the model does not have, such

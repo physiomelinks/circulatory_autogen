@@ -581,8 +581,9 @@ _OPT_COST_CONVERGENCE = {
 _OPT_FD_STEP = {
     'name': 'fd_step', 'type': 'float', 'default': 1e-4, 'required': False,
     'description': ("Finite-difference step, as a fraction of each parameter's range, used when "
-                    'no AD gradient is available. Raise it when the cost is uneven at small '
-                    'steps (e.g. from the ODE solver).'),
+                    'no AD gradient is available. Too small measures the unevenness of the '
+                    "cost (e.g. from the ODE solver), too large misses the cost's curvature: "
+                    'try a larger and a smaller step and keep the fit with the lowest cost.'),
 }
 _OPT_MAX_PATIENCE = {
     'name': 'max_patience', 'type': 'int', 'default': 10, 'required': False,

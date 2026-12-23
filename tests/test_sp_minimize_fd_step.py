@@ -54,8 +54,38 @@ def test_a_fit_that_gave_up_warns(monkeypatch):
     minimize = optimisers.minimize
     monkeypatch.setattr(optimisers, 'minimize',
                         lambda *a, **k: minimize(*a, **k, options={'maxiter': 1}))
-    with pytest.warns(UserWarning, match='did not converge: .*larger fd_step'):
+    with pytest.warns(UserWarning, match='did not converge: .*a larger and a smaller fd_step'):
         _optimiser(fd_step=1e-2).run()
+
+
+def _with_cost(cost):
+    fit = _optimiser(fd_step=1e-4)
+    fit.param_id_obj.get_cost = lambda p: cost(float(np.ravel(p)[0]))
+    return fit
+
+
+# the edge of the finite costs: met by the first step (0.25), or by the difference beside the start
+@pytest.mark.parametrize('edge', [0.25, 0.20005])
+def test_a_fit_held_at_its_start_by_an_infinite_cost_warns(edge):
+    fit = _with_cost(lambda x: (x - 0.3) ** 2 if x < edge else np.inf)
+    with pytest.warns(UserWarning, match='still at its start.*not finite'):
+        fit.run()
+    assert fit.best_param_vals[0] == pytest.approx(0.2)
+
+
+@pytest.mark.parametrize('value', [np.nan, np.inf])
+def test_a_cost_that_is_not_finite_is_named_without_step_advice(value):
+    with pytest.warns(UserWarning, match='the cost is not finite') as record:
+        _with_cost(lambda x: value).run()
+    assert not [w for w in record if 'fd_step' in str(w.message)]
+
+
+def test_a_fit_that_moved_before_an_infinite_cost_is_not_said_to_be_at_its_start(recwarn):
+    asked = []
+    fit = _with_cost(lambda x: asked.append(x) or (1 - 0.48 * x if x < 0.9 else np.inf))
+    fit.run()
+    assert max(asked) > 0.9 and fit.best_param_vals[0] > 0.5
+    assert not [w for w in recwarn if 'still at its start' in str(w.message)]
 
 
 @pytest.mark.parametrize('cls', [optimisers.SciPyMinimizeOptimiser,

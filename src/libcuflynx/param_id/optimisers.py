@@ -1181,10 +1181,11 @@ class SciPyMinimizeOptimiser(Optimiser):
         self.param_maxs = self.param_id_info["param_maxs"]
         self.param_ranges = self.param_maxs - self.param_mins
 
-    def _report_stop(self, res, iterations, param_vals, cost):
+    def _report_stop(self, res, iterations, param_vals, cost, blocked):
         """Print how the descent stopped and which parameters ended at a bound, and warn when it
         gave up: neither at a minimum nor at ``cost_convergence``. ``res`` is None when the
-        callback stopped it."""
+        callback stopped it. ``blocked``: it is still at its start and a step it tried gave a
+        cost that is not finite, which L-BFGS-B reports as convergence."""
         limit = self.optimiser_options['cost_convergence']
         converged = cost <= limit
         if converged:
@@ -1198,9 +1199,18 @@ class SciPyMinimizeOptimiser(Optimiser):
             for bound, value in (('minimum', self.param_mins[i]), ('maximum', self.param_maxs[i])):
                 if abs(param_vals[i] - value) <= tol[i]:
                     print(f'    {label} is at its {bound}, {value:g}')
-        if not converged and not getattr(res, 'success', False):
+        if not np.isfinite(cost):
+            warnings.warn(f'sp_minimize did not converge: the cost is not finite ({cost}). '
+                          'Narrow the parameter ranges or start from other values.')
+        elif converged:
+            return
+        elif blocked:
+            warnings.warn('sp_minimize did not converge: it is still at its start, because a step '
+                          'it tried gave a cost that is not finite. Narrow the parameter ranges '
+                          'or start from other values.')
+        elif not getattr(res, 'success', False):
             advice = ('' if self.do_ad else
-                      ' If the cost is uneven at small steps, a larger fd_step can help.')
+                      ' Try a larger and a smaller fd_step, and keep the fit with the lowest cost.')
             warnings.warn(f'sp_minimize did not converge: {reason}.{advice}')
 
     def run(self):
@@ -1230,7 +1240,14 @@ class SciPyMinimizeOptimiser(Optimiser):
                 param_maxs_norm = self.param_norm_obj.normalise(self.param_maxs)
                 param_ranges_norm = list(zip(param_mins_norm, param_maxs_norm))
 
-                cost_fun = lambda p: float(self.param_id_obj.get_cost(self.param_norm_obj.unnormalise(p)))
+                met_non_finite = [False]
+
+                def noted(cost_val):
+                    met_non_finite[0] |= not np.isfinite(cost_val)
+                    return cost_val
+
+                cost_fun = lambda p: noted(
+                    float(self.param_id_obj.get_cost(self.param_norm_obj.unnormalise(p))))
                 
                 init_cost = self.param_id_obj.get_cost(init_param_vals)
                 print(f'Cost before gradient-based optimisation: {init_cost}')
@@ -1275,7 +1292,7 @@ class SciPyMinimizeOptimiser(Optimiser):
                     return ad_eval_cache["cost"], ad_eval_cache["grad_real"]
 
                 if (self.do_ad):
-                    min_cost_fun = lambda q: _ad_cost_and_grad(q)[0]
+                    min_cost_fun = lambda q: noted(_ad_cost_and_grad(q)[0])
                     base_gradient_func = lambda q: _ad_cost_and_grad(q)[1] * self.param_ranges
                 else:
                     min_cost_fun = cost_fun
@@ -1418,7 +1435,10 @@ class SciPyMinimizeOptimiser(Optimiser):
                 else:
                     raise RuntimeError("L-BFGS-B finished without a result or callback iterate")
 
-                self._report_stop(res, step_counter[0], best_param_vals, float(best_cost_array[0]))
+                blocked = met_non_finite[0] and np.all(
+                    np.abs(best_param_vals - init_param_vals) <= 1e-12 * self.param_ranges)
+                self._report_stop(res, step_counter[0], best_param_vals,
+                                  float(best_cost_array[0]), blocked)
 
             except (Exception) as e:
                 error_flag = True
