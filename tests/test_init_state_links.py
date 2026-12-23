@@ -419,3 +419,14 @@ def test_aadc_cost_and_gradient_after_a_warm_up(tmp_path, monkeypatch, computed,
     myokit = _engine(tmp_path / "cost", "CVODE_myokit", **kwargs)
     assert _cost(engine, 2.5) == pytest.approx(_cost(myokit, 2.5), rel=1e-5)
     _assert_gradient(tmp_path / "gradient", engine, 2.5, **kwargs)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("module", ["emulator_solver_helper", "external_simulation_helper"])
+def test_helpers_without_a_model_refuse_by_name_only(module):
+    """An emulator or external model has no equations to read, so only the name is checked."""
+    from importlib import import_module
+    from libcuflynx.param_id.paramID import params_that_set_initial_states
+    helper_cls = import_module(f"libcuflynx.solver_wrappers.{module}").SimulationHelper
+    info = {"param_names": [["tank/k"], ["tank/x_init"]]}
+    assert params_that_set_initial_states(info, object.__new__(helper_cls)) == ["tank/x_init"]

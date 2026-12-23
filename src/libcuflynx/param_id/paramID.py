@@ -2202,7 +2202,7 @@ def params_that_set_initial_states(param_id_info, sim_helper):
     Detected by a name that resolves to a state, a name ending in ``_init``, or the helper's
     ``starts_states_only``, which reads from the model that a constant, whatever its name, starts
     a state and enters nothing else. A constant that also enters a rate is accepted: it still
-    acts through the rate. CVODE_libopencor has no ``starts_states_only``.
+    acts through the rate. CVODE_libopencor, emulators and external models go by the name only.
     """
     param_names = (param_id_info or {}).get('param_names') or []
     resolve = getattr(sim_helper, '_resolve_name', None)
@@ -2221,7 +2221,8 @@ def params_that_set_initial_states(param_id_info, sim_helper):
         names = name_or_list if isinstance(name_or_list, (list, tuple)) else [name_or_list]
         found = [name for name in names if sets_a_state(name)]
         # a grouped value still acts through any member that enters a rate
-        if not found and starts_only is not None and all(starts_only(name) for name in names):
+        if (not found and None not in (resolve, starts_only)
+                and all(starts_only(name) for name in names)):
             found = names
         offenders.extend(str(name) for name in found)
     return offenders

@@ -54,7 +54,8 @@ class ExperimentTimeMixin:
         return set(starts)
 
     def starts_states_only(self, name):
-        """Whether ``name`` is a constant that only sets where states start."""
+        """Whether ``name`` is a constant that only sets where states start. For the helpers of
+        generated Python models; False where ``_resolve_name`` has no kind 'var' (libOpenCOR)."""
         kind, idx = self._resolve_name(name)
         return kind == 'var' and starts_states_only(self.model, idx)
 
