@@ -1,15 +1,14 @@
 """A constant that sets a state's initial value moves that state, whatever it is called.
 
-The AADC helper found the link by NAME: a constant whose resolved name ends in
-``_init`` initialises the state named by the stem. The pipeline's generated models name module
-parameters ``<name>_<module>`` (Lotka_Volterra's ``x_init`` resolves to
-``parameters/x_init_Lotka_Volterra``), so the rule never fired there: calibrating ``x_init``
-moved the constant and left the state at its default, with a zero gradient. The link is now
-read from the model itself -- what ``initialise_variables`` actually assigns to each state --
-so it holds for any name.
+The link is read from what the model's ``initialise_variables`` assigns to each state, so it does
+not depend on the constant's name (#965).
 
-    dx/dt = -k x,  x(0) = x_start   (``x_start`` deliberately does not end in ``_init``)
+    dx/dt = -k x,  x(0) = x_start   (``x_start`` deliberately does not contain ``init``)
 """
+import contextlib
+import io
+import json
+
 import numpy as np
 import pytest
 
@@ -50,6 +49,11 @@ def _helper(tmp_path, backend, method="rk"):
         return get_simulation_helper(model_path=path, solver="aadc_semi_implicit",
                                      model_type="aadc_python", dt=0.01, sim_time=0.1,
                                      pre_time=0.0, solver_info={"method": "rk4"})
+    if backend == "python":
+        path = PythonGenerator(str(cellml), output_dir=str(tmp_path), module_name="initlink").generate()
+        return get_simulation_helper(model_path=path, solver="solve_ivp", model_type="python",
+                                     dt=0.01, sim_time=0.1, pre_time=0.0,
+                                     solver_info={"method": "RK45"})
     pytest.importorskip("casadi")
     path = PythonGenerator(str(cellml), output_dir=str(tmp_path), module_name="initlink_casadi",
                            casadi_compat=True).generate()
@@ -65,19 +69,20 @@ def _state(helper, name):
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("backend", ["aadc_python", "casadi_python"])
+@pytest.mark.parametrize("backend", ["aadc_python", "casadi_python", "python"])
 def test_an_initial_value_constant_moves_its_state_whatever_its_name(tmp_path, backend):
     h = _helper(tmp_path, backend)
     assert _state(h, "m/x") == 2.0
-    # the *_init-named one works on both backends
     h.set_param_vals(["m/y_init"], [7.0])
     assert _state(h, "m/y") == 7.0
-    if backend == "casadi_python":
-        # The CasADi helper reads the link from initialise_variables too (#362), but only for
-        # a constant whose name contains "init"; x_start is deliberately outside that rule.
-        return
     h.set_param_vals(["m/x_start"], [5.0])
     assert _state(h, "m/x") == 5.0
+    # a state named beside its constant keeps its own value, in either order (#966)
+    h.set_param_vals(["m/x", "m/x_start"], [6.0, 5.0])
+    assert _state(h, "m/x") == 6.0
+    h.set_param_vals(["m/x_start", "m/x"], [5.0, 6.0])
+    assert _state(h, "m/x") == 6.0
+    h.set_param_vals(["m/x_start"], [5.0])
     # and a mid-protocol update leaves the evolved state alone
     h.set_param_vals(["m/x_start"], [9.0], change_states=False)
     assert _state(h, "m/x") == 5.0
@@ -114,3 +119,162 @@ def test_casadi_forward_carries_an_init_linked_state_across_sub_experiments(tmp_
         cur += 0.1
     np.testing.assert_allclose(starts[1], ends[0], rtol=1e-12)
     np.testing.assert_allclose(ends[1], np.array(starts[0]) * np.exp(-0.5 * 0.2), rtol=1e-2)
+
+
+# x0 initialises both states, and w's rate reads it too:
+#   dx/dt = -k x,  dw/dt = k (x0/2 - w),  x(0) = w(0) = x0,  y = x + w
+_SHARED = """<?xml version="1.0" encoding="UTF-8"?>
+<model xmlns="http://www.cellml.org/cellml/2.0#" xmlns:cellml="http://www.cellml.org/cellml/2.0#" name="shared">
+  <units name="per_second"><unit units="second" exponent="-1"/></units>
+  <component name="tank">
+    <variable name="t" units="second"/>
+    <variable name="k" units="per_second" initial_value="1"/>
+    <variable name="x0" units="dimensionless" initial_value="2"/>
+    <variable name="x" units="dimensionless" initial_value="x0"/>
+    <variable name="w" units="dimensionless" initial_value="x0"/>
+    <variable name="y" units="dimensionless"/>
+    <math xmlns="http://www.w3.org/1998/Math/MathML">
+      <apply><eq/><apply><diff/><bvar><ci>t</ci></bvar><ci>x</ci></apply>
+        <apply><minus/><apply><times/><ci>k</ci><ci>x</ci></apply></apply></apply>
+      <apply><eq/><apply><diff/><bvar><ci>t</ci></bvar><ci>w</ci></apply>
+        <apply><times/><ci>k</ci><apply><minus/>
+          <apply><divide/><ci>x0</ci><cn cellml:units="dimensionless">2</cn></apply><ci>w</ci></apply></apply></apply>
+      <apply><eq/><ci>y</ci><apply><plus/><ci>x</ci><ci>w</ci></apply></apply>
+    </math>
+  </component>
+</model>
+"""
+_SOLVERS = {
+    "CVODE_myokit": ("cellml", {"rtol": 1e-10, "atol": 1e-12, "MaximumStep": 0.01}),
+    "solve_ivp": ("python", {"method": "BDF", "rtol": 1e-10, "atol": 1e-12, "max_step": 0.01}),
+    "casadi_integrator": ("casadi_python", {"method": "cvodes", "reltol": 1e-10, "abstol": 1e-12,
+                                            "jit": False}),
+}
+
+
+def _means(x0, start=None):
+    """Mean of y over 0..1 s, then 1..2 s; ``start`` is x(0) = w(0) where it is not x0."""
+    start = x0 if start is None else start
+    decay = np.exp(-np.linspace(0.0, 2.0, 201))
+    y = start * decay + x0 / 2 + (start - x0 / 2) * decay
+    return [y[:101].mean(), y[100:].mean()]
+
+
+def _engine(tmp_path, solver, values, params_to_change=None, do_ad=False, offline_pre_time=0.0,
+            sim_times=(1.0, 1.0)):
+    """A calibration of x0 (0.5 to 10) to the mean of y in each sub-experiment."""
+    from libcuflynx.generators.PythonGenerator import PythonGenerator
+    from libcuflynx.param_id.paramID import CVS0DParamID
+    model_type, solver_info = _SOLVERS[solver]
+    if model_type == "casadi_python":
+        pytest.importorskip("casadi")
+    out = tmp_path / f"{solver}_{do_ad}"
+    out.mkdir(parents=True)
+    model = out / "shared.cellml"
+    model.write_text(_SHARED)
+    protocol = {"pre_times": [0.0], "sim_times": [list(sim_times)],
+                "params_to_change": params_to_change or {}}
+    if offline_pre_time:
+        protocol["offline_pre_time"] = offline_pre_time
+    (out / "obs.json").write_text(json.dumps({"protocol_info": protocol, "data_items": [
+        {"data_item_name": f"y{s}", "data_type": "constant", "operation": "mean",
+         "operands": ["tank/y"], "unit": "dimensionless", "weight": 1.0, "value": float(v),
+         "std": 0.1, "experiment_idx": 0, "subexperiment_idx": s} for s, v in enumerate(values)]}))
+    (out / "params.json").write_text(json.dumps({"version": 1, "params": [
+        {"targets": ["tank/x0"], "min": 0.5, "max": 10, "name_for_plotting": "x0"}]}))
+    with contextlib.redirect_stdout(io.StringIO()):
+        if model_type != "cellml":
+            model = PythonGenerator(str(model), output_dir=str(out), module_name="shared_m",
+                                    casadi_compat=model_type == "casadi_python").generate()
+        return CVS0DParamID(
+            str(model), model_type, "sp_minimize", False, "shared",
+            params_for_id_path=str(out / "params.json"), param_id_obs_path=str(out / "obs.json"),
+            sim_time=None, pre_time=None, solver_info=dict(solver_info, solver=solver), dt=0.01,
+            do_ad=do_ad, DEBUG=True, param_id_output_dir=str(out), resources_dir=str(out))
+
+
+def _cost(engine, x0):
+    with contextlib.redirect_stdout(io.StringIO()):
+        return float(np.ravel(engine.param_id.get_cost_from_params(np.array([x0])))[0])
+
+
+def _assert_gradient(tmp_path, engine, x0, **kwargs):
+    """The engine's gradient at x0 is the finite difference of Myokit's cost."""
+    with contextlib.redirect_stdout(io.StringIO()):
+        gradient = float(np.ravel(engine.param_id.get_gradient(np.array([x0])))[0])
+    reference = _engine(tmp_path, "CVODE_myokit", **kwargs)
+    h = 1e-3
+    fd = (_cost(reference, x0 + h) - _cost(reference, x0 - h)) / (2 * h)
+    assert gradient == pytest.approx(fd, rel=1e-4)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("solver", list(_SOLVERS))
+def test_cost_follows_a_constant_that_starts_two_states_and_enters_a_rate(tmp_path, solver):
+    engine = _engine(tmp_path, solver, _means(5.0))
+    assert _cost(engine, 5.0) < 1e-8
+    assert _cost(engine, 3.0) > 1.0
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("solver", list(_SOLVERS))
+def test_params_to_change_moves_the_states_only_at_the_start_of_an_experiment(tmp_path, solver):
+    """x0 = 5 from the start, then 2 in the second sub-experiment, which continues the states."""
+    decay = np.exp(-np.linspace(0.0, 1.0, 101))
+    x1, w1 = 5.0 * decay[-1], 2.5 + 2.5 * decay[-1]
+    second = x1 * decay + 1.0 + (w1 - 1.0) * decay
+    engine = _engine(tmp_path, solver, [_means(5.0)[0], second.mean()],
+                     params_to_change={"tank/x0": [[5.0, 2.0]]})
+    assert _cost(engine, 3.0) < 1e-8
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("do_ad", [False, True])
+@pytest.mark.parametrize("solver", list(_SOLVERS))
+def test_an_offline_warm_up_stays_the_start_when_the_constant_is_calibrated(tmp_path, solver, do_ad):
+    """The warm-up runs once, at the model's x0 = 2; every evaluation starts from its end."""
+    if do_ad and solver != "casadi_integrator":
+        pytest.skip("the symbolic cost is CasADi's")
+    end = np.exp(-1.0)
+    decay = np.exp(-np.linspace(0.0, 2.0, 201))
+    y = 2.0 * end * decay + 2.5 + (1.0 + end - 2.5) * decay
+    engine = _engine(tmp_path, solver, [y[:101].mean(), y[100:].mean()], do_ad=do_ad,
+                     offline_pre_time=1.0)
+    assert _cost(engine, 5.0) < 1e-6
+    assert _cost(engine, 5.0) < 1e-6   # again: a run resets the model
+    if do_ad:
+        for x0 in (3.0, 4.0):   # the second reuses the first's graph
+            _assert_gradient(tmp_path / str(x0), engine, x0, offline_pre_time=1.0,
+                             values=[y[:101].mean(), y[100:].mean()])
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("offline_pre_time", [0.0, 1.0])
+@pytest.mark.parametrize("params_to_change", [
+    {"tank/x": [[7.0]], "tank/x0": [[5.0]]}, {"tank/x0": [[5.0]], "tank/x": [[7.0]]}], ids=["state_first", "constant_first"])
+@pytest.mark.parametrize("solver,do_ad", [("solve_ivp", False), ("casadi_integrator", False),
+                                          ("casadi_integrator", True)])
+def test_a_state_set_beside_its_constant_keeps_its_own_value(
+        tmp_path, solver, do_ad, params_to_change, offline_pre_time):
+    """x starts at 7 whatever the order (#966), w at its constant's 5, warmed up or not."""
+    decay = np.exp(-np.linspace(0.0, 1.0, 101))
+    y = 7.0 * decay + 2.5 + 2.5 * decay
+    engine = _engine(tmp_path, solver, [y.mean()], do_ad=do_ad, sim_times=[1.0],
+                     params_to_change=params_to_change,
+                     offline_pre_time=offline_pre_time)
+    assert _cost(engine, 3.0) < 1e-6
+    if do_ad:
+        for x0 in (3.0, 4.0):
+            assert float(engine.param_id.get_cost_ca(np.array([x0]))) < 1e-6
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("solver,do_ad", [("CVODE_myokit", False), ("solve_ivp", False),
+                                          ("casadi_integrator", False), ("casadi_integrator", True)])
+def test_a_calibration_recovers_the_constant(tmp_path, solver, do_ad):
+    engine = _engine(tmp_path, solver, _means(5.0), do_ad=do_ad)
+    if do_ad:
+        _assert_gradient(tmp_path, engine, 3.0, values=_means(5.0))
+    with contextlib.redirect_stdout(io.StringIO()):
+        engine.run()
+    assert float(np.ravel(engine.param_id.best_param_vals)[0]) == pytest.approx(5.0, rel=1e-3)

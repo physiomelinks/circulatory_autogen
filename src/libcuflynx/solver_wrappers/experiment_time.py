@@ -7,6 +7,7 @@ So ``tSim`` is always on one clock that starts at the beginning of the warm-up, 
 user sees is ``tSim`` minus *the experiment's* warm-up -- not the current sub-experiment's, which
 is 0 after the first. That is the same axis as the executor's ``t_by_exp``.
 """
+from libcuflynx.solver_wrappers.computed_states import initial_value_links
 
 
 class ExperimentTimeMixin:
@@ -27,6 +28,22 @@ class ExperimentTimeMixin:
     # the others define clear_offline_default_state themselves.
 
     _pre_offline_state_inits = None
+    _initial_value_links = None
+
+    def _set_states_initialised_by(self, var_idx, val, keep_states=()):
+        """Start every state the model initialises from constant ``var_idx`` at ``val``, except
+        those indexed in ``keep_states``, and return the indices of the states set. After an
+        offline warm-up reset_states() still returns to the warm-up's end state, as in Myokit's
+        helper."""
+        if self._initial_value_links is None:
+            self._initial_value_links = initial_value_links(self.model)
+        moved = {state_idx for state_idx, source_idx in self._initial_value_links.items()
+                 if source_idx == var_idx and state_idx not in keep_states}
+        for state_idx in moved:
+            self.states[state_idx] = float(val)
+            if self._pre_offline_state_inits is None:
+                self.default_state_inits[state_idx] = float(val)
+        return moved
 
     def clear_offline_default_state(self):
         """Forget an offline warm-up: reset_states() returns to the model's initial values."""
