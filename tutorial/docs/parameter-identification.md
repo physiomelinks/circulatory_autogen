@@ -528,20 +528,23 @@ as operands, like model variables, and they are saved with the model outputs.
   May be empty when the operation takes only `operation_kwargs`.
 - **operation_kwargs**: a string, alone or in a list, naming an earlier entry is its value; one
   naming a parameter is the parameter's value in that sub-experiment (`params_to_change`, else
-  the calibrated value, else the model's).
+  the calibrated value, else the model's). The `expr` of `expression` is always text.
 - **reject_if_true**: a true value fails the run (an infinite cost in calibration).
 
 Any operation can be used. These built-ins are made for it:
 
 - `expression(expr, **values)`: `expr` in numbers, the names given, `+ - * / **` and brackets.
+  Dividing by zero or overflowing gives inf or NaN, not an error.
 - `arrival_slope(V, t, dx, x_min=0, edge_frac=0.1, threshold=0, min_cells=3)`: 1 / conduction
   velocity along a cable whose cells (rows of `V`, cell i centred at `(i + 1/2) dx`) fired,
   from the sub-sample time of each cell's peak, over the cable's middle past `x_min`; NaN if
   fewer than `min_cells` fired.
 - `gaussian_delay_convolution(x, t, delays, cvs, lags=None, if_nan_delay='nan')`: `x` spread
   by a Gaussian delay per leg (mean `lags[k]`, default 0; sd `cvs[k] * delays[k]`; no member
-  faster than zero conduction time), legs in series, on `x`'s uniform time grid. A NaN delay
-  makes the result NaN, or with `if_nan_delay: "unspread"` leaves that leg out.
+  faster than zero conduction time), legs in series, on `x`'s uniform time grid. A NaN or
+  negative delay means no conduction: the result is NaN, or with `if_nan_delay: "unspread"`
+  that leg is left out. A leg with a lag and no spread shifts `x` by a whole number of time
+  steps.
 - `weighted_sum(*xs, weights)`: `sum_k weights[k] * xs[k]`.
 - `spike_missing(trigger, t, slope, threshold=0, delay=0, window=0)`: true when `trigger` first
   exceeds `threshold` more than `delay + window` before the end of the run and `slope` (an
@@ -551,7 +554,19 @@ Any operation can be used. These built-ins are made for it:
 For data items, `max_between`, `t_at_max_between` and `prominence_between` (operands `["time",
 <trace>]`, kwargs `t_start`, `t_end` in the units of time, both ends included) give a peak's
 height, time and prominence in a time window. The prominence is how far the maximum stands above
-the higher of the minima on either side of it in the window: 0 when the maximum is at an end.
+the higher of the minima on either side of it in the window: 0 when the maximum is at an end. A
+NaN in the window makes all three NaN. `t_start` and `t_end` count from the end of `pre_times` and
+on through an experiment's sub-experiments: with `sim_times` `[4, 3]` the second one runs from 4
+to 7.
+
+`gaussian_delay_convolution` takes `x` as 0 before the run starts. A signal with a resting value,
+such as a membrane potential at -65 mV, therefore starts with a false step (here at -32.5 mV, half
+the kernel). Subtract the rest first, with an `expression` entry such as `"V + 65"`, and convolve
+that.
+
+`arrival_slope`, `gaussian_delay_convolution` and `weighted_sum` are NumPy only: a CasADi model
+refuses them with `do_ad` or a gradient optimiser such as `sp_minimize`. Use a gradient-free
+optimiser, or a `cellml` model with `do_ad: false`. `expression` works with CasADi's gradients.
 
 ### prediction items (optional)
 

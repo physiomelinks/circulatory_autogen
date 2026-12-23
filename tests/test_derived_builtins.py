@@ -10,6 +10,7 @@ from scipy.stats import truncnorm
 from libcuflynx.errors import CAInputError
 from libcuflynx.funcs import operation_funcs_user as U
 from libcuflynx.param_id.operation_funcs import get_operation_funcs_dict_for_mode
+from libcuflynx.protocol_runners.derived_series import check_derived_series
 from libcuflynx.protocol_runners.protocol_executor import ProtocolExecutor
 from libcuflynx.solver_wrappers.external_simulation_helper import SimulationHelper
 from libcuflynx.utilities.arithmetic import eval_arithmetic
@@ -37,6 +38,13 @@ def test_a_power_that_is_not_real_is_nan():
     assert np.isnan(eval_arithmetic("a ** 0.5", {"a": -8.0}))
     assert np.isnan(eval_arithmetic("1 + (-8) ** 0.5", {}))
     assert eval_arithmetic("(-2) ** 3", {}) == -8.0
+
+
+@pytest.mark.parametrize("expr, value", [
+    ("1 / z", np.inf), ("-1 / z", -np.inf), ("z / z", np.nan), ("z ** -1", np.inf),
+    ("10 ** 400", np.inf), ("1 + 1 / z", np.inf)])
+def test_a_zero_division_or_an_overflow_is_numpys_inf_or_nan(expr, value):
+    np.testing.assert_equal(eval_arithmetic(expr, {"z": 0.0}), value)
 
 
 @pytest.mark.parametrize("expr, match", [
@@ -118,6 +126,11 @@ def test_a_nan_delay_gives_nan_or_is_left_unspread():
     assert np.isnan(U.gaussian_delay_convolution(x, T, [3.0, np.nan], [0.2, 0.2])).all()
     np.testing.assert_allclose(
         U.gaussian_delay_convolution(x, T, [3.0, np.nan], [0.2, 0.2], if_nan_delay='unspread'),
+        spread)
+    # a negative delay is no conduction either
+    assert np.isnan(U.gaussian_delay_convolution(x, T, [-3.0], [0.2])).all()
+    np.testing.assert_allclose(
+        U.gaussian_delay_convolution(x, T, [3.0, -1.0], [0.2, 0.2], if_nan_delay='unspread'),
         spread)
     with pytest.raises(CAInputError, match="if_nan_delay"):
         U.gaussian_delay_convolution(x, T, [3.0], [0.2], if_nan_delay='drop')
@@ -230,6 +243,24 @@ def test_peak_features_in_a_window():
         U.max_between(t, x, t_start=20.0, t_end=30.0)
 
 
+@pytest.mark.parametrize("t_end", [4.35, 4.6, 4.85])
+def test_a_time_window_includes_the_samples_at_its_ends(t_end):
+    """The sample a user calls 4.35 is at 4.3500000000000005 on a 0.01 grid."""
+    t = np.arange(501) * 0.01
+    assert U.t_at_max_between(t, t, t_end=t_end) == pytest.approx(t_end)
+    assert U.t_at_max_between(t, -t, t_start=t_end) == pytest.approx(t_end)
+
+
+@pytest.mark.parametrize("name", ["max_between", "t_at_max_between", "prominence_between"])
+def test_a_peak_feature_of_a_window_with_a_nan_is_nan(name):
+    t = np.arange(2.0, 8.0, 0.01)
+    x = np.where(t > 5.0, np.nan, _pulse(t, 4.0))
+    func = getattr(U, name)
+    assert np.isnan(func(t, np.full_like(t, np.nan), t_start=3.0))
+    assert np.isnan(func(t, x, t_start=3.0))
+    assert np.isfinite(func(t, x, t_end=4.9))
+
+
 def test_spike_missing():
     t = np.arange(0.0, 20.0001, 0.1)
     trigger = np.where((t > 2.0) & (t < 3.0), 10.0, -70.0)
@@ -269,3 +300,35 @@ def test_a_spike_that_never_arrives_rejects_the_run(cable):
     assert slope == pytest.approx(12.0, rel=1e-4)
     t = np.arange(len(v0)) * 0.01
     assert U.t_at_max_between(t, v0, t_start=1.0, t_end=4.0) == pytest.approx(2.0 + 12.0 * 0.0125)
+
+
+def _run_last(cable, entries):
+    ok, by_sub, _, _ = cable.run_protocol(
+        {"pre_times": [0.0], "sim_times": [[20.0]], "params_to_change": {},
+         "derived_series": entries}, result_variables=[[entries[-1]["name"]]])
+    assert ok
+    return by_sub[(0, 0)][0][0]
+
+
+@pytest.mark.parametrize("expr, value", [("L/s", 0.5), ("L", 1.0), ("later", 7.0)])
+def test_the_expr_of_expression_is_always_text(cable, expr, value):
+    """Not the model name ``L/s``, nor the value of an entry called ``L`` or ``later``."""
+    entries = [{"name": "L", "operation": "expression", "operands": [],
+                "operation_kwargs": {"expr": "99"}},
+               {"name": "d", "operation": "expression", "operands": [],
+                "operation_kwargs": {"expr": expr, "L": "ax/L", "s": 2.0, "later": 7.0}}]
+    check_derived_series(entries + [{"name": "later", "operation": "expression", "operands": [],
+                                     "operation_kwargs": {"expr": "1"}}])
+    assert _run_last(cable, entries) == value
+
+
+@pytest.mark.parametrize("entry, match", [
+    ({"operation": "mean"}, "'d'.*operation 'mean'.*missing a required argument"),
+    ({"operation": "weighted_sum"}, "'d'.*operation 'weighted_sum'.*'weights'"),
+    ({"operation": "weighted_sum", "operation_kwargs": {"weights": [1.0]}},
+     "'d'.*0 operands but 1 weights"),
+    ({"operation": "expression", "operation_kwargs": {"expr": "q + 1"}}, "'d'.*'q' has no value"),
+])
+def test_an_entry_its_operation_cannot_take_is_named(cable, entry, match):
+    with pytest.raises(CAInputError, match=match):
+        _run_last(cable, [{"name": "d", "operands": [], **entry}])

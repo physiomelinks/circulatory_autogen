@@ -1221,12 +1221,12 @@ class SimulationHelper(ExperimentTimeMixin):
         """Return numeric trajectory slice for get_results / get_all_results.
 
         When in AD mode (_do_ad=True), returns symbolic SX so the cost computed
-        from these values remains differentiable w.r.t. variables_symb.
+        from these values remains differentiable w.r.t. variables_symb; ``time`` stays numeric.
         """
-        if self._do_ad:
-            return self._extract_symb(name)
         if name == 'time':
             return self.get_time()
+        if self._do_ad:
+            return self._extract_symb(name)
         if name in self.state_name_to_idx:
             idx = self.state_name_to_idx[name]
             return self.state_traj_dm[idx, self.pre_steps:]

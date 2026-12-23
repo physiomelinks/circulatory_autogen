@@ -1406,7 +1406,7 @@ def eval_prior_default(expr, bounds=None, params=None):
             pass   # None or not a number: an expression naming it has no default
     try:
         value = eval_arithmetic(expr, names)
-    except (CAInputError, ZeroDivisionError, OverflowError):
+    except CAInputError:
         return None
     return value if np.isfinite(value) else None
 

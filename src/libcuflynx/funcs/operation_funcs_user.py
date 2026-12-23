@@ -833,7 +833,8 @@ def series_over_max(x):
     zero."""
     return x / mb.max(x)
 
-# Built-ins for an obs_data's ``derived_series`` (any data_item may use them too). NumPy only.
+# Built-ins for an obs_data's ``derived_series``. ``expression`` also works on CasADi symbols; the
+# others are NumPy only. A data_item cannot use weighted_sum, whose ``weights`` is a list.
 
 def expression(expr=None, **values):
     """``expr`` evaluated with ``values``: numbers, the names given, ``+ - * / **`` and brackets.
@@ -846,6 +847,10 @@ def expression(expr=None, **values):
     if expr is None:
         raise CAInputError("expression needs 'expr' in its operation_kwargs.")
     return eval_arithmetic(expr, values)
+
+
+# The kwargs a derived series passes as written, never read as a name.
+expression.text_kwargs = ('expr',)
 
 
 def arrival_slope(V, t, dx, x_min=0.0, edge_frac=0.1, threshold=0.0, min_cells=3):
@@ -911,8 +916,8 @@ def gaussian_delay_convolution(x, t, delays, cvs, lags=None, if_nan_delay='nan')
     ``t`` (each row separately, if 2D); the result is on the same grid, with ``x`` taken as zero
     before it starts. ``delays``, ``cvs`` and ``lags`` are lists of numbers or parameter names.
 
-    if_nan_delay: a leg whose delay, cv or lag is NaN (e.g. from an ``arrival_slope`` that found
-        no conduction) makes the result all NaN (``'nan'``) or is left out (``'unspread'``).
+    if_nan_delay: a leg with no conduction delay, i.e. whose delay, cv or lag is NaN (e.g. from an
+        ``arrival_slope`` that found no conduction) or whose delay is negative, makes the result all NaN (``'nan'``) or is left out (``'unspread'``).
     """
     if if_nan_delay not in ('nan', 'unspread'):
         raise CAInputError(f"gaussian_delay_convolution: if_nan_delay is 'nan' or 'unspread', "
@@ -930,7 +935,7 @@ def gaussian_delay_convolution(x, t, delays, cvs, lags=None, if_nan_delay='nan')
     out = x
     for tau, cv, mu in zip(delays, cvs, lags):
         tau, cv, mu = float(tau), float(cv), float(mu)
-        if not np.isfinite([tau, cv, mu]).all():
+        if not np.isfinite([tau, cv, mu]).all() or tau < 0:
             if if_nan_delay == 'nan':
                 return np.full_like(x, np.nan)
             continue
@@ -950,9 +955,11 @@ def weighted_sum(*xs, weights):
 
 
 def _time_window(t, x, t_start, t_end):
-    """The samples of x with t_start <= t <= t_end."""
+    """The samples of x with t_start <= t <= t_end, to a thousandth of a time step (a sample's
+    time is seldom exactly the number a user writes)."""
     t, x = np.asarray(t, dtype=float), np.asarray(x, dtype=float)
-    w = (t >= t_start) & (t <= t_end)
+    tol = 1e-3 * (t[-1] - t[0]) / max(t.size - 1, 1)
+    w = (t >= t_start - tol) & (t <= t_end + tol)
     if not w.any():
         raise CAInputError(f"No sample of the trace lies between t_start={t_start} and "
                            f"t_end={t_end} (it runs from {t[0]} to {t[-1]}).")
@@ -969,11 +976,11 @@ def max_between(t, x, t_start=0.0, t_end=np.inf, series_output=False):
 
 @series_to_constant
 def t_at_max_between(t, x, t_start=0.0, t_end=np.inf, series_output=False):
-    """The time of the maximum of x for t_start <= t <= t_end."""
+    """The time of the maximum of x for t_start <= t <= t_end; NaN if x has a NaN there."""
     if series_output:
         return x
     tw, xw = _time_window(t, x, t_start, t_end)
-    return float(tw[np.argmax(xw)])
+    return np.nan if np.isnan(xw).any() else float(tw[np.argmax(xw)])
 
 
 @series_to_constant
