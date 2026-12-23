@@ -5,6 +5,12 @@ next release; add to that section as you land a change.
 
 ## Unreleased
 
+### Results that change
+
+- **Laplace uncertainties and local sensitivities from CasADi (`AD`) were wrong when the
+  data comes from several sub-experiments; run them again.** Every observable got the
+  sensitivities of the last sub-experiment. Costs, gradients and best fits were right (#970).
+
 ### Fixed
 
 - Generation failed with `UnboundLocalError` for a module whose CellML file has a comment

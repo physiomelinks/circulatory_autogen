@@ -15,14 +15,16 @@ _INPUTS = os.path.join(os.path.dirname(__file__), 'test_inputs')
 _LV = 'Lotka_Volterra_module/'
 
 
-def _param_id(out, model, do_ad, method, calibrated):
-    obs = {'protocol_info': {'pre_times': [0.0], 'sim_times': [[1.0, 1.0]],
-                             'params_to_change': {_LV + 'gamma': [[3.0, 4.5]]}},
-           'data_items': [{'data_item_name': f'b{sub}', 'data_type': 'constant',
+def _param_id(out, model, do_ad, method, calibrated, gamma=((3.0, 4.5),)):
+    obs = {'protocol_info': {'pre_times': [0.0] * len(gamma),
+                             'sim_times': [[1.0] * len(row) for row in gamma],
+                             'params_to_change': {_LV + 'gamma': [list(row) for row in gamma]}},
+           'data_items': [{'data_item_name': f'b{exp}{sub}', 'data_type': 'constant',
                            'operation': 'mean', 'operands': [_LV + 'x'],
                            'unit': 'dimensionless', 'weight': 1.0, 'value': 12.0, 'std': 0.5,
-                           'experiment_idx': 0, 'subexperiment_idx': sub,
-                           'plot_type': 'horizontal'} for sub in (0, 1)]}
+                           'experiment_idx': exp, 'subexperiment_idx': sub,
+                           'plot_type': 'horizontal'}
+                          for exp, row in enumerate(gamma) for sub in range(len(row))]}
     obs_path = os.path.join(out, 'obs.json')
     with open(obs_path, 'w') as f:
         json.dump(obs, f)
@@ -65,3 +67,30 @@ def test_each_sub_experiment_uses_its_own_params_to_change(method, calibrated, t
     gradient = np.asarray(ad.get_gradient(p), dtype=float).ravel()
     # gamma, set by params_to_change in every sub-experiment, moves no run: gradient 0
     np.testing.assert_allclose(gradient, differences, rtol=1e-3, atol=1e-6)
+
+
+@pytest.mark.integration
+@pytest.mark.solver
+def test_each_observable_gets_its_own_sub_experiments_sensitivities(tmp_path):
+    """The AD sensitivities, and the Fisher information the Laplace approximation builds from
+    them, are each observable's own, not the last sub-experiment's (#970)."""
+    pytest.importorskip('casadi')
+    from libcuflynx.generators.PythonGenerator import PythonGenerator
+    from libcuflynx.identifiabilty_analysis.identifiabilityAnalysis import IdentifiabilityAnalysis
+    out = str(tmp_path)
+    model = PythonGenerator(os.path.join(_INPUTS, 'Lotka_Volterra_forced.cellml'),
+                            output_dir=out, module_name='lv_ptc', casadi_compat=True).generate()
+    p, gamma = np.array([0.2, 0.2]), ((3.0, 4.5, 2.0), (5.0, 1.0))
+    ad, numeric = (_param_id(out, model, do_ad, 'cvodes', ('beta', 'delta'), gamma)
+                   for do_ad in (True, False))
+    sens = ad.get_observable_sensitivities(p)
+    differences = numeric.get_observable_sensitivities(p, gradient_method='FD')
+    assert len(sens) == 5 and sens.keys() == differences.keys()
+    jac, reference = (np.array([list(rows[label].values()) for label in differences])
+                      for rows in (sens, differences))
+    np.testing.assert_allclose(jac, reference, rtol=1e-3)
+
+    laplace = object.__new__(IdentifiabilityAnalysis)
+    laplace.param_id, laplace.best_param_vals = ad, p
+    np.testing.assert_allclose(laplace._fisher_information_matrix('AD'),
+                               reference.T @ reference / 0.5 ** 2, rtol=2e-3)
