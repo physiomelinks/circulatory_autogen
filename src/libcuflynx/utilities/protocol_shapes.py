@@ -32,6 +32,8 @@ not have to learn a second name for ``Length``.
 
 from __future__ import annotations
 
+import math
+
 # Recognised shape types. `pacing` covers everything built from square events --
 # a stimulus train, a step, a single pulse -- because those differ only in how
 # many times the event repeats. `ramp` is separate because a linear sweep is not
@@ -52,6 +54,41 @@ SHAPE_KEYS = {"type", "events", "baseline", "duration", "from", "to"}
 # rather than a discontinuity. This is the fraction of the shortest interval in
 # the waveform that an edge is allowed to take.
 EDGE_FRACTION = 1e-3
+
+
+def sorted_trace(times, values):
+    """A trace's ``(times, values)`` as floats in time order.
+
+    Points at one time keep the order they were written in: the first is the value the trace
+    reaches that time with, the last the value it leaves with, so ``t = [0, 1, 1, 2]`` steps at 1.
+    """
+    points = sorted(zip(map(float, times), map(float, values)), key=lambda point: point[0])
+    return [t for t, _ in points], [v for _, v in points]
+
+
+def separate_steps(times, values):
+    """``sorted_trace`` with strictly increasing times, for a reader that cannot take a repeated
+    time (``myokit.TimeSeriesProtocol`` puts such points in order of value).
+
+    A step's first point moves to the float just below its time, so the trace has the value after
+    the step at the step's own time. Points between a step's first and last are dropped.
+    """
+    out_t, out_v = [], []
+    times, values = sorted_trace(times, values)
+    for i, (t, v) in enumerate(zip(times, values)):
+        starts_step = i + 1 < len(times) and times[i + 1] == t
+        if i and times[i - 1] == t:
+            if starts_step:
+                continue
+        elif starts_step:
+            # The floor keeps the edge's slope finite for a step at t = 0.
+            t -= math.ulp(max(abs(t), 1e-9))
+        if out_t and t <= out_t[-1]:
+            out_t.pop()
+            out_v.pop()
+        out_t.append(t)
+        out_v.append(v)
+    return out_t, out_v
 
 
 class ProtocolShapeError(ValueError):
