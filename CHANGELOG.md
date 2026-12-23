@@ -93,6 +93,10 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- After a study folder was moved, a workflow's uq step on a shared fit, a reduction, and a
+  calibration of some of an emulator's parameters failed, looking for `params_for_id` in the old
+  folder (#1001). In a copy of a study they read the original's file, so a change of its bounds
+  changed the copy's results with no message. Each now reads the file of the workflow it runs.
 - Generation failed with `UnboundLocalError` for a module whose CellML file has a comment
   containing the word "component" above its first component (#946). The header is now
   skipped up to the first `<component name`.

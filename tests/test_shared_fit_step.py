@@ -512,12 +512,14 @@ def test_a_uq_step_samples_a_shared_fit_steps_posterior(library, tmp_path):
     assert samples.std() == pytest.approx(width, rel=0.12)
     assert os.path.isfile(os.path.join(result['uq_output_dir'], 'mcmc_chain.npy'))
 
-    # restarted, the chain goes on from its last step, also in a copy of the study
+    # restarted, the chain goes on from its last step, also in a copy of the study, which reads
+    # nothing of the original (#1001): it is gone
     chain_path = os.path.join(result['uq_output_dir'], 'mcmc_chain.npy')
     first = np.load(chain_path)
     copy = str(tmp_path / 'copy')
     for name in ('library', 'out'):
         shutil.copytree(str(tmp_path / name), os.path.join(copy, name))
+        shutil.rmtree(str(tmp_path / name))
     path, out, chain_path = (os.path.join(copy, os.path.relpath(p, str(tmp_path)))
                              for p in (path, out, chain_path))
     with open(path) as f:
@@ -529,6 +531,27 @@ def test_a_uq_step_samples_a_shared_fit_steps_posterior(library, tmp_path):
     chain = np.load(chain_path)
     assert len(chain) == 1004
     np.testing.assert_array_equal(chain[:1000], first)
+
+
+@pytest.mark.integration
+def test_a_uq_step_samples_a_shared_fit_whose_study_was_moved(tmp_path):
+    '''After the folder of a workflow and its results is moved, a uq step on its shared fit
+    runs alone, on the parts' files in the new folder (#1001).'''
+    pytest.importorskip('emcee')
+    study = tmp_path / 'study'
+    library = build_workflow_library(str(study / 'library'))
+    uq = _shared_fit_uq()
+    uq['settings']['UQ_options'].update(num_steps=20)
+    path = _write(library, _raw(library, _shared_fit(library), uq))
+    run_calibration_workflow(path, output_dir=str(study / 'out'), only='both')
+    moved = tmp_path / 'moved'
+    os.rename(study, moved)
+    run_calibration_workflow(str(moved / os.path.relpath(path, study)),
+                             output_dir=str(moved / 'out'), from_step='both_uq')
+    with open(moved / 'out' / 'both_uq' / 'step_result.json') as f:
+        text = f.read()
+    assert json.loads(text)['status'] == 'done'
+    assert str(study) not in text
 
 
 @pytest.mark.unit
