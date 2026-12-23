@@ -309,3 +309,133 @@ def test_derived_values_leave_the_prediction_best_fit_alone(tmp_path):
     param_id.output_dir = str(tmp_path)
     param_id.calibration_output_dir = str(tmp_path / 'elsewhere')
     assert param_id._best_fit() == pytest.approx([2.0, 3.0])
+
+
+def _entry(name, x, y):
+    return {'name': name, 'python': 'f.py:double', 'inputs': {'x': x}, 'outputs': {'y': y},
+            'units': {'x': 'm', 'y': 'm'}}
+
+
+@pytest.mark.unit
+def test_an_output_given_with_its_input_keeps_the_value_given(tmp_path):
+    runtime = _runtime(tmp_path, [_entry('one', 'v/a', 'v/b'), _entry('two', 'v/b', 'c')])
+    # whether or not the input changes; what reads the output follows the value given
+    assert runtime.update(['v/a', 'v/b'], [3.0, 7.0]) == (['global/c'], [14.0])
+    assert runtime.update(['v/a', 'v/b'], [3.0, 7.0]) == ([], [])
+    assert runtime.values == {'a_v': 3.0, 'b_v': 7.0, 'c': 14.0}
+    # only for that call: the derivation sets it when the input changes alone
+    assert runtime.update(['v/a'], [4.0]) == (['v/b', 'global/c'], [8.0, 16.0])
+
+
+@pytest.mark.unit
+def test_a_calibrated_output_overrides_its_derivation(tmp_path):
+    from libcuflynx.derivations.runtime import set_calibrated
+    runtime = _runtime(tmp_path, [_entry('one', 'v/a', 'v/b'), _entry('two', 'v/b', 'c')])
+    set_by_helper = []
+    helper = SimpleNamespace(python_derivations=runtime,
+                             set_param_vals=lambda *args: set_by_helper.append(args))
+    with pytest.warns(UserWarning, match=r"v/b \(derivation 'one'\).*overrides"):
+        set_calibrated(helper, {'param_names': [['v/b', 'w/b']]})
+    assert runtime.update(['v/b'], [7.0]) == (['global/c'], [14.0])
+    # a protocol changing the input does not bring the derivation back
+    assert runtime.update(['v/a'], [4.0]) == ([], [])
+    assert runtime.evaluate(['v/b'], [5.0]) == {'v/b': 5.0, 'global/c': 10.0}
+    assert set_by_helper == []
+    # another params_for_id, without it, does, from the inputs' values
+    set_calibrated(helper, {'param_names': ['v/a']})
+    assert set_by_helper == [(['v/b', 'global/c'], [8.0, 16.0])]
+    assert runtime.update(['v/a'], [5.0]) == (['v/b', 'global/c'], [10.0, 20.0])
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize('names', [
+    ['v/a', 'v/b'], [['v/a', 'v/b']], ['v/z', ['b_v'], ['a_v', 'v/y']]])
+def test_calibrating_an_input_and_an_output_of_a_derivation_is_refused(tmp_path, names):
+    from libcuflynx.errors import CAInputError
+    runtime = _runtime(tmp_path, [_entry('one', 'v/a', 'v/b'), _entry('two', 'v/b', 'c')])
+    with pytest.raises(CAInputError, match=r"both v/a and v/b, but the python derivation 'one'"):
+        runtime.set_calibrated(names)
+    # the two ends of a chain are not one derivation's: the second is overridden
+    assert runtime.set_calibrated(['v/a', 'c']) == {'global/c': 'two'}
+
+
+Q, C, K = 'systemic_T/q_us', 'systemic_T/C_T', 'derivation_C_T/k'
+
+
+def _obs(params_to_change):
+    subs = len(next(iter(params_to_change.values()))[0]) if params_to_change else 1
+    return {'protocol_info': {'pre_times': [0.0], 'sim_times': [[0.2] * subs],
+                              'params_to_change': params_to_change},
+            'data_items': [{'data_item_name': f'u{i}', 'operands': ['systemic_T/u'],
+                            'data_type': 'constant', 'operation': 'mean', 'unit': 'J_per_m3',
+                            'weight': 1.0, 'value': 1e4, 'std': 1e3, 'experiment_idx': 0,
+                            'subexperiment_idx': i} for i in range(subs)]}
+
+
+def _params(names):
+    bounds = {Q: (1e-4, 1e-1), C: (1e-9, 1e-5), K: (0.1, 2.0)}
+    return [{'vessel_name': n.split('/')[0], 'param_name': n.split('/')[1],
+             'min': bounds[n][0], 'max': bounds[n][1], 'name_for_plotting': f'x{i}'}
+            for i, n in enumerate(names)]
+
+
+def _param_id(generated, tmp_path, names, params_to_change=None):
+    from libcuflynx.param_id.paramID import CVS0DParamID
+    pid = CVS0DParamID(os.path.join(generated, PREFIX + '.cellml'), 'cellml',
+                       'genetic_algorithm', False, PREFIX, params_for_id_path=None, dt=0.01,
+                       solver_info={'solver': 'CVODE_myokit', 'MaximumStep': 0.01,
+                                    'MaximumNumberOfSteps': 5000},
+                       param_id_output_dir=str(tmp_path / 'out'),
+                       resources_dir=str(tmp_path))
+    pid.set_ground_truth_data(_obs(params_to_change or {}))
+    pid.set_params_for_id(_params(names))
+    return pid.param_id
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize('names', [[Q, C], [K, C]])
+def test_a_calibration_of_input_and_output_is_refused(generated, tmp_path, names):
+    from libcuflynx.errors import CAInputError
+    with pytest.raises(CAInputError, match=f"both {names[0]} and {C}"):
+        _param_id(generated, tmp_path, names)
+
+
+@pytest.mark.integration
+def test_a_calibrated_output_is_the_value_every_sub_experiment_uses(generated, tmp_path):
+    '''A protocol changes the derivation's input in the second sub-experiment: the calibrated
+    C_T stays, as with the derivation's own constant k at the value giving that C_T.'''
+    protocol = {K: [[0.5, 1.0]]}
+    with pytest.warns(UserWarning, match='overrides the derivation'):
+        fit = _param_id(generated, tmp_path, [C], protocol)
+    cost = fit.get_cost_from_params(np.array([3e-7]))
+    assert fit.sim_helper.python_derivations.values['C_T_systemic_T'] == 3e-7
+    with pytest.warns(UserWarning):
+        alone = _param_id(generated, tmp_path, [C], {K: [[0.5, 0.5]]})
+    assert cost == pytest.approx(alone.get_cost_from_params(np.array([3e-7])), rel=1e-8)
+    assert cost != pytest.approx(fit.get_cost_from_params(np.array([6e-7])), rel=1e-4)
+
+
+@pytest.mark.integration
+def test_a_protocol_setting_input_and_output_gives_a_cost_free_of_the_calibrated_input(
+        generated, tmp_path):
+    '''#985: params_to_change sets q_us and C_T in every sub-experiment, so the calibrated q_us
+    is never simulated and cannot change the cost.'''
+    fit = _param_id(generated, tmp_path, [Q], {Q: [[Q_US, Q_US]], C: [[1e-7, 1e-7]]})
+    costs = [fit.get_cost_from_params(np.array([f * Q_US])) for f in (1.0, 1.3, 1.3, 1.5)]
+    assert costs == pytest.approx([costs[0]] * 4, rel=1e-10)
+
+
+@pytest.mark.integration
+def test_a_sensitivity_analysis_of_input_and_output_is_refused(generated):
+    from libcuflynx.errors import CAInputError
+    from libcuflynx.sensitivity_analysis.sobolSA import sobol_SA
+    from libcuflynx.solver_wrappers import get_simulation_helper
+    analysis = sobol_SA.__new__(sobol_SA)
+    analysis._sim_helper = None
+    analysis.param_id_info = {'param_names': [[Q], [C]]}
+    analysis.initialise_sim_helper = lambda: get_simulation_helper(
+        os.path.join(generated, PREFIX + '.cellml'), 'CVODE_myokit', model_type='cellml_only',
+        dt=0.01, sim_time=0.5)
+    for _ in range(2):      # a refused helper is not kept for the next access
+        with pytest.raises(CAInputError, match=f'both {Q} and {C}'):
+            analysis.sim_helper

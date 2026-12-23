@@ -14,6 +14,11 @@ A calibration of a parameter a derivation sets starts from the value that first 
 So a calibration may vary the inputs and constants of a python derivation, by any method, and a
 derivation none of whose parameters a calibration changes runs once per helper.
 
+A value given for an output wins over its derivation. A calibration of an output overrides the
+derivation for the whole run, with a warning, and one of both an input and an output of the same
+derivation is refused (:func:`set_calibrated`). An output set in the same call as an input (a
+protocol's ``params_to_change``) keeps the value given.
+
 The function is not part of the model's equations, so a gradient method cannot differentiate
 through it: ``ParamID.get_gradient`` takes the gradient for a calibrated parameter a python
 derivation reads by central finite differences on the cost (:func:`fd_entries`), and the exact
@@ -24,15 +29,18 @@ import copy
 import json
 import math
 import os
+import warnings
 
 import numpy as np
 
 from libcuflynx.derivations.embed import RUNTIME_SUFFIX
 from libcuflynx.derivations.python_method import (DerivationFunctionError,
                                                   derivation_function)
+from libcuflynx.errors import CAInputError
 from libcuflynx.schemas import PYTHON_DERIVATIONS_SCHEMA
 from libcuflynx.schemas.validation import validate
 from libcuflynx.solver_wrappers.param_grouping import pair_names_with_values
+from libcuflynx.utilities.mpi_utils import get_MPI
 from libcuflynx.utilities.parameter_names import model_name, output_model_name
 
 
@@ -80,6 +88,8 @@ class PythonDerivations:
         self.values = {}
         #: model name -> the value the first run gave it, of every parameter a derivation sets
         self.start = {}
+        #: every output (model name) a calibration sets: its derivation does not set it
+        self.calibrated = set()
 
     def _key(self, file_name):
         key = model_name(file_name)
@@ -97,14 +107,15 @@ class PythonDerivations:
         evaluate every derivation (``run_all``) or every one that reads a value that changed, or
         reads an output of one evaluated here. Returns ``(names, values)`` of the outputs to set,
         named for the helper; empty when no input changed (setting a value it already has does
-        not run a derivation). A value that is not a number (a
-        symbol) is not taken.'''
-        changed = set()
+        not run a derivation). An output that is itself given, or calibrated, keeps its value. A
+        value that is not a number (a symbol) is not taken.'''
+        changed, given = set(), set(self.calibrated)
         for name_or_list, value_or_list in zip(param_names, param_vals):
             for name, value in pair_names_with_values(name_or_list, value_or_list):
                 name = self.key(name)
                 if name not in self.values:
                     continue
+                given.add(name)
                 try:
                     value = float(value)
                 except (TypeError, ValueError, RuntimeError):  # RuntimeError: a CasADi symbol
@@ -127,6 +138,8 @@ class PythonDerivations:
                     f"{sorted(result) if isinstance(result, dict) else type(result).__name__}; "
                     f"its outputs are {sorted(set(e['outputs']) | e['kept'])}.")
             for symbol, name in e['outputs'].items():
+                if name in given:
+                    continue
                 value = float(result[symbol])
                 if not math.isfinite(value):
                     raise DerivationFunctionError(
@@ -137,6 +150,28 @@ class PythonDerivations:
                 names.append(self.helper_names[name])
                 values.append(value)
         return names, values
+
+    def set_calibrated(self, param_names):
+        '''Take the parameters a calibration sets (the ``param_names`` of its params_for_id
+        entries). An output among them is no longer set by its derivation; one with an input or
+        a constant of the same derivation is a CAInputError. Returns the outputs overridden,
+        ``{helper name: derivation name}``.'''
+        calibrated = {self.key(name) for names in param_names
+                      for name in (names if isinstance(names, (list, tuple)) else [names])}
+        overridden = {}
+        for e in self.entries:
+            inputs, outputs = ([self.helper_names[n] for n in e[key].values() if n in calibrated]
+                               for key in ('inputs', 'outputs'))
+            if inputs and outputs:
+                raise CAInputError(
+                    f"params_for_id calibrates both {', '.join(inputs)} and "
+                    f"{', '.join(outputs)}, but the python derivation '{e['name']}' calculates "
+                    f"{', '.join(outputs)} from {', '.join(inputs)}. Calibrate the input, and "
+                    f"the derivation gives the output, or calibrate the output, which overrides "
+                    f"the derivation.")
+            overridden.update(dict.fromkeys(outputs, e['name']))
+        self.calibrated = calibrated & self.outputs
+        return overridden
 
     def start_value(self, name, value):
         '''The value parameter ``name`` starts at: a derivation's output, the value the first run
@@ -195,6 +230,29 @@ def attach_python_derivations(helper, model_path):
         helper._create_param_subset = create_with_derivations
     helper.python_derivations = runtime
     return helper
+
+
+def set_calibrated(helper, param_id_info):
+    '''Tell the python derivations of ``helper`` which parameters a calibration (or a
+    sensitivity analysis) with ``param_id_info`` sets (:meth:`PythonDerivations.set_calibrated`),
+    warning (on rank 0) of each derivation output it overrides. Nothing for a helper
+    without python derivations.'''
+    runtime = getattr(helper, 'python_derivations', None)
+    if runtime is None or param_id_info is None:
+        return
+    before = runtime.calibrated
+    overridden = runtime.set_calibrated(param_id_info['param_names'])
+    if before - runtime.calibrated:
+        # an output no longer calibrated is its derivation's again
+        names, values = runtime.update([], [], run_all=True)
+        if names:
+            helper.set_param_vals(names, values)
+    if overridden and get_MPI().COMM_WORLD.Get_rank() == 0:
+        listed = ', '.join(f"{name} (derivation '{derivation}')"
+                           for name, derivation in overridden.items())
+        warnings.warn(f'params_for_id calibrates a parameter a python derivation calculates: '
+                      f'{listed}. The calibrated value overrides the derivation, which is not '
+                      f'used for it.', UserWarning, stacklevel=2)
 
 
 def fd_entries(param_id_info, runtime):

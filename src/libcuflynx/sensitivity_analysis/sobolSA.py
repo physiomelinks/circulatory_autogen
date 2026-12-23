@@ -18,6 +18,7 @@ def sanitize_for_filename(name):
     safe = re.sub(r'[^A-Za-z0-9.-]+', '_', str(name))
     return safe.strip('_') or 'output'
 import math as math
+from libcuflynx.derivations.runtime import set_calibrated
 from libcuflynx.solver_wrappers import get_simulation_helper
 from libcuflynx.protocol_runners.protocol_executor import ProtocolExecutor
 from SALib.sample import saltelli
@@ -324,6 +325,7 @@ class sobol_SA():
         self.obs_and_param_parser.save_param_names(self.param_id_info, self.output_dir)
         self._create_SA_info(self.sample_type, self.SA_info["num_samples"])
         if self._sim_helper is not None:
+            set_calibrated(self._sim_helper, self.param_id_info)
             self._apply_offline_pre_time(self._sim_helper, warm_up=False)
         if self.rank == 0:
             print(f'Params for id set: {self.param_id_info["param_names"]}')
@@ -424,7 +426,9 @@ class sobol_SA():
         construction did, so a caller cannot tell the difference.
         """
         if self._sim_helper is None:
-            self._sim_helper = self.initialise_sim_helper()
+            helper = self.initialise_sim_helper()
+            set_calibrated(helper, self.param_id_info)
+            self._sim_helper = helper
             # The helper needs the protocol to run one: a params_to_change entry may name a
             # protocol trace by string, and resolving that name is the helper's job. Without
             # this, an obs_data whose protocol drives a variable from a measured waveform --
