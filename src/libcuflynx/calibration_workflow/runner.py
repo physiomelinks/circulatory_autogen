@@ -1034,6 +1034,7 @@ class _Run:
                 resolved, os.path.join(step_dir, 'model'), step.file_name,
                 under(resolved.base_rows, overrides), obs_data, self.resolved.library_inputs,
                 settings)
+            _warn_of_kept_outputs(step, generated, own, fixed, self.resolved.library_inputs)
         self.emulator_points[step.id] = ({name: float(row['value'])
                                           for name, row in point.items()}
                                          if step.emulator_dir else {})
@@ -2275,6 +2276,33 @@ def under(base_rows, overrides):
             if naming.host_model_name(r['variable_name']) not in replaced] + list(overrides)
 
 
+def _warn_of_kept_outputs(step, generated, own, fixed, library_inputs):
+    '''Warn of each derivation of the step's ``generated`` model with an input among ``own``
+    (what the step calibrates or analyses) and an output among ``fixed`` (``{model name: row}``,
+    what it is given): the output keeps the value given.'''
+    from libcuflynx.derivations.embed import model_derivations
+    from libcuflynx.utilities.parameter_names import model_name
+    stem = os.path.join(generated['resources_dir'], step.file_name)
+    array = next((f for f in (f'{stem}_module_array{e}' for e in ('.json', '.csv'))
+                  if os.path.isfile(f)), None)
+    if not (own and fixed and array):
+        return
+    parameters = f'{stem}_parameters.json'
+    library = _read_library(array, parameters, library_inputs)[2]
+    for d in model_derivations(parameters, library):
+        inputs = [ref for kind, ref in d.inputs.values()
+                  if kind == 'parameter' and model_name(ref) in own]
+        outputs = {ref: fixed[model_name(ref)]['from_step'] for ref in d.outputs.values()
+                   if model_name(ref) in fixed}
+        if inputs and outputs:
+            given = ', '.join(f'{ref} (from step "{source}")' for ref, source in outputs.items())
+            warnings.warn(
+                f'step "{step.id}" calibrates or analyses {", ".join(inputs)}, an input of the '
+                f"derivation '{d.name}', and is given its output {given}. The output keeps the "
+                f'value given: it does not change with {", ".join(inputs)}.',
+                UserWarning, stacklevel=2)
+
+
 def generate_step_model(resolved_step, work_dir, prefix, rows, obs_data, library_inputs,
                         settings):
     '''Generate the model of ``resolved_step`` with parameter ``rows``; the step's protocol
@@ -2692,6 +2720,21 @@ def _target_values(target, steps, library_inputs=None, resolved=None):
     return values
 
 
+def _read_library(array, parameters_path, library_inputs):
+    '''``(records, rows, derivations)`` the module array file ``array`` takes from its module
+    library: its expanded vessel records, their parameter rows and their derivations
+    (:func:`~libcuflynx.derivations.embed.library_sources`).'''
+    from libcuflynx.derivations.embed import library_sources
+    from libcuflynx.utilities.config_schemas import (load_expanded_vessel_records,
+                                                     read_module_array_records)
+    from libcuflynx.utilities.module_library import ModuleSources
+    sources = ModuleSources(dict(library_inputs or {}))
+    registries = sources.supermodule_registry(), sources.component_registry()
+    records, rows = load_expanded_vessel_records(array, *registries, parameters_path)
+    return records, rows, library_sources(read_module_array_records(array), records,
+                                          *registries, array)
+
+
 def _library_rows(target, library_inputs):
     '''The rows a module-array target takes from its module library (its supermodules' and
     records' parameterisations, as generation merges them in), each as its leaf, with
@@ -2701,20 +2744,10 @@ def _library_rows(target, library_inputs):
     name ends with is taken. Returns ``(rows, sources)``, ``sources`` the library's derivations
     (:func:`~libcuflynx.derivations.embed.library_sources`). A library that cannot be read gives
     none, with a warning.'''
-    from libcuflynx.derivations.embed import library_sources
-    from libcuflynx.utilities.config_schemas import (load_expanded_vessel_records,
-                                                     read_module_array_records)
-    from libcuflynx.utilities.module_library import ModuleSources
     from libcuflynx.utilities.parameter_names import LEVEL_SEPARATOR, SEPARATOR
-    sources = ModuleSources(dict(library_inputs or {}))
     try:
-        array = target.model.module_array
-        records, rows = load_expanded_vessel_records(
-            array, sources.supermodule_registry(), sources.component_registry(),
-            target.parameters_path)
-        library = library_sources(read_module_array_records(array), records,
-                                  sources.supermodule_registry(), sources.component_registry(),
-                                  array)
+        records, rows, library = _read_library(target.model.module_array,
+                                               target.parameters_path, library_inputs)
     except (OSError, ValueError) as exc:
         warnings.warn(f'the values {target.model.module_array} takes from its module library '
                       f'are not listed: {exc}', UserWarning, stacklevel=2)

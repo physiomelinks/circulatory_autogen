@@ -1279,20 +1279,32 @@ def test_a_step_calibrating_a_python_derivations_output_overrides_it(library, tm
         run_calibration_workflow(path, output_dir=str(tmp_path / 'both'))
 
 
+def _with_a_step_for_k(library, raw, steps):
+    '''The chain workflow with ``steps`` and a last one, sk, given their values and calibrating
+    C/k; the path of its file.'''
+    arrays = library['arrays']
+    write_params_for_id(os.path.join(arrays, 'data', 'k.json'), [
+        {'targets': ['C/k'], 'min': 0.1, 'max': 20.0, 'name_for_plotting': 'k'}])
+    sk = dict(raw['steps'][1], id='sk', params_for_id='data/k.json',
+              fixed_from=[s['id'] for s in steps])
+    path = os.path.join(arrays, 'chain_then_k.json')
+    _write_json(path, dict(raw, steps=steps + [sk]))
+    return path
+
+
 @pytest.mark.integration
 def test_a_python_derivations_output_fixed_from_a_step_is_kept(library, tmp_path):
     '''Step sq calibrates C/q, a python derivation's output (3 k); step sk, given it with
-    fixed_from, calibrates the derivation's input C/k. sk simulates with the q it is given, so
-    the target, with both values, fits the data.'''
+    fixed_from, calibrates the derivation's input C/k. sk simulates with the q it is given, with
+    a warning, so the target, with both values, fits the data.'''
     arrays, raw = _with_q_three_k(library)
-    write_params_for_id(os.path.join(arrays, 'data', 'k.json'), [
-        {'targets': ['C/k'], 'min': 0.1, 'max': 5.0, 'name_for_plotting': 'k'}])
-    sq = dict(raw['steps'][1], id='sq', fixed_from=[])
-    sk = dict(sq, id='sk', params_for_id='data/k.json', fixed_from=['sq'])
-    path = os.path.join(arrays, 'chain_q_k.json')
-    _write_json(path, dict(raw, steps=[sq, sk]))
-    with pytest.warns(UserWarning, match='overrides the derivation'):
+    path = _with_a_step_for_k(library, raw, [dict(raw['steps'][1], id='sq', fixed_from=[])])
+    with pytest.warns(UserWarning) as caught:
         result = run_calibration_workflow(path, output_dir=str(tmp_path / 'run'))
+    kept = [str(w.message) for w in caught if 'keeps the value given' in str(w.message)]
+    assert len(kept) == 1
+    assert ('step "sk" calibrates or analyses C/k, an input of the derivation \'q_C\', and is '
+            'given its output C/q (from step "sq")') in kept[0]
     merged = _merged(result)
     assert merged['C/q'] == pytest.approx((Z_C - 2.0) ** 0.5, rel=1e-4)
     assert merged['C/k'] == pytest.approx(1.0, rel=1e-3)
@@ -1301,6 +1313,26 @@ def test_a_python_derivations_output_fixed_from_a_step_is_kept(library, tmp_path
     target = {r['variable_name']: float(r['value']) for r in
               read_parameter_rows(result['target_model']['parameters_path'])}
     assert (target['C/k'], target['C/q']) == pytest.approx((merged['C/k'], merged['C/q']))
+
+
+@pytest.mark.integration
+def test_a_cellml_derivations_output_fixed_from_a_step_is_kept(library, tmp_path):
+    '''A/p is calibrated on a model without the derivation, then given to a step whose model has
+    a CellML derivation for it (A/p = 0.5 k) and which calibrates k: p keeps its value there,
+    with a warning, and k, which also acts on z = y + k q^2 directly, fits the data.'''
+    arrays = library['arrays']
+    with open(os.path.join(arrays, 'scale.cellml'), 'w') as f:
+        f.write(SCALE_CELLML.replace('<ci>G</ci>', ''))
+    _write_json(os.path.join(arrays, 'chain_derivations.json'), {'derivations': [
+        {'name': 'p_A', 'inputs': {'p': {'parameter': 'C/k'}},
+         'fixed_constants': [{'name': 'frac', 'origin': 'set_by_hand', 'reason': 'a share'}],
+         'outputs': {'k': 'A/p'}, 'cellml': 'scale.cellml'}]})
+    raw = _read_json(library['chain_array'])
+    path = _with_a_step_for_k(library, raw, raw['steps'][:1])
+    with pytest.warns(UserWarning, match=r"derivation 'p_A', and is given its output A/p "
+                                         r'\(from step "a-alone"\)'):
+        merged = _merged(run_calibration_workflow(path, output_dir=str(tmp_path / 'run')))
+    assert merged['C/k'] == pytest.approx(Z_C - Y_A, rel=1e-3)
 
 
 @pytest.mark.unit

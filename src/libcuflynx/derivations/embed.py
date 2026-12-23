@@ -270,28 +270,31 @@ def library_sources(records, vessels, supermodule_registry, component_registry, 
     return found
 
 
-def derived_outputs(parameters_path, library=()):
-    '''``{model name: derivation name}`` of every parameter a derivation sets in the model
-    generated from ``parameters_path``: those of the derivations file beside it and of the
-    ``library`` derivations (:func:`library_sources`), ``cellml`` and ``python`` alike, a library
-    one named as its instance's (``heart/la_E_A``). An output the parameters file gives a kept
-    value (``is_kept``) is not derived. CAInputError for a derivations file that cannot be read.'''
+def model_derivations(parameters_path, library=()):
+    '''Every derivation of the model generated from ``parameters_path``, its parameters named as
+    that file names them: those of the derivations file beside it and of the ``library``
+    derivations (:func:`library_sources`), ``cellml`` and ``python`` alike, a library one named
+    as its instance's (``heart/la_E_A``). CAInputError for a derivations file that cannot be
+    read.'''
     host = derivations_file_for(parameters_path)
     sources = ([DerivationsSource(host)] if os.path.isfile(host) else []) + list(library)
-    if not sources:
-        return {}
-    doc = read_parameters(parameters_path)
-    found = {}
+    found = []
     for source in sources:
         try:
-            loaded = load_derivations(source.path)
+            found += map(source.host_form, load_derivations(source.path))
         except ValueError as e:
             raise CAInputError(f'{source.path}: {e}') from None
-        for d in map(source.host_form, loaded):
-            for name in d.outputs.values():
-                if not is_kept(pf.get_leaf(doc, list(parameter_path(doc, name)))):
-                    found[model_name(name)] = d.name
     return found
+
+
+def derived_outputs(parameters_path, library=()):
+    '''``{model name: derivation name}`` of every parameter a derivation sets in the model
+    generated from ``parameters_path`` (:func:`model_derivations`). An output the parameters
+    file gives a kept value (``is_kept``) is not derived.'''
+    derivations = model_derivations(parameters_path, library)
+    doc = read_parameters(parameters_path) if derivations else {}
+    return {model_name(name): d.name for d in derivations for name in d.outputs.values()
+            if not is_kept(pf.get_leaf(doc, list(parameter_path(doc, name))))}
 
 
 def plan_embedding(parameters_path, obs_data_path=None, library=(), require_obs=True):
