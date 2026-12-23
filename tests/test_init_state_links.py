@@ -54,6 +54,9 @@ def _helper(tmp_path, backend, method="rk"):
         return get_simulation_helper(model_path=path, solver="solve_ivp", model_type="python",
                                      dt=0.01, sim_time=0.1, pre_time=0.0,
                                      solver_info={"method": "RK45"})
+    if backend.startswith("CVODE"):
+        return get_simulation_helper(model_path=str(cellml), solver=backend, model_type="cellml",
+                                     dt=0.01, sim_time=0.1, pre_time=0.0, solver_info={})
     pytest.importorskip("casadi")
     path = PythonGenerator(str(cellml), output_dir=str(tmp_path), module_name="initlink_casadi",
                            casadi_compat=True).generate()
@@ -86,6 +89,31 @@ def test_an_initial_value_constant_moves_its_state_whatever_its_name(tmp_path, b
     # and a mid-protocol update leaves the evolved state alone
     h.set_param_vals(["m/x_start"], [9.0], change_states=False)
     assert _state(h, "m/x") == 5.0
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("state_value", [4.0, None], ids=["set", "null"])
+@pytest.mark.parametrize("state,constant,loaded", [("m/x", "m/x_start", 2.0),
+                                                   ("m/y", "m/y_init", 3.0)])
+@pytest.mark.parametrize("backend", [
+    "aadc_python", "casadi_python", "python", "CVODE_myokit",
+    pytest.param("CVODE_libopencor", marks=pytest.mark.need_libopencor)])
+def test_a_protocol_starts_a_state_at_its_own_entry_in_either_order(
+        tmp_path, backend, state, constant, loaded, state_value):
+    """An entry for a state wins over its constant's (#966); null is the value as loaded."""
+    from libcuflynx.protocol_runners.protocol_executor import ProtocolExecutor
+    entries = {state: [[state_value]], constant: [[5.0]]}
+    for keys in ([state, constant], [constant, state]):
+        out = tmp_path / keys[0].replace("/", "_")
+        out.mkdir()
+        protocol = {"pre_times": [0.0], "sim_times": [[0.1]], "num_experiments": 1,
+                    "num_sub_total": 1, "num_sub_per_exp": [1],
+                    "params_to_change": {key: entries[key] for key in keys}}
+        ok, results, _, _ = ProtocolExecutor(_helper(out, backend)).run_protocol(
+            protocol, result_variables=[state])
+        assert ok
+        assert np.ravel(results[0, 0][0])[0] == pytest.approx(
+            loaded if state_value is None else state_value)
 
 
 @pytest.mark.unit
@@ -250,17 +278,20 @@ def test_an_offline_warm_up_stays_the_start_when_the_constant_is_calibrated(tmp_
 
 @pytest.mark.integration
 @pytest.mark.parametrize("offline_pre_time", [0.0, 1.0])
-@pytest.mark.parametrize("params_to_change", [
-    {"tank/x": [[7.0]], "tank/x0": [[5.0]]}, {"tank/x0": [[5.0]], "tank/x": [[7.0]]}], ids=["state_first", "constant_first"])
+@pytest.mark.parametrize("keys", [
+    ["tank/x", "tank/x0"], ["tank/x0", "tank/x"]], ids=["state_first", "constant_first"])
+@pytest.mark.parametrize("x_value", [7.0, None], ids=["set", "null"])
 @pytest.mark.parametrize("solver,do_ad", [("solve_ivp", False), ("casadi_integrator", False),
                                           ("casadi_integrator", True)])
 def test_a_state_set_beside_its_constant_keeps_its_own_value(
-        tmp_path, solver, do_ad, params_to_change, offline_pre_time):
-    """x starts at 7 whatever the order (#966), w at its constant's 5, warmed up or not."""
+        tmp_path, solver, do_ad, keys, x_value, offline_pre_time):
+    """x starts at 7, or at the model's 2 for null, whatever the order (#966), and w at its
+    constant's 5, warmed up or not."""
+    entries = {"tank/x": [[x_value]], "tank/x0": [[5.0]]}
     decay = np.exp(-np.linspace(0.0, 1.0, 101))
-    y = 7.0 * decay + 2.5 + 2.5 * decay
+    y = (x_value or 2.0) * decay + 2.5 + 2.5 * decay
     engine = _engine(tmp_path, solver, [y.mean()], do_ad=do_ad, sim_times=[1.0],
-                     params_to_change=params_to_change,
+                     params_to_change={key: entries[key] for key in keys},
                      offline_pre_time=offline_pre_time)
     assert _cost(engine, 3.0) < 1e-6
     if do_ad:

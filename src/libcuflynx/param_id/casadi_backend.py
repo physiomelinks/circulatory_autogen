@@ -85,6 +85,7 @@ def content_hash(obj):
 
 from libcuflynx.parsers.PrimitiveParsers import (expand_modifier_param_vals,
                                       modifier_weights_by_index, param_entry_labels)
+from libcuflynx.solver_wrappers.param_grouping import pair_names_with_values
 
 
 def functions_cache_key(pid, param_names, get_all_series):
@@ -210,9 +211,9 @@ def build_functions(pid, param_names, param_vals=None, get_all_series=False):
     flat_vals = None
     if param_vals is not None:
         expanded = expand_modifier_param_vals(pid.param_id_info, param_vals)
-        flat_vals = []
-        for value in expanded:
-            flat_vals.extend(value if isinstance(value, (list, tuple)) else [value])
+        # a grouped row's one shared value goes to each of its members
+        flat_vals = [value for names, entry in zip(pid.param_id_info["param_names"], expanded)
+                     for _, value in pair_names_with_values(names, entry, 'params_for_id')]
     # Always refresh the numeric evaluation point (parameter values + init-seeded states).
     pid.sim_helper._create_param_subset(flat_names, flat_vals)
 
@@ -280,6 +281,10 @@ def build_functions(pid, param_names, param_vals=None, get_all_series=False):
     pid.jac_cost_func = ca.Function('jac_cost_func', [pid.sim_helper.states_symb, pid.sim_helper.variables_symb], [pid.jac_cost_symb])
 
     pid._casadi_functions_cache_key_val = functions_cache_key(pid, param_names, get_all_series)
+    # The graph is evaluated at the helper's values: the protocol run that built it left each
+    # params_to_change key at its last sub-experiment's value, and a calibrated key symbolic
+    # where it is null must be at its calibrated value.
+    pid.sim_helper._create_param_subset(flat_names, flat_vals)
 
 
 def get_jac_cost(pid, param_vals):

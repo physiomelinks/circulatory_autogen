@@ -318,7 +318,8 @@ class SimulationHelper(ExperimentTimeMixin):
 
     def _store_constants_defaults(self):
         self.default_constants = [self.variables[i] for i in self.constant_indices]
-        self.default_state_inits = [s for s in self.states]
+        self.loaded_states = list(self.states)  # never rewritten, unlike default_state_inits
+        self.default_state_inits = list(self.states)
 
     def _store_variable_defaults(self):
         self.variables_symb = ca.vertcat(
@@ -518,7 +519,7 @@ class SimulationHelper(ExperimentTimeMixin):
             for name in name_or_list:
                 kind, idx = self._resolver.resolve(name)
                 if kind == "state":
-                    sub.append(self.default_state_inits[idx])
+                    sub.append(self.loaded_states[idx])
                 elif kind == "var":
                     sub.append(self.default_variables[self._var_idx_to_const_pos(idx)])
                 else:
@@ -731,7 +732,7 @@ class SimulationHelper(ExperimentTimeMixin):
             p_symb = ca.repmat(self.variables_symb, 1, n_times)
             for pos, row in traced_rows.items():
                 p_symb[pos, :] = ca.DM(row).T
-            return alg_map(t_row, self.state_traj_symb[:, pre_steps:], p_symb)
+            return alg_map(t_row, self._state_traj_raw_symb()[:, pre_steps:], p_symb)
         self._var_traj_symb = None
         self._var_traj_symb_builder = _symbolic  # SX: shape (n_vars, n_times)
 
@@ -739,13 +740,20 @@ class SimulationHelper(ExperimentTimeMixin):
     def state_traj_symb(self):
         """The state trajectory of the last run() as SX in (states_symb, variables_symb)."""
         if self._state_traj_symb is None and self._state_traj_symb_builder is not None:
-            self._state_traj_symb = self._freeze(self._state_traj_symb_builder())
+            self.state_traj_symb = self._state_traj_symb_builder()
         return self._state_traj_symb
 
     @state_traj_symb.setter
     def state_traj_symb(self, value):
+        self._state_traj_raw = value
         self._state_traj_symb = self._freeze(value)
         self._state_traj_symb_builder = None
+
+    def _state_traj_raw_symb(self):
+        '''The state trajectory of the last run() before _freeze: in this run's constants and
+        its start placeholder (_run_start_symb).'''
+        self.state_traj_symb
+        return self._state_traj_raw
 
     @property
     def var_traj_symb(self):
@@ -760,11 +768,20 @@ class SimulationHelper(ExperimentTimeMixin):
         self._var_traj_symb_builder = None
 
     def _freeze(self, expr):
-        """``expr`` with the constants frozen at the start of this run() (``_run_frozen``)."""
+        """``expr``, built on this run's start placeholder, with the constants frozen at the
+        start of this run() (``_run_frozen``), then the placeholder replaced by the run's start
+        (``_run_start``). The start is substituted after the constants: a start carried from the
+        previous sub-experiment already holds that sub's constants, and a calibrated constant
+        symbolic there (null) may be a number here."""
         frozen = getattr(self, '_run_frozen', None)
         if frozen is None or expr is None:
             return expr
-        return ca.substitute(expr, self.variables_symb, frozen)
+        return ca.substitute(ca.substitute(expr, self.variables_symb, frozen),
+                             self._x0_run_symb, self._run_start)
+
+    def set_protocol_model_value_keys(self, keys):
+        """The params_to_change keys at the model's value (null) from the next run() on."""
+        self._protocol_model_value_keys = set(keys)
 
     def _frozen_variables_symb(self):
         """``variables_symb`` with every constant this run does not calibrate replaced by its
@@ -774,11 +791,15 @@ class SimulationHelper(ExperimentTimeMixin):
         evaluated once, at the values set last. A sub-experiment's trajectory must therefore
         carry its own constants (its params_to_change values) as numbers, or it is evaluated
         at the last sub-experiment's. Calibrated constants stay symbolic, the variables of the
-        gradient, except one that params_to_change sets: no run depends on its calibrated
-        value, so its gradient is zero.
+        gradient, except one params_to_change sets to a number in this sub-experiment: this
+        run does not depend on its calibrated value. Where its value is null (the model's
+        value, set_protocol_model_value_keys) it stays symbolic.
         """
         free = set(getattr(self, '_calib_const_positions', None) or [])
+        at_model_value = getattr(self, '_protocol_model_value_keys', set())
         for name in ((self.protocol_info or {}).get('params_to_change') or {}):
+            if name in at_model_value:
+                continue
             kind, idx = self._resolver.resolve(name)
             if kind == 'var':
                 free.discard(self._var_idx_to_const_pos(idx))
@@ -949,14 +970,11 @@ class SimulationHelper(ExperimentTimeMixin):
         segment with the same grid, traced inputs and options -- each sub-experiment of a
         protocol included. They are cached on those.
         """
-        x0_symb = self.x0_symb
-        x0_p = ca.Function('x0_p', [self.states_symb, self.variables_symb],
-                           [x0_symb, self.variables_symb])
-        x0_num, p_num = x0_p(ca.DM(self._x0_numeric()), ca.DM(self.variables))
-        if not self._do_ad:
-            # The forward path starts from self.states: a sub-experiment carry or a warm-up
-            # writes it, and set_param_vals keeps it in step with an init parameter.
-            x0_num = ca.DM(self._x0_numeric())
+        x0_symb = self._run_start_symb()
+        p_num = ca.DM(self.variables)
+        # The forward path starts from self.states: a sub-experiment carry or a warm-up writes
+        # it, and set_param_vals keeps it in step with an init parameter.
+        x0_num = self._run_start_dm if self._do_ad else ca.DM(self._x0_numeric())
         if total_steps <= 0:
             self.state_traj_dm = np.array(x0_num)
             self.state_traj_symb = x0_symb
@@ -1039,9 +1057,7 @@ class SimulationHelper(ExperimentTimeMixin):
                 x = xf[:, -1]
             return ca.horzcat(*columns)[:, out_cols]
 
-        # Numeric pass: the initial state and integrator parameters at the current values,
-        # then the integrator on numbers. x0_symb may be the symbolic end state of the
-        # previous sub-experiment (AD mode), so it is evaluated rather than read.
+        # Numeric pass: the integrator on numbers, from this run's numeric start.
         with _jit_build(integrator_opts.get('jit', False)):
             self.state_traj_dm = np.array(ca.horzcat(x0_num, integrate(x0_num, p_num)))
 
@@ -1080,13 +1096,28 @@ class SimulationHelper(ExperimentTimeMixin):
                 f"{self.start_time}. Use method 'cvodes' or 'idas', which pass the time to "
                 f"the model.")
 
+    def _set_run_start(self):
+        '''This run's symbolic start (``_run_start``) and numeric one (``_run_start_dm``): the
+        previous sub-experiment's end state when carried from it, else x0_symb in this run's
+        constants, at the current values.'''
+        if getattr(self, '_x0_run_symb', None) is None:
+            self._x0_run_symb = ca.SX.sym('x0_run', self.states_symb.numel())
+        if self._sub_carry_symb is not None and self.x0_symb is self._sub_carry_symb:
+            self._run_start = self.x0_symb
+            self._run_start_dm = ca.DM(self._sub_carry_state)
+        else:
+            self._run_start = ca.substitute(self.x0_symb, self.variables_symb, self._run_frozen)
+            self._run_start_dm = ca.Function(
+                'x0', [self.states_symb, self.variables_symb], [self.x0_symb])(
+                ca.DM(self._x0_numeric()), ca.DM(self.variables))
+
     def _run_start_symb(self):
-        """The symbolic start of this run's trajectory. Under do_ad it is x0_symb, which ties a
-        state to the initial-value constant that sets it (and, after a sub-experiment, to the
-        previous sub's end state). A forward run starts from the helper's state instead: x0_symb
-        evaluated there would restart every state linked to a constant from that constant at a
-        sub-experiment carry or a change_states=False update."""
-        return self.x0_symb if self._do_ad else self.states_symb
+        """The symbolic start of this run's trajectory. Under do_ad it is a placeholder that
+        _freeze replaces by ``_run_start`` (x0_symb, which ties a state to the initial-value
+        constant that sets it, or the previous sub's end state). A forward run starts from the
+        helper's state instead: x0_symb evaluated there would restart every state linked to a
+        constant from that constant at a sub-experiment carry or a change_states=False update."""
+        return self._x0_run_symb if self._do_ad else self.states_symb
 
     def run(self):
         if self._traces and self.solve_ivp_method not in _GRID_METHODS:
@@ -1095,6 +1126,8 @@ class SimulationHelper(ExperimentTimeMixin):
                 f"protocol trace; use method 'cvodes' or 'idas'.")
         # Symbolic trajectories of this run carry this run's constants (see _freeze).
         self._run_frozen = self._frozen_variables_symb() if self._do_ad else None
+        if self._do_ad:
+            self._set_run_start()
         # Integrate full pre_time + sim_time horizon so slicing by pre_steps
         # returns the expected sim-time segment.
         total_steps = int(max(0, len(self.t_eval) - 1))
@@ -1130,12 +1163,21 @@ class SimulationHelper(ExperimentTimeMixin):
 
         if res_xf is not None:
             # Symbolic trajectory — SX function of (states_symb, variables_symb); required for AD
-            self.state_traj_symb = ca.horzcat(self._run_start_symb(), res_xf)
+            start = self._run_start_symb()
+            self.state_traj_symb = ca.horzcat(start, res_xf)
 
-            # Numeric trajectory — evaluate symbolic graph at current param values for get_results()
-            x0 = self._x0_numeric()
-            traj_func = ca.Function('state_traj', [self.states_symb, self.variables_symb], [self.state_traj_symb])
-            self.state_traj_dm = np.array(traj_func(ca.DM(x0), ca.DM(self.variables)))  # (n_states, total_steps+1)
+            # Numeric trajectory: this run's graph at the current values, for get_results()
+            raw = self._state_traj_raw_symb()
+            x0 = ca.DM(self._x0_numeric())
+            if self._do_ad:
+                traj_func = ca.Function('state_traj', [start, self.states_symb,
+                                                       self.variables_symb], [raw])
+                args = (self._run_start_dm, x0, ca.DM(self.variables))
+            else:
+                traj_func = ca.Function('state_traj', [self.states_symb, self.variables_symb],
+                                        [raw])
+                args = (x0, ca.DM(self.variables))
+            self.state_traj_dm = np.array(traj_func(*args))  # (n_states, total_steps+1)
 
         self._has_run = True
         self._post_process()
@@ -1281,6 +1323,9 @@ class SimulationHelper(ExperimentTimeMixin):
 
         if param_vals is not None:
             param_vals = np.asarray(param_vals, dtype=float)
+            if len(param_vals) != len(param_names):
+                raise ValueError(f"_create_param_subset got {len(param_vals)} value(s) for "
+                                 f"{len(param_names)} name(s) {param_names}.")
             for const_pos, val in zip(const_positions, param_vals):
                 self.variables[const_pos] = val
             for var_idx, val in zip(var_indices, param_vals):

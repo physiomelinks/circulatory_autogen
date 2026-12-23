@@ -67,8 +67,8 @@ def casadi_models(tmp_path_factory):
             for arm in ('native', 'modifier')}
 
 
-def _engine(tmp_path, arm, backend, casadi_models=None):
-    params_doc = _NATIVE_PARAMS if arm == 'native' else _MODIFIER_PARAMS
+def _engine(tmp_path, arm, backend, casadi_models=None, params_doc=None):
+    params_doc = params_doc or (_NATIVE_PARAMS if arm == 'native' else _MODIFIER_PARAMS)
     params_path = os.path.join(str(tmp_path), f'{arm}_{backend}_params.json')
     with open(params_path, 'w') as f:
         json.dump(params_doc, f)
@@ -272,6 +272,42 @@ def test_casadi_refuses_a_multi_member_group_but_accepts_a_single_member_list(tm
         engine.sim_helper._create_param_subset([['scaling/k1', 'scaling/k2']], None)
     # the single-member form is accepted, not refused
     engine.sim_helper._create_param_subset([['scaling/k1']], [_C[0]])
+    # one value per name, never a silent truncation
+    with pytest.raises(ValueError, match=r'1 value\(s\) for 2 name\(s\)'):
+        engine.sim_helper._create_param_subset(['scaling/k1', 'scaling/k2'], [_C[0]])
+
+
+# --------------------------------------------------------------- plain grouped rows
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize('position', [0, 1, 2], ids=['first', 'middle', 'last'])
+def test_a_grouped_row_on_casadi_is_right_at_every_evaluation(position, tmp_path, casadi_models):
+    """One value shared by k1 and k3, beside rows for k2 and k5. The symbolic graph is built
+    once and evaluated at each new candidate, so the cost, its gradient and the observable
+    sensitivities are checked at a second candidate, and back at the first."""
+    rows = [[2], [5]]
+    rows.insert(position, [1, 3])
+    doc = {'version': 1, 'params': [
+        {'targets': [f'scaling/k{i}' for i in row], 'min': 0.01, 'max': 5.0} for row in rows]}
+    grouped = _engine(tmp_path, 'modifier', 'casadi', casadi_models, doc)
+    numeric = _engine(tmp_path, 'modifier', 'myokit', params_doc=doc)
+
+    first = np.array([0.3, 0.5, 0.7])
+    h = 1e-5
+    for p in (first, np.array([0.6, 0.25, 0.4]), first):
+        cost = float(numeric.get_cost_from_params(p))
+        fd = [(float(numeric.get_cost_from_params(p + d))
+               - float(numeric.get_cost_from_params(p - d))) / (2 * h) for d in h * np.eye(3)]
+        assert np.min(np.abs(fd)) > 1e-2, f'a flat direction would be vacuous: {fd}'
+        assert float(grouped.get_cost(p)) == pytest.approx(cost, rel=5e-3)
+        np.testing.assert_allclose(np.ravel(grouped.get_gradient(p)), fd, rtol=5e-3)
+        # x_i(T) = x_i0 exp(-k_i T), so d x_i(T)/d k_i = -T x_i(T)
+        sens = grouped.get_observable_sensitivities(p)
+        for label, x0, i in zip(_labels(grouped), _X0, range(1, _N + 1)):
+            for row, value, got in zip(rows, p, sens[label].values()):
+                exact = -_T_END * x0 * math.exp(-value * _T_END) if i in row else 0.0
+                assert got == pytest.approx(exact, rel=2e-3, abs=1e-9), (label, row)
 
 
 # --------------------------------------------------------------- issue #389
