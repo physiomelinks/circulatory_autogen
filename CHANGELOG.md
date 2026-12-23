@@ -5,6 +5,12 @@ next release; add to that section as you land a change.
 
 ## Unreleased
 
+## 0.9.3 — 2026-12-24
+
+Fixes CasADi calibrations that gave wrong results with no warning, and module CellML files that
+failed to generate. No input format, dependency or minimum-Python changes (Python >=3.10;
+`[emulation]` and `[all]` need <3.13). CUFLynx 0.8.0 pins it.
+
 ### Fixed
 
 - Generation failed with `UnboundLocalError` for a module whose CellML file has a comment
