@@ -15,7 +15,8 @@ from libcuflynx.param_id.paramID import CVS0DParamID, integrate_trapezoid
 class _StubEngine:
     """An ParamID stand-in: returns canned observables and records resets."""
 
-    def __init__(self, values_by_call, param_id_info=None, best_param_vals=None):
+    def __init__(self, values_by_call, param_id_info=None, best_param_vals=None, num_const=1):
+        self._num_const = num_const
         self._values = values_by_call
         self._call = 0
         self.param_id_info = param_id_info or {}
@@ -26,7 +27,7 @@ class _StubEngine:
     def get_cost_and_obs_from_params(self, param_vals, reset=True):
         value = self._values[self._call % len(self._values)]
         self._call += 1
-        return 0.0, [{'const': [value]}]
+        return 0.0, [{'const': [value] * self._num_const}]
 
     def obs_output_dicts_per_segment(self, obs_items):
         return obs_items
@@ -124,6 +125,30 @@ def test_distribution_measurements_are_used_as_given(tmp_path):
     assert list(values['x']['exp_data']) == [1.0, 2.0, 3.0]
 
 
+@pytest.mark.unit
+def test_items_of_mixed_types_each_get_their_own_value(tmp_path):
+    """Simulated values and ground truths are ordered within a data_type, not over all items
+    (#1016)."""
+    class _MixedEngine(_StubEngine):
+        def get_cost_and_obs_from_params(self, param_vals, reset=True):
+            return 0.0, [{'const': [1.0, 2.0], 'series': [np.array([5.0, 30.0]), np.array([4.0])],
+                          'amp': [np.array([7.0, 8.0])]}]
+
+    names = ('series A', 'peak 1', 'spectrum', 'series B', 'peak 2')
+    plotter = _plotter(tmp_path, _MixedEngine([0.0]), names=names, units=('mV',) * 5,
+                       data_types=('series', 'constant', 'frequency', 'series', 'constant'))
+    plotter.obs_info['ground_truth_const'] = [10.0, 20.0]
+    plotter.obs_info['std_const_vec'] = [0.0, 0.0]
+
+    values = plotter._posterior_predictive_values(np.zeros((1, 1)), n_sims=1)
+
+    assert {name: values[name].get(0) for name in names} == {
+        'series A': [30.0], 'peak 1': [1.0], 'spectrum': None, 'series B': [4.0], 'peak 2': [2.0]}
+    assert set(values['peak 1']['exp_data']) == {10.0}
+    assert set(values['peak 2']['exp_data']) == {20.0}
+    assert plotter.plot_boxplots_for_predictions(np.zeros((1, 1)), n_sims=1)
+
+
 # ---------------------------------------------------------------------------
 # csv + figures
 # ---------------------------------------------------------------------------
@@ -147,7 +172,7 @@ def test_the_grid_is_drawn_once_not_once_per_feature(tmp_path, monkeypatch):
     """#367 called plot_distribution_grid inside the per-feature loop, redrawing the whole grid
     once per feature and keeping only the last."""
     pytest.importorskip('seaborn')
-    plotter = _plotter(tmp_path, _StubEngine([1.0, 2.0]), names=('a', 'b'),
+    plotter = _plotter(tmp_path, _StubEngine([1.0, 2.0], num_const=2), names=('a', 'b'),
                        data_types=('constant', 'constant'),
                        units=('dimensionless', 'dimensionless'))
 
