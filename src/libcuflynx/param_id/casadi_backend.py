@@ -202,7 +202,17 @@ def fold_entry_rows(matrix, entry_map, n_entries):
 
 
 def build_functions(pid, param_names, param_vals=None, get_all_series=False):
+    """Build (or reuse) the cost, observable and gradient functions, and set the numeric point
+    they are evaluated at. The functions hold the graph, so the solver helper is left in
+    numeric mode: a run after this returns numbers."""
     require_casadi()
+    try:
+        _build_functions(pid, param_names, param_vals, get_all_series)
+    finally:
+        pid.sim_helper._do_ad = False
+
+
+def _build_functions(pid, param_names, param_vals, get_all_series):
     # Flat member names + expanded values: a modifier's theta becomes fn(theta, baseline_i)
     # per target, exactly as the numeric protocol run does (expand_modifier_param_vals), so
     # the symbolic evaluation point and the simulated one are the same point.
@@ -280,6 +290,12 @@ def build_functions(pid, param_names, param_vals=None, get_all_series=False):
 
     pid.jac_cost_func = ca.Function('jac_cost_func', [pid.sim_helper.states_symb, pid.sim_helper.variables_symb], [pid.jac_cost_symb])
 
+    # The graph's own symbols, for get_observable_sensitivities: a simulation resets the solver
+    # helper, which makes new ones. Its jacobian is built on first use.
+    pid._casadi_graph_symbols = (pid.sim_helper.states_symb, pid.sim_helper.variables_symb,
+                                 pid.sim_helper.variables_symb_subset)
+    pid.obs_jac_func = None
+
     pid._casadi_functions_cache_key_val = functions_cache_key(pid, param_names, get_all_series)
 
 
@@ -318,11 +334,11 @@ def get_observable_sensitivities(pid, param_vals):
     build_functions(pid, param_names, param_vals)
 
     # jacobian of the flattened observable vector w.r.t. the differentiated parameter subset.
-    jac_symb = jacobian(pid, pid.obs_vec, pid.sim_helper.variables_symb_subset)
-    jac_func = ca.Function(
-        'obs_jac_func',
-        [pid.sim_helper.states_symb, pid.sim_helper.variables_symb],
-        [jac_symb])
+    if pid.obs_jac_func is None:
+        states_symb, variables_symb, subset = pid._casadi_graph_symbols
+        pid.obs_jac_func = ca.Function(
+            'obs_jac_func', [states_symb, variables_symb], [jacobian(pid, pid.obs_vec, subset)])
+    jac_func = pid.obs_jac_func
     jac = np.array(_call_jit(pid, jac_func, pid.sim_helper.states, pid.sim_helper.variables))  # [rows x members]
     jac = fold_entry_rows(jac, pid._casadi_entry_map, len(flat_names))  # [rows x entries]
 

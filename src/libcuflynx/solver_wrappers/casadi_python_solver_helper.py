@@ -212,7 +212,8 @@ class SimulationHelper(ExperimentTimeMixin):
         # previous sub's symbolic end state so the sub-experiments chain inside the graph.
         self._sub_carry_symb = None
         # Must precede update_times below, which branches on it to choose the symbolic or the
-        # numeric carry. Set True by _create_param_subset; cleared by reset_and_clear.
+        # numeric carry. Set True by _create_param_subset; cleared by reset_and_clear and once
+        # casadi_backend.build_functions has its graph.
         self._do_ad = False
         self._state_traj_symb = None
         self._state_traj_symb_builder = None
