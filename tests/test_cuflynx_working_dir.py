@@ -325,7 +325,7 @@ def test_a_generated_models_system_regenerates_it_from_the_working_dir_alone(tmp
         generate_with_new_architecture)
 
     # nothing pinned, so that only the workflow library is copied
-    monkeypatch.setattr('libcuflynx.utilities.library_download.pinned_library_dir', lambda: None)
+    monkeypatch.setattr('libcuflynx.utilities.library_download.pinned_library_dir', lambda **_: None)
     library = build_workflow_library(str(tmp_path / 'library'))
     working = tmp_path / 'study'
     generated = tmp_path / 'generated_models'

@@ -62,12 +62,13 @@ def test_fetch_checks_unpacks_and_caches(tmp_path, cache, monkeypatch):
     release = _release(_library_archive(tmp_path))
     assert not ld.is_downloaded(release)
     modules = ld.library_dir(release)
-    assert modules == os.path.join(cache, 'module_libraries', release['sha256'],
-                                   'physiome-modules-v2026.12.0', 'modules')
+    # short, for Windows' 259 characters: no archive top directory, 12 digits of the sha256
+    assert modules == os.path.join(cache, 'lib', release['sha256'][:12], 'modules')
     assert os.path.isfile(os.path.join(modules, 'decay', 'decay_modules_config.json'))
+    assert os.path.isfile(os.path.join(cache, 'lib', release['sha256'][:12], ld.RELEASE_FILE))
     assert ld.is_downloaded(release)
     # nothing left from the download beside the release
-    assert os.listdir(os.path.join(cache, 'module_libraries')) == [release['sha256']]
+    assert os.listdir(os.path.join(cache, 'lib')) == [release['sha256'][:12]]
 
     def no_network(url, dest):
         raise AssertionError('a cached release was downloaded again')
@@ -79,7 +80,7 @@ def test_wrong_sha256_is_refused_and_nothing_cached(tmp_path, cache):
     release = dict(_release(_library_archive(tmp_path)), sha256='0' * 64)
     with pytest.raises(CAInputError, match='does not match'):
         ld.library_dir(release)
-    assert os.listdir(os.path.join(cache, 'module_libraries')) == []
+    assert os.listdir(os.path.join(cache, 'lib')) == []
 
 
 def test_a_file_that_does_not_match_the_release_file_is_refused(tmp_path):
@@ -115,7 +116,8 @@ def test_zip_archives(tmp_path):
     with zipfile.ZipFile(path, 'w') as z:
         z.writestr('lib/modules/a/a_modules_config.json', '[]')
     root = ld.fetch(_release(path))
-    assert ld.modules_dir(root).endswith(os.path.join('lib', 'modules'))
+    assert os.path.isfile(os.path.join(ld.modules_dir(root), 'a', 'a_modules_config.json'))
+    assert ld.modules_dir(root) == os.path.join(root, 'modules')    # the top 'lib' left out
 
 
 @pytest.mark.parametrize('bad', [{'url': 'x'}, {'url': 'x', 'sha256': 'abc'},
@@ -174,6 +176,57 @@ def test_with_nothing_pinned_a_library_is_required(monkeypatch):
     _pin(monkeypatch, None)
     with pytest.raises(CAInputError, match='module_library_dirs'):
         ModuleSources({})
+
+
+def _unreachable_release(tmp_path):
+    '''A pinned release whose archive cannot be downloaded, as with no network.'''
+    return {'url': (tmp_path / 'offline' / 'library.tar.gz').as_uri(), 'sha256': '0' * 64}
+
+
+def test_offline_a_library_given_goes_on_without_the_pinned_release(tmp_path, monkeypatch):
+    '''No network and an empty cache: a library of the user's own is enough, with a warning.'''
+    from libcuflynx.utilities.module_library import ModuleSources
+    _pin(monkeypatch, _unreachable_release(tmp_path))
+    mine = tmp_path / 'mine'
+    flat = _write_module(str(mine), 'decay', 'decay', 'decay_type')
+    # a library is read recursively, an external_modules_dir flat
+    for inp, given in (({'module_library_dirs': [str(mine)]}, str(mine)),
+                       ({'external_modules_dir': flat}, flat)):
+        with pytest.warns(ld.PinnedLibraryUnavailableWarning, match='could not download'):
+            sources = ModuleSources(inp)
+        assert any(p.endswith('decay_modules_config.json') for p in sources.config_files)
+        assert sources.library_dirs == [given]
+
+
+def test_offline_with_no_library_given_the_download_error_stands(tmp_path, monkeypatch):
+    from libcuflynx.utilities.module_library import ModuleSources
+    _pin(monkeypatch, _unreachable_release(tmp_path))
+    with pytest.raises(ld.LibraryDownloadError, match='could not download'):
+        ModuleSources({})
+
+
+def test_a_corrupt_pinned_release_is_refused_even_beside_a_library(tmp_path, monkeypatch):
+    '''Only a failed download is passed over; an archive that fails its sha256 is still an error.'''
+    from libcuflynx.utilities.module_library import ModuleSources
+    release = dict(_release(_library_archive(tmp_path)), sha256='0' * 64)
+    _pin(monkeypatch, release)
+    mine = tmp_path / 'mine'
+    _write_module(str(mine), 'decay', 'decay', 'decay_type')
+    with pytest.raises(CAInputError, match='does not match'):
+        ModuleSources({'module_library_dirs': [str(mine)]})
+
+
+def test_offline_a_study_records_only_the_libraries_given(tmp_path, monkeypatch):
+    from libcuflynx.utilities.cuflynx_study import _study_level
+    array, params = tmp_path / 'm_module_array.json', tmp_path / 'm_parameters.json'
+    array.write_text('[]')
+    params.write_text('{}')
+    inp = {'file_prefix': 'm', 'vessels_csv_abs_path': str(array),
+           'parameters_csv_abs_path': str(params), 'module_library_dirs': ['mine']}
+    _pin(monkeypatch, _unreachable_release(tmp_path))
+    with pytest.warns(ld.PinnedLibraryUnavailableWarning):
+        system = _study_level(inp, str(tmp_path))['system']
+    assert system['module_library_dirs'] == ['mine']
 
 
 def test_a_study_records_the_pinned_release_among_its_libraries(tmp_path, monkeypatch):
@@ -255,3 +308,43 @@ def test_cli_fetch_and_status(tmp_path, capsys):
     assert f"{release['url']}: downloaded (" in capsys.readouterr().out
     assert main(['fetch', '--url', release['url']]) == 2
     assert '--url and --sha256 go together' in capsys.readouterr().err
+
+
+@pytest.mark.skipif(not os.environ.get('CUFLYNX_DEFAULT_CACHE_CHECK'),
+                    reason='downloads the pinned release into the user cache: set '
+                           'CUFLYNX_DEFAULT_CACHE_CHECK=1 (the Windows CI job does, with long '
+                           'paths off as on a default Windows install)')
+def test_the_pinned_release_unpacks_and_reads_in_the_default_cache(monkeypatch):
+    '''The pinned release downloads into the platform's user cache and every file in it opens,
+    so its paths fit the platform's limits (on Windows, 259 characters without long paths).'''
+    from libcuflynx.utilities.module_library import ModuleSources
+    monkeypatch.delenv(ld.CACHE_ENV)
+    sources = ModuleSources({})
+    pinned = ld.pinned_library_dir()
+    files = [os.path.join(d, f) for d, _, names in os.walk(pinned) for f in names]
+    longest = max(files, key=len)
+    print(f'{len(files)} files; longest path {len(longest)} characters: {longest}')
+    for path in files:
+        with open(path, 'rb'):
+            pass
+    assert any(p.startswith(pinned) for p in sources.config_files)
+
+
+def test_the_download_folder_is_no_longer_than_the_release_folder(tmp_path, cache, monkeypatch):
+    '''A release is unpacked beside its final folder, so that path must be no longer either.'''
+    release = _release(_library_archive(tmp_path))
+    seen = []
+    unpack = ld._unpack
+    monkeypatch.setattr(ld, '_unpack', lambda archive, dest, url: (seen.append(dest),
+                                                                    unpack(archive, dest, url)))
+    root = ld.fetch(release)
+    assert len(seen[0]) <= len(root)
+
+
+@pytest.mark.parametrize('names, stripped', [
+    (['top/', 'top/a.txt', 'top/m/b.txt'], [None, 'a.txt', 'm/b.txt']),
+    (['top/a.txt', 'other/b.txt'], ['top/a.txt', 'other/b.txt']),   # two tops: kept
+    (['a.txt'], ['a.txt']),                                        # no top directory
+])
+def test_the_archive_top_directory_is_left_out(names, stripped):
+    assert ld._strip_top(names) == stripped
