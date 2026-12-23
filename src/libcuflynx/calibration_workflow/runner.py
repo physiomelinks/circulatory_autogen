@@ -550,6 +550,26 @@ def _fill_missing_leaves(doc, other):
             _fill_missing_leaves(doc[key], value)
 
 
+def _fill_from_model(doc, derivations, model_path, resolved):
+    '''Give each parameter input of ``derivations`` that ``doc`` (a parameters document) lacks
+    its value in the CellML model at ``model_path``, where the model holds it as a constant or a
+    computed constant (``cellml_method.model_values``).'''
+    from libcuflynx.derivations.cellml_method import model_values
+    from libcuflynx.derivations.core import parameter_path
+    from libcuflynx.utilities.parameters_file import get_leaf, set_leaf
+    missing = {name for d in derivations for kind, name in d.inputs.values()
+               if kind == 'parameter' and get_leaf(doc, list(parameter_path(doc, name))) is None}
+    wanted = {}
+    for name in sorted(missing):
+        vessel, _, param = name.rpartition('/')
+        model_name = resolved.in_model(CalibratedParameter(vessel=vessel or 'global',
+                                                           param=param)).model_name
+        wanted[name] = [('parameters', model_name), ('parameters_global', param),
+                        (vessel or 'global', param)]
+    for name, (value, units) in (model_values(model_path, wanted) if wanted else {}).items():
+        set_leaf(doc, list(parameter_path(doc, name)), {'value': value, 'units': units})
+
+
 def _value_row(resolved, qname, value):
     '''The row of a step's result giving parameter ``qname`` (``vessel/param``) ``value``: the
     parameter as the step's model names it (a CellML's constant) and as the target does.'''
@@ -1178,12 +1198,15 @@ class _Run:
                     rows.append(dict(row, units=units.get(row['model_name'], '')))
             try:
                 outputs['derived'] = outputs['derived'] + self._cellml_derived(
-                    step, generated, info['param_names'], member_values, outputs['derived'])
+                    step, generated, info['param_names'], member_values, outputs['derived'],
+                    outputs['calibrated_model'])
             except Exception as exc:
                 # the target would hold the stored values, not the fitted model's
+                fit_at = ', '.join(p for p in (case_dir, outputs['calibrated_model']) if p)
                 raise WorkflowStepError(
                     step.id, f'the values its CellML derivations give at the best fit could not '
-                             f'be found, so the target cannot be the fitted model: {exc}') from exc
+                             f'be found, so the target cannot be the fitted model: {exc} The fit '
+                             f'is kept in {fit_at}.') from exc
             return {
                 'method': settings.get('param_id_method'), 'best_cost': best_cost,
                 'point_estimate': point_estimate,
@@ -1241,11 +1264,14 @@ class _Run:
         return [dict(_value_row(resolved, name, value), units=units)
                 for name, (value, units) in sorted(param_id.derived_values().items())]
 
-    def _cellml_derived(self, step, generated, qnames, values, python_rows=()):
+    def _cellml_derived(self, step, generated, qnames, values, python_rows=(),
+                        calibrated_model=None):
         '''Rank 0: the rows (as a calibrated one's) of the values the step model's own CellML
         derivations give at the best fit (each parameter of ``qnames`` at its ``values``, each
-        Python derivation's output at its row of ``python_rows``, and what the parameters file
-        leaves to the modules at the generated model's value), of the parameters the step does
+        Python derivation's output at its row of ``python_rows``, what the parameters file
+        leaves to the modules at the generated model's value, and an input the generated
+        parameters file does not hold, such as one a library derivation gives, at its value in
+        ``calibrated_model``, the step's model at the best fit), of the parameters the step does
         not calibrate and the parameters file does not keep (``derivations.core.is_kept``):
         the target, generated without them, takes these.'''
         from libcuflynx.derivations.core import (derivations_file_for, evaluate_derivations,
@@ -1253,7 +1279,10 @@ class _Run:
                                                  read_parameters)
         from libcuflynx.utilities.parameters_file import get_leaf, set_leaf
         inp = generated['inp_data_dict']
-        parameters_path = inp['parameters_csv_abs_path']
+        parameters_path = inp.get('parameters_csv_abs_path')
+        if not parameters_path:
+            # a model with no parameters file (a CellML file, an external Python model)
+            return []
         path = derivations_file_for(parameters_path)
         derivations = [d for d in load_derivations(path) if d.method == 'cellml'] \
             if os.path.isfile(path) else []
@@ -1284,6 +1313,8 @@ class _Run:
                 if leaf is not None:
                     leaf['value'] = float(value)
         resolved = self.resolved.steps[step.id]
+        if calibrated_model:
+            _fill_from_model(doc, derivations, calibrated_model, resolved)
         return [dict(_value_row(resolved, out['parameter'], out['value']),
                      units=out['units'] or '')
                 for result in evaluate_derivations(derivations, doc, inp.get('param_id_obs_path'))

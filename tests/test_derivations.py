@@ -1002,3 +1002,46 @@ def test_a_cellml_derivation_naming_a_series_is_refused(toy, tmp_path):
     with pytest.raises(DerivationError, match="input 'CVP' \\(input_item 'breaths'\\) is a "
                                               "series, which a cellml derivation cannot read"):
         _evaluate(toy)
+
+
+MODEL_VALUES_CELLML = '''<?xml version="1.0" encoding="UTF-8"?>
+<model xmlns="http://www.cellml.org/cellml/2.0#" name="m">
+  <units name="per_s"><unit units="second" exponent="-1"/></units>
+  <component name="environment"><variable name="time" units="second" interface="public"/></component>
+  <component name="parameters">
+    <variable name="k" units="per_s" initial_value="3" interface="public"/>
+  </component>
+  <component name="lib">
+    <variable name="k" units="per_s" interface="public"/>
+    <variable name="q" units="per_s" interface="public"/>
+    <math xmlns="http://www.w3.org/1998/Math/MathML">
+      <apply><eq/><ci>q</ci><apply><plus/><ci>k</ci><ci>k</ci></apply></apply>
+    </math>
+  </component>
+  <component name="C">
+    <variable name="q" units="per_s" interface="public"/>
+    <variable name="time" units="second" interface="public"/>
+    <variable name="w" units="dimensionless" initial_value="1"/>
+    <math xmlns="http://www.w3.org/1998/Math/MathML">
+      <apply><eq/><apply><diff/><bvar><ci>time</ci></bvar><ci>w</ci></apply>
+        <apply><minus/><ci>w</ci></apply></apply>
+    </math>
+  </component>
+  <connection component_1="parameters" component_2="lib"><map_variables variable_1="k" variable_2="k"/></connection>
+  <connection component_1="lib" component_2="C"><map_variables variable_1="q" variable_2="q"/></connection>
+  <connection component_1="environment" component_2="C"><map_variables variable_1="time" variable_2="time"/></connection>
+</model>
+'''
+
+
+@pytest.mark.unit
+def test_model_values_reads_constants_through_connections_and_leaves_out_the_rest(tmp_path):
+    '''C/q is connected to lib's computed q = 2 k (an ODE model); a state and a variable the
+    model does not have are left out.'''
+    from libcuflynx.derivations.cellml_method import model_values
+    path = tmp_path / 'm.cellml'
+    path.write_text(MODEL_VALUES_CELLML)
+    assert model_values(str(path), {
+        'C/q': [('parameters', 'q_C'), ('C', 'q')], 'k': [('parameters', 'k')],
+        'C/w': [('C', 'w')], 'B/x': [('B', 'x')]}) == {
+        'C/q': (6.0, 'per_s'), 'k': (3.0, 'per_s')}
