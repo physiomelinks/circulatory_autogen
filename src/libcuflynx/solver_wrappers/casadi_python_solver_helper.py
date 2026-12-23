@@ -1346,6 +1346,9 @@ class SimulationHelper(ExperimentTimeMixin):
 
         if param_vals is not None:
             param_vals = np.asarray(param_vals, dtype=float)
+            if len(param_vals) != len(param_names):
+                raise ValueError(f"_create_param_subset got {len(param_vals)} value(s) for "
+                                 f"{len(param_names)} name(s) {param_names}.")
             for const_pos, val in zip(const_positions, param_vals):
                 self.variables[const_pos] = val
             for var_idx, val in zip(var_indices, param_vals):

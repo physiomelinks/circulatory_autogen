@@ -186,13 +186,20 @@ class EmbeddingPlan:
                     f.write('\n')
 
 
+def _global_or_path(name):
+    '''The parameters-file name ``name`` with ``global/X`` written ``X``: a global.'''
+    name = str(name)
+    return name[len(GLOBAL_PREFIX):] if name.startswith(GLOBAL_PREFIX) else name
+
+
 def _kind(name):
-    return 'constant' if '/' in str(name) else 'global_constant'
+    return 'constant' if '/' in _global_or_path(name) else 'global_constant'
 
 
 def _accept(accepted, name, component):
     '''Add the parameters-file name ``name`` to ``accepted`` (``host_model_names``' vessels).'''
     from libcuflynx.utilities.parameter_names import flat_name, split_path_name
+    name = _global_or_path(name)
     path, variable = split_path_name(name) if '/' in name else ([], name)
     vessel = flat_name(path) if path else component
     accepted.setdefault(vessel, {}).setdefault(variable, _kind(name))
