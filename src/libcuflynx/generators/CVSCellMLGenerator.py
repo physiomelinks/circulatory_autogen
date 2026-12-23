@@ -668,33 +668,21 @@ class CVS0DCellMLGenerator(object):
             for II, module_file_path in enumerate(self.module_scripts):
                 real_path = os.path.realpath(module_file_path)
                 with open(module_file_path, 'r') as rf:
-                    # skip first lines that are either intro lines written above or comments.
                     lines = rf.readlines()
-                    if not lines:
-                        continue
-
-                    count = 0
-                    while True:
-                        if "component" in lines[count]:
-                            break
-                        else:
-                            count += 1
-                            if count > 50:
-                                raise CAInputError(f'Error in {module_file_path}, no component found')
-
-                    # skip last line so enddef; doesn't get written till the end.
-                    # skip first non-component lines
-                    lines = lines[count:-1]
-
-                    for line in lines:
-                        if "<component name" in line:
-                            # check the name of the module we are in
-                            component_type = re.search('name="(.*?)"', line).group(1)
-                        if (real_path, component_type) in used_components:
-                            # Ids are left out: each instance imports the component, so the
-                            # flattened model would repeat them (libCellML and Myokit refuse
-                            # that), and this file does not declare the cmeta namespace.
-                            wf.write(self._id_attribute_re.sub('', line))
+                # Copy from the first component (skipping the header: xml, <model>, comments,
+                # which may mention "component") up to, not including, the closing </model>.
+                # A file with no component (an external_api module) adds nothing.
+                start = next((i for i, line in enumerate(lines) if "<component name" in line),
+                             len(lines))
+                for line in lines[start:-1]:
+                    if "<component name" in line:
+                        # check the name of the module we are in
+                        component_type = re.search('name="(.*?)"', line).group(1)
+                    if (real_path, component_type) in used_components:
+                        # Ids are left out: each instance imports the component, so the
+                        # flattened model would repeat them (libCellML and Myokit refuse
+                        # that), and this file does not declare the cmeta namespace.
+                        wf.write(self._id_attribute_re.sub('', line))
             wf.write('</model>\n')
 
         self._write_text_file_atomic(output_path, _write_modules)

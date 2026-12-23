@@ -593,3 +593,65 @@ def test_a_module_with_ids_used_by_two_instances_generates(tmp_path):
     t, results = _run(generated_dir / 'ids_test.cellml', ['logic1/y', 'logic2/y'])
     assert results['logic1/y'][-1] == pytest.approx(0.5 * t[-1], rel=1e-6)
     assert results['logic2/y'][-1] == pytest.approx(0.5 * t[-1], rel=1e-6)
+
+
+def test_a_module_file_whose_header_comment_mentions_component_generates(tmp_path):
+    """A comment above the first component that contains the word "component" (#946) is
+    skipped with the rest of the header, not taken as the start of the components."""
+    cellml = LOGIC_MODULES_CELLML.replace(
+        '    <component name="eq_rate_type">',
+        '    <!-- its two components joined into one file -->\n'
+        '    <component name="eq_rate_type">', 1)
+    modules_dir = tmp_path / 'external_modules'
+    modules_dir.mkdir()
+    (modules_dir / 'logic_test_modules.cellml').write_text(cellml)
+    (modules_dir / 'logic_test_modules_config.json').write_text(LOGIC_MODULES_CONFIG)
+
+    generated_dir = _generate(
+        tmp_path, 'header_test',
+        """\
+        name,module_subtype,module_type,inp_instances,out_instances
+        logic1,nn,logic_rate,,
+        """,
+        """\
+        variable_name,units,value,data_reference
+        logic1/k,dimensionless,1.0,test
+        logic1/a,per_s,2.0,test
+        logic1/b,per_s,0.5,test
+        """,
+        external_modules_dir=str(modules_dir))
+
+    modules = (generated_dir / 'header_test_modules.cellml').read_text()
+    assert 'joined into one file' not in modules
+    t, results = _run(generated_dir / 'header_test.cellml', ['logic1/y'])
+    assert results['logic1/y'][-1] == pytest.approx(0.5 * t[-1], rel=1e-6)
+
+
+def test_a_module_file_with_no_component_adds_nothing(tmp_path):
+    """A modules file holding no component, only a comment (an external_api module), is
+    skipped when the modules file is written."""
+    modules_dir = tmp_path / 'external_modules'
+    modules_dir.mkdir()
+    (modules_dir / 'logic_test_modules.cellml').write_text(LOGIC_MODULES_CELLML)
+    (modules_dir / 'logic_test_modules_config.json').write_text(LOGIC_MODULES_CONFIG)
+    (modules_dir / 'empty_modules.cellml').write_text(
+        "<?xml version='1.0' encoding='UTF-8'?>\n"
+        '<model name="empty" xmlns="http://www.cellml.org/cellml/1.1#">\n'
+        '    <!-- no CellML component: a program run beside the model --></model>')
+
+    generated_dir = _generate(
+        tmp_path, 'empty_test',
+        """\
+        name,module_subtype,module_type,inp_instances,out_instances
+        logic1,nn,logic_rate,,
+        """,
+        """\
+        variable_name,units,value,data_reference
+        logic1/k,dimensionless,1.0,test
+        logic1/a,per_s,2.0,test
+        logic1/b,per_s,0.5,test
+        """,
+        external_modules_dir=str(modules_dir))
+
+    t, results = _run(generated_dir / 'empty_test.cellml', ['logic1/y'])
+    assert results['logic1/y'][-1] == pytest.approx(0.5 * t[-1], rel=1e-6)

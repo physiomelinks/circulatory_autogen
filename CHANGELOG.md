@@ -72,6 +72,12 @@ next release; add to that section as you land a change.
   half cell) is interpolated with the ghost node the boundary condition gives, so it meets the
   condition: a sealed end's face value is its end node's, a dirichlet end's the condition's.
 
+### Fixed
+
+- Generation failed with `UnboundLocalError` for a module whose CellML file has a comment
+  containing the word "component" above its first component (#946). The header is now
+  skipped up to the first `<component name`.
+
 ## 0.9.2 — 2026-12-23
 
 Fixes two calibration errors that gave wrong results with no warning. No input format,
