@@ -427,7 +427,9 @@ def distribution_MLE(output, prob_dist_params, weight, absent_at=None):
 
     ``absent_at`` is for a feature the model may not have, such as the spike peak of a silent cell:
     an output at or above it (the operation's ``no_spike_value``, or an emulator's approach to it)
-    costs 0, and the item says nothing about whether the model should have the feature.
+    costs 0, and the item says nothing about whether the model should have the feature. A Gaussian
+    also costs 0 at its mean, so a feature that is far off scores better on this item by not
+    happening: score whether it happens with another item, such as the spike count.
     """
     y = np.ravel(output)
     if y.size != 1:

@@ -18,7 +18,7 @@ family predicts a cell it was not given, and ``default_count_family`` the family
 is named.
 """
 import numpy as np
-from scipy.special import gammaln
+from scipy.special import gammaln, ndtri
 
 #: a count family's smallest mean, so a sample of silent cells does not rule out a spike
 MIN_MEAN = 0.05
@@ -79,6 +79,11 @@ def _family(name):
     return FAMILIES[name]
 
 
+def _is_finite(value):
+    return (isinstance(value, (int, float, np.integer, np.floating))
+            and not isinstance(value, bool) and bool(np.isfinite(value)))
+
+
 def check_distribution(distribution):
     """Raise ValueError unless ``distribution`` names a family and has usable parameters."""
     if not isinstance(distribution, dict) or 'family' not in distribution:
@@ -93,6 +98,18 @@ def check_distribution(distribution):
         raise ValueError(f'a {family} distribution takes {", ".join(required)}'
                          + (f'; missing: {", ".join(sorted(missing))}' if missing else '')
                          + (f'; unknown: {", ".join(sorted(unknown))}' if unknown else ''))
+    numbers = {k: distribution[k] for k in given - {'bins'}}
+    if 'bins' in distribution:
+        try:
+            bins = [(low, high, probability) for low, high, probability in distribution['bins']]
+        except (TypeError, ValueError):
+            raise ValueError(f'{family}: bins is a list of [low, high, probability], got '
+                             f'{distribution["bins"]!r}') from None
+        numbers.update({f'bins[{i}]': number for i, row in enumerate(bins) for number in row
+                        if not _is_finite(number)})
+    for key, number in numbers.items():
+        if not _is_finite(number):
+            raise ValueError(f'{family}: {key} must be a finite number, got {number!r}')
     positive = [k for k in ('sd', 'shape', 'mean1', 'mean2', 'window_s', 'floor') if k in distribution]
     if family in ('poisson', 'negative_binomial'):
         positive.append('mean')
@@ -101,6 +118,15 @@ def check_distribution(distribution):
             raise ValueError(f'{family}: {key} must be > 0, got {distribution[key]!r}')
     if family == 'poisson_mixture' and not 0 < float(distribution['w']) < 1:
         raise ValueError(f'poisson_mixture: w must be between 0 and 1, got {distribution["w"]!r}')
+    if family == 'rate_histogram':
+        for low, high, _ in bins:
+            if not 0 <= low < high:
+                raise ValueError(f'rate_histogram: a bin runs from a rate >= 0 up to a higher '
+                                 f'one, got [{low!r}, {high!r}]')
+        probabilities = [distribution['p_silent']] + [probability for _, _, probability in bins]
+        if min(probabilities) < 0 or abs(sum(probabilities) - 1) > 1e-6:
+            raise ValueError(f'rate_histogram: p_silent and the bins\' probabilities are >= 0 and '
+                             f'add up to 1, got {probabilities} (sum {sum(probabilities):g})')
 
 
 def log_probability(distribution, y):
@@ -113,6 +139,30 @@ def log_probability(distribution, y):
     if is_count:
         y = np.maximum(y, 0.0)
     return logp(y, **{k: v for k, v in distribution.items() if k != 'family'})
+
+
+def central_interval(distribution, level):
+    """``(low, high)``, the central ``level`` interval of a value drawn from ``distribution``:
+    its ``(1 - level) / 2`` and ``(1 + level) / 2`` quantiles, whole numbers for a count."""
+    check_distribution(distribution)
+    tails = np.array([(1 - level) / 2, (1 + level) / 2])
+    if distribution['family'] == 'gaussian':
+        low, high = distribution['mean'] + distribution['sd'] * ndtri(tails)
+        return float(low), float(high)
+    if distribution['family'] == 'rate_histogram':
+        # floor keeps every count possible, so its counts end at the fastest bin's
+        rates = [high for _, high, _ in distribution['bins']] or [0.0]
+        counts = np.arange(int(np.ceil(max(rates) * distribution['window_s'])) + 1)
+        cumulative = np.cumsum(np.exp(log_probability(distribution, counts)))
+        cumulative /= cumulative[-1]
+    else:
+        n = 64
+        cumulative = np.zeros(1)
+        while cumulative[-1] < tails[1]:
+            n *= 2
+            cumulative = np.cumsum(np.exp(log_probability(distribution, np.arange(n))))
+    low, high = np.searchsorted(cumulative, tails)
+    return float(low), float(high)
 
 
 # Estimation. Each takes samples (rows, cells) and returns its parameters, each (rows, 1), so
