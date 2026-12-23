@@ -6,6 +6,7 @@ from scipy import stats
 from libcuflynx.errors import CAInputError
 from libcuflynx.funcs import distribution_families as df
 from libcuflynx.funcs.cost_funcs_user import cost_func_metadata, distribution_MLE, gaussian_MLE
+from libcuflynx.param_id.trace_plot_rules import likelihood_interval
 
 pytestmark = pytest.mark.unit
 
@@ -116,3 +117,40 @@ def test_plots_mark_a_distributions_means():
     from libcuflynx.param_id.plot_outputs import distribution_reference_lines
     assert [value for value, _ in distribution_reference_lines(MIXTURE)] == [0.5, 6.0]
     assert distribution_reference_lines(HISTOGRAM) == []
+
+
+@pytest.mark.parametrize('params, message', [
+    ({'family': 'rate_histogram', 'window_s': 5.0, 'p_silent': 1.2, 'bins': [[0, 1, 0.2]]}, 'add up to 1'),
+    ({'family': 'rate_histogram', 'window_s': 5.0, 'p_silent': 1.2, 'bins': [[0, 1, -0.2]]}, 'add up to 1'),
+    ({'family': 'rate_histogram', 'window_s': 5.0, 'p_silent': 0.8, 'bins': [[1, 1, 0.2]]}, 'higher'),
+    ({'family': 'rate_histogram', 'window_s': 5.0, 'p_silent': 0.8, 'bins': [[0, 0.2]]}, 'bins is a list'),
+    ({'family': 'rate_histogram', 'window_s': 5.0, 'p_silent': 0.8, 'bins': None}, 'bins is a list'),
+    ({'family': 'gaussian', 'mean': float('nan'), 'sd': 1.0}, 'mean must be a finite number'),
+    ({'family': 'gaussian', 'mean': 1.0, 'sd': None}, 'sd must be a finite number'),
+    ({'family': 'negative_binomial', 'mean': 1.0, 'shape': '2'}, 'shape must be a finite number')])
+def test_cost_refuses_parameters_that_are_not_a_distribution(params, message):
+    with pytest.raises(CAInputError, match=message):
+        distribution_MLE(1.0, params, 1.0)
+
+
+def test_central_interval_is_the_distributions_quantiles():
+    assert df.central_interval({'family': 'poisson', 'mean': 2.0}, 0.8) == (0.0, 4.0)
+    assert df.central_interval({'family': 'gaussian', 'mean': 30.0, 'sd': 5.0}, 0.8) == \
+        pytest.approx(stats.norm(30, 5).interval(0.8))
+    # a wide one, past the first counts summed
+    assert df.central_interval({'family': 'negative_binomial', 'mean': 200.0, 'shape': 0.5}, 0.8) \
+        == stats.nbinom(0.5, 0.5 / 200.5).interval(0.8)
+    # 5 % silent, then 0-2 Hz and 2-10 Hz over 5 s
+    histogram = {'family': 'rate_histogram', 'window_s': 5.0, 'p_silent': 0.05,
+                 'bins': [[0.0, 2.0, 0.9], [2.0, 10.0, 0.05]]}
+    assert df.central_interval(histogram, 0.8) == (1.0, 9.0)
+
+
+@pytest.mark.parametrize('params, cost_kwargs, interval', [
+    ({'family': 'poisson', 'mean': 2.0}, None, (0.0, 4.0)),
+    ({'family': 'gaussian', 'mean': 30.0, 'sd': 5.0}, {'absent_at': 50.0}, (23.592, 36.408))])
+def test_a_plots_interval_is_the_distributions(params, cost_kwargs, interval):
+    item = {'cost_type': 'distribution_MLE', 'prob_dist_params': params, 'value': 2.0,
+            'cost_kwargs': cost_kwargs}
+    assert likelihood_interval(item) == pytest.approx(interval, abs=1e-3)
+    assert likelihood_interval({**item, 'prob_dist_params': None}) is None
