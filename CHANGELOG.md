@@ -132,6 +132,9 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- `cuflynx-plot False` (plot without regenerating) runs on a `model_type: cpp` model, with the
+  calibrated values set at run time: it failed writing a best-fit CellML file the model does not
+  have (#1071).
 - A calibration workflow's target was generated with the stored value of a parameter a CellML
   derivation sets, not the value at the best fit, and its generation failed when the
   parameters file gave a derivation's own parameter (`derivation_<name>/<symbol>`). The
