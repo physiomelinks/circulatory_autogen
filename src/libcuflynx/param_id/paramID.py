@@ -1969,7 +1969,9 @@ class CVS0DParamID():
                             calibrated_model_name(self.file_name_prefix))
         self.calibrated_model_report = write_calibrated_model(
             cellml_path, engine.param_id_info, best, path, flatten=flatten, return_report=True,
-            derived={name: value for name, (value, _) in self.derived_values().items()})
+            derived=None if getattr(getattr(engine, 'sim_helper', None), 'python_derivations',
+                                    None) is None else
+            {name: value for name, (value, _) in self.derived_values().items()})
         if self._study_inp:
             cuflynx_study.update_study(self._study_inp)
         print(f'calibrated model saved in {path}')

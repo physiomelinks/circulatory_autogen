@@ -7,6 +7,13 @@ next release; add to that section as you land a change.
 
 ### Results that change
 
+- **A generated model with Python derivations ran on the parameters file's values, with no
+  warning, when it was opened without its `<prefix>_python_derivations.json`** (a copy of the
+  `.cellml` alone, or `<prefix>_flat.cellml` even with the file beside it). Such a model now names
+  its Python derivations and is refused without their files; the flattened model runs them; and
+  the `.cellml` holds the derived values. Generate the model again, and rerun results from a copy.
+  `derivations.runtime.python_derivation_files` lists the files a copy needs and
+  `copy_python_derivations` copies them; an OMEX archive's are extracted with its model (#1036).
 - `casadi_python` with `do_ad: true`: the cost and gradient of a parameter that a python
   derivation reads were wrong (the gradient was 0, so a gradient calibration did not move the
   parameter), and so were its observable sensitivities, on `CVODE_myokit` (FSA) too, which local

@@ -18,18 +18,23 @@ The function is not part of the model's equations, so a gradient method cannot d
 through it: ``ParamID.get_gradient`` takes the gradient for a calibrated parameter a python
 derivation reads by central finite differences on the cost (:func:`fd_entries`), and the exact
 gradient for the rest.
+
+The model names its python derivations (:data:`.embed.RUNTIME_MARK`), and is refused without
+their file, since its results would then ignore them. To copy a model, copy the files
+:func:`python_derivation_files` lists, or call :func:`copy_python_derivations`.
 '''
 
 import copy
 import json
 import math
 import os
+import re
+import shutil
 
-import numpy as np
-
-from libcuflynx.derivations.embed import RUNTIME_SUFFIX
+from libcuflynx.derivations.embed import (GENERATED_DIR, RUNTIME_MARK, RUNTIME_SUFFIX,
+                                         read_only)
 from libcuflynx.derivations.python_method import (DerivationFunctionError,
-                                                  derivation_function)
+                                                  derivation_function, split_python_spec)
 from libcuflynx.errors import CAInputError
 from libcuflynx.schemas import PYTHON_DERIVATIONS_SCHEMA
 from libcuflynx.schemas.validation import validate
@@ -37,18 +42,92 @@ from libcuflynx.solver_wrappers.param_grouping import pair_names_with_values
 from libcuflynx.utilities.parameter_names import model_name, output_model_name
 
 
-def _read_only(values):
-    '''``values`` as a float array a derivation function cannot change: every call gets it.'''
-    array = np.asarray(values, dtype=np.float64)
-    array.setflags(write=False)
-    return array
-
-
 def runtime_file_for(model_path):
     '''``<prefix>_python_derivations.json`` beside the generated model ``model_path``
-    (``<prefix>.cellml``, ``<prefix>.py``, ...).'''
-    directory, base = os.path.split(str(model_path))
-    return os.path.join(directory, os.path.splitext(base)[0] + RUNTIME_SUFFIX)
+    (``<prefix>.cellml``, ``<prefix>.py``, ``<prefix>_flat.cellml``).'''
+    stem = os.path.splitext(str(model_path))[0]
+    path = stem + RUNTIME_SUFFIX
+    if stem.endswith('_flat') and not os.path.isfile(path) and marked_derivations(model_path):
+        return stem[:-len('_flat')] + RUNTIME_SUFFIX
+    return path
+
+
+_MARK_IN_CELLML = re.compile(rf'<component\b[^>]*\bname="{RUNTIME_MARK}"[^>]*>(.*?)</component\s*>',
+                             re.DOTALL)
+#: in generated Python: ``cuflynx_python_derivations_c_t``, or the entry of its constant
+_MARK_IN_PYTHON = re.compile(rf'''{RUNTIME_MARK}_(\w+)|["']name["']: ["'](\w+)["'][^{{}}]*'''
+                             rf'''["']component["']: ["']{RUNTIME_MARK}["']''')
+
+
+def marked_derivations(model_path):
+    '''The names of the python derivations the model file ``model_path`` (CellML, or generated
+    Python, which may have them in lower case) says it has; empty for a model without any, or one generated before models named
+    them.'''
+    if not os.path.isfile(model_path):
+        return []
+    with open(model_path, encoding='utf-8', errors='replace') as f:
+        text = f.read()
+    if RUNTIME_MARK not in text:
+        return []
+    block = _MARK_IN_CELLML.search(text)
+    if block:
+        return sorted(set(re.findall(r'\bname="(\w+)"', block.group(1))))
+    return sorted({a or b for a, b in _MARK_IN_PYTHON.findall(text)})
+
+
+def python_derivation_files(model_path):
+    '''The files the generated model ``model_path`` needs beside it to run its python
+    derivations, as absolute paths: ``<prefix>_python_derivations.json`` first, then each
+    function's file. A copy of the model needs them at the same paths relative to the model, the
+    first named for the copy (:func:`copy_python_derivations` does both). Empty for a model
+    without python derivations; CAInputError when one of the files is missing.'''
+    path = os.path.abspath(runtime_file_for(model_path))
+    if not os.path.isfile(path):
+        names = marked_derivations(model_path)
+        if names:
+            raise CAInputError(
+                f"{model_path} has python derivations ({', '.join(names)}), which run from "
+                f"{os.path.basename(path)} beside the model, and that file is missing. Put it "
+                f"back beside the model, with its {GENERATED_DIR}/ folder, or generate the model "
+                f"again.")
+        return []
+    with open(path, encoding='utf-8') as f:
+        doc = json.load(f)
+    validate(PYTHON_DERIVATIONS_SCHEMA, doc, source=path, what='python derivations file')
+    folder = os.path.dirname(path)
+    files = [path]
+    for entry in doc['derivations']:
+        file, _ = split_python_spec(entry['python'], folder)
+        if file is None or file in files:
+            continue
+        if os.path.relpath(file, folder).split(os.sep)[0] == os.pardir:
+            raise CAInputError(f"{path}: the python derivation '{entry['name']}' names {file}, "
+                               f"which is not in the model's folder.")
+        if not os.path.isfile(file):
+            raise CAInputError(f"{path}: the python derivation '{entry['name']}' runs {file}, "
+                               f"which is missing. Put it back, or generate the model again.")
+        files.append(file)
+    return files
+
+
+def copy_python_derivations(model_path, new_model_path):
+    '''Copy what the generated model ``model_path`` needs to run its python derivations
+    (:func:`python_derivation_files`) beside its copy ``new_model_path``, and return the copies.
+    Give each copied model its own folder: two models may have different functions at one path.
+    A model without python derivations leaves none for the copy.'''
+    files = python_derivation_files(model_path)
+    target = os.path.splitext(os.path.abspath(new_model_path))[0] + RUNTIME_SUFFIX
+    if not files:
+        if os.path.isfile(target):
+            os.remove(target)
+        return []
+    source, folder = os.path.dirname(files[0]), os.path.dirname(target)
+    copies = [target] + [os.path.join(folder, os.path.relpath(f, source)) for f in files[1:]]
+    for file, copy_ in zip(files, copies):
+        os.makedirs(os.path.dirname(copy_), exist_ok=True)
+        if not (os.path.exists(copy_) and os.path.samefile(file, copy_)):
+            shutil.copyfile(file, copy_)
+    return copies
 
 
 class PythonDerivations:
@@ -62,7 +141,7 @@ class PythonDerivations:
         base_dir = os.path.dirname(os.path.abspath(path))
         self.entries = [dict(entry, function=derivation_function(entry['python'], base_dir),
                              kept=set(entry.get('kept_outputs', ())),
-                             series={s: {k: _read_only(v) for k, v in data.items()}
+                             series={s: {k: read_only(v) for k, v in data.items()}
                                      for s, data in entry.get('series', {}).items()})
                         for entry in doc['derivations']]
         #: model name -> the name to give the simulation helper, of every parameter a
@@ -117,11 +196,11 @@ class PythonDerivations:
                     f"runs between simulations, so its outputs cannot follow a trace. Write "
                     f"'{e['name']}' as a CellML derivation, which is part of the model's equations.")
 
-    def update(self, param_names, param_vals, run_all=False, derive=()):
+    def update(self, param_names, param_vals, run_all=False, derive=(), keep=()):
         '''Take the values ``set_param_vals`` was given (names and values as it takes them) and
         evaluate every derivation (``run_all``) or every one that reads a value that changed, or
         reads an output of one evaluated here. ``derive`` (model names of outputs) are evaluated
-        whether or not an input changed. Returns ``(names, values)`` of the outputs to set,
+        whether or not an input changed, and those in ``keep`` never. Returns ``(names, values)`` of the outputs to set,
         named for the helper; empty when no input changed (setting a value it already has does
         not run a derivation). A value that is not a number (a
         symbol) is not taken; a protocol trace for an input is refused (:meth:`refuse_trace`).'''
@@ -144,6 +223,7 @@ class PythonDerivations:
             wanted = set(e['outputs'].values())
             if not (run_all or changed.intersection(e['inputs'].values())):
                 wanted.intersection_update(derive)
+            wanted.difference_update(keep)
             if not wanted:
                 continue
             result = e['function']({**{s: self.values[n] for s, n in e['inputs'].items()},
@@ -209,10 +289,14 @@ class PythonDerivations:
         '''``{helper name: value}`` of every parameter a derivation sets, with every derivation
         run at the values last set, ``param_names`` set to ``param_vals`` over them (names and
         values as ``set_param_vals`` takes them), and each ``(names, values)`` of ``then`` set
-        after them in turn. The values kept here, and so the helper, are not changed.'''
+        after them in turn. An output among ``param_names`` keeps the value given, unless its
+        derivation reads another of them, as in a run. The values kept here, and so the helper, are not changed.'''
         other = copy.copy(self)
         other.values = dict(self.values)
-        other.update(param_names, param_vals, run_all=True)
+        given = [name for names in param_names
+                 for name in ([names] if isinstance(names, str) else names)]
+        keep = self.outputs.intersection(map(self.key, given)) - self.downstream(given)
+        other.update(param_names, param_vals, run_all=True, keep=keep)
         for names, values in then:
             names, values, derive = self.take_out_derived(names, values)
             other.update(names, values, derive=derive)
@@ -227,12 +311,14 @@ def attach_python_derivations(helper, model_path):
     parameter it set; an output given None there is set to what its derivation gives. A helper whose reset puts the model's stored values back takes the values
     of that first run again. ``helper.python_derivations`` is the :class:`PythonDerivations`.
     A protocol whose trace drives a parameter a derivation reads is refused.
+    A model that names python derivations and has no file of them, or no file of a function, is
+    refused (CAInputError).
     A model without python derivations leaves ``helper`` as it is (read the attribute with
     ``getattr(helper, 'python_derivations', None)``). Returns ``helper``.'''
-    path = runtime_file_for(model_path) if model_path else None
-    if path is None or not os.path.isfile(path):
+    files = python_derivation_files(model_path) if model_path else []
+    if not files:
         return helper
-    runtime = PythonDerivations(path)
+    runtime = PythonDerivations(files[0])
     runtime.use_names_of(helper)
     names = sorted(runtime.inputs | runtime.outputs)
     runtime.values = {name: float(value) for name, value in zip(
