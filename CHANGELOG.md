@@ -90,6 +90,12 @@ next release; add to that section as you land a change.
   with an error on every backend. The `CVODE_myokit` sensitivity (FSA) gradient now refuses a
   calibrated parameter that `params_to_change` sets to a number, where it gave a wrong, non-zero
   gradient. AADC's forward run still does not carry the state across sub-experiments (#943).
+- A calibration workflow's pooled best-fit figure puts a `null` of `params_to_change` at the
+  value of its own sub-experiment; it used the experiment's first value for all of them (#1041).
+  Where the saved outputs do not hold that value the point is left out, with a warning. That is
+  every `null` after the first sub-experiment on CasADi, whose outputs hold a constant for the
+  first one only. For your own figure functions, `model_params` of the `best_fit` input now
+  holds a list per parameter, one value per sub-experiment (None where it is not known).
 - A Python derivation's input or output may be named as the generated model names it
   (`parameters/k_derivation_C_T`, `parameters_global/G`) in `set_param_vals`, `params_to_change`
   and `params_for_id`. Before, setting an input by that name did not run the derivation, with no
