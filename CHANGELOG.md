@@ -53,6 +53,9 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- `params_to_change` giving a protocol trace to a parameter that a python derivation reads is now
+  refused, naming the derivation. Before, the derivation's output silently stayed at its last
+  value, so the costs were wrong; write such a derivation as a CellML derivation (#1029).
 - A calibration workflow's target was generated with the stored value of a parameter a CellML
   derivation sets, not the value at the best fit, and its generation failed when the
   parameters file gave a derivation's own parameter (`derivation_<name>/<symbol>`). The
