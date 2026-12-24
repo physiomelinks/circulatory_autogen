@@ -32,8 +32,9 @@ next release; add to that section as you land a change.
   calibrated kept its last value instead of the model's, so the cost and best fit were wrong
   (#1025). Gradient-based fits on `CVODE_myokit` (`do_ad: true`) also kept the gradient of the
   first stage's parameters, or stopped with an error; the same happened to the gradient when
-  the observables changed. States were right, and values set by a protocol, `params_to_change` or your script are
-  kept as before. The console commands and CUFLynx run each stage on a new object, so they were
+  the observables changed, and a cost taken before the first gradient made the values it set
+  count as the model's own. States were right, and values set by a protocol, `params_to_change`
+  or your script are kept as before. The console commands and CUFLynx run each stage on a new object, so they were
   right.
 
 ### Fixed

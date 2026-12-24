@@ -50,10 +50,10 @@ def _rows(*names):
              'min': 0.01, 'max': 40.0, 'name_for_plotting': name} for name in names]
 
 
-def _study(solver, tmp_path, *calibrated, do_ad=False):
+def _study(solver, tmp_path, *calibrated, do_ad=False, model=_MODEL, rows=None):
     try:
         study = CVS0DParamID(
-            _MODEL, 'cellml', 'genetic_algorithm', False, 'Lotka_Volterra_forced',
+            model, 'cellml', 'genetic_algorithm', False, 'Lotka_Volterra_forced',
             sim_time=1.0, pre_time=0.0, solver_info=_solver_info(solver, tmp_path), dt=0.01,
             param_id_output_dir=str(tmp_path), resources_dir=_INPUTS, DEBUG=False,
             do_ad=do_ad)
@@ -62,7 +62,7 @@ def _study(solver, tmp_path, *calibrated, do_ad=False):
             pytest.skip(f'{solver} needs SUNDIALS 6 or later')
         raise
     study.set_ground_truth_data(_obs())
-    study.set_params_for_id(_rows(*calibrated))
+    study.set_params_for_id(copy.deepcopy(rows) or _rows(*calibrated))
     return study
 
 
@@ -121,6 +121,52 @@ def test_a_second_gradient_based_fit_reaches_the_target(tmp_path):
     assert float(np.ravel(study.param_id.best_cost)[0]) < 1e-3
     assert _cost(_study('CVODE_myokit', tmp_path, 'beta', 'delta'),
                  *study.param_id.best_param_vals) < 1e-2
+
+
+@pytest.fixture
+def model_with_x0(tmp_path):
+    """The Lotka-Volterra model with x's starting value in a constant, x0."""
+    with open(_MODEL) as file:
+        text = file.read()
+    state = '<variable name="x"       units="dimensionless" initial_value="20"/>'
+    assert state in text
+    path = tmp_path / 'with_x0.cellml'
+    path.write_text(text.replace(
+        state, '<variable name="x0" units="dimensionless" initial_value="20"/>'
+               '<variable name="x" units="dimensionless" initial_value="x0"/>'))
+    return str(path)
+
+
+_SCALE = {'name': 'factor', 'modifies': [_LV + 'alpha', _LV + 'delta'], 'modifier': 'scale',
+          'min': 0.01, 'max': 40.0, 'name_for_plotting': 'factor'}
+_BETA = {'targets': [_LV + 'beta'], 'min': 0.01, 'max': 40.0, 'name_for_plotting': 'beta'}
+
+
+@pytest.mark.integration
+@pytest.mark.solver
+@pytest.mark.parametrize('rebuild', ['gradient', 'trace'])
+@pytest.mark.parametrize('first, value, second, values', [
+    (_rows('alpha', 'beta'), 2.0, _rows('beta', 'delta'), (0.3, 0.4)),
+    (_rows('x0', 'beta'), 9.0, _rows('beta', 'delta'), (0.3, 0.4)),
+    ([_SCALE, _BETA], 0.5, [_SCALE, _BETA], (0.5, 0.3)),
+], ids=['constant', 'constant that starts a state', 'scale modifier'])
+def test_a_rebuild_after_a_cost_keeps_the_models_own_values(
+        first, value, second, values, rebuild, model_with_x0, tmp_path):
+    """The first gradient, or a newly traced input, rebuilds Myokit's Simulation when the cost has
+    already set the calibrated constants."""
+    fresh = _study('CVODE_myokit', tmp_path, do_ad=True, model=model_with_x0, rows=second)
+    study = _study('CVODE_myokit', tmp_path, do_ad=True, model=model_with_x0, rows=first)
+    _cost(study, value, 0.25)
+    if rebuild == 'gradient':
+        study.param_id.get_gradient(np.array([value, 0.25]))
+    else:
+        helper = study.param_id.sim_helper
+        simulation = helper.simulation
+        helper._bind_trace_inputs([helper._resolve_name(_LV + 'gamma')[1]])
+        assert helper.simulation is not simulation
+    study.set_params_for_id(copy.deepcopy(second))
+    # the solver takes other steps once it also solves the sensitivities
+    assert _cost(study, *values) == pytest.approx(_cost(fresh, *values), rel=1e-4)
 
 
 @pytest.mark.integration
