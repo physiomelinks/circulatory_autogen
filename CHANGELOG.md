@@ -7,6 +7,12 @@ next release; add to that section as you land a change.
 
 ### Results that change
 
+- On the `solve_ivp`, `casadi_python` and `aadc_python` backends, a python derivation's output
+  went back to the parameters file's stored value after each experiment, so every cost after the
+  first could be wrong, with no warning. It now keeps the derived value. Rerun a calibration,
+  sensitivity analysis or MCMC on these backends that calibrates an input of a python derivation,
+  or sets one with `params_to_change`. `CVODE_myokit` and the batched C solvers were right
+  (#1028).
 - **Laplace uncertainties and local sensitivities from CasADi (`AD`) were wrong when the
   data comes from several sub-experiments; run them again.** Every observable got the
   sensitivities of the last sub-experiment. Costs, gradients and best fits were right (#970).
