@@ -39,12 +39,23 @@ next release; add to that section as you land a change.
   Before, `cuflynx-derive` and a workflow's target used the value the earlier derivation
   calculated. Re-run `cuflynx-derive` if a derivation of yours reads the output of another
   derivation that you calibrated or set by hand; other derived values do not change (#954).
-- **CasADi calibrations whose `params_to_change` sets a state were wrong; run them again.** With
-  `casadi_python` and `do_ad: true`, the runs did not start from the values given for the state,
-  so the cost, gradient and best fit were wrong (#962). Setting the constant that initialises
-  the state was right, as were other solvers and `do_ad: false`.
 - A model's own CellML derivation that reads a global written `global/X` now reads its value,
   so the derivation's outputs and the best fit change.
+- On `solve_ivp` and `casadi_integrator`, calibrating or setting the constant that initialises a
+  state now moves that state whatever the constant is called. Before, `solve_ivp` needed the name
+  `<state>_init`, and CasADi a name containing "init", a constant no rate reads, and only one state
+  started by it; otherwise the state kept its old start with no warning, so the cost, gradient and
+  best fit were wrong (#965).
+- On `solve_ivp`, `casadi_integrator`, `CVODE_libopencor` and AADC, a state set in
+  `params_to_change` beside the constant that initialises it keeps its own value, or the loaded
+  one for `null`, in either order. Before, the one listed last won (#966).
+- CasADi's cost and gradient with `offline_pre_time` start from the warm-up's end state after
+  every reset; a later evaluation could start from the model's initial constants instead (#965).
+- **CasADi calibrations whose `params_to_change` sets a state were wrong; run them again.** With
+  `casadi_python` and `do_ad: true`, the runs did not start from the values given for the state,
+  so the cost, gradient and best fit were wrong (#962). Other
+  solvers and `do_ad: false` were right for a state set this way. Setting the constant that
+  initialises the state instead was right only for some constants, as described above (#965).
 - **CasADi calibrations with a grouped row were wrong; run them again.** This affects
   `casadi_python` with `do_ad: true` and a `params_for_id` row that names several parameters for
   one value, in 0.3.0 to 0.9.2 (#961). From the second evaluation on, the cost, its gradient and the

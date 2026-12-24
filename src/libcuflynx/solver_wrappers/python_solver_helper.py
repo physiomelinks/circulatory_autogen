@@ -229,23 +229,8 @@ class SimulationHelper(ExperimentTimeMixin):
                     set_states.add(idx_res)
                 elif kind == "var":
                     self.variables[idx_res] = val
-                    resolved_name = self.var_idx_to_name.get(idx_res, "")
-                    # If a constant follows the common "<state>_init" naming,
-                    # keep the corresponding state/default-init synchronized.
-                    # Use just the variable part (after '/') for the _init lookup.
-                    var_part = resolved_name.split("/")[-1] if "/" in resolved_name else resolved_name
-                    if change_states and var_part.endswith("_init"):
-                        state_var = var_part[:-5]
-                        # Try component/state_var first, then bare state_var
-                        state_idx = self.state_name_to_idx.get(state_var)
-                        if state_idx is None:
-                            for qname, sidx in self.state_name_to_idx.items():
-                                if (qname.split("/")[-1] if "/" in qname else qname) == state_var:
-                                    state_idx = sidx
-                                    break
-                        if state_idx is not None:
-                            self.states[state_idx] = val
-                            self.default_state_inits[state_idx] = val
+                    if change_states:
+                        self._set_states_initialised_by(idx_res, val, keep_states=set_states)
                 else:
                     raise ValueError(f"parameter name {name} not found in states or variables")
         if change_states:

@@ -453,7 +453,8 @@ class SimulationHelper(ExperimentTimeMixin):
                     'updates that must preserve the evolved state.')
             updates.append((kind, resolved, float(value)))
 
-        for kind, resolved, value in updates:
+        # States last: a state named beside its initial-value constant keeps its own value.
+        for kind, resolved, value in sorted(updates, key=lambda u: u[0] == 'state'):
             if kind == 'state':
                 self._state_values[resolved] = value
                 self._carried_state.pop(resolved, None)
