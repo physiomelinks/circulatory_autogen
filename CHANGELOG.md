@@ -118,6 +118,12 @@ next release; add to that section as you land a change.
 - On `BE_batched_c` and `CVODES_batched_c`, a protocol trace in an experiment with a `pre_time`
   now starts after the warm-up, as on `CVODE_myokit`, not at its beginning (#987).
 
+### Changed
+
+- `BE_batched_c` and `CVODES_batched_c` compute a power with an integer exponent from 1 to 16 by
+  multiplications, which is faster for models with Hill terms, also when the exponent is a
+  parameter. The values can differ from before in their last bits.
+
 ### Fixed
 
 - A calibration workflow's target was generated with the stored value of a parameter a CellML
