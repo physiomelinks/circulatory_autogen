@@ -1067,6 +1067,18 @@ def test_a_step_to_a_traces_breakpoint_is_not_resized_for_a_stop(tmp_path):
 
 
 
+
+@needs_c
+@pytest.mark.solver
+@pytest.mark.parametrize('length, runs', [(0.2, 50), (1.0, 10), (10.0, 1)])
+def test_equal_steps_to_a_stop_are_as_accurate_as_the_steps_asked_for(tmp_path, length, runs):
+    """The equal steps to a stop are no longer than the error control asks for, so pair/p is as accurate as without
+    them (7.3e-4 to 8.1e-4 off cos 30 on devel); steps stretched by up to 10% gave 9.6e-4 to 9.8e-4."""
+    helper = _stepper(tmp_path, CELLS, True)
+    for k in range(runs):
+        assert helper.sim.run(helper.states, helper.variables, length * k, [length * (k + 1)]) == []
+    assert abs(helper.states[_index(helper, 'pair/p')] - math.cos(30.0)) < 8.5e-4
+
 @needs_c
 @pytest.mark.solver
 @pytest.mark.parametrize('length', [0.105, 0.11])

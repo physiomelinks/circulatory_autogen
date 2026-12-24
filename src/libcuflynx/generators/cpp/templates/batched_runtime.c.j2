@@ -688,7 +688,8 @@ static int bk_advance(const BkOptions *o, BkBlock *B)
         if (rest <= longest * (1.0 + 1e-9))
             h = rest;                /* end on t_stop, stretching the step by up to 10%, within h_max and the breakpoint */
         else if (isfinite(rest) && !to_breakpoint)
-            h = rest / ceil((1.0 - 1e-9) * rest / longest);   /* equal steps to t_stop, which share their factors */
+            h = rest / ceil((1.0 - 1e-9) * rest / h);   /* equal steps to t_stop, which share their factors, none
+                                                           longer than the error control asks for */
         double a = bk_try_step(o, B, h);
         if (a == 0.0) {
             B->rejected++;
