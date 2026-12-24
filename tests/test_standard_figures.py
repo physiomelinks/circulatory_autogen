@@ -884,7 +884,7 @@ def test_best_fit_pooled_items_are_drawn_against_the_input_that_varies(tmp_path)
                      _period_item('T_1', 1, 0, 'pooled', 2.0, None, plot_vs='c/g')],
            'experiment_labels': ['rest', 'drug'],
            'params_to_change': {'c/h': [[1.0], [2.0]], 'c/g': [[None], [15.0]]},
-           'model_params': {0: {'c/g': 5.0, 'c/h': 1.0}, 1: {'c/g': 5.0}}}
+           'model_params': {0: {'c/g': [5.0], 'c/h': [1.0]}, 1: {'c/g': [5.0]}}}
     names, axes = _best_fit_axes(fit, tmp_path)
     assert names == ['best_fit_T_period_pooled.png']
     ax = axes[-1]
