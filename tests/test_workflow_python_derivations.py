@@ -16,7 +16,7 @@ from libcuflynx.calibration_workflow import (load_workflow, pack_workflow,
                                              run_calibration_workflow)
 from libcuflynx.calibration_workflow.generate import generate_cellml
 from libcuflynx.calibration_workflow.spec import CellMLModel
-from libcuflynx.derivations.runtime import python_derivation_files
+from libcuflynx.derivations.runtime import derived_model_values, python_derivation_files
 from libcuflynx.protocol_runners import ProtocolRunner
 
 pytestmark = [pytest.mark.integration, pytest.mark.solver]
@@ -150,6 +150,26 @@ def test_a_set_step_of_a_derived_parameter_reaches_the_target(workflow, tmp_path
         assert run(path) == pytest.approx(x_end(5.0), rel=1e-3)
 
 
+def test_a_derived_value_listed_for_the_target_is_the_targets(workflow, tmp_path):
+    """The second step fits x_init with k at the model's 1, so its own tau is 2; the target has
+    the first step's k."""
+    folder = os.path.dirname(workflow)
+    with open(os.path.join(folder, 'params.json')) as f:
+        params = json.load(f)
+    params['params'][0].update(targets=['cell/x_init'], name_for_plotting='x0')
+    write(os.path.join(folder, 'params_x0.json'), params)
+    add_step(workflow, id='fit_x0', model={'cellml_model_path': 'toy.cellml'},
+             obs_data='obs.json', params_for_id='params_x0.json')
+    result = run_calibration_workflow(workflow, output_dir=str(tmp_path / 'out'),
+                                      write_calibrated=True)
+    merged = {r['host_name']: r['value'] for r in result['merged_parameters']}
+    assert merged['drv/k'] == pytest.approx(3.0, rel=1e-2)
+    assert merged['cell/tau'] == pytest.approx(2 * merged['drv/k'], rel=1e-9)
+    for path in (result['target_model']['parameters_path'], result['calibrated_parameters_file']):
+        with open(path) as f:
+            assert json.load(f)['cell']['tau']['value'] == pytest.approx(merged['cell/tau'])
+
+
 def test_an_edited_function_makes_the_steps_stale(model):
     from libcuflynx.calibration_workflow.runner import cellml_digest
     before = cellml_digest(model)
@@ -172,3 +192,13 @@ def test_a_stored_model_and_a_pipeline_bundle_have_the_derivations(model, tmp_pa
     for copy in (stored, str(bundle / folder / 'toy.cellml')):
         assert len(python_derivation_files(copy)) == 2
         assert run(copy, drv__k=3.0) == pytest.approx(x_end(6.0), rel=1e-3)
+
+
+@pytest.mark.parametrize('hoisted, k, q, tau', [(False, 'drv/k', 'drv/q', 'cell/tau'), (
+    True, 'parameters/k_drv', 'parameters/q_drv', 'parameters/tau_cell')])
+def test_derived_model_values_takes_the_names_of_the_model(tmp_path, hoisted, k, q, tau):
+    path = toy_model(tmp_path, 'myokit', coupled=False, hoisted=hoisted)
+    values = {k: 3.0, q: 2.0, tau: 2.0}
+    assert derived_model_values(path, values) == {tau: 6.0}
+    assert derived_model_values(path, values, keep=[tau]) == {}
+    assert derived_model_values(path, {k: 3.0, tau: 2.0}) == {}

@@ -13,7 +13,8 @@ next release; add to that section as you land a change.
   with every copy: each step's and the target's model, `<model>_calibrated.cellml`, a packed
   workflow and a run's stored inputs, a pipeline bundle, and a model `store_input` stores. A value
   that a step calibrated or set is not derived again, as in a module array, and editing a
-  derivation's function makes the workflow's steps stale. Run such a workflow again (#1055).
+  derivation's function makes the workflow's steps stale. The target's parameters list each
+  derived value at every step's values together. Run such a workflow again (#1055).
 - **`ProtocolRunner` ignored `offline_pre_time`**, with no warning, so a protocol run (a plot in
   CUFLynx, `run_prediction_items`, a sweep) started from the model's initial values where the
   calibration started from the warm-up's end state, and showed another cost. It now runs the

@@ -326,6 +326,23 @@ class PythonDerivations:
         return {self.helper_names[name]: other.values[name] for name in sorted(self.outputs)}
 
 
+def derived_model_values(model_path, values, keep=()):
+    '''``{name: value}`` of the parameters the python derivations of ``model_path`` set, with
+    each derivation run at ``values`` (the model's constants, {``component/variable``: value}),
+    except those in ``keep``. Empty for a model without them, or when one reads or sets a
+    variable ``values`` does not have.'''
+    files = python_derivation_files(model_path)
+    if not files:
+        return {}
+    runtime = PythonDerivations(files[0])
+    names = {runtime.key(name): name for name in values}
+    if not runtime.inputs | runtime.outputs <= set(names):
+        return {}
+    runtime.values = {key: float(values[name]) for key, name in names.items()}
+    outputs, derived = runtime.update([], [], run_all=True, keep={runtime.key(n) for n in keep})
+    return {names[runtime.key(name)]: value for name, value in zip(outputs, derived)}
+
+
 def attach_python_derivations(helper, model_path):
     '''Give ``helper`` (a SimulationHelper of the generated model ``model_path``) the model's
     python derivations, when it has any: each runs once now, from the values the helper starts

@@ -2286,10 +2286,14 @@ class _Run:
                 library_inputs=self.resolved.library_inputs,
                 model_type=self.workflow.settings.get('model_type', STEP_DEFAULTS['model_type']),
                 solver=self.workflow.settings.get('solver'))
-            names = {r['variable_name'] for r in read_parameter_rows(generated['parameters_path'])}
-            # a step model's derived value of a parameter the target does not have is not its
+            names = {r['variable_name']: r['value']
+                     for r in read_parameter_rows(generated['parameters_path'])}
+            # a step model's derived value of a parameter the target does not have is not its,
+            # and one it has follows every step's values, not that step's alone
             workflow_result['merged_parameters'] = [
-                r for r in workflow_result['merged_parameters']
+                r if r.get('origin') != DERIVED_ORIGIN
+                else dict(r, value=float(names[r['model_name']]))
+                for r in workflow_result['merged_parameters']
                 if r['model_name'] in names or r.get('origin') != DERIVED_ORIGIN]
             missing = sorted(r['model_name'] for r in workflow_result['merged_parameters']
                              if r['model_name'] not in names)
