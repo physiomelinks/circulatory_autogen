@@ -473,7 +473,7 @@ class SimulationHelper(ExperimentTimeMixin):
                 )
             if qname not in qnames:
                 qnames.append(qname)
-        if not qnames:
+        if not qnames and not self.trace_labels:
             return
 
         # Labels left on variables this protocol does not trace would pin them to 0.

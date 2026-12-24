@@ -175,6 +175,55 @@ def test_a_parameter_that_sets_an_initial_state_is_refused_as_in_calibration(run
              id_param_names=[['cell/x_init']], id_param_vals=[3.0])
 
 
+TRACES = {'protocol_traces': {'trace': {'t': [0.0, 1.0], 'values': [2.0, 4.0]}}}
+EARLIER_RUNS = {
+    'constant': (protocol(params_to_change={'drv/q': [[7.0]]}), {}),
+    'state': (protocol(params_to_change={'cell/x': [[4.0]]}), {}),
+    'parameters': (protocol(), {'id_param_names': [['drv/k'], ['cell/x_init']],
+                                'id_param_vals': [5.0, 3.0]}),
+    'trace': (protocol(params_to_change={'drv/q': [['trace']]}, **TRACES), {}),
+    # cell/x cannot be set in a later sub-experiment: the run stops there
+    'stopped': ({'pre_times': [0.0], 'sim_times': [[0.5, 0.5]],
+                 'params_to_change': {'cell/x': [[4.0, None]]}},
+                {'id_param_names': [['cell/x_init']], 'id_param_vals': [3.0]}),
+}
+
+
+@pytest.mark.parametrize('extra', [{}, {'offline_pre_time': 1.0}], ids=['cold', 'warm'])
+@pytest.mark.parametrize('earlier', EARLIER_RUNS)
+def test_a_run_does_not_keep_what_an_earlier_one_set(runner, backend, earlier, extra):
+    """The later run names none of it, so it is the run of a new runner (#1053)."""
+    if earlier == 'trace' and backend not in ('myokit', 'casadi'):
+        pytest.skip('this solver takes no traces')
+    first, = x_of(runner, protocol(**extra))
+    info, values = EARLIER_RUNS[earlier]
+    with pytest.raises(Exception) if earlier == 'stopped' else contextlib.nullcontext():
+        x_of(runner, copy.deepcopy(info), **values)
+    np.testing.assert_allclose(x_of(runner, protocol(**extra))[0], first, rtol=1e-6)
+
+
+TRACE_Q = protocol(params_to_change={'drv/q': [['trace']]}, **TRACES)
+X_INIT = {'id_param_names': [['cell/x_init']], 'id_param_vals': [3.0]}
+
+
+@pytest.mark.parametrize('backend', ['myokit', 'casadi'], indirect=True)
+@pytest.mark.parametrize('last', [protocol(offline_pre_time=1.0),
+                                  {**TRACE_Q, 'offline_pre_time': 1.0}], ids=['plain', 'traced'])
+def test_a_trace_run_with_another_initial_state_does_not_move_the_next_warm_up(runner, last):
+    first, = x_of(runner, copy.deepcopy(last))
+    x_of(runner, protocol(params_to_change={'cell/u': [['trace']]}, **TRACES), **X_INIT)
+    np.testing.assert_allclose(x_of(runner, copy.deepcopy(last))[0], first, rtol=1e-6)
+
+
+@pytest.mark.parametrize('backend', ['myokit', 'casadi'], indirect=True)
+def test_a_refused_trace_of_a_constant_an_earlier_run_set_does_not_keep_it(runner):
+    first, = x_of(runner, protocol())
+    x_of(runner, protocol(params_to_change={'drv/q': [[1.0]]}))
+    with pytest.raises(ValueError, match="offline_pre_time can't be used"):
+        x_of(runner, {**copy.deepcopy(TRACE_Q), 'offline_pre_time': 1.0}, **X_INIT)
+    np.testing.assert_allclose(x_of(runner, protocol())[0], first, rtol=1e-6)
+
+
 FIRST_INPUTS = {'trace': (['trace', 3.0], 5.0), 'number': ([4.0, 'trace'], 4.0),
                 'null': ([None, 'trace'], 1.0)}
 
@@ -198,6 +247,23 @@ def test_the_warm_up_holds_a_traced_input_at_its_first_value(backend, runner, fi
     if backend == 'casadi':
         runner.sim_helper.run_offline_pre_and_set_default_state(1.0)
         assert runner.sim_helper.get_init_param_vals(['cell/u']) == [1.0]
+
+
+NUMBER_U = protocol(offline_pre_time=1.0, params_to_change={'cell/u': [[5.0]]})
+TRACE_U = protocol(offline_pre_time=1.0, params_to_change={'cell/u': [['trace']]},
+                   protocol_traces={'trace': {'t': [0.0, 1.0], 'values': [5.0, 6.0]}})
+
+
+@pytest.mark.parametrize('backend', ['myokit', 'casadi'], indirect=True)
+@pytest.mark.parametrize('earlier, later', [(NUMBER_U, TRACE_U), (TRACE_U, NUMBER_U)],
+                         ids=['number-then-trace', 'trace-then-number'])
+def test_a_number_and_a_trace_with_one_first_value_warm_up_apart(runner, earlier, later):
+    """The warm-up holds a traced input at 5, and leaves an input given only a number at the
+    model's 1, so a reused runner warms up again between them."""
+    held = 5.0 if later is TRACE_U else 1.0
+    x_of(runner, copy.deepcopy(earlier))
+    assert x_of(runner, copy.deepcopy(later))[0][0] == pytest.approx(
+        2 * held + (1 - 2 * held) * np.exp(-0.5), rel=1e-3)
 
 
 @pytest.mark.parametrize('first', FIRST_INPUTS)
