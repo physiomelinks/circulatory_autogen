@@ -13,6 +13,10 @@ next release; add to that section as you land a change.
   parameter, also in the pooled output figure and in the check that refuses a Myokit FSA
   gradient of a calibrated parameter set to a number (#1046). That figure also places a null
   parameter calibrated by a modifier at the modified value, not at the modifier's.
+- **A repeated run on one CasADi simulation helper was wrong.** After `reset_and_clear()` and
+  `update_times()`, the next run started from the last run's end state instead of the model's
+  initial state, with no warning. Plain runs without a protocol were affected, such as CUFLynx's
+  live plot with the CasADi solver. Runs with a protocol and calibrations were right (#1044).
 - **A generated model with Python derivations ran on the parameters file's values, with no
   warning, when it was opened without its `<prefix>_python_derivations.json`** (a copy of the
   `.cellml` alone, or `<prefix>_flat.cellml` even with the file beside it). Such a model now names
