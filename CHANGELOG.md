@@ -7,6 +7,12 @@ next release; add to that section as you land a change.
 
 ### Results that change
 
+- **Figures drew a recorded series stretched over the whole sub-experiment**, not at its own
+  sample times, when the data covered less than the run: a 280 ms recording in a 305 ms run ended
+  9 % late, so a good fit looked mistimed. When `obs_dt` differed from `dt`, the saved percent and
+  std errors also compared the data with the model at shifted times (5 % for an exact fit in the
+  test). Sample k is now at k * `obs_dt`, and the errors use the cost's alignment. The cost was
+  right. Redraw the figures and rewrite the error vectors of such runs (#1070).
 - **A `ProtocolRunner` used for more than one protocol kept what an earlier run set**, with no
   warning, on `CVODE_myokit` and `CVODE_libopencor`: a constant of `params_to_change` or a value
   of `id_param_vals` stayed set in a later run that did not name it, and on `CVODE_myokit` a
