@@ -12,7 +12,9 @@ next release; add to that section as you land a change.
   of `id_param_vals` stayed set in a later run that did not name it, and on `CVODE_myokit` a
   traced input stayed bound to its trace. On every solver, a run that stopped with an error left
   its parameters and initial states set. Each run now starts from the model file's values, as on
-  a new runner. Calibration was right. Rerun protocols that shared a runner (#1053).
+  a new runner. On `casadi_integrator`, a protocol whose traced input started at the number an
+  earlier protocol gave that input also kept the earlier warm-up. Calibration was right. Rerun
+  protocols that shared a runner (#1053).
 - **A calibration or sensitivity workflow of a CellML model with Python derivations ran on the
   model's stored values, with no warning.** The workflow's copy of the model left the derivations'
   files behind, so a calibrated parameter that a derivation reads did nothing. The files now go

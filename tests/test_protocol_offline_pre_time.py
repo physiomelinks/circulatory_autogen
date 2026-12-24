@@ -249,6 +249,23 @@ def test_the_warm_up_holds_a_traced_input_at_its_first_value(backend, runner, fi
         assert runner.sim_helper.get_init_param_vals(['cell/u']) == [1.0]
 
 
+NUMBER_U = protocol(offline_pre_time=1.0, params_to_change={'cell/u': [[5.0]]})
+TRACE_U = protocol(offline_pre_time=1.0, params_to_change={'cell/u': [['trace']]},
+                   protocol_traces={'trace': {'t': [0.0, 1.0], 'values': [5.0, 6.0]}})
+
+
+@pytest.mark.parametrize('backend', ['myokit', 'casadi'], indirect=True)
+@pytest.mark.parametrize('earlier, later', [(NUMBER_U, TRACE_U), (TRACE_U, NUMBER_U)],
+                         ids=['number-then-trace', 'trace-then-number'])
+def test_a_number_and_a_trace_with_one_first_value_warm_up_apart(runner, earlier, later):
+    """The warm-up holds a traced input at 5, and leaves an input given only a number at the
+    model's 1, so a reused runner warms up again between them."""
+    held = 5.0 if later is TRACE_U else 1.0
+    x_of(runner, copy.deepcopy(earlier))
+    assert x_of(runner, copy.deepcopy(later))[0][0] == pytest.approx(
+        2 * held + (1 - 2 * held) * np.exp(-0.5), rel=1e-3)
+
+
 @pytest.mark.parametrize('first', FIRST_INPUTS)
 def test_a_calibration_with_a_warm_up_and_a_trace_has_one_cost_on_myokit_and_casadi(
         tmp_path, first):
