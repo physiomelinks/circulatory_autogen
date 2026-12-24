@@ -58,6 +58,36 @@ def test_a_protocol_without_a_warm_up_after_one_with_it_starts_cold(runner):
     assert x_of(runner, protocol())[0][0] == pytest.approx(COLD, rel=1e-6)
 
 
+def test_the_warm_up_uses_the_model_files_values(runner):
+    """Calibration's rule (Q-0747): not the run's values, nor those an earlier run left."""
+    values = {'id_param_names': [['drv/k']], 'id_param_vals': [5.0]}
+    changed = protocol(**{'params_to_change': {'drv/q': [[7.0]], 'cell/x': [[4.0]]}})
+    info = protocol(offline_pre_time=1.0)
+    assert x_of(runner, info, **values)[0][0] == pytest.approx(WARM, rel=1e-3)
+    x_of(runner, changed, id_param_names=[['drv/k'], ['cell/x_init']], id_param_vals=[5.0, 3.0])
+    first, = x_of(runner, protocol(offline_pre_time=1.0))
+    assert first[0] == pytest.approx(WARM, rel=1e-3)
+
+
+@pytest.mark.parametrize('backend', ['myokit', 'casadi'], indirect=True)
+def test_a_trace_of_an_earlier_protocol_does_not_drive_the_warm_up(runner):
+    x_of(runner, protocol(params_to_change={'cell/u': [['drive']]}, protocol_traces={
+        'drive': {'t': [0.0, 1.0], 'values': [5.0, 6.0]}}))
+    assert x_of(runner, protocol(offline_pre_time=1.0))[0][0] == pytest.approx(WARM, rel=1e-3)
+
+
+def test_the_warm_up_runs_once_per_protocol(runner, monkeypatch):
+    warm_up, times = runner.sim_helper.run_offline_pre_and_set_default_state, []
+    monkeypatch.setattr(runner.sim_helper, 'run_offline_pre_and_set_default_state',
+                        lambda t: (times.append(t), warm_up(t)))
+    info = protocol(offline_pre_time=1.0)
+    for k in (1.0, 2.0, 3.0):
+        x_of(runner, info, id_param_names=[['drv/k']], id_param_vals=[k])
+    assert times == [1.0]
+    x_of(runner, protocol(offline_pre_time=0.5))
+    assert times == [1.0, 0.5]
+
+
 def test_the_executor_called_directly_applies_the_warm_up(runner):
     """CUFLynx binds the protocol itself, then calls the runner's executor."""
     info = protocol(offline_pre_time=1.0)
@@ -68,11 +98,13 @@ def test_the_executor_called_directly_applies_the_warm_up(runner):
     assert np.ravel(results[(0, 0)][0])[0] == pytest.approx(WARM, rel=1e-3)
 
 
-def test_the_cost_of_a_protocol_run_is_the_calibrations(backend, runner, tmp_path):
+@pytest.mark.parametrize('k', [1.0, 3.0])
+def test_the_cost_of_a_protocol_run_is_the_calibrations(backend, runner, tmp_path, k):
     engine = toy_param_id(tmp_path / 'calibration', backend, True, ['drv/k'], offline_pre_time=1.0)
     x, = x_of(runner, protocol(offline_pre_time=1.0),
-              id_param_names=[['drv/k']], id_param_vals=[1.0])
-    assert ((np.mean(x) - 3.0) / 0.5) ** 2 == pytest.approx(costs(engine, [1.0])[0], rel=1e-4)
+              id_param_names=[['drv/k']], id_param_vals=[k])
+    cost = 0.5 * ((np.mean(x) - 3.0) / 0.5) ** 2
+    assert cost == pytest.approx(costs(engine, [k])[0], rel=1e-4)
 
 
 def test_a_parameter_that_sets_an_initial_state_is_refused_as_in_calibration(runner):

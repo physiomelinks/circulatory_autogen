@@ -117,7 +117,7 @@ class ProtocolRunner:
             solver_info=full_solver_info,
             pre_time=0.0,
         )
-        self._executor = ProtocolExecutor(self.sim_helper)
+        self._executor = ProtocolExecutor(self.sim_helper, apply_offline_pre_time=True)
         self.variable_names = self.sim_helper.get_all_variable_names()
 
     # ------------------------------------------------------------------
@@ -151,6 +151,9 @@ class ProtocolRunner:
                       id_param_names=None, id_param_vals=None,
                       result_variables=None, return_segments=False):
         """Run the protocol defined by ``protocol_info`` and return result arrays.
+
+        The protocol's ``offline_pre_time`` runs once per protocol, at the model file's values,
+        and is refused for the same parameters, as in calibration.
 
         Args:
             model_path: Not used (the model was loaded at construction time); kept so

@@ -12,6 +12,7 @@ from libcuflynx.protocol_runners.protocol_runner instead.
 
 import numpy as np
 
+from libcuflynx.protocol_runners.offline_warm_up import apply_offline_pre_time
 from libcuflynx.solver_wrappers.param_grouping import pair_names_with_values
 
 
@@ -71,10 +72,34 @@ class ProtocolExecutor:
     sim_helper : SimulationHelper
         Any solver-wrapper instance (myokit, libopencor, python, casadi).
         The caller retains ownership; ProtocolExecutor does not close it.
+    apply_offline_pre_time : bool, default False
+        Apply the protocol's ``offline_pre_time`` in run_protocol. False for a caller that has
+        applied it to ``sim_helper`` itself (calibration, sensitivity analysis).
     """
 
-    def __init__(self, sim_helper):
+    def __init__(self, sim_helper, apply_offline_pre_time=False):
         self.sim_helper = sim_helper
+        self._applies_offline_pre_time = apply_offline_pre_time
+        self._warmed_up_for = None  # the (protocol_info, offline_pre_time) last applied
+        self._written_names = {}    # an ordered set of the parameters earlier runs wrote
+
+    def _offline_pre_time(self, protocol_info, id_param_names):
+        """Apply ``protocol_info``'s offline_pre_time, as calibration does: one warm-up at the
+        model file's values, whose end state every later run of the protocol starts from,
+        whatever values that run has."""
+        offline_pre_time = protocol_info.get('offline_pre_time')
+        applied = self._warmed_up_for
+        new = (applied is None or applied[0] is not protocol_info
+               or applied[1] != offline_pre_time)
+        if new and offline_pre_time and self._written_names:
+            constants = [name for name in self._written_names
+                         if self.sim_helper._resolve_name(name)[0] != 'state']
+            self.sim_helper.set_param_vals(
+                constants, list(model_values(self.sim_helper, constants).values()))
+            self.sim_helper.reset_and_clear()  # drops the states earlier runs set
+        apply_offline_pre_time(self.sim_helper, protocol_info,
+                               {'param_names': id_param_names or []}, warm_up=new)
+        self._warmed_up_for = (protocol_info, offline_pre_time)
 
     # ------------------------------------------------------------------
     # Public API
@@ -98,6 +123,7 @@ class ProtocolExecutor:
               - 'sim_times'       list[list[float]]  — sim duration per (exp, sub)
               - 'pre_times'       list[float]        — pre-simulation time per exp
               - 'params_to_change' dict              — {param_name: [[val_exp0_sub0, ...], ...]}
+            May contain 'offline_pre_time' (float); see ``apply_offline_pre_time`` above.
             May also contain pre-computed keys added by process_protocol_and_weights:
               - 'num_experiments'  int
               - 'num_sub_per_exp'  list[int]
@@ -159,6 +185,12 @@ class ProtocolExecutor:
             if exp_indices is None
             else set(exp_indices)
         )
+
+        if self._applies_offline_pre_time:
+            self._offline_pre_time(protocol_info, id_param_names)
+            for names in [*(id_param_names or []), list(params_to_change or {})]:
+                self._written_names.update(dict.fromkeys(
+                    names if isinstance(names, (list, tuple)) else [names]))
 
         results_by_sub = {}
         extra_by_sub = {}
