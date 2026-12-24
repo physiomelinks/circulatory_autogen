@@ -685,8 +685,8 @@ static int bk_advance(const BkOptions *o, BkBlock *B)
                 h = next - B->tb;
         }
         double wanted = h, rest = B->t_stop - B->tb;
-        if (rest <= 1.1 * h)
-            h = rest;                /* end on t_stop, stretching the step by up to 10% to get there */
+        if (rest <= longest * (1.0 + 1e-9))
+            h = rest;                /* end on t_stop, stretching the step by up to 10%, within h_max and the breakpoint */
         else if (isfinite(rest) && !to_breakpoint)
             h = rest / ceil((1.0 - 1e-9) * rest / longest);   /* equal steps to t_stop, which share their factors */
         double a = bk_try_step(o, B, h);

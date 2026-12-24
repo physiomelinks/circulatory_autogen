@@ -1066,6 +1066,34 @@ def test_a_step_to_a_traces_breakpoint_is_not_resized_for_a_stop(tmp_path):
     assert helper.get_results([['drive/x']])[0][0][-1] == pytest.approx(0.5 + 2 * 0.55, rel=1e-12)
 
 
+
+@needs_c
+@pytest.mark.solver
+@pytest.mark.parametrize('length', [0.105, 0.11])
+def test_the_last_step_to_a_stop_is_no_longer_than_the_maximum_step(tmp_path, length):
+    """A run of 0.105 or 0.11 s with steps of at most 0.1 s takes two steps for each of the two blocks: the step that
+    ends on the stop is not stretched past the limit."""
+    helper = _helper(tmp_path, DECAYS, rtol=1e-1, atol=1e-1, method='trbdf2', MaximumStep=0.1)
+    helper.sim.set_stop_at_outputs(True)
+    for k in range(3):
+        before = helper.stats()['steps']
+        assert helper.sim.run(helper.states, helper.variables, length * k, [length * (k + 1)]) == []
+    assert helper.stats()['steps'] - before == 2 * 2
+
+
+@needs_c
+@pytest.mark.solver
+@pytest.mark.parametrize('stop', [0.505, 0.52])
+def test_the_last_step_to_a_stop_does_not_pass_a_traces_breakpoint(tmp_path, stop):
+    """u ramps 0 -> 2 over 0.5 s, then holds. With a stop just after the breakpoint a step still ends on it, so TR-BDF2
+    gives x to rounding even at rtol 0.1."""
+    helper = _helper(tmp_path, TRACED, sim_time=stop, dt=stop, rtol=1e-1, atol=1e-1, method='trbdf2')
+    helper.set_protocol_info(_ramp_protocol())
+    helper.set_param_vals(['drive/u'], ['ramp'])
+    helper.sim.set_stop_at_outputs(True)
+    assert helper.run()
+    assert helper.get_results([['drive/x']])[0][0][-1] == pytest.approx(0.5 + 2 * (stop - 0.5), rel=1e-12)
+
 # A motor's activation a rises from 0 towards m with a 0.3 s time constant, beside a slow state c: a restart with a
 # at zero (weight 1/atol) must still take a step that moves t, however late the restart.
 MOTOR = _cellml(f"""
