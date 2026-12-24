@@ -7,6 +7,44 @@ next release; add to that section as you land a change.
 
 ### Results that change
 
+- `casadi_python` with `do_ad: true`: the cost and gradient of a parameter that a python
+  derivation reads were wrong (the gradient was 0, so a gradient calibration did not move the
+  parameter), and so were its observable sensitivities, on `CVODE_myokit` (FSA) too, which local
+  sensitivity analysis and the Laplace approximation use. The derived value now follows the
+  calibrated ones, and those sensitivities are taken by finite differences. Rerun such an
+  analysis (#1030).
+- With a CasADi model, `get_cost_from_params` returned `nan` once the same engine had computed a
+  gradient or `get_cost` (#980). It now returns the simulated cost. Gradient-based calibrations
+  take theirs from `get_cost`, which was right.
+- On the `solve_ivp`, `casadi_python` and `aadc_python` backends, a python derivation's output
+  went back to the parameters file's stored value after each experiment, so every cost after the
+  first could be wrong, with no warning. It now keeps the derived value. Rerun a calibration,
+  sensitivity analysis or MCMC on these backends that calibrates an input of a python derivation,
+  or sets one with `params_to_change`. `CVODE_myokit` and the batched C solvers were right
+  (#1028).
+- **Laplace uncertainties and local sensitivities from CasADi (`AD`) were wrong when the
+  data comes from several sub-experiments; run them again.** Every observable got the
+  sensitivities of the last sub-experiment. Costs, gradients and best fits were right (#970).
+- **`local_sensitivity_relative.csv` and `local_sensitivity_signed.csv` were wrong with every
+  solver when the data comes from several experiments or sub-experiments; run them again.**
+  Every observable was divided by its value in the first sub-experiment instead of its own
+  (#970).
+- A calibration workflow's target, and the step's result, now hold the values the step's own
+  CellML derivations give at the best fit, as they did for Python derivations. Before, the
+  target kept the parameters file's stored value, so it was not the fitted model.
+- `cuflynx-derive` gives an obs_data input the parameters file's `derivation_<name>/<input>`
+  value when the file has one, as the generated model does.
+- In a chain of derivations, a derivation reading a parameter that the parameters file keeps
+  (origin `calibrated` or `set_by_hand`) now reads the kept value, as the generated model does.
+  Before, `cuflynx-derive` and a workflow's target used the value the earlier derivation
+  calculated. Re-run `cuflynx-derive` if a derivation of yours reads the output of another
+  derivation that you calibrated or set by hand; other derived values do not change (#954).
+- **CasADi calibrations whose `params_to_change` sets a state were wrong; run them again.** With
+  `casadi_python` and `do_ad: true`, the runs did not start from the values given for the state,
+  so the cost, gradient and best fit were wrong (#962). Setting the constant that initialises
+  the state was right, as were other solvers and `do_ad: false`.
+- A model's own CellML derivation that reads a global written `global/X` now reads its value,
+  so the derivation's outputs and the best fit change.
 - On `solve_ivp` and `casadi_integrator`, calibrating or setting the constant that initialises a
   state now moves that state whatever the constant is called. Before, `solve_ivp` needed the name
   `<state>_init`, and CasADi a name containing "init", a constant no rate reads, and only one state
@@ -30,6 +68,24 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- `params_to_change` giving a protocol trace to a parameter that a python derivation reads is now
+  refused, naming the derivation. Before, the derivation's output silently stayed at its last
+  value, so the costs were wrong; write such a derivation as a CellML derivation (#1029).
+- A calibration workflow's target was generated with the stored value of a parameter a CellML
+  derivation sets, not the value at the best fit, and its generation failed when the
+  parameters file gave a derivation's own parameter (`derivation_<name>/<symbol>`). The
+  target now gets the derived values, and leaves out the derivations' own parameters and a
+  global that only a derivation reads. A derivation reading a Python derivation's output, or a
+  global only another derivation sets, now gets that value, and a target value that cannot be
+  derived stops the workflow instead of keeping the stored one. A derivation reading a value
+  that a module library's derivation gives reads it from the step's calibrated model, so the
+  target gets the fitted model's value; before, the workflow stopped after the fit (#950).
+- A CellML derivation in a model's own derivations file that read a global constant written
+  `{"parameter": "global/X"}` got no value for it, and the calibration went on as if its
+  output were 0 with no error. `global/X` and `X` now both name the global (#949).
+- A derivation input naming a parameter that no module of the model has and the parameters
+  file does not give is now refused when the model is generated, naming it, instead of
+  failing later as an unset value (#949).
 - **`null` in `params_to_change` is the parameter's own value**: the model's, or the calibrated
   value when the parameter is calibrated or passed to the run, whatever an earlier run or
   `set_param_vals` wrote. On a state it is the starting value in the model file, even when the

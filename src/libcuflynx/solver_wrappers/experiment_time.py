@@ -54,8 +54,19 @@ class ExperimentTimeMixin:
         self.default_state_inits = list(saved)
         self.reset_states()
 
+    #: called when the helper has put every parameter back at the model's stored value
+    #: (``derivations.runtime`` sets the outputs of the model's python derivations again)
+    after_restoring_model_values = None
+
+    def _restore_model_values(self):
+        """``_init_state()``: every state and constant at the model's stored value, then
+        ``after_restoring_model_values``."""
+        self._init_state()
+        if self.after_restoring_model_values is not None:
+            self.after_restoring_model_values()
+
     def _reset_keeping_offline_warm_state(self):
-        """``_init_state()`` for reset_and_clear, keeping an offline warm-up's end state as the
+        """``_restore_model_values()`` for reset_and_clear, keeping an offline warm-up's end state as the
         state reset_states() returns to.
 
         _init_state() rebuilds ``default_state_inits`` from the model's initial values, so
@@ -66,7 +77,7 @@ class ExperimentTimeMixin:
         this is the same for the helpers that keep it in ``default_state_inits``.
         """
         warm = None if self._pre_offline_state_inits is None else list(self.default_state_inits)
-        self._init_state()
+        self._restore_model_values()
         if warm is not None:
             self.default_state_inits = list(warm)
             self.states = list(warm)
