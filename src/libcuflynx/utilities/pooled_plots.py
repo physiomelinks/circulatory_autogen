@@ -84,7 +84,7 @@ def pooled_layout(kind, points, params_to_change, model_value, experiment_labels
 
     ``pooled_vs_exp_name``: x is the experiment (``_exp_name_layout``). ``pooled``: the
     candidate keys are the params_to_change keys that are a number or null (the model's value,
-    ``model_value(key, exp)``) at every point; x is ``plot_vs``, else the first candidate whose
+    ``model_value(key, exp, sub)``) at every point; x is ``plot_vs``, else the first candidate whose
     values differ across the points, else the layout falls back to the experiment's. The other
     candidates that vary and are not fixed by x make the series, labelled ``"k = v, ..."``.
     A point whose x has no value (the model's could not be read) is left out with a warning
@@ -103,9 +103,10 @@ def pooled_layout(kind, points, params_to_change, model_value, experiment_labels
         values = []
         for v, p in zip(raw, points):
             if v is None:
-                if (key, p['exp']) not in model_cache:
-                    model_cache[(key, p['exp'])] = model_value(key, p['exp'])
-                v = model_cache[(key, p['exp'])]
+                at = (key, p['exp'], p['sub'])
+                if at not in model_cache:
+                    model_cache[at] = model_value(*at)
+                v = model_cache[at]
             values.append(None if v is None else float(v))
         return values, [v is None for v in raw]
 

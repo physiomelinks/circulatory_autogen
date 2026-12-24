@@ -105,6 +105,56 @@ def test_the_costs_with_a_null_output_agree(tmp_path, backend, case):
             assert float(np.ravel(cost(point))[0]) == pytest.approx(expected, rel=1e-5)
 
 
+@pytest.mark.integration
+@pytest.mark.parametrize('backend', ['casadi', 'myokit', 'solve_ivp'])
+def test_none_is_the_derived_value_only_for_an_output(tmp_path, backend):
+    '''An ordinary parameter and an unknown name given None do what they do on a model without
+    python derivations.'''
+    def outcome(engine, name):
+        try:
+            engine.sim_helper.set_param_vals([name], [None])
+        except Exception as error:  # noqa: BLE001 - whatever the backend raises is compared
+            return type(error)  # the message has the path of the model
+        return None
+
+    engines = [toy_param_id(tmp_path, backend, coupled, ['drv/k', 'cell/u'])
+               for coupled in (True, False)]
+    for name in ('cell/u', 'cell/nosuch'):
+        plain, python = [outcome(engine, name) for engine in engines]
+        assert python == plain
+        assert plain is not None or (backend, name) == ('casadi', 'cell/u')
+    assert outcome(engines[1], 'cell/tau') is None
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize('backend', ['casadi', 'myokit', 'solve_ivp'])
+@pytest.mark.parametrize('changes', [
+    {'cell/tau': [[None, None], [None, None]], 'drv/k': [[1.0, 3.0], [2.0, 0.5]]},
+    {'cell/tau': [[None, 3.0], [2.0, None]], 'drv/k': [[3.0, 3.0], [None, 0.5]]},
+    {'cell/tau': [[None, None], [None, None]]}])
+def test_a_pooled_plot_places_a_null_output_at_the_value_simulated(tmp_path, backend, changes):
+    from types import SimpleNamespace
+
+    from libcuflynx.param_id.plot_outputs import ParamIDPlotOutputs
+    engine = toy_param_id(tmp_path, backend, False, ['drv/q', 'cell/u'],
+                          ((1.0, 1.0), (1.0, 1.0)), params_to_change=changes)
+    engine.best_param_vals = np.array([1.5, 2.0])
+    helper = engine.sim_helper
+    simulated, run = [], helper.run
+
+    def recording_run(*args, **kwargs):
+        simulated.append(helper.python_derivations.values['tau_cell'])
+        return run(*args, **kwargs)
+    helper.run = recording_run
+    engine.get_cost_from_params(engine.best_param_vals)
+    assert len(simulated) == 4
+    plotter = ParamIDPlotOutputs(SimpleNamespace(param_id=engine,
+                                                 protocol_info=engine.protocol_info))
+    for i, (e, s) in enumerate([(0, 0), (0, 1), (1, 0), (1, 1)]):
+        if changes['cell/tau'][e][s] is None:
+            assert plotter._model_param_value('cell/tau', e, s) == pytest.approx(simulated[i])
+
+
 @pytest.mark.unit
 def test_an_output_given_null_is_derived_again_with_the_chain_that_reads_it(tmp_path):
     from test_python_derivations_runtime import _runtime

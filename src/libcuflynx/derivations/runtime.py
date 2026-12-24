@@ -261,14 +261,29 @@ class PythonDerivations:
         return self.downstream(param_names) | self.outputs.intersection(
             map(self.key, param_names))
 
-    def evaluate(self, param_names, param_vals):
+    def take_out_derived(self, param_names, param_vals):
+        '''``(names, values, derive)``: the names and values without each output given None, which
+        ``derive`` holds (model names): None there is the value its derivation gives.'''
+        names, values, derive = [], [], set()
+        for name, value in zip(param_names, param_vals):
+            if value is None and isinstance(name, str) and self.key(name) in self.outputs:
+                derive.add(self.key(name))
+            else:
+                names.append(name)
+                values.append(value)
+        return names, values, derive
+
+    def evaluate(self, param_names, param_vals, then=()):
         '''``{helper name: value}`` of every parameter a derivation sets, with every derivation
         run at the values last set, ``param_names`` set to ``param_vals`` over them (names and
-        values as ``set_param_vals`` takes them). The values kept here, and so the helper, are
-        not changed.'''
+        values as ``set_param_vals`` takes them), and each ``(names, values)`` of ``then`` set
+        after them in turn. The values kept here, and so the helper, are not changed.'''
         other = copy.copy(self)
         other.values = dict(self.values)
         other.update(param_names, param_vals, run_all=True)
+        for names, values in then:
+            names, values, derive = self.take_out_derived(names, values)
+            other.update(names, values, derive=derive)
         return {self.helper_names[name]: other.values[name] for name in sorted(self.outputs)}
 
 
@@ -307,11 +322,7 @@ def attach_python_derivations(helper, model_path):
     helper.after_restoring_model_values = start_again
 
     def set_with_derivations(param_names, param_vals, change_states=True):
-        # None for an output: the value its derivation gives, from the values set here
-        derive = {runtime.key(name) for name, value in zip(param_names, param_vals)
-                  if value is None}
-        given = [(n, v) for n, v in zip(param_names, param_vals) if v is not None]
-        param_names, param_vals = [n for n, _ in given], [v for _, v in given]
+        param_names, param_vals, derive = runtime.take_out_derived(param_names, param_vals)
         set_param_vals(param_names, param_vals, change_states=change_states)
         outputs, values = runtime.update(param_names, param_vals, derive=derive)
         if outputs:
