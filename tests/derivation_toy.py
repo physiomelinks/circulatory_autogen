@@ -24,6 +24,9 @@ BACKENDS = {
 #: the batched C solvers, for the tests that name them
 BATCHED = {'cvodes_batched': ('CVODES_batched_c', 'cellml', {'rtol': 1e-9, 'atol': 1e-9}),
            'be_batched': ('BE_batched_c', 'cellml', {})}
+#: every solver the toy runs on; libOpenCOR takes no python derivations (#1043)
+SOLVERS = {**BACKENDS, **BATCHED,
+           'libopencor': ('CVODE_libopencor', 'cellml', {'MaximumStep': 0.01})}
 
 
 def _variable(name, initial=None, public=False):
@@ -76,7 +79,7 @@ def toy_model(folder, backend, coupled, hoisted=False):
                 f'name="toy"><component name="environment">{_variable("t", public=True)}'
                 f'</component><component name="cell">{cell}</component>'
                 f'<component name="drv">{drv}</component>{parameters}{connections}</model>')
-    model_type = {**BACKENDS, **BATCHED}[backend][1]
+    model_type = SOLVERS[backend][1]
     if model_type != 'cellml':
         from libcuflynx.generators.PythonGenerator import PythonGenerator
         path = PythonGenerator(path, output_dir=str(folder), module_name='toy',
@@ -101,7 +104,7 @@ def toy_param_id(folder, backend, coupled, calibrated, sim_times=((1.0,),), do_a
     from libcuflynx.param_id.paramID import CVS0DParamID
     folder = os.path.join(str(folder), 'coupled' if coupled else 'python')
     os.makedirs(folder)
-    solver, model_type, solver_info = {**BACKENDS, **BATCHED}[backend]
+    solver, model_type, solver_info = SOLVERS[backend]
     items = [{'data_item_name': f'x_{e}_{s}', 'data_type': 'constant', 'operation': 'mean',
               'operands': ['cell/x'], 'unit': DIMENSIONLESS, 'weight': 1.0, 'value': 3.0,
               'std': 0.5, 'experiment_idx': e, 'subexperiment_idx': s,
