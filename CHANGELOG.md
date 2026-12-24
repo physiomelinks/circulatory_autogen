@@ -91,6 +91,11 @@ next release; add to that section as you land a change.
   one value, in 0.3.0 to 0.9.2 (#961). From the second evaluation on, the cost, its gradient and the
   observable sensitivities used wrong values for some parameters, so the best fit and its
   reported cost were wrong. Modifiers, other solvers and `do_ad: false` were right.
+- **With a CasADi model, the `offline_pre_time` warm-up ignored a traced input's first value**, with
+  no warning: the input kept the model's own value, where `CVODE_myokit` holds it at the first
+  value of experiment 0. The two solvers calibrated from different states and gave different
+  costs. Rerun a `casadi_integrator` calibration that has both a warm-up and a trace. On
+  `CVODE_myokit`, a warm-up no longer fails when that first value is `null` (#1052).
 
 ### Fixed
 
