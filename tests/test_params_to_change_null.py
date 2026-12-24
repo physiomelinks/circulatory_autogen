@@ -339,7 +339,7 @@ def test_null_on_a_state_is_its_loaded_value_whatever_its_initial_constant_was_s
 def test_null_on_a_state_after_an_offline_warm_up_is_its_loaded_value(backend, tmp_path):
     _skip_unless_available(backend)
     engine = _engine(tmp_path, backend, ptc={}, sim_times=[[1.0]], values={(0, 0): 1.0})
-    if not hasattr(engine.sim_helper, 'run_offline_pre_and_set_default_state'):
+    if backend == 'CVODES_batched_c':
         pytest.skip(f'{backend} has no offline warm-up')
     loaded = _run_mean(engine, 2.0, 'tank/x')
     engine.sim_helper.run_offline_pre_and_set_default_state(3.0)

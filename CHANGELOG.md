@@ -137,6 +137,9 @@ next release; add to that section as you land a change.
 Fixes two calibration errors that gave wrong results with no warning. No input format,
 dependency or minimum-Python changes (Python >=3.10; `[emulation]` and `[all]` need <3.13).
 Pairs with CUFLynx 0.8.0, which pins it.
+- A calibration or protocol run with `offline_pre_time` on `BE_batched_c` or `CVODES_batched_c`
+  now stops with a message that names the solver and says to use `pre_times`. Before, it stopped
+  with an `AttributeError` (#1054).
 
 ### Results that change
 
