@@ -196,11 +196,11 @@ class PythonDerivations:
                     f"runs between simulations, so its outputs cannot follow a trace. Write "
                     f"'{e['name']}' as a CellML derivation, which is part of the model's equations.")
 
-    def update(self, param_names, param_vals, run_all=False, derive=()):
+    def update(self, param_names, param_vals, run_all=False, derive=(), keep=()):
         '''Take the values ``set_param_vals`` was given (names and values as it takes them) and
         evaluate every derivation (``run_all``) or every one that reads a value that changed, or
         reads an output of one evaluated here. ``derive`` (model names of outputs) are evaluated
-        whether or not an input changed. Returns ``(names, values)`` of the outputs to set,
+        whether or not an input changed, and those in ``keep`` never. Returns ``(names, values)`` of the outputs to set,
         named for the helper; empty when no input changed (setting a value it already has does
         not run a derivation). A value that is not a number (a
         symbol) is not taken; a protocol trace for an input is refused (:meth:`refuse_trace`).'''
@@ -223,6 +223,7 @@ class PythonDerivations:
             wanted = set(e['outputs'].values())
             if not (run_all or changed.intersection(e['inputs'].values())):
                 wanted.intersection_update(derive)
+            wanted.difference_update(keep)
             if not wanted:
                 continue
             result = e['function']({**{s: self.values[n] for s, n in e['inputs'].items()},
@@ -288,10 +289,14 @@ class PythonDerivations:
         '''``{helper name: value}`` of every parameter a derivation sets, with every derivation
         run at the values last set, ``param_names`` set to ``param_vals`` over them (names and
         values as ``set_param_vals`` takes them), and each ``(names, values)`` of ``then`` set
-        after them in turn. The values kept here, and so the helper, are not changed.'''
+        after them in turn. An output among ``param_names`` keeps the value given, unless its
+        derivation reads another of them, as in a run. The values kept here, and so the helper, are not changed.'''
         other = copy.copy(self)
         other.values = dict(self.values)
-        other.update(param_names, param_vals, run_all=True)
+        given = [name for names in param_names
+                 for name in ([names] if isinstance(names, str) else names)]
+        keep = self.outputs.intersection(map(self.key, given)) - self.downstream(given)
+        other.update(param_names, param_vals, run_all=True, keep=keep)
         for names, values in then:
             names, values, derive = self.take_out_derived(names, values)
             other.update(names, values, derive=derive)

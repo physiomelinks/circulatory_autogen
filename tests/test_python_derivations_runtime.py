@@ -277,6 +277,10 @@ def test_evaluate_gives_every_output_at_a_point_and_changes_nothing(tmp_path):
     assert runtime.evaluate(['v/a'], [3.0]) == {'v/b': 6.0, 'global/c': 12.0}
     # every derivation runs, from the values last set when none is given
     assert runtime.evaluate([], []) == {'v/b': 2.0, 'global/c': 4.0}
+    # an output given a value keeps it, and what reads it gets it, as in a run; with an input
+    # of its derivation given too, the run derives it
+    assert runtime.evaluate(['v/b'], [5.0]) == {'v/b': 5.0, 'global/c': 10.0}
+    assert runtime.evaluate([['v/b', 'v/a']], [[5.0, 3.0]]) == {'v/b': 6.0, 'global/c': 12.0}
     assert runtime.values == {'a_v': 1.0, 'b_v': 1.0, 'c': 1.0}
     assert runtime.output_units == {'b_v': 'm3', 'c': 'm3'}
 
@@ -485,6 +489,48 @@ def test_an_omex_archive_brings_the_files_of_its_models_python_derivations(gener
     else:
         with pytest.raises(CAInputError, match='case_python_derivations.json .*missing'):
             python_derivation_files(model)
+
+
+def _omex(path, source, member):
+    with zipfile.ZipFile(path, 'w') as z:
+        z.write(source, member)
+        z.writestr('model/simulation.json', '{}')
+        z.writestr('model/m.sedml', '<sedML xmlns="http://sed-ml.org/sed-ml/level1/version4">'
+                   f'<listOfModels><model id="m" source="{member}"/></listOfModels></sedML>')
+    return str(path)
+
+
+@pytest.mark.integration
+def test_an_omex_model_outside_the_archive_takes_no_files_from_the_disk(generated, tmp_path,
+                                                                        monkeypatch):
+    # the model's member is ../../m.cellml, and derivation files of an m are on the disk
+    # where that would be, seen from the folder the archive is unpacked in.
+    import tempfile
+
+    from libcuflynx.derivations.runtime import copy_python_derivations
+    from libcuflynx.parsers.OMEXParsers import OMEXArchiveParser
+    source = os.path.join(generated, f'{PREFIX}_flat.cellml')
+    unpacked = tmp_path / 'a' / 'tmp'
+    unpacked.mkdir(parents=True)
+    copy_python_derivations(source, str(tmp_path / 'a' / 'm.cellml'))
+    monkeypatch.setattr(tempfile, 'tempdir', str(unpacked))
+    out = tmp_path / 'out'
+    OMEXArchiveParser(_omex(tmp_path / 'm.omex', source, '../../m.cellml')).extract_model(
+        str(out), 'case')
+    assert not [f for f in os.listdir(out) if not f.endswith('.cellml')]
+
+
+@pytest.mark.integration
+def test_an_omex_archive_leaves_the_files_of_the_model_beside_it(generated, tmp_path):
+    from libcuflynx.derivations.runtime import copy_python_derivations, python_derivation_files
+    from libcuflynx.parsers.OMEXParsers import OMEXArchiveParser
+    source = os.path.join(generated, f'{PREFIX}_flat.cellml')
+    beside = str(tmp_path / 'y.cellml')
+    shutil.copy(source, beside)
+    files = copy_python_derivations(source, beside)
+    OMEXArchiveParser(_omex(tmp_path / 'm.omex', source, 'model/m.cellml')).extract_model(
+        str(tmp_path), 'y_flat')
+    assert python_derivation_files(beside) == files
 
 
 @pytest.mark.integration

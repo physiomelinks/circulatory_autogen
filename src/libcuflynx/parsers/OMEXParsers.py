@@ -282,17 +282,17 @@ class OMEXArchiveParser:
         folder = member.rpartition("/")[0]
         with zipfile.ZipFile(self.archive_path) as archive, \
                 tempfile.TemporaryDirectory() as tmp:
+            source = archive.extract(member, tmp)  # in tmp, whatever the member's name
             for name in self.members:
-                if name == member or (name.startswith(folder and folder + "/")
-                                      and name.endswith((RUNTIME_SUFFIX, ".py"))):
+                if (name.startswith(folder and folder + "/")
+                        and name.endswith((RUNTIME_SUFFIX, ".py"))):
                     archive.extract(name, tmp)
-            source = os.path.join(tmp, *member.split("/"))
             if os.path.isfile(runtime_file_for(source)):
                 copies = copy_python_derivations(source, model_path)
                 print("The model has python derivations: running it runs the archive's "
                       + ", ".join(copies[1:]))
-            elif os.path.isfile(runtime_file_for(model_path)):
-                os.remove(runtime_file_for(model_path))  # another model's, extracted here before
+            else:  # remove another model's, extracted here before under this name
+                Path(os.path.splitext(model_path)[0] + RUNTIME_SUFFIX).unlink(missing_ok=True)
 
     def build_default_params_for_id(self) -> List[Dict[str, object]]:
         input_by_id = {
