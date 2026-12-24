@@ -1,10 +1,12 @@
 '''Gradients and sensitivities to a parameter a python derivation reads: those of the same
 equation written as a coupled CellML component (#1030).'''
 
+import shutil
+
 import numpy as np
 import pytest
 
-from derivation_toy import toy_param_id
+from derivation_toy import BATCHED, toy_param_id
 
 CASES = {
     'one run': (['drv/k', 'cell/u'], ((2.0,),), {}),
@@ -204,17 +206,20 @@ HOISTED = {'drv/k': 'parameters/k_drv', 'drv/q': 'parameters/q_drv',
 
 @pytest.mark.integration
 @pytest.mark.parametrize('case', ['one run', 'the other input set by params_to_change',
+                                  'the other input null in some sub-experiments',
                                   'the output null, an input set'])
 @pytest.mark.parametrize('names', ['vessel', 'model'])
-@pytest.mark.parametrize('backend', ['casadi', 'myokit', 'solve_ivp'])
+@pytest.mark.parametrize('backend', ['casadi', 'myokit', 'solve_ivp', *BATCHED])
 def test_a_parameter_is_the_derivations_by_either_name(tmp_path, backend, names, case):
     '''``parameters/k_drv``, the generated model's own name of ``drv/k``: calibrated, set by
     params_to_change, null, and differentiated.'''
+    if backend in BATCHED and shutil.which('cmake') is None:
+        pytest.skip('cmake not found, which the batched C solvers need')
     calibrated, sim_times, protocol = CASES[case]
 
     def named(name):
         return HOISTED.get(name, name) if names == 'model' else name
-    do_ad = backend != 'solve_ivp'
+    do_ad = backend in ('casadi', 'myokit')
     coupled = toy_param_id(tmp_path, backend, True, calibrated, sim_times, do_ad=do_ad,
                            **COUPLED.get(case, protocol))
     python = toy_param_id(
