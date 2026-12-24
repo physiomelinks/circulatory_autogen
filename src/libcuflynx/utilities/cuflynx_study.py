@@ -1651,7 +1651,8 @@ def _portable_manifest(raw, location, moved, found):
 
 def _held_inputs(raw, location, root):
     """A manifest's ``yaml_inputs``, its yamls and inputs relative to the working dir ``root``,
-    an input that is not there being None."""
+    an input that is not there being None (a cpp model's ``<folder>/<prefix>.cpp`` is there when
+    its folder is)."""
     here = os.path.dirname(location)
 
     def held(value):
@@ -1662,7 +1663,8 @@ def _held_inputs(raw, location, root):
         if not isinstance(value, str):
             return value
         full = os.path.normpath(os.path.join(here, value))
-        return os.path.relpath(full, root) if _inside(full, root) and os.path.exists(full) else None
+        there = os.path.exists(full) or cpp_model_folder(full) is not None
+        return os.path.relpath(full, root) if _inside(full, root) and there else None
 
     return {os.path.relpath(os.path.normpath(os.path.join(here, name)), root): held(used)
             for name, used in (raw.get('yaml_inputs') or {}).items()}
