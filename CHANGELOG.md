@@ -7,6 +7,11 @@ next release; add to that section as you land a change.
 
 ### Results that change
 
+- **`ProtocolRunner` ignored `offline_pre_time`**, with no warning, so a protocol run (a plot in
+  CUFLynx, `run_prediction_items`, a sweep) started from the model's initial values where the
+  calibration started from the warm-up's end state, and showed another cost. It now runs the
+  warm-up once per protocol, at the model file's values, as calibration does, and refuses it in
+  the same cases: a run that sets a state's initial value, and external models (#1048).
 - **`null` in `params_to_change` ignored the calibrated value when `params_for_id` names the
   parameter differently**, such as `global/G` and `parameters_global/G`: the calibrated parameter
   did nothing where it is null, with no warning. Every name of a parameter now counts as that
