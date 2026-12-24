@@ -160,17 +160,28 @@ class PythonDerivations:
         self.values = {}
         #: model name -> the value the first run gave it, of every parameter a derivation sets
         self.start = {}
+        self._resolve = None
+        self._by_variable = {}
+
+    def use_names_of(self, helper):
+        '''Read names from here on as ``helper`` (the simulation helper) does, so that every name
+        it takes for a parameter, such as the generated model's own
+        ``parameters/C_T_systemic_T``, is that parameter here too.'''
+        self._resolve = helper._resolve_name
+        self._by_variable = {self._resolve(helper_name): key
+                             for key, helper_name in self.helper_names.items()}
+        self._by_variable.pop((None, None), None)  # a name the model does not have
 
     def _key(self, file_name):
         key = model_name(file_name)
         self.helper_names[key] = file_name if '/' in file_name else 'global/' + file_name
         return key
 
-    @staticmethod
-    def key(name):
-        '''The model name of a parameter as ``set_param_vals`` takes it (``systemic_T/C_T`` or
-        ``C_T_systemic_T``).'''
-        return model_name(output_model_name(name))
+    def key(self, name):
+        '''The model name of a parameter as ``set_param_vals`` takes it (``systemic_T/C_T``,
+        ``C_T_systemic_T`` or ``parameters/C_T_systemic_T``).'''
+        key = self._by_variable.get(self._resolve(name)) if self._resolve else None
+        return key or model_name(output_model_name(name))
 
     def refuse_trace(self, name, value):
         '''Raise when ``value`` is a protocol trace's name and a derivation reads parameter
@@ -303,6 +314,7 @@ def attach_python_derivations(helper, model_path):
     if not files:
         return helper
     runtime = PythonDerivations(files[0])
+    runtime.use_names_of(helper)
     names = sorted(runtime.inputs | runtime.outputs)
     runtime.values = {name: float(value) for name, value in zip(
         names, helper.get_init_param_vals([runtime.helper_names[n] for n in names]))}

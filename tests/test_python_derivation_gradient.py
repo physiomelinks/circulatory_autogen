@@ -195,3 +195,59 @@ def test_a_simulated_cost_after_a_gradient(tmp_path):
             engine.get_gradient(point)
             assert float(np.ravel(engine.get_cost_from_params(point))[0]) == pytest.approx(
                 expected, rel=1e-5)
+
+
+#: the toy's parameters as set_param_vals and as the generated model name them
+HOISTED = {'drv/k': 'parameters/k_drv', 'drv/q': 'parameters/q_drv',
+           'cell/tau': 'parameters/tau_cell'}
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize('case', ['one run', 'the other input set by params_to_change',
+                                  'the output null, an input set'])
+@pytest.mark.parametrize('names', ['vessel', 'model'])
+@pytest.mark.parametrize('backend', ['casadi', 'myokit', 'solve_ivp'])
+def test_a_parameter_is_the_derivations_by_either_name(tmp_path, backend, names, case):
+    '''``parameters/k_drv``, the generated model's own name of ``drv/k``: calibrated, set by
+    params_to_change, null, and differentiated.'''
+    calibrated, sim_times, protocol = CASES[case]
+
+    def named(name):
+        return HOISTED.get(name, name) if names == 'model' else name
+    do_ad = backend != 'solve_ivp'
+    coupled = toy_param_id(tmp_path, backend, True, calibrated, sim_times, do_ad=do_ad,
+                           **COUPLED.get(case, protocol))
+    python = toy_param_id(
+        tmp_path, backend, False, [named(name) for name in calibrated], sim_times, do_ad=do_ad,
+        hoisted=True, params_to_change={named(name): rows for name, rows in
+                                        protocol.get('params_to_change', {}).items()})
+    for point in map(np.array, POINTS):
+        assert float(np.ravel(python.get_cost_from_params(point))[0]) == pytest.approx(
+            float(np.ravel(coupled.get_cost_from_params(point))[0]), rel=1e-5)
+        if do_ad:
+            assert np.ravel(python.get_gradient(point)) == pytest.approx(
+                np.ravel(coupled.get_gradient(point)), rel=2e-3, abs=1e-5)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize('listed, in_model', [
+    ('heart/C', 'parameters/C_heart'), ('G', 'parameters_global/G'),
+    ('heart/C', 'instance_parameters/heart_C'), ('G', 'global_parameters/G')])
+def test_a_derivations_parameter_has_every_name_the_solver_takes(tmp_path, listed, in_model):
+    from types import SimpleNamespace
+
+    from test_python_derivations_runtime import _runtime
+
+    from libcuflynx.solver_wrappers.name_resolver import VariableNameResolver
+    runtime = _runtime(tmp_path, [{
+        'name': 'a', 'python': 'f.py:double', 'inputs': {'x': listed}, 'outputs': {'y': 'm/b'},
+        'units': {'x': 'dimensionless', 'y': 'dimensionless'}}])
+    component, name = in_model.split('/')
+    resolver = VariableNameResolver([], [{'component': component, 'name': name},
+                                         {'component': 'other', 'name': 'x'}])
+    runtime.use_names_of(SimpleNamespace(_resolve_name=resolver.resolve))
+    (key,) = runtime.inputs
+    helper_name = listed if '/' in listed else f'global/{listed}'
+    assert {runtime.key(n) for n in (helper_name, in_model)} == {key}
+    assert runtime.key('other/x') not in runtime.inputs | runtime.outputs
+    assert runtime.key('not/there') not in runtime.inputs | runtime.outputs

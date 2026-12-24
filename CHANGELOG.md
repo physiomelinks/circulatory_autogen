@@ -97,6 +97,10 @@ next release; add to that section as you land a change.
   with an error on every backend. The `CVODE_myokit` sensitivity (FSA) gradient now refuses a
   calibrated parameter that `params_to_change` sets to a number, where it gave a wrong, non-zero
   gradient. AADC's forward run still does not carry the state across sub-experiments (#943).
+- A Python derivation's input or output may be named as the generated model names it
+  (`parameters/k_derivation_C_T`, `parameters_global/G`) in `set_param_vals`, `params_to_change`
+  and `params_for_id`. Before, setting an input by that name did not run the derivation, with no
+  warning: the model kept the output's old value.
 - A parameter with a `modifier` can be calibrated with the `solve_ivp`, `CVODE_libopencor` and
   AADC solvers, which refused it.
 - Generation failed with `UnboundLocalError` for a module whose CellML file has a comment
