@@ -432,6 +432,7 @@ class SimulationHelper(ExperimentTimeMixin):
 
         self._build_variable_maps()
         self._init_defaults()
+        self._store_loaded_values()
 
         self.last_log = None
         self._last_results_dict = None
@@ -662,8 +663,6 @@ class SimulationHelper(ExperimentTimeMixin):
             )
         else:
             self.simulation = compile_simulation(self.model, protocols)
-        # Store baseline initial state used before any pre-simulation.
-        self.original_state = self._get_simulation_model().initial_values(as_floats=True)
 
         # apply solver settings
         if "MaximumStep" in self.solver_info:
@@ -716,9 +715,15 @@ class SimulationHelper(ExperimentTimeMixin):
     def _init_defaults(self):
         self._offline_default_state = None
         self._state_overrides = {}
-        # default states
         self.default_states = list(self.simulation.state())
-        # capture default values for all variables (best-effort)
+
+    def _store_loaded_values(self):
+        """Keep the initial state and every variable's value of the model as loaded (best-effort).
+
+        Called once, at construction: ``set_param_vals`` writes constants into ``self.model``, so
+        a later Simulation rebuild sees the values set since, not the model's own.
+        """
+        self.original_state = self._get_simulation_model().initial_values(as_floats=True)
         self.default_values = {}
         for var in self.all_vars:
             try:
@@ -1153,6 +1158,12 @@ class SimulationHelper(ExperimentTimeMixin):
                     raise ValueError(self._not_found('parameter', name))
             param_init.append(vals if len(vals) > 1 else vals[0])
         return param_init
+
+    def restore_constants(self, param_names):
+        """Put the constants among ``param_names`` back at their values in the model as loaded.
+        ``reset_and_clear`` keeps constants, so a caller that stops setting one calls this."""
+        constants = [n for n in param_names if self._resolve_name(n)[0] == 'var']
+        self.set_param_vals(constants, self.get_default_param_vals(constants))
 
     def _set_state_value(self, qname, val):
         """Set a single state's current value. Myokit's Simulation exposes only set_state()

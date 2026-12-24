@@ -31,7 +31,8 @@ from SALib.analyze import sobol
 import numpy as np
 import matplotlib.pyplot as plt
 import seaborn as sns
-from libcuflynx.parsers.PrimitiveParsers import expand_modifier_param_vals
+from libcuflynx.parsers.PrimitiveParsers import (expand_modifier_param_vals,
+                                                 restore_calibrated_constants)
 from libcuflynx.parsers.PrimitiveParsers import scriptFunctionParser
 from libcuflynx.param_id.operation_funcs import resolve_operation_kwargs, validate_operation_kwargs
 # Not `from mpi4py import MPI`: that import initialises MPI and registers an
@@ -320,6 +321,8 @@ class sobol_SA():
         if self.obs_and_param_parser is None:
             self.obs_and_param_parser = ObsAndParamDataParser(
                 modifier_funcs_external_path=getattr(self, 'modifier_funcs_external_path', None))
+        if self._sim_helper is not None:
+            restore_calibrated_constants(self.param_id_info, self._sim_helper)
         self.param_id_info = self.obs_and_param_parser.get_param_id_info_from_entries(params_for_id_dict)
         self.obs_and_param_parser.save_param_names(self.param_id_info, self.output_dir)
         self._create_SA_info(self.sample_type, self.SA_info["num_samples"])

@@ -23,9 +23,19 @@ next release; add to that section as you land a change.
   `do_ad: true` and change the calibrated parameters on one `CVS0DParamID` after a fit or a
   gradient (`set_params_for_id`, `remove_params_by_name`). A parameter no longer calibrated kept
   its last value instead of the model's, so the cost, gradient and best fit were wrong, often
-  with a small reported cost (#980). The console commands and CUFLynx do not do this. The CellML
-  solvers (`CVODE_myokit`, `CVODE_libopencor`, the batched C solvers) have the same fault for
-  constants and are not fixed yet (#1025): make a new `CVS0DParamID` for each stage.
+  with a small reported cost (#980). The console commands and CUFLynx do not do this.
+- **CellML fits and sensitivity analyses done in stages on one object were wrong from the second
+  stage; run them again.** This affects your own Python scripts, in 0.9.2 and earlier, that use
+  `CVODE_myokit`, `CVODE_libopencor`, `BE_batched_c` or `CVODES_batched_c` and change the
+  calibrated parameters on one `CVS0DParamID` after a run (`set_params_for_id`,
+  `remove_params_by_name`), or the parameters of one Sobol analysis. A constant no longer
+  calibrated kept its last value instead of the model's, so the cost and best fit were wrong
+  (#1025). Gradient-based fits on `CVODE_myokit` (`do_ad: true`) also kept the gradient of the
+  first stage's parameters, or stopped with an error; the same happened to the gradient when
+  the observables changed, and a cost taken before the first gradient made the values it set
+  count as the model's own. States were right, and values set by a protocol, `params_to_change`
+  or your script are kept as before. The console commands and CUFLynx run each stage on a new object, so they were
+  right.
 
 ### Fixed
 

@@ -1029,6 +1029,25 @@ def _modifier_name(mod):
     return mod.get("modifier") or DEFAULT_PARAM_MODIFIER
 
 
+def restore_calibrated_constants(param_id_info, sim_helper):
+    """Put every calibrated constant back at its value in the model, on the CellML solvers' helpers
+    (those with ``restore_constants``), whose ``reset_and_clear`` keeps constants. Only the
+    parameters of ``param_id_info`` are touched: a value a protocol or a script gave another
+    parameter stays. A calibrated output of a python derivation gets its derived value."""
+    restore = getattr(sim_helper, 'restore_constants', None)
+    if restore is None or not param_id_info:
+        return
+    names = [name for entry in param_id_info["param_names"]
+             for name in ([entry] if isinstance(entry, str) else entry)]
+    restore(names)
+    runtime = getattr(sim_helper, 'python_derivations', None)
+    if runtime is not None:
+        calibrated = {runtime.key(name) for name in names}
+        derived = {name: value for name, value in runtime.evaluate([], []).items()
+                   if runtime.key(name) in calibrated}
+        sim_helper.set_param_vals(list(derived), list(derived.values()))
+
+
 def resolve_modifier_baselines(param_id_info, sim_helper):
     """Fill in each modifier's `baselines`, `resolved_inputs` and `affine` from the model, once.
 

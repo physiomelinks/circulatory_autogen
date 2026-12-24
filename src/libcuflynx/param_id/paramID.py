@@ -86,6 +86,7 @@ from libcuflynx.parsers.PrimitiveParsers import (apply_modifier_identity_nominal
                                       expand_modifier_param_vals,
                                       param_entry_labels,
                                       resolve_modifier_baselines,
+                                      restore_calibrated_constants,
                                       save_param_modifiers)
 from libcuflynx.param_id.plot_outputs import ERROR_VEC_FILES, ParamIDPlotOutputs
 from libcuflynx.param_id import casadi_backend
@@ -2604,11 +2605,11 @@ class ParamID():
         self.best_param_vals = best_param_vals
     
     def _reset_to_model_values(self):
-        """Reset the solver helper. Called when the set of calibrated parameters changes: a CasADi
-        gradient leaves its parameters' values in the helper, and one no longer calibrated would
-        keep its last value. The Python and CasADi helpers put every constant and state back at
-        its value in the model; the CellML solvers' helpers put back the states only (#1025)."""
+        """Put the calibrated parameters back at their values in the model, and reset the solver
+        helper. Called before the set of calibrated parameters changes: a parameter no longer
+        calibrated would keep the last value a cost or gradient gave it."""
         if getattr(self, 'sim_helper', None) is not None:
+            restore_calibrated_constants(self.param_id_info, self.sim_helper)
             self.sim_helper.reset_and_clear()
 
     def set_param_names(self, param_names):
