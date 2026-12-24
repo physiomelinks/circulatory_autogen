@@ -94,6 +94,22 @@ def test_a_state_that_starts_at_a_parameter_follows_it_and_reset_returns_to_the_
     assert cpp.states[cpp.state_index['heart/q_lv']] == pytest.approx(q0)
 
 
+def test_each_evaluation_after_reset_and_clear_starts_at_the_parameters_it_is_given(model_dir):
+    """reset_and_clear restores the states from construction but keeps the constants, so setting
+    the same values again must still move the states they initialise (AXON, T-1453)."""
+    cpp = _cpp(model_dir)
+    (q0,) = cpp.get_init_param_vals(['global/q_lv_init'])
+    for _ in range(3):
+        cpp.set_param_vals(['global/q_lv_init'], [2 * q0])
+        assert _quiet(cpp.run)
+        assert _states(cpp)[0, 0] == pytest.approx(2 * q0)
+        cpp.reset_and_clear()
+    for _ in range(2):
+        values = cpp.modify_params_and_run_and_get_results(['global/q_lv_init'], [3 * q0], ['heart/q_lv'],
+                                                           absolute=True)
+        assert np.ravel(values)[0] == pytest.approx(3 * q0)
+
+
 def test_a_sub_experiment_continues_from_the_last_state_on_the_models_clock(model_dir):
     whole, parts = _cpp(model_dir, sim_time=2.0), _cpp(model_dir, sim_time=1.0)
     assert _quiet(whole.run) and _quiet(parts.run)
@@ -134,12 +150,6 @@ def test_it_reads_states_only_and_refuses_protocol_traces(model_dir):
         cpp.set_protocol_info({'pre_times': [0.0], 'sim_times': [[0.1]],
                                'params_to_change': {'aortic_root/C': [['tr']]},
                                'protocol_traces': {'tr': {'t': [0, 1], 'values': [1, 2]}}})
-    # only the states asked for are kept
-    cpp.set_logged_states(['aortic_root/v'])
-    assert _quiet(cpp.run)
-    assert cpp.last_states.shape[1] == 1 and len(cpp.get_results(['aortic_root/v'])[0][0]) == 11
-    with pytest.raises(RuntimeError, match='not logged'):
-        cpp.get_results(['heart/q_lv'])
 
 
 def test_the_offline_warm_up_becomes_the_state_each_evaluation_starts_from(model_dir):

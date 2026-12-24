@@ -73,14 +73,13 @@ class CppSimulationHelper:
         self.constant_index = {lib.cf_constant_name(i).decode(): i for i in range(lib.cf_n_constants())}
         self.default_constants = {n: lib.cf_get_constant(self._h, i) for n, i in self.constant_index.items()}
         self._state_overrides = {}
+        self._initialised_by = {}    # constant index -> mask of the states whose initial value depends on it
         self._offline_state = None   # run_offline_pre_and_set_default_state's end state
         self.original_states = self._model_initial_states()
         self.states = self.original_states.copy()
         self.default_states = list(self.original_states)
         self.clock = 0.0
         self.last_states = None
-        self._logged = []          # the state indices the last run recorded
-        self._wanted = None        # the state indices to record (None: all)
         if sim_time is not None and pre_time is not None:
             self._setup_time(dt, sim_time, pre_time)
 
@@ -100,6 +99,19 @@ class CppSimulationHelper:
         for i, v in self._state_overrides.items():
             y[i] = v
         return y
+
+    def _states_initialised_by(self, index):
+        """The mask of the states whose initial value depends on constant ``index``, found once by moving it."""
+        if index not in self._initialised_by:
+            value = self.lib.cf_get_constant(self._h, index)
+            base = self._model_initial_states()
+            moved = np.zeros(self.STATE_COUNT, dtype=bool)
+            for trial in (2.0 * value + 1.0, -3.0 * value - 7.0):
+                self._check(self.lib.cf_set_constant(self._h, index, trial), 'cf_set_constant')
+                moved |= self._model_initial_states() != base
+            self._check(self.lib.cf_set_constant(self._h, index, value), 'cf_set_constant')
+            self._initialised_by[index] = moved
+        return self._initialised_by[index]
 
     def _run_from(self, t0, times, idx, max_step):
         """cf_run from the current states at t0 over ``times``, recording the states ``idx``; None if it failed."""
@@ -152,15 +164,9 @@ class CppSimulationHelper:
         if out is None:
             return False
         self.states[:] = out[-1]
-        self._logged = all_states if self._wanted is None else self._wanted
-        self.last_states = out[:, self._logged]
+        self.last_states = out
         self.clock = float(times[-1])
         return True
-
-    def set_logged_states(self, names):
-        """Keep only these states (names, as get_results takes them) from each run, to save memory."""
-        self._wanted = None if names is None else np.asarray(sorted({self._state(n) for n in names}),
-                                                             dtype=np.intc)
 
     def reset_and_clear(self, only_one_exp=-1):
         self._state_overrides = {}
@@ -234,11 +240,7 @@ class CppSimulationHelper:
             return self.get_time()
         if self.last_states is None:
             raise RuntimeError('Simulation has not been run yet.')
-        index = self._state(name)
-        where = np.flatnonzero(self._logged == index)
-        if not len(where):
-            raise RuntimeError(f'{name} was not logged (set_logged_states)')
-        return self.last_states[:, where[0]].copy()
+        return self.last_states[:, self._state(name)].copy()
 
     def get_results(self, variables_list_of_lists, flatten=False):
         if self.last_states is None:
@@ -286,8 +288,9 @@ class CppSimulationHelper:
 
     def set_param_vals(self, param_names, param_vals, change_states=True):
         """Set constants, or states. States that start at a changed constant follow it when ``change_states``
-        (between runs); ``change_states=False`` (mid-protocol) keeps the current states and refuses to set one."""
-        before = self._model_initial_states()
+        (between runs), whether or not the constant's value changed; ``change_states=False`` (mid-protocol) keeps
+        the current states and refuses to set one."""
+        moved = np.zeros(self.STATE_COUNT, dtype=bool)
         for idx, name_or_list in enumerate(param_names):
             for name, val in pair_names_with_values(name_or_list, param_vals[idx], 'set_param_vals'):
                 if isinstance(val, str):
@@ -300,12 +303,15 @@ class CppSimulationHelper:
                     self._state_overrides[key] = float(val)
                     self.states[key] = float(val)
                 else:
-                    self._check(self.lib.cf_set_constant(self._h, self.constant_index[key], float(val)),
-                                'cf_set_constant')
+                    index = self.constant_index[key]
+                    if change_states:
+                        moved |= self._states_initialised_by(index)
+                    self._check(self.lib.cf_set_constant(self._h, index, float(val)), 'cf_set_constant')
         initial = self._model_initial_states()
         self.default_states = list(initial)
         if change_states:
-            moved = initial != before
+            for i in self._state_overrides:
+                moved[i] = True
             self.states[moved] = initial[moved]
 
     def modify_params_and_run_and_get_results(self, param_names, mod_factors, obs_names, absolute=False):
