@@ -50,12 +50,13 @@ def _rows(*names):
              'min': 0.01, 'max': 40.0, 'name_for_plotting': name} for name in names]
 
 
-def _study(solver, tmp_path, *calibrated):
+def _study(solver, tmp_path, *calibrated, do_ad=False):
     try:
         study = CVS0DParamID(
             _MODEL, 'cellml', 'genetic_algorithm', False, 'Lotka_Volterra_forced',
             sim_time=1.0, pre_time=0.0, solver_info=_solver_info(solver, tmp_path), dt=0.01,
-            param_id_output_dir=str(tmp_path), resources_dir=_INPUTS, DEBUG=False)
+            param_id_output_dir=str(tmp_path), resources_dir=_INPUTS, DEBUG=False,
+            do_ad=do_ad)
     except Exception as exc:
         if 'SUNDIALS' in str(exc):
             pytest.skip(f'{solver} needs SUNDIALS 6 or later')
@@ -85,6 +86,56 @@ def test_the_cost_equals_a_fresh_engines(solver, change, tmp_path):
         study.remove_params_by_name([[_LV + 'alpha'], [_LV + 'x']])
     assert _cost(study, 0.2) == pytest.approx(expected, rel=1e-9)
     assert _cost(study, 0.3) == pytest.approx(_cost(fresh, 0.3), rel=1e-9)
+
+
+@pytest.mark.integration
+@pytest.mark.solver
+@pytest.mark.parametrize('first', [('alpha', 'beta'), ('beta',), ('delta', 'beta')], ids='+'.join)
+def test_a_gradient_after_the_calibrated_set_changes_equals_a_fresh_engines(first, tmp_path):
+    """Myokit's sensitivities are those of the parameters calibrated now, not of the first set."""
+    values = np.array([0.3, 0.4])
+    expected = _study('CVODE_myokit', tmp_path, 'beta', 'delta',
+                      do_ad=True).param_id.get_gradient(values)
+    study = _study('CVODE_myokit', tmp_path, *first, do_ad=True)
+    study.param_id.get_gradient(np.full(len(first), 0.2))
+    study.set_params_for_id(_rows('beta', 'delta'))
+    gradient = study.param_id.get_gradient(values)
+    np.testing.assert_allclose(gradient, expected, rtol=1e-6)
+    step = 1e-3
+    differences = [(_cost(study, *(values + step * unit)) - _cost(study, *(values - step * unit)))
+                   / (2 * step) for unit in np.eye(2)]
+    np.testing.assert_allclose(gradient, differences, rtol=1e-2)
+
+
+@pytest.mark.integration
+@pytest.mark.solver
+def test_a_second_gradient_based_fit_reaches_the_target(tmp_path):
+    study = _study('CVODE_myokit', tmp_path, 'alpha', 'beta', do_ad=True)
+    study.set_param_id_method('sp_minimize')
+    study.set_optimiser_options({'num_calls_to_function': 60, 'max_patience': 50,
+                                 'cost_convergence': 1e-10})
+    np.random.seed(1)
+    study.run()
+    study.set_params_for_id(_rows('beta', 'delta'))
+    study.run()
+    assert float(np.ravel(study.param_id.best_cost)[0]) < 1e-3
+    assert _cost(_study('CVODE_myokit', tmp_path, 'beta', 'delta'),
+                 *study.param_id.best_param_vals) < 1e-2
+
+
+@pytest.mark.integration
+@pytest.mark.solver
+def test_a_gradient_after_the_observables_change_equals_a_fresh_engines(tmp_path):
+    obs = _obs()
+    for item in obs['data_items']:
+        item['operands'] = [_LV + 'y']
+    fresh = _study('CVODE_myokit', tmp_path, 'beta', do_ad=True)
+    fresh.set_ground_truth_data(obs)
+    study = _study('CVODE_myokit', tmp_path, 'beta', do_ad=True)
+    study.param_id.get_gradient(np.array([0.2]))
+    study.set_ground_truth_data(obs)
+    np.testing.assert_allclose(study.param_id.get_gradient(np.array([0.3])),
+                               fresh.param_id.get_gradient(np.array([0.3])), rtol=1e-6)
 
 
 @pytest.mark.integration

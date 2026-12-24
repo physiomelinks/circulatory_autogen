@@ -229,7 +229,8 @@ def gradient_available(pid):
 
 
 def ensure_setup(pid):
-    """Enable CVODES forward sensitivities on the Myokit sim helper (once).
+    """Enable CVODES forward sensitivities on the Myokit sim helper, once for each set of
+    calibrated parameters and observables.
 
     Dependents are the unique observable-operand variables; independents are the AD
     parameters. A parameter that feeds a state's initial-value expression (and only that) is
@@ -238,8 +239,6 @@ def ensure_setup(pid):
     enters the dynamics (so the chain rule would be incomplete) stays FSA-ineligible and falls
     back to finite differences; a single warning reports how many and which.
     """
-    if getattr(pid, '_fsa_setup_done', False):
-        return
     # One calibrated variable (theta) may govern several model parameters: a grouped row
     # shares one value across all members, a scale modifier applies theta * baseline_i to
     # each. Since #376 set_param_vals moves every member, so the cost is a function of all of
@@ -268,6 +267,8 @@ def ensure_setup(pid):
             if v not in dep_names:
                 dep_names.append(v)
     pid._fsa_dependent_names = dep_names
+    if getattr(pid, '_fsa_setup_for', None) == (dep_names, flat):
+        return
 
     # enable_fsa rebuilds the Simulation; preserve any offline warmup default state.
     offline_state = getattr(pid.sim_helper, '_offline_default_state', None)
@@ -286,7 +287,7 @@ def ensure_setup(pid):
             f"incomplete): {pid._fsa_ineligible_names}; each calibrated variable containing "
             f"one falls back to finite-difference gradients (2 extra simulations per "
             f"gradient).")
-    pid._fsa_setup_done = True
+    pid._fsa_setup_for = (dep_names, flat)
 
 
 def entry_has_sensitivity(pid, entry_idx, has_sensitivity):
