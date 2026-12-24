@@ -321,8 +321,9 @@ The function runs between simulations, so its outputs cannot follow a protocol t
 derivation a `cellml` one, which is part of the model's equations.
 
 A gradient method cannot differentiate through the Python function, so for a calibrated
-parameter a python derivation reads, the gradient of the cost is taken by central finite
-differences (step `fd_rel_step`, relative), whatever the gradient method; the other parameters
+parameter a python derivation reads, the gradient of the cost, and the
+sensitivities of the observables, are taken by central finite differences (step
+`fd_rel_step`, relative), whatever the gradient method; the other parameters
 keep the method's exact gradient.
 
 ## In a module library

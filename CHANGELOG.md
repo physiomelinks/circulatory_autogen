@@ -7,6 +7,18 @@ next release; add to that section as you land a change.
 
 ### Results that change
 
+- `casadi_python` with `do_ad: true`: the cost and gradient of a parameter that a python
+  derivation reads were wrong (the gradient was 0, so a gradient calibration did not move the
+  parameter), and so were its observable sensitivities, on `CVODE_myokit` (FSA) too, which local
+  sensitivity analysis and the Laplace approximation use. The derived value now follows the
+  calibrated ones, and those sensitivities are taken by finite differences. Rerun such an
+  analysis (#1030).
+- On the `solve_ivp`, `casadi_python` and `aadc_python` backends, a python derivation's output
+  went back to the parameters file's stored value after each experiment, so every cost after the
+  first could be wrong, with no warning. It now keeps the derived value. Rerun a calibration,
+  sensitivity analysis or MCMC on these backends that calibrates an input of a python derivation,
+  or sets one with `params_to_change`. `CVODE_myokit` and the batched C solvers were right
+  (#1028).
 - A calibration workflow's target, and the step's result, now hold the values the step's own
   CellML derivations give at the best fit, as they did for Python derivations. Before, the
   target kept the parameters file's stored value, so it was not the fitted model.

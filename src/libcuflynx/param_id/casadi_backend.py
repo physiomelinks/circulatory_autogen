@@ -106,6 +106,15 @@ def functions_cache_key(pid, param_names, get_all_series):
     """
     pnames = tuple(n[0] if isinstance(n, (list, tuple)) else n for n in param_names)
     proto = pid.protocol_info or {}
+    # A python derivation's outputs that also depend on params_to_change are numbers in the graph
+    # (``_frozen_variables_symb``), so there the values of its calibrated inputs are in the key.
+    derived_from = None
+    runtime = getattr(pid.sim_helper, 'python_derivations', None)
+    if runtime is not None and runtime.downstream(proto.get('params_to_change') or {}):
+        derived_from = tuple(
+            float(value) for name, value in zip(flatten_entries(pid.param_id_info)[0],
+                                                pid.sim_helper.variables_subset)
+            if runtime.key(name) in runtime.inputs)
     obs = pid.obs_info or {}
     data_sig = content_hash([
         obs.get('ground_truth_const'), obs.get('ground_truth_series'),
@@ -119,7 +128,7 @@ def functions_cache_key(pid, param_names, get_all_series):
     return (pnames, bool(get_all_series), float(pid.dt),
             repr(proto.get('sim_times')), repr(proto.get('pre_times')),
             repr(pid.solver_info.get('method') if pid.solver_info else None),
-            data_sig)
+            data_sig, derived_from)
 
 
 #: casadi_integrator methods differentiated by forward sensitivities (CVODES/IDAS FSA, one
@@ -262,6 +271,9 @@ def build_functions(pid, param_names, param_vals=None, get_all_series=False):
                 obs_outputs.append(val)
                 obs_meta.append((key, i, val.size1()))
 
+    # the graph's own symbols: a numeric run in between gives the helper new ones
+    pid._casadi_graph_symbols = (pid.sim_helper.states_symb, pid.sim_helper.variables_symb,
+                                 pid.sim_helper.variables_symb_subset)
     pid.obs_vec = ca.vertcat(*obs_outputs)
     pid.obs_meta = obs_meta
 
@@ -318,11 +330,9 @@ def get_observable_sensitivities(pid, param_vals):
     build_functions(pid, param_names, param_vals)
 
     # jacobian of the flattened observable vector w.r.t. the differentiated parameter subset.
-    jac_symb = jacobian(pid, pid.obs_vec, pid.sim_helper.variables_symb_subset)
-    jac_func = ca.Function(
-        'obs_jac_func',
-        [pid.sim_helper.states_symb, pid.sim_helper.variables_symb],
-        [jac_symb])
+    states_symb, variables_symb, subset_symb = pid._casadi_graph_symbols
+    jac_func = ca.Function('obs_jac_func', [states_symb, variables_symb],
+                           [jacobian(pid, pid.obs_vec, subset_symb)])
     jac = np.array(_call_jit(pid, jac_func, pid.sim_helper.states, pid.sim_helper.variables))  # [rows x members]
     jac = fold_entry_rows(jac, pid._casadi_entry_map, len(flat_names))  # [rows x entries]
 

@@ -158,6 +158,19 @@ class PythonDerivations:
         gave it; another parameter, ``value`` (its value in the model).'''
         return self.start.get(self.key(name), value)
 
+    def downstream(self, param_names):
+        '''The outputs (model names) that depend on any of ``param_names``, also through another
+        derivation.'''
+        reached = {self.key(name) for name in param_names}
+        found = set()
+        while True:
+            new = {name for e in self.entries if reached.intersection(e['inputs'].values())
+                   for name in e['outputs'].values()} - found
+            if not new:
+                return found
+            found |= new
+            reached |= new
+
     def evaluate(self, param_names, param_vals):
         '''``{helper name: value}`` of every parameter a derivation sets, with every derivation
         run at the values last set, ``param_names`` set to ``param_vals`` over them (names and
@@ -174,7 +187,8 @@ def attach_python_derivations(helper, model_path):
     python derivations, when it has any: each runs once now, from the values the helper starts
     with, and its ``set_param_vals`` (and a CasADi or AADC helper's
     ``_create_param_subset``) then also sets the outputs of every derivation that reads a
-    parameter it set, and ``helper.python_derivations`` is the :class:`PythonDerivations`.
+    parameter it set. A helper whose reset puts the model's stored values back takes the values
+    of that first run again. ``helper.python_derivations`` is the :class:`PythonDerivations`.
     A protocol whose trace drives a parameter a derivation reads is refused.
     A model without python derivations leaves ``helper`` as it is (read the attribute with
     ``getattr(helper, 'python_derivations', None)``). Returns ``helper``.'''
@@ -191,6 +205,14 @@ def attach_python_derivations(helper, model_path):
     if outputs:
         set_param_vals(outputs, values)
     runtime.start = {name: runtime.values[name] for name in runtime.outputs}
+    start_values = dict(runtime.values)
+
+    def start_again():
+        runtime.values = dict(start_values)
+        if outputs:
+            set_param_vals(outputs, values)
+
+    helper.after_restoring_model_values = start_again
 
     def set_with_derivations(param_names, param_vals, change_states=True):
         set_param_vals(param_names, param_vals, change_states=change_states)

@@ -840,10 +840,21 @@ class SimulationHelper(ExperimentTimeMixin):
         carry its own constants (its params_to_change values) as numbers, or it is evaluated
         at the last sub-experiment's. Calibrated constants stay symbolic, the variables of the
         gradient, except one that params_to_change sets: no run depends on its calibrated
-        value, so its gradient is zero.
+        value, so its gradient is zero. The outputs of the model's python derivations stay
+        symbolic too, so the graph is right at other calibrated values, except those that
+        depend on a parameter params_to_change sets: they differ between the runs, and
+        ``casadi_backend.functions_cache_key`` has the graph built again for new values.
         """
         free = set(getattr(self, '_calib_const_positions', None) or [])
-        for name in ((self.protocol_info or {}).get('params_to_change') or {}):
+        changed = (self.protocol_info or {}).get('params_to_change') or {}
+        runtime = getattr(self, 'python_derivations', None)
+        if runtime is not None:
+            # one value in every run, set again with the calibrated values
+            for name in runtime.outputs - runtime.downstream(changed):
+                kind, idx = self._resolver.resolve(runtime.helper_names[name])
+                if kind == 'var':
+                    free.add(self._var_idx_to_const_pos(idx))
+        for name in changed:
             kind, idx = self._resolver.resolve(name)
             if kind == 'var':
                 free.discard(self._var_idx_to_const_pos(idx))

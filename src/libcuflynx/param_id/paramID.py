@@ -4213,6 +4213,20 @@ A caller that steps through the segments in order does so inside
         gradient[entries] = fd[entries]
         return gradient
 
+    def _python_derivation_sensitivities(self, param_vals, sensitivities):
+        """``sensitivities`` (observable -> parameter -> derivative) with the columns a python
+        derivation of the model reads taken by central finite differences, as
+        ``_python_derivation_gradient`` does for the gradient."""
+        entries = fd_entries(self.param_id_info,
+                             getattr(self.sim_helper, 'python_derivations', None))
+        if entries:
+            fd = fd_backend.observable_feature_sensitivities(
+                self, param_vals, h=float(self._use_time_setting('fd_rel_step', 1e-3)),
+                entries=entries)
+            for observable, row in fd.items():
+                sensitivities[observable].update(row)
+        return sensitivities
+
     def _backend_gradient(self, param_vals):
         if self.emulates_features:
             # Finite differences on the emulator's own cost -- the same function get_cost
@@ -4300,6 +4314,9 @@ A caller that steps through the segments in order does so inside
           backend that runs a forward simulation, which is how AADC and the plain scipy
           backend get a local SA at all (issue #338). Costs 2M simulations for M parameters.
 
+        An analytic arm takes the parameters a python derivation reads by finite differences
+        (``_python_derivation_sensitivities``).
+
         ``fd_rel_step`` is the FD step, relative to each parameter, and is ignored by the
         analytic arms. It matters more than it looks: on Lotka-Volterra, moving it from
         1e-3 to 1e-2 changes a sensitivity coefficient by up to 48%, because `max` of an
@@ -4354,7 +4371,8 @@ A caller that steps through the segments in order does so inside
                 + "; ".join(missing) + ". Use 'AD' for casadi_python, or 'FD'.")
 
         if self.model_type == 'casadi_python':
-            return casadi_backend.get_observable_sensitivities(self, param_vals)
+            return self._python_derivation_sensitivities(
+                param_vals, casadi_backend.get_observable_sensitivities(self, param_vals))
         elif self.model_type == 'aadc_python':
             raise NotImplementedError(
                 "Local (derivative-based) sensitivity analysis is not yet implemented for the "
@@ -4362,7 +4380,8 @@ A caller that steps through the segments in order does so inside
                 "'casadi_python', or 'cellml' with solver 'CVODE_myokit', or global "
                 "Sobol SA (sa_options method 'sobol').")
         elif fsa_backend.gradient_available(self):
-            return fsa_backend.observable_feature_sensitivities(self, param_vals)
+            return self._python_derivation_sensitivities(
+                param_vals, fsa_backend.observable_feature_sensitivities(self, param_vals))
         else:
             raise NotImplementedError(
                 "Local (derivative-based) sensitivity analysis needs an analytic sensitivity "
