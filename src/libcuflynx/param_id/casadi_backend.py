@@ -326,20 +326,21 @@ def get_observable_sensitivities(pid, param_vals):
     jac = np.array(_call_jit(pid, jac_func, pid.sim_helper.states, pid.sim_helper.variables))  # [rows x members]
     jac = fold_entry_rows(jac, pid._casadi_entry_map, len(flat_names))  # [rows x entries]
 
-    # obs_meta slices obs_vec by (field, observable-item, size); the single 'const' entry holds
-    # all scalar-feature rows in const-index order, so row idx+k is const observable k, whose
-    # observable index is const_idx_to_obs_idx[k] (identical mapping to the Myokit arm). See
-    # casadi_backend.get_obs, which slices obs_vec the same way.
-    const_to_obs = pid.obs_info["const_idx_to_obs_idx"]
+    # Each segment (sub-experiment, flat over the experiments) has its own 'const' block in
+    # obs_vec, with a row for every scalar observable in const-index order. An observable's row
+    # is the one in the block of the segment it was measured in.
+    obs_info = pid.obs_info
+    first_segment = np.concatenate([[0], np.cumsum(pid.protocol_info["num_sub_per_exp"])])
     out = {}
     idx = 0
-    for key, _item, size in pid.obs_meta:
-        n_rows = sum(size) if isinstance(size, list) else size
+    for key, segment, size in pid.obs_meta:
         if key == 'const':
-            for k in range(n_rows):
-                label = pid._observable_label(const_to_obs[k])
-                out[label] = {flat_names[j]: float(jac[idx + k, j]) for j in range(len(flat_names))}
-        idx += n_rows
+            for k, obs_idx in enumerate(obs_info["const_idx_to_obs_idx"]):
+                if segment == (first_segment[int(obs_info["experiment_idxs"][obs_idx])]
+                               + int(obs_info["subexperiment_idxs"][obs_idx])):
+                    out[pid._observable_label(obs_idx)] = {
+                        name: float(jac[idx + k, j]) for j, name in enumerate(flat_names)}
+        idx += sum(size) if isinstance(size, list) else size
     return out
 
 
