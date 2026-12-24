@@ -41,13 +41,18 @@ def test_cost_and_gradient(tmp_path, request, backend, case):
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize('backend', ['casadi', 'myokit'])
-def test_observable_sensitivities(tmp_path, backend):
-    coupled, python = _engines(tmp_path, backend, 'one run')
+@pytest.mark.parametrize('backend, case', [
+    ('myokit', 'one run'),  # the FSA arm takes one sub-experiment
+    ('casadi', 'one run'), ('casadi', 'two sub-experiments'), ('casadi', 'two experiments')])
+def test_observable_sensitivities(tmp_path, backend, case):
+    coupled, python = _engines(tmp_path, backend, case)
     for point in map(np.array, POINTS):
         expected = coupled.get_observable_sensitivities(point)
         found = python.get_observable_sensitivities(point)
         assert found.keys() == expected.keys()
+        assert len(found) == sum(len(times) for times in CASES[case][1])
+        values = [tuple(row.values()) for row in expected.values()]
+        assert len(set(values)) == len(values)  # each run's own
         for observable, row in expected.items():
             assert abs(row['drv/k']) > 1e-3
             assert found[observable] == pytest.approx(row, rel=2e-3)
