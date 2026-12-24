@@ -23,6 +23,7 @@ import csv
 import os
 import warnings
 
+from libcuflynx.derivations.embed import RUNTIME_MARK
 from libcuflynx.reporting.latex_names import module_subscript, symbol
 from libcuflynx.schemas import VARIABLE_MAPPING_SCHEMA
 from libcuflynx.schemas.validation import SchemaValidationError, validate
@@ -89,11 +90,11 @@ def variable_kind(variable):
 
 
 def module_components(model):
-    '''The components that are modules (not parameters, globals or the environment), in
-    model order. Components without variables are left out: the generator adds empty
+    '''The components that are modules (not parameters, globals, the environment or the names
+    of the python derivations), in model order. Components without variables are left out: the generator adds empty
     connection components (``terminal_venous_connection``, ``global`` ...) whatever the model.'''
     return [c for c in model.components()
-            if c.name() not in PARAMETER_COMPONENTS and c.name() != ENVIRONMENT
+            if c.name() not in (*PARAMETER_COMPONENTS, ENVIRONMENT, RUNTIME_MARK)
             and c.count_variables() > 0]
 
 

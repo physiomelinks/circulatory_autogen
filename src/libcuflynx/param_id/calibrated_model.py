@@ -14,6 +14,7 @@ import warnings
 
 import numpy as np
 
+from libcuflynx.derivations.embed import RUNTIME_MARK
 from libcuflynx.parsers.PrimitiveParsers import (expand_modifier_param_vals,
                                                  model_qname_candidates)
 from libcuflynx.solver_wrappers.param_grouping import pair_names_with_values
@@ -255,6 +256,9 @@ def write_calibrated_model(cellml_path, param_id_info, best_param_vals, output_p
                            flatten=None, return_report=False, derived=None):
     """Write ``cellml_path`` with ``best_param_vals`` set to ``output_path``, and ``derived``
     (``{parameter: value}``, what the model's python derivations give at the fit) under them.
+    With ``derived`` given, the file written holds every derived value and no longer names the
+    python derivations, so it runs by itself; None (they were not evaluated) keeps the names of a
+    model that has some, with a warning, so it is refused without their file.
 
     Each model parameter a row sets (:func:`calibrated_parameter_values`) is written by
     :func:`write_cellml_values`, which ``flatten`` is passed to: by default a model with
@@ -271,5 +275,17 @@ def write_calibrated_model(cellml_path, param_id_info, best_param_vals, output_p
     if report['unresolved']:
         warnings.warn(f'{output_path}: {cellml_path} has no constant named '
                       f'{report["unresolved"]}, so their values are not written.', UserWarning,
+                      stacklevel=2)
+    with open(output_path, encoding='utf-8') as f:
+        text = f.read()
+    mark = next(((start, end) for name, start, end in _component_blocks(text)
+                 if name == RUNTIME_MARK), None)
+    if mark and derived is not None and not set(derived) & set(report['unresolved']):
+        with open(output_path, 'w', encoding='utf-8') as f:
+            f.write(text[:mark[0]].rstrip() + text[mark[1]:])
+    elif mark:
+        warnings.warn(f"{output_path}: the values of the model's python derivations at the fit "
+                      f"are not all in it, so it runs only with their file "
+                      f"(libcuflynx.derivations.runtime.copy_python_derivations).", UserWarning,
                       stacklevel=2)
     return report if return_report else output_path
