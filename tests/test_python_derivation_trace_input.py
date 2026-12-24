@@ -15,7 +15,9 @@ def _drives(name):
 
 @pytest.mark.integration
 @pytest.mark.parametrize('backend', BACKENDS)
-def test_a_traced_input_is_refused_naming_the_derivation(tmp_path, backend):
+def test_a_traced_input_is_refused_naming_the_derivation(tmp_path, request, backend):
+    if backend == 'aadc':
+        request.getfixturevalue('aadc_licensed')
     with pytest.raises(CAInputError, match=r"'drv/k' the protocol trace 'ramp'.*'tau_of_k'"
                                            r".*CellML derivation"):
         toy_param_id(tmp_path, backend, False, ['cell/u'], ((2.0,),), **_drives('drv/k'))
