@@ -8,6 +8,7 @@ import json
 import os
 import re
 import shutil
+import tempfile
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -16,6 +17,8 @@ from xml.etree import ElementTree as ET
 
 import numpy as np
 
+from libcuflynx.derivations.embed import RUNTIME_SUFFIX
+from libcuflynx.derivations.runtime import copy_python_derivations, runtime_file_for
 from libcuflynx.utilities.utility_funcs import change_parameter_values_and_save
 from libcuflynx.utilities.obs_data_helpers import DEFAULT_COST_TYPE as _DEFAULT_COST_TYPE
 
@@ -268,8 +271,28 @@ class OMEXArchiveParser:
             )
         else:
             shutil.copyfile(raw_model_path, final_model_path)
+        self._extract_python_derivations(final_model_path)
 
         return final_model_path
+
+    def _extract_python_derivations(self, model_path: str) -> None:
+        """Put the files the archive's model needs to run its python derivations beside
+        ``model_path``, its extracted copy. Running the model runs those functions."""
+        member = self.get_model_member()
+        folder = member.rpartition("/")[0]
+        with zipfile.ZipFile(self.archive_path) as archive, \
+                tempfile.TemporaryDirectory() as tmp:
+            for name in self.members:
+                if name == member or (name.startswith(folder and folder + "/")
+                                      and name.endswith((RUNTIME_SUFFIX, ".py"))):
+                    archive.extract(name, tmp)
+            source = os.path.join(tmp, *member.split("/"))
+            if os.path.isfile(runtime_file_for(source)):
+                copies = copy_python_derivations(source, model_path)
+                print("The model has python derivations: running it runs the archive's "
+                      + ", ".join(copies[1:]))
+            elif os.path.isfile(runtime_file_for(model_path)):
+                os.remove(runtime_file_for(model_path))  # another model's, extracted here before
 
     def build_default_params_for_id(self) -> List[Dict[str, object]]:
         input_by_id = {

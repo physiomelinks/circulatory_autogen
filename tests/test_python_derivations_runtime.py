@@ -2,8 +2,12 @@
 them beside the model, the simulation helper runs them whenever a parameter they read is set,
 and the gradient of a parameter they read is taken by finite differences.'''
 
+import copy
 import json
 import os
+import re
+import shutil
+import zipfile
 from types import SimpleNamespace
 
 import numpy as np
@@ -309,3 +313,185 @@ def test_derived_values_leave_the_prediction_best_fit_alone(tmp_path):
     param_id.output_dir = str(tmp_path)
     param_id.calibration_output_dir = str(tmp_path / 'elsewhere')
     assert param_id._best_fit() == pytest.approx([2.0, 3.0])
+
+
+SOLVERS = {'cellml': 'CVODE_myokit', 'python': 'solve_ivp', 'casadi_python': 'casadi_integrator',
+           'aadc_python': 'aadc_semi_implicit'}
+
+
+@pytest.fixture(scope='module')
+def generated_python(tmp_path_factory):
+    '''The model with C_T from a python derivation, generated as Python, CasADi and AADC
+    code.'''
+    folders = {}
+    for model_type in ('python', 'casadi_python', 'aadc_python'):
+        tmp_path = tmp_path_factory.mktemp(model_type)
+        resources, obs_path = _resources(tmp_path, DERIVATIONS)
+        folders[model_type] = _generate(dict(_config(resources, obs_path, tmp_path / 'generated'),
+                                             model_type=model_type, solver=SOLVERS[model_type]))
+    return folders
+
+
+def _initial_value(path, name):
+    text = open(path).read()
+    tag = next(t for t in re.findall(r'<variable\b[^>]*>', text)
+               if f'name="{name}"' in t and 'initial_value' in t)
+    return float(re.search(r'initial_value="([^"]*)"', tag).group(1))
+
+
+@pytest.mark.integration
+def test_the_generated_model_holds_the_derived_values(generated):
+    for name in (f'{PREFIX}_parameters.cellml', f'{PREFIX}_flat.cellml'):
+        assert _initial_value(os.path.join(generated, name),
+                              'C_T_systemic_T') == pytest.approx(_c_t(), rel=1e-12)
+
+
+@pytest.mark.integration
+def test_the_mark_is_not_a_parameter_and_only_a_model_with_python_derivations_has_it(
+        generated, tmp_path):
+    from libcuflynx.derivations.embed import RUNTIME_MARK
+    from libcuflynx.derivations.runtime import marked_derivations, python_derivation_files
+    for name in (f'{PREFIX}.cellml', f'{PREFIX}_flat.cellml'):
+        assert marked_derivations(os.path.join(generated, name)) == ['C_T']
+    for name in (f'{PREFIX}_parameters.cellml', f'{PREFIX}_parameters.json'):
+        assert RUNTIME_MARK not in open(os.path.join(generated, name)).read()
+    resources, obs_path = _resources(tmp_path)
+    (resources / f'{PREFIX}_derivations.json').unlink()
+    plain = _generate(_config(resources, obs_path, tmp_path / 'generated'))
+    for name in (f'{PREFIX}.cellml', f'{PREFIX}_flat.cellml'):
+        path = os.path.join(plain, name)
+        assert RUNTIME_MARK not in open(path).read()
+        assert python_derivation_files(path) == []
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize('name', [f'{PREFIX}.cellml', f'{PREFIX}_flat.cellml'])
+def test_a_model_without_its_python_derivations_file_is_refused(generated, tmp_path, name):
+    from libcuflynx.errors import CAInputError
+    from libcuflynx.solver_wrappers import get_simulation_helper
+    folder = str(tmp_path / 'copy')
+    shutil.copytree(generated, folder)
+    path = os.path.join(folder, name)
+
+    def helper():
+        return get_simulation_helper(path, 'CVODE_myokit', model_type='cellml', dt=0.01,
+                                     sim_time=0.1)
+
+    assert helper().python_derivations.start['C_T_systemic_T'] == pytest.approx(_c_t())
+    function = os.path.join(folder, 'derivations', 'C_T', 'capacitance.py')
+    os.rename(function, function + '.away')
+    with pytest.raises(CAInputError, match="derivation 'C_T' runs .*capacitance.py, which is "
+                                           "missing"):
+        helper()
+    os.rename(function + '.away', function)
+    os.remove(os.path.join(folder, f'{PREFIX}_python_derivations.json'))
+    with pytest.raises(CAInputError, match=rf'python derivations \(C_T\).*'
+                                           rf'{PREFIX}_python_derivations.json .*missing'):
+        helper()
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize('model_type', ['python', 'casadi_python', 'aadc_python'])
+def test_a_generated_python_model_names_its_python_derivations(generated_python, tmp_path,
+                                                               model_type):
+    from libcuflynx.derivations.runtime import python_derivation_files
+    from libcuflynx.errors import CAInputError
+    path = os.path.join(generated_python[model_type], PREFIX + '.py')
+    assert [os.path.basename(f) for f in python_derivation_files(path)] == \
+        [f'{PREFIX}_python_derivations.json', 'capacitance.py']
+    alone = str(tmp_path / (PREFIX + '.py'))
+    shutil.copyfile(path, alone)
+    with pytest.raises(CAInputError, match=r'(?i)python derivations \(C_T\)'):
+        python_derivation_files(alone)
+
+
+@pytest.mark.integration
+def test_a_copied_model_runs_with_the_files_listed_for_it(generated, tmp_path):
+    from libcuflynx.derivations.runtime import copy_python_derivations, python_derivation_files
+    from libcuflynx.solver_wrappers import get_simulation_helper
+    source = os.path.join(generated, f'{PREFIX}_flat.cellml')
+    assert [os.path.relpath(f, generated) for f in python_derivation_files(source)] == \
+        [f'{PREFIX}_python_derivations.json', os.path.join('derivations', 'C_T', 'capacitance.py')]
+    target = str(tmp_path / 'uploaded.cellml')
+    shutil.copyfile(source, target)
+    assert copy_python_derivations(source, target) == python_derivation_files(target)
+    helper = get_simulation_helper(target, 'CVODE_myokit', model_type='cellml', dt=0.01,
+                                   sim_time=0.1)
+    helper.set_param_vals(['derivation_C_T/k'], [0.25])
+    assert helper.python_derivations.values['C_T_systemic_T'] == pytest.approx(_c_t(k=0.25))
+    # a model without python derivations copied over it leaves none
+    (tmp_path / 'other.cellml').write_text('<model/>')
+    assert copy_python_derivations(str(tmp_path / 'other.cellml'), target) == []
+    assert not os.path.isfile(tmp_path / 'uploaded_python_derivations.json')
+
+
+@pytest.mark.unit
+def test_a_function_outside_the_models_folder_is_not_listed_for_copying(tmp_path):
+    from libcuflynx.derivations.runtime import python_derivation_files
+    from libcuflynx.errors import CAInputError
+    folder = tmp_path / 'model'
+    folder.mkdir()
+    (tmp_path / 'f.py').write_text('def double(inputs, units):\n    return {}\n')
+    (folder / 'm_python_derivations.json').write_text(json.dumps({'derivations': [
+        {'name': 'one', 'python': '../f.py:double', 'inputs': {'x': 'v/a'},
+         'outputs': {'y': 'v/b'}, 'units': {'x': 'm', 'y': 'm'}}]}))
+    with pytest.raises(CAInputError, match="not in the model's folder"):
+        python_derivation_files(str(folder / 'm.cellml'))
+
+
+@pytest.mark.integration
+def test_a_calibrated_model_holds_the_derived_values_and_runs_by_itself(generated, tmp_path):
+    from libcuflynx.derivations.runtime import marked_derivations
+    from libcuflynx.param_id.calibrated_model import write_calibrated_model
+    from libcuflynx.solver_wrappers import get_simulation_helper
+    info = {'param_names': [['derivation_C_T/k']]}
+    source, out = os.path.join(generated, PREFIX + '.cellml'), str(tmp_path / 'c.cellml')
+    write_calibrated_model(source, info, [0.25], out, derived={'systemic_T/C_T': _c_t(k=0.25)})
+    assert marked_derivations(out) == []
+    assert _initial_value(out, 'C_T_systemic_T') == pytest.approx(_c_t(k=0.25), rel=1e-12)
+    helper = get_simulation_helper(out, 'CVODE_myokit', model_type='cellml', dt=0.01, sim_time=0.1)
+    assert helper.run()
+    # derivations that were not evaluated at the fit are still named
+    with pytest.warns(UserWarning, match='runs only with their file'):
+        write_calibrated_model(source, info, [0.25], out)
+    assert marked_derivations(out) == ['C_T']
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize('with_files', [True, False])
+def test_an_omex_archive_brings_the_files_of_its_models_python_derivations(generated, tmp_path,
+                                                                           with_files):
+    from libcuflynx.derivations.runtime import python_derivation_files
+    from libcuflynx.errors import CAInputError
+    from libcuflynx.parsers.OMEXParsers import OMEXArchiveParser
+    source = os.path.join(generated, f'{PREFIX}_flat.cellml')
+    archive = tmp_path / 'm.omex'
+    with zipfile.ZipFile(archive, 'w') as z:
+        z.write(source, 'model/m.cellml')
+        z.writestr('model/simulation.json', '{}')
+        z.writestr('model/m.sedml', '<sedML xmlns="http://sed-ml.org/sed-ml/level1/version3"/>')
+        if with_files:
+            files = python_derivation_files(source)
+            z.write(files[0], 'model/m_python_derivations.json')
+            z.write(files[1], 'model/' + os.path.relpath(files[1], generated))
+    # another model's file, left by an earlier extraction under the same name
+    out = tmp_path / 'out'
+    out.mkdir()
+    (out / 'case_python_derivations.json').write_text('{"derivations": []}')
+    model = OMEXArchiveParser(str(archive)).extract_model(str(out), 'case')
+    if with_files:
+        assert [os.path.relpath(f, out) for f in python_derivation_files(model)] == \
+            ['case_python_derivations.json', os.path.join('derivations', 'C_T', 'capacitance.py')]
+    else:
+        with pytest.raises(CAInputError, match='case_python_derivations.json .*missing'):
+            python_derivation_files(model)
+
+
+@pytest.mark.integration
+def test_a_derivation_reading_a_computed_variable_is_told_to_be_a_module(tmp_path):
+    from libcuflynx.errors import CAInputError
+    derivations = copy.deepcopy(DERIVATIONS)
+    derivations['derivations'][0]['inputs']['q'] = {'parameter': 'systemic_T/u'}
+    resources, obs_path = _resources(tmp_path, derivations)
+    with pytest.raises((CAInputError, SystemExit), match='write the equations as a module'):
+        _generate(_config(resources, obs_path, tmp_path / 'generated'))
