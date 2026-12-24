@@ -432,6 +432,10 @@ class SimulationHelper(ExperimentTimeMixin):
 
         self._build_variable_maps()
         self._init_defaults()
+        # The model as loaded. A rebuilt simulation refreshes the defaults from a model that
+        # set_param_vals has written to; these stay.
+        self.loaded_states = list(self.default_states)
+        self.loaded_values = dict(self.default_values)
 
         self.last_log = None
         self._last_results_dict = None
@@ -1129,12 +1133,13 @@ class SimulationHelper(ExperimentTimeMixin):
         raise RuntimeError("Unable to determine time series key from Myokit log.")
 
     def get_default_param_vals(self, param_names):
-        """The model's values as loaded. On this backend get_init_param_vals already reads the
-        default_values snapshot rather than the live simulation, so the two agree -- but the name
-        says which is meant, and other backends do not have that property."""
-        return self.get_init_param_vals(param_names)
+        """The model's values as loaded, whatever set_param_vals or a warm-up has written since."""
+        return self._read_param_vals(param_names, self.loaded_states, self.loaded_values)
 
     def get_init_param_vals(self, param_names):
+        return self._read_param_vals(param_names, self.default_states, self.default_values)
+
+    def _read_param_vals(self, param_names, states, values):
         param_init = []
         for name_or_list in param_names:
             names = name_or_list if isinstance(name_or_list, list) else [name_or_list]
@@ -1142,10 +1147,10 @@ class SimulationHelper(ExperimentTimeMixin):
             for name in names:
                 kind, qname = self._resolve_name(name)
                 if kind == "state":
-                    vals.append(self.default_states[self.state_index[qname]])
+                    vals.append(states[self.state_index[qname]])
                 elif kind == "var":
-                    if qname in self.default_values:
-                        vals.append(self.default_values[qname])
+                    if qname in values:
+                        vals.append(values[qname])
                     else:
                         # fallback to first log value if available later
                         vals.append(self._extract(qname)[0] if self.last_log else 0.0)

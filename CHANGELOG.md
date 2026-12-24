@@ -71,6 +71,20 @@ next release; add to that section as you land a change.
 - A derivation input naming a parameter that no module of the model has and the parameters
   file does not give is now refused when the model is generated, naming it, instead of
   failing later as an unset value (#949).
+- **`null` in `params_to_change` is the parameter's own value**: the model's, or the calibrated
+  value when the parameter is calibrated or passed to the run, whatever an earlier run or
+  `set_param_vals` wrote. On a parameter a Python derivation sets it is the value the
+  derivation gives in that sub-experiment. On a state it is the starting value in the model file, even when the
+  constant that sets that start is changed or calibrated. Before, a `null` entry stopped the run
+  with an error on every backend. The `CVODE_myokit` sensitivity (FSA) gradient now refuses a
+  calibrated parameter that `params_to_change` sets to a number, where it gave a wrong, non-zero
+  gradient. AADC's forward run still does not carry the state across sub-experiments (#943).
+- A Python derivation's input or output may be named as the generated model names it
+  (`parameters/k_derivation_C_T`, `parameters_global/G`) in `set_param_vals`, `params_to_change`
+  and `params_for_id`. Before, setting an input by that name did not run the derivation, with no
+  warning: the model kept the output's old value.
+- A parameter with a `modifier` can be calibrated with the `solve_ivp`, `CVODE_libopencor` and
+  AADC solvers, which refused it.
 - Generation failed with `UnboundLocalError` for a module whose CellML file has a comment
   containing the word "component" above its first component (#946). The header is now
   skipped up to the first `<component name`.

@@ -21,6 +21,9 @@ BACKENDS = {
                                                       'atol': 1e-9, 'max_step_size': 0.05}),
     'aadc': ('aadc_semi_implicit', 'aadc_python', {'method': 'bdf_newton'}),
 }
+#: the batched C solvers, for the tests that name them
+BATCHED = {'cvodes_batched': ('CVODES_batched_c', 'cellml', {'rtol': 1e-9, 'atol': 1e-9}),
+           'be_batched': ('BE_batched_c', 'cellml', {})}
 
 
 def _variable(name, initial=None, public=False):
@@ -33,33 +36,47 @@ def _equation(left, right):
     return f'<math {MATHML}><apply><eq/>{left}{right}</apply></math>'
 
 
-def _connection(one, two, name):
-    return (f'<connection component_1="{one}" component_2="{two}">'
-            f'<map_variables variable_1="{name}" variable_2="{name}"/></connection>')
+def _connection(one, two, *pairs):
+    '''``pairs``: (the name in ``one``, the name in ``two``) of each connected variable.'''
+    maps = ''.join(f'<map_variables variable_1="{a}" variable_2="{b}"/>' for a, b in pairs)
+    return f'<connection component_1="{one}" component_2="{two}">{maps}</connection>'
 
 
-def toy_model(folder, backend, coupled):
-    '''Write the toy model for ``backend`` in ``folder``; its path.'''
+def toy_model(folder, backend, coupled, hoisted=False):
+    '''Write the toy model for ``backend`` in ``folder``; its path. ``hoisted`` (not coupled):
+    the parameters' values are in one component, as ``parameters/k_drv``, ``parameters/q_drv``
+    and ``parameters/tau_cell``, connected to ``drv`` and ``cell``, as a generated model has
+    them.'''
     def rate(state):
         return f'<apply><diff/><bvar><ci>t</ci></bvar><ci>{state}</ci></apply>'
     product = '<apply><times/><ci>k</ci><ci>q</ci></apply>'
     cell = (_variable('t', public=True) + _variable('u', 1) + _variable('x_init', 1)
-            + _variable('x', 'x_init') + _variable('tau', None if coupled else 2.0, public=True)
+            + _variable('x', 'x_init')
+            + _variable('tau', None if coupled or hoisted else 2.0, public=True)
             + _equation(rate('x'), '<apply><minus/><ci>u</ci><apply><divide/><ci>x</ci>'
                                    '<ci>tau</ci></apply></apply>'))
     # without the coupling a state of its own keeps k and q constants of the model
-    drv = _variable('k', 1) + _variable('q', 2) + (
+    drv = (_variable('k', None if hoisted else 1, public=hoisted)
+           + _variable('q', None if hoisted else 2, public=hoisted)) + (
         _variable('tau', public=True) + _equation('<ci>tau</ci>', product) if coupled else
         _variable('t', public=True) + _variable('unused', 0) + _equation(rate('unused'), product))
-    connections = _connection('environment', 'cell', 't') + (
-        _connection('drv', 'cell', 'tau') if coupled else _connection('environment', 'drv', 't'))
+    connections = _connection('environment', 'cell', ('t', 't')) + (
+        _connection('drv', 'cell', ('tau', 'tau')) if coupled else
+        _connection('environment', 'drv', ('t', 't')))
+    parameters = ''
+    if hoisted:
+        parameters = '<component name="parameters">' + ''.join(
+            _variable(name, value, public=True)
+            for name, value in (('k_drv', 1), ('q_drv', 2), ('tau_cell', 2.0))) + '</component>'
+        connections += _connection('parameters', 'cell', ('tau_cell', 'tau')) + _connection(
+            'parameters', 'drv', ('k_drv', 'k'), ('q_drv', 'q'))
     path = os.path.join(str(folder), 'toy.cellml')
     with open(path, 'w') as f:
         f.write('<?xml version="1.0"?><model xmlns="http://www.cellml.org/cellml/2.0#" '
                 f'name="toy"><component name="environment">{_variable("t", public=True)}'
                 f'</component><component name="cell">{cell}</component>'
-                f'<component name="drv">{drv}</component>{connections}</model>')
-    model_type = BACKENDS[backend][1]
+                f'<component name="drv">{drv}</component>{parameters}{connections}</model>')
+    model_type = {**BACKENDS, **BATCHED}[backend][1]
     if model_type != 'cellml':
         from libcuflynx.generators.PythonGenerator import PythonGenerator
         path = PythonGenerator(path, output_dir=str(folder), module_name='toy',
@@ -77,14 +94,14 @@ def toy_model(folder, backend, coupled):
 
 
 def toy_param_id(folder, backend, coupled, calibrated, sim_times=((1.0,),), do_ad=False,
-                 **protocol):
+                 hoisted=False, **protocol):
     '''The calibration engine (``CVS0DParamID.param_id``) of the toy model: ``calibrated`` names
     its parameters, the mean of ``x`` over each sub-experiment is compared with 3 (std 0.5), and
     ``protocol`` adds to protocol_info.'''
     from libcuflynx.param_id.paramID import CVS0DParamID
     folder = os.path.join(str(folder), 'coupled' if coupled else 'python')
     os.makedirs(folder)
-    solver, model_type, solver_info = BACKENDS[backend]
+    solver, model_type, solver_info = {**BACKENDS, **BATCHED}[backend]
     items = [{'data_item_name': f'x_{e}_{s}', 'data_type': 'constant', 'operation': 'mean',
               'operands': ['cell/x'], 'unit': DIMENSIONLESS, 'weight': 1.0, 'value': 3.0,
               'std': 0.5, 'experiment_idx': e, 'subexperiment_idx': s,
@@ -102,7 +119,7 @@ def toy_param_id(folder, backend, coupled, calibrated, sim_times=((1.0,),), do_a
         with open(os.path.join(folder, name), 'w') as f:
             json.dump(document, f)
     return CVS0DParamID(
-        toy_model(folder, backend, coupled), model_type, 'genetic_algorithm', False, 'toy',
+        toy_model(folder, backend, coupled, hoisted), model_type, 'genetic_algorithm', False, 'toy',
         params_for_id_path=os.path.join(folder, 'params.json'),
         param_id_obs_path=os.path.join(folder, 'obs.json'), sim_time=2.0, pre_time=0.0,
         solver_info={'solver': solver, **solver_info}, dt=0.01, do_ad=do_ad, DEBUG=False,

@@ -114,6 +114,19 @@ is mainly used to simulate for an amout of time to reach steady state or periodi
 - **offline_pre_time** (optional): A single scalar, in seconds. Before any experiment runs, the solver performs one **unlogged** warmup integration for this duration, then stores the end state as the default state used when `reset_states()` is called at the start of each experiment. Use this to separate a long steady-state or periodic warmup from the logged **pre_times** phase. Calibration runs it once, before the first evaluation, and every evaluation starts from its end state. Supported by the `CVODE_myokit`, `CVODE_libopencor`, `casadi_python`, `python` (`solve_ivp`) and `aadc_python` backends; an emulator ignores it (its training already covered the warmup) and an `external_python` model raises, because its `run()` always starts from the initial condition. A traced input (`protocol_traces` / `protocol_shapes`) is held at its value at the start of experiment 0 during this warmup. It cannot be combined with a calibration parameter that sets a state's initial value: the frozen state would not move with that parameter, so the run stops with `OFFLINE_PRE_TIME_INIT_STATE_ERROR` (reformulate in terms of a constant parameter, e.g. total volume rather than initial LV volume). Example: `offline_pre_time: 19.0` with `pre_times: [1.0]` gives 20 s of total warmup before the first logged segment, equivalent to `pre_times: [20.0]` without `offline_pre_time`.
 - **sim_times**: The length in time of each subexperiment. shape=(number of experiments, number of subexperiments) -- Note: the shape isn't completely correct here, the number of subexperiments can be different for each experiment
 - **params_to_change**: A dictionary where the key is a parameter name and the entry is the assigned value of that parameter in each (experiment_idx, subexperiment_idx).
+An entry can be `null`: that sub-experiment uses the parameter's own value, the model's, or the
+value being calibrated when the parameter is calibrated. `{"heart/k": [[2.0, null]]}` sets `k` to
+2 in the first sub-experiment and back to its model (or calibrated) value in the second. The
+model's value is the one in the model file: a value a script wrote with `set_param_vals` before
+the run is not used, but one passed to the run (`id_param_names`, `id_param_vals`) is. `null` on a
+parameter a Python derivation sets is what the derivation gives from the values of that
+sub-experiment. `null` on a
+state is its starting value in the model file, also after an `offline_pre_time` warm-up or when the
+constant that sets that start (e.g. `q_init`) is changed or calibrated: such an experiment does not
+depend on the constant, so a calibration ignores it there. To start from the constant's value,
+leave the state out of `params_to_change`. A
+calibrated parameter set to a number gets gradient 0 in that sub-experiment; the `CVODE_myokit`
+sensitivity (FSA) gradient refuses such a run instead, as it cannot yet zero it.
 - **params_to_change_factors** (optional, calibration workflow steps only): The same shape as
 `params_to_change`, each entry a number that multiplies the value the step's model gives that
 parameter -- see [Protocol factors](#protocol-factors).

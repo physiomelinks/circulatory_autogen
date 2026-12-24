@@ -12,6 +12,41 @@ from libcuflynx.protocol_runners.protocol_runner instead.
 
 import numpy as np
 
+from libcuflynx.solver_wrappers.param_grouping import pair_names_with_values
+
+
+def null_keys(params_to_change):
+    """The params_to_change keys given null (the model's value) in any sub-experiment."""
+    return [k for k, rows in (params_to_change or {}).items()
+            if any(v is None for row in rows for v in row)]
+
+
+def model_values(sim_helper, keys, id_param_names=None, id_param_vals=None):
+    """{key: the value null stands for}: the calibrated value of a key ``id_param_names``
+    names; None for a parameter a python derivation sets, which ``set_param_vals`` then takes from
+    the derivation; else the model's value as loaded, whatever a protocol or set_param_vals has
+    since written to ``sim_helper``."""
+    vals = dict(zip(keys, sim_helper.get_default_param_vals(list(keys))))
+    runtime = getattr(sim_helper, 'python_derivations', None)
+    if runtime is not None:
+        vals.update((k, None) for k in keys if runtime.key(k) in runtime.outputs)
+    if id_param_names is not None and id_param_vals is not None:
+        for names, val in zip(id_param_names, id_param_vals):
+            for name, v in pair_names_with_values(names, val, 'params_to_change null'):
+                if name in vals:
+                    vals[name] = v
+    return vals
+
+
+def protocol_values(params_to_change, exp_idx, sub_idx, null_values):
+    """Each params_to_change key's value in one sub-experiment, null replaced by
+    ``null_values[key]``."""
+    vals = []
+    for k, rows in params_to_change.items():
+        v = rows[exp_idx][sub_idx]
+        vals.append(null_values[k] if v is None else v)
+    return vals
+
 
 class ProtocolExecutor:
     """
@@ -114,11 +149,18 @@ class ProtocolExecutor:
         results_by_sub = {}
         extra_by_sub = {}
         t_by_exp = [None] * num_experiments
+        nulls = null_keys(params_to_change)
+        # A backend that differentiates the run (CasADi) keeps a calibrated key symbolic in a
+        # sub-experiment where it is null; elsewhere its params_to_change value is a number.
+        note_nulls = getattr(self.sim_helper, 'set_protocol_model_value_keys', None)
 
         for exp_idx in range(num_experiments):
             if exp_idx not in run_set:
                 continue
 
+            null_values = {}
+            if nulls:
+                null_values = model_values(self.sim_helper, nulls, id_param_names, id_param_vals)
             if id_param_names is not None and id_param_vals is not None:
                 self.sim_helper.set_param_vals(id_param_names, id_param_vals)
             self.sim_helper.reset_states()
@@ -147,12 +189,15 @@ class ProtocolExecutor:
                     # state the previous one evolved into and break continuity -- so the flag is
                     # off there. A params_to_change entry naming a state directly is therefore
                     # only honoured in the first sub-experiment and raises after that.
+                    # null is the model's value: the calibrated value when the key is calibrated.
                     self.sim_helper.set_param_vals(
                         list(params_to_change.keys()),
-                        [params_to_change[k][exp_idx][sub_idx]
-                         for k in params_to_change],
+                        protocol_values(params_to_change, exp_idx, sub_idx, null_values),
                         change_states=(sub_idx == 0),
                     )
+                    if note_nulls is not None:
+                        note_nulls({k for k in nulls
+                                    if params_to_change[k][exp_idx][sub_idx] is None})
 
                 success = self.sim_helper.run()
                 is_last_sub = (sub_idx == num_sub_per_exp[exp_idx] - 1)
