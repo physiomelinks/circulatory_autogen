@@ -65,3 +65,17 @@ def test_downstream_follows_a_chain_of_derivations(tmp_path):
     assert runtime.downstream(['m/a']) == {'b_m', 'c_m'}
     assert runtime.downstream(['m/d']) == {'e_m'}
     assert runtime.downstream([]) == set()
+
+
+@pytest.mark.integration
+def test_a_simulated_cost_after_a_gradient(tmp_path):
+    '''The finite differences simulate after the CasADi functions were built: the helper then
+    runs with numbers, whatever the CasADi version (the lowest allowed one refuses to turn a
+    symbol into a number).'''
+    coupled, python = _engines(tmp_path, 'casadi', 'two experiments')
+    for engine in (coupled, python):
+        for point in map(np.array, POINTS):
+            expected = float(engine.get_cost(point))
+            engine.get_gradient(point)
+            assert float(np.ravel(engine.get_cost_from_params(point))[0]) == pytest.approx(
+                expected, rel=1e-5)

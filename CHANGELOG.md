@@ -13,6 +13,9 @@ next release; add to that section as you land a change.
   sensitivity analysis and the Laplace approximation use. The derived value now follows the
   calibrated ones, and those sensitivities are taken by finite differences. Rerun such an
   analysis (#1030).
+- With a CasADi model, `get_cost_from_params` returned `nan` once the same engine had computed a
+  gradient or `get_cost` (#980). It now returns the simulated cost. Gradient-based calibrations
+  take theirs from `get_cost`, which was right.
 - On the `solve_ivp`, `casadi_python` and `aadc_python` backends, a python derivation's output
   went back to the parameters file's stored value after each experiment, so every cost after the
   first could be wrong, with no warning. It now keeps the derived value. Rerun a calibration,
