@@ -123,6 +123,9 @@ next release; add to that section as you land a change.
 - `BE_batched_c` and `CVODES_batched_c` compute a power with an integer exponent from 1 to 16 by
   multiplications, which is faster for models with Hill terms, also when the exponent is a
   parameter. The values can differ from before in their last bits.
+- `BE_batched_c` skips the zeros of the LU factors when it solves for a Newton step, so a model with
+  many states in one block runs faster (a neonatal circulation model by about 30%). Results are
+  bit-identical.
 
 ### Fixed
 
