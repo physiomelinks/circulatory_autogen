@@ -14,6 +14,16 @@ CASES = {
     'the other input set by params_to_change': (
         ['drv/q', 'cell/u'], ((1.0, 1.0), (1.0, 1.0)),
         {'params_to_change': {'drv/k': [[1.0, 3.0], [2.0, 0.5]]}}),
+    # null is the model's value: the calibrated one for a calibrated parameter
+    'the calibrated input null': (
+        ['drv/k', 'cell/u'], ((1.0, 1.0), (1.0, 1.0)),
+        {'params_to_change': {'drv/k': [[None, None], [None, None]]}}),
+    'the calibrated input null in some sub-experiments': (
+        ['drv/k', 'cell/u'], ((1.0, 1.0), (1.0, 1.0)),
+        {'params_to_change': {'drv/k': [[None, 3.0], [2.0, None]]}}),
+    'the other input null in some sub-experiments': (
+        ['drv/q', 'cell/u'], ((1.0, 1.0), (1.0, 1.0)),
+        {'params_to_change': {'drv/k': [[None, 3.0], [2.0, None]]}}),
 }
 POINTS = [(3.0, 1.0), (1.5, 2.0), (3.0, 1.0)]
 
@@ -32,6 +42,8 @@ def test_cost_and_gradient(tmp_path, request, backend, case):
         request.getfixturevalue('aadc_licensed')
         if case != 'one run':
             pytest.skip('the AADC gradient takes one experiment of one sub-experiment')
+    if backend == 'myokit' and case == 'the calibrated input null in some sub-experiments':
+        pytest.skip('the Myokit gradient refuses a calibrated parameter set to a number')
     coupled, python = _engines(tmp_path, backend, case)
     for point in map(np.array, POINTS):
         assert float(python.get_cost(point)) == pytest.approx(float(coupled.get_cost(point)),
