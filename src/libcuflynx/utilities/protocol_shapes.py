@@ -433,3 +433,21 @@ def validate_trace_references(protocol_info):
             + "\n".join(missing)
             + f"\nDefined names: {sorted(known) if known else 'none'}"
         )
+
+
+def traced_parameter_names(protocol_info):
+    """The params_to_change keys given a trace name in any sub-experiment, in key order."""
+    if not isinstance(protocol_info, dict):
+        return []
+    return [param for param, value in (protocol_info.get("params_to_change") or {}).items()
+            if _string_leaves(value)]
+
+
+def first_traced_values(protocol_info):
+    """{name: value} of each traced input at the start of experiment 0, where an
+    ``offline_pre_time`` warm-up holds it: a trace's first value, the number, or None for null."""
+    traces = (protocol_info or {}).get("protocol_traces") or {}
+    first = {name: protocol_info["params_to_change"][name][0][0]
+             for name in traced_parameter_names(protocol_info)}
+    return {name: float(traces[value]["values"][0]) if isinstance(value, str) else value
+            for name, value in first.items()}

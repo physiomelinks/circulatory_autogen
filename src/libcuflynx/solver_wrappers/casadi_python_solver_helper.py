@@ -23,7 +23,7 @@ from .name_resolver import VariableNameResolver
 from libcuflynx.solver_wrappers.computed_states import computed_initial_states, initial_value_links
 from libcuflynx.solver_wrappers.param_grouping import pair_names_with_values
 from libcuflynx.solver_wrappers.experiment_time import ExperimentTimeMixin
-from libcuflynx.utilities.protocol_shapes import materialise_shapes
+from libcuflynx.utilities.protocol_shapes import first_traced_values, materialise_shapes
 
 #: The SUNDIALS methods, integrated once over the whole output grid (see _run_sundials_grid).
 _GRID_METHODS = ('cvodes', 'idas')
@@ -1356,12 +1356,17 @@ class SimulationHelper(ExperimentTimeMixin):
 
     # ---- reset helpers ----
     def run_offline_pre_and_set_default_state(self, offline_pre_time):
-        """Run unlogged warmup once; use end state as default for reset_states()."""
+        """Run unlogged warmup once; use end state as default for reset_states(). Traced inputs
+        hold experiment 0's first value."""
         offline_pre_time = float(offline_pre_time)
         if offline_pre_time <= 0:
             return
         self._start_offline_warm_up()
         self._do_ad = False
+        held = {name: value for name, value in first_traced_values(self.protocol_info).items()
+                if value is not None}  # null is the model's value
+        own = self.get_init_param_vals(list(held))
+        self.set_param_vals(list(held), list(held.values()), change_states=False)
         self.update_times(self.dt, 0.0, offline_pre_time, 0.0)
         success = self.run()
         if not success:
@@ -1370,7 +1375,7 @@ class SimulationHelper(ExperimentTimeMixin):
         self.default_state_inits = copy.copy(self.states)
         self._has_run = False
         self.states = copy.copy(self.default_state_inits)
-        self.model.compute_computed_constants(self.variables_model)
+        self.set_param_vals(list(held), own, change_states=False)
         # Runs now start from the warm-up's end state, not from the init parameters or the
         # constants a state is computed from (which x0_symb otherwise follows).
         self._x0_symb_pristine = self.x0_symb = self.states_symb
