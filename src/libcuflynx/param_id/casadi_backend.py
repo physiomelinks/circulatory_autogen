@@ -106,11 +106,11 @@ def functions_cache_key(pid, param_names, get_all_series):
     """
     pnames = tuple(n[0] if isinstance(n, (list, tuple)) else n for n in param_names)
     proto = pid.protocol_info or {}
-    # A python derivation's outputs that also depend on params_to_change are numbers in the graph
+    # A python derivation's outputs that params_to_change sets or changes are numbers in the graph
     # (``_frozen_variables_symb``), so there the values of its calibrated inputs are in the key.
     derived_from = None
     runtime = getattr(pid.sim_helper, 'python_derivations', None)
-    if runtime is not None and runtime.downstream(proto.get('params_to_change') or {}):
+    if runtime is not None and runtime.changed_by(proto.get('params_to_change') or {}):
         derived_from = tuple(
             float(value) for name, value in zip(flatten_entries(pid.param_id_info)[0],
                                                 pid.sim_helper.variables_subset)
