@@ -181,7 +181,7 @@ def test_a_parameter_that_sets_an_initial_state_is_refused_as_in_calibration(run
 def test_the_batched_solvers_refuse_a_warm_up_by_name(backend, runner, tmp_path):
     """In a calibration and in a protocol run; the runner then runs without it (#1054)."""
     refused = pytest.raises(CAInputError,
-                            match=f'{SOLVERS[backend][0]} does not support offline_pre_time')
+                            match=f'{SOLVERS[backend][0]} does not support offline_pre_time.*its own parameter values')
     with refused:
         toy_param_id(tmp_path / 'calibration', backend, True, ['drv/k'], offline_pre_time=1.0)
     with refused:
