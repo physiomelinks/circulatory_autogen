@@ -212,7 +212,9 @@ def test_the_parser_hands_the_entries_to_the_protocol():
     (lambda d: d.reverse(), 'not an earlier derived series'),
     (lambda d: d.append({'name': 'far_mean', 'operation': 'mean', 'operands': ['cab/far']}),
      'already used'),
-    (lambda d: d.append({'name': 'x', 'operation': 'mean', 'operands': []}), 'derived_series'),
+    (lambda d: d.insert(0, {'name': 'x', 'operation': 'weighted_sum', 'operands': ['cab/far'],
+                            'operation_kwargs': {'weights': [1.0, 'speed']}}),
+     'not an earlier derived series'),
     (lambda d: d.append({'name': 'x', 'operation': 'mean', 'operands': ['a'], 'typo': 1}),
      'derived_series'),
 ])
@@ -542,6 +544,35 @@ def test_casadi_symbolic_cost_refuses_reject_if_true_and_best_fit_errors_simulat
     assert np.isfinite(made.param_id.get_cost_from_params(p))
     paths = made.save_best_fit_errors(p)
     assert paths and all(os.path.isfile(path) for path in paths.values())
+
+
+@pytest.mark.integration
+@pytest.mark.solver
+def test_casadi_symbolic_cost_names_a_numpy_only_operation(temp_output_dir):
+    from libcuflynx.generators.PythonGenerator import PythonGenerator
+    model = PythonGenerator(os.path.join(_INPUTS, 'Lotka_Volterra_forced.cellml'),
+                            output_dir=str(temp_output_dir), module_name='lv_numpy_only',
+                            casadi_compat=True).generate()
+    info = {'solver': 'casadi_integrator', 'method': 'cvodes', 'max_step_size': 0.05}
+    pid = _lv_kwarg_param_id(temp_output_dir, model, 'casadi_python', info, False)
+    p = np.array([5.0, 0.2, 0.2, 3.0])
+    for operation, operands, kwargs in (
+            ('arrival_slope', [_LV + '*', 'time'], {'dx': 1.0}),
+            ('gaussian_delay_convolution', [_LV + 'x', 'time'],
+             {'delays': [_LV + 'gamma'], 'cvs': [0.2]}),
+            ('weighted_sum', [_LV + 'x'], {'weights': [2.0]})):
+        pid.protocol_info['derived_series'] = [
+            {'name': 'dx', 'operation': operation, 'operands': operands,
+             'operation_kwargs': kwargs}]
+        with pytest.raises(CAInputError, match=f"derived series 'dx'.*'{operation}'.*symbolic "
+                                               f"cost.*gradient-free"):
+            pid.get_cost_ca(p)
+    # a mistake in an entry is not blamed on CasADi
+    pid.protocol_info['derived_series'] = [
+        {'name': 'dx', 'operation': 'expression', 'operands': [],
+         'operation_kwargs': {'expr': 'g * q', 'g': _LV + 'gamma'}}]
+    with pytest.raises(CAInputError, match="derived series 'dx'.*'q' has no value here"):
+        pid.get_cost_ca(p)
 
 
 @pytest.mark.unit

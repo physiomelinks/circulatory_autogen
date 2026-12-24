@@ -1393,47 +1393,20 @@ def eval_prior_default(expr, bounds=None, params=None):
     chose, which is how "the centre of the range" and the value actually used drift
     apart.
 
-    Deliberately tiny: names (min/max/other params), numbers, and arithmetic. No
-    calls, no attributes, no comprehensions -- these come from CA's own schema, but
-    an evaluator that can only do arithmetic cannot become something else later.
+    Names (min/max/other params), numbers and arithmetic only (``eval_arithmetic``).
     Returns None when a name it needs is unavailable (an unbounded row has no max).
     """
-    import ast as _ast
+    from libcuflynx.utilities.arithmetic import eval_arithmetic
 
-    names = dict(bounds or {})
-    names.update({k: v for k, v in (params or {}).items() if v is not None})
-
-    def _ev(node):
-        if isinstance(node, _ast.Expression):
-            return _ev(node.body)
-        if isinstance(node, _ast.Constant):
-            if isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
-                return float(node.value)
-            raise ValueError('non-numeric constant')
-        if isinstance(node, _ast.Name):
-            if node.id not in names or names[node.id] is None:
-                raise KeyError(node.id)
-            return float(names[node.id])
-        if isinstance(node, _ast.UnaryOp) and isinstance(node.op, (_ast.UAdd, _ast.USub)):
-            v = _ev(node.operand)
-            return v if isinstance(node.op, _ast.UAdd) else -v
-        if isinstance(node, _ast.BinOp) and isinstance(
-                node.op, (_ast.Add, _ast.Sub, _ast.Mult, _ast.Div)):
-            a, b = _ev(node.left), _ev(node.right)
-            if isinstance(node.op, _ast.Add):
-                return a + b
-            if isinstance(node.op, _ast.Sub):
-                return a - b
-            if isinstance(node.op, _ast.Mult):
-                return a * b
-            if b == 0:
-                raise ZeroDivisionError
-            return a / b
-        raise ValueError(f'unsupported expression node {type(node).__name__}')
-
+    names = {}
+    for key, val in [*(bounds or {}).items(), *(params or {}).items()]:
+        try:
+            names[key] = float(val)
+        except (TypeError, ValueError):
+            pass   # None or not a number: an expression naming it has no default
     try:
-        value = _ev(_ast.parse(str(expr), mode='eval'))
-    except (KeyError, ZeroDivisionError, ValueError, SyntaxError, TypeError):
+        value = eval_arithmetic(expr, names)
+    except CAInputError:
         return None
     return value if np.isfinite(value) else None
 

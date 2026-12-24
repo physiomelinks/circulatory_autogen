@@ -38,6 +38,10 @@ next release; add to that section as you land a change.
   Myokit forward sensitivities and AADC refuse a cost that reads a derived series. Emulators
   learn items that read derived series like any other (training simulates the model); they
   cannot apply `reject_if_true`, and training warns when an entry has it (#931).
+- Built-in operations for derived series: `expression` (arithmetic on parameters and earlier
+  entries), `arrival_slope` (1 / conduction velocity along a cable), `gaussian_delay_convolution`
+  (a signal spread by Gaussian conduction delays, legs in series) and `weighted_sum`. A derived
+  series's operands may be empty, and its kwargs may be lists of names (#937).
 - A 1D PDE can be a module of a C++ model (`model_type: cpp`): a module config entry with
   `"module_format": "pde"` names a PDE definition (`<name>_pde.json`, schema
   `pde_definition.schema.json`), discretised by finite differences (or, on its own, by finite
