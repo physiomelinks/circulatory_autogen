@@ -24,6 +24,25 @@ CASES = {
     'the other input null in some sub-experiments': (
         ['drv/q', 'cell/u'], ((1.0, 1.0), (1.0, 1.0)),
         {'params_to_change': {'drv/k': [[None, 3.0], [2.0, None]]}}),
+    # null on the derivation's output is what the derivation gives; the model's file has 2
+    'the output null': (
+        ['drv/k', 'cell/u'], ((1.0, 1.0), (1.0, 1.0)),
+        {'params_to_change': {'cell/tau': [[None, None], [None, None]]}}),
+    'the output null in some sub-experiments': (
+        ['drv/k', 'cell/u'], ((1.0, 1.0), (1.0, 1.0)),
+        {'params_to_change': {'cell/tau': [[None, 3.0], [2.0, None]]}}),
+    # k is 3 in both sub-experiments, so setting it does not change it in the second
+    'the output null, an input set': (
+        ['drv/q', 'cell/u'], ((1.0, 1.0),),
+        {'params_to_change': {'cell/tau': [[None, None]], 'drv/k': [[3.0, 3.0]]}}),
+}
+# the coupled model has no parameter tau = k q (q is 2): the k that gives the same tau
+COUPLED = {
+    'the output null': {},
+    'the output null in some sub-experiments': {
+        'params_to_change': {'drv/k': [[None, 1.5], [1.0, None]]}},
+    'the output null, an input set': {
+        'params_to_change': {'drv/k': [[3.0, 3.0]]}},
 }
 POINTS = [(3.0, 1.0), (1.5, 2.0), (3.0, 1.0)]
 
@@ -31,7 +50,8 @@ POINTS = [(3.0, 1.0), (1.5, 2.0), (3.0, 1.0)]
 def _engines(tmp_path, backend, case):
     calibrated, sim_times, protocol = CASES[case]
     return [toy_param_id(tmp_path, backend, coupled, calibrated, sim_times, do_ad=True,
-                         **protocol) for coupled in (True, False)]
+                         **(COUPLED.get(case, protocol) if coupled else protocol))
+            for coupled in (True, False)]
 
 
 @pytest.mark.integration
@@ -42,7 +62,8 @@ def test_cost_and_gradient(tmp_path, request, backend, case):
         request.getfixturevalue('aadc_licensed')
         if case != 'one run':
             pytest.skip('the AADC gradient takes one experiment of one sub-experiment')
-    if backend == 'myokit' and case == 'the calibrated input null in some sub-experiments':
+    if backend == 'myokit' and case in ('the calibrated input null in some sub-experiments',
+                                        'the output null in some sub-experiments'):
         pytest.skip('the Myokit gradient refuses a calibrated parameter set to a number')
     coupled, python = _engines(tmp_path, backend, case)
     for point in map(np.array, POINTS):
@@ -68,6 +89,34 @@ def test_observable_sensitivities(tmp_path, backend, case):
         for observable, row in expected.items():
             assert abs(row['drv/k']) > 1e-3
             assert found[observable] == pytest.approx(row, rel=2e-3)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize('case', COUPLED)
+@pytest.mark.parametrize('backend', ['casadi', 'myokit', 'solve_ivp'])
+def test_the_costs_with_a_null_output_agree(tmp_path, backend, case):
+    calibrated, sim_times, protocol = CASES[case]
+    coupled, python = [
+        toy_param_id(tmp_path, backend, c, calibrated, sim_times, do_ad=backend == 'casadi', **p)
+        for c, p in ((True, COUPLED[case]), (False, protocol))]
+    for point in map(np.array, POINTS):
+        expected = float(np.ravel(coupled.get_cost_from_params(point))[0])
+        for cost in (python.get_cost, python.get_cost_from_params, python.get_cost):
+            assert float(np.ravel(cost(point))[0]) == pytest.approx(expected, rel=1e-5)
+
+
+@pytest.mark.unit
+def test_an_output_given_null_is_derived_again_with_the_chain_that_reads_it(tmp_path):
+    from test_python_derivations_runtime import _runtime
+
+    def entry(name, x, y):
+        return {'name': name, 'python': 'f.py:double', 'inputs': {'x': x}, 'outputs': {'y': y},
+                'units': {'x': 'dimensionless', 'y': 'dimensionless'}}
+    runtime = _runtime(tmp_path, [entry('a', 'm/a', 'm/b'), entry('b', 'm/b', 'm/c')])
+    assert runtime.update(['m/b'], [5.0]) == (['m/c'], [10.0])
+    # no input changed since, and b is derived from a = 1 again, then c from b
+    assert runtime.update([], [], derive={'b_m'}) == (['m/b', 'm/c'], [2.0, 4.0])
+    assert runtime.changed_by(['m/b']) == {'b_m', 'c_m'}
 
 
 @pytest.mark.unit
