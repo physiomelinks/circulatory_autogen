@@ -81,6 +81,55 @@ def build_library(model_dir, build_dir=None, cmake_args=(), verbose=False, targe
     return path
 
 
+def lock_file(f):
+    """An exclusive lock on open file ``f`` until it is closed: flock on POSIX, a one-byte region lock on Windows."""
+    try:
+        import fcntl
+    except ImportError:
+        import msvcrt
+        f.seek(0)
+        while True:
+            try:
+                msvcrt.locking(f.fileno(), msvcrt.LK_LOCK, 1)   # retries for ~10 s, then raises
+                return
+            except OSError:
+                continue
+    fcntl.flock(f, fcntl.LOCK_EX)
+
+
+def capi_library(model_dir, build=True, build_dir=None, verbose=False):
+    '''The path of the model's C interface library, built first (when ``build``) if it is missing or older
+    than the model's sources. A lock file in the model's folder lets one process build while others wait.'''
+    build_dir = build_dir or os.path.join(model_dir, 'build')
+    with open(os.path.join(model_dir, '.capi_build.lock'), 'a+') as lock:
+        lock_file(lock)
+        path = _library_path(build_dir)
+        if build and (path is None or _sources_newer_than(model_dir, path)):
+            path = build_library(model_dir, build_dir, verbose=verbose)
+    if path is None:
+        raise Model0dError(f'No {LIB_TARGET} library in {build_dir}: build it '
+                           f'(cmake -S {model_dir} -B {build_dir} && cmake --build {build_dir} --config Release).')
+    return path
+
+
+def declare_calibration_functions(lib):
+    '''Declare the C interface's whole-run functions (cf_run and what it needs) on the loaded ``lib``.'''
+    c, p = ctypes, ctypes.c_void_p
+    for name, args, res in [
+            ('cf_api_version', [], c.c_int), ('cf_last_error', [], c.c_char_p),
+            ('cf_create', [c.c_char_p], p), ('cf_destroy', [p], None),
+            ('cf_n_states', [], c.c_int), ('cf_state_name', [c.c_int], c.c_char_p),
+            ('cf_n_constants', [], c.c_int), ('cf_constant_name', [c.c_int], c.c_char_p),
+            ('cf_set_constant', [p, c.c_int, c.c_double], c.c_int),
+            ('cf_get_constant', [p, c.c_int], c.c_double),
+            ('cf_default_states', [p, p, c.c_int], c.c_int),
+            ('cf_set_initial_states', [p, p, c.c_int], c.c_int),
+            ('cf_set_tolerances', [p, c.c_double, c.c_double, c.c_double, c.c_long], c.c_int),
+            ('cf_run', [p, c.c_double, p, c.c_int, p, c.c_int, p], c.c_int)]:
+        fn = getattr(lib, name)
+        fn.argtypes, fn.restype = args, res
+
+
 class Model0dLibrary:
     '''The C interface of one generated model: builds it if missing or out of date, loads it,
     and reads its exchange table.'''
@@ -91,14 +140,7 @@ class Model0dLibrary:
         if self.info.get('capi_version') != CAPI_VERSION:
             raise Model0dError(f"{INFO_FILE} was written for C interface version {self.info.get('capi_version')}, "
                                f"this libcuflynx uses {CAPI_VERSION}: regenerate the model.")
-        build_dir = build_dir or os.path.join(self.model_dir, 'build')
-        path = _library_path(build_dir)
-        if build and (path is None or _sources_newer_than(self.model_dir, path)):
-            path = build_library(self.model_dir, build_dir, verbose=verbose)
-        if path is None:
-            raise Model0dError(f'No {LIB_TARGET} library in {build_dir}: build it '
-                               f'(cmake -S {self.model_dir} -B {build_dir} && cmake --build {build_dir} --config Release).')
-        self.path = path
+        path = self.path = capi_library(self.model_dir, build, build_dir, verbose)
         try:
             # RTLD_LOCAL (the default): the model's own symbols stay private to this library, so
             # several models can be loaded in one process.
