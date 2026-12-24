@@ -165,6 +165,19 @@ def test_the_warm_up_takes_its_own_maximum_step(model_dir):
     _assert_same(_states(failing), _states(passing), rtol=1e-12)
 
 
+def test_generation_says_the_programs_own_run_does_not_take_the_maximum_steps(user_inputs_dir, resources_dir,
+                                                                             tmp_path):
+    from libcuflynx.scripts.script_generate_with_new_architecture import generate_with_new_architecture
+    solver_info = {'solver': 'CVODE', 'dt_solver': 1e-4, 'MaximumNumberOfSteps': 5000, 'pre_time_MaximumStep': 0.01}
+    inp = _generation_inputs(user_inputs_dir, resources_dir, tmp_path, PREFIX, 'CVODE', pre_time=0.0, sim_time=2.0,
+                             dt=0.01, solver_info=solver_info)
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        assert generate_with_new_architecture(False, inp)
+    assert ('pre_time_MaximumStep apply when libcuflynx runs the model; the generated program run on its own '
+            'takes steps of dt_solver (0.0001)') in out.getvalue()
+
+
 def test_it_reads_states_only_and_refuses_protocol_traces(model_dir):
     from libcuflynx.errors import CAInputError
     cpp = _cpp(model_dir, sim_time=0.1)
