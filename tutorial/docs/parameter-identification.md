@@ -119,6 +119,8 @@ value being calibrated when the parameter is calibrated. `{"heart/k": [[2.0, nul
 2 in the first sub-experiment and back to its model (or calibrated) value in the second. The
 model's value is the one in the model file: a value a script wrote with `set_param_vals` before
 the run is not used, but one passed to the run (`id_param_names`, `id_param_vals`) is. `null` on a
+parameter a Python derivation sets is what the derivation gives from the values of that
+sub-experiment. `null` on a
 state is its starting value in the model file, also after an `offline_pre_time` warm-up or when the
 constant that sets that start (e.g. `q_init`) is changed or calibrated: such an experiment does not
 depend on the constant, so a calibration ignores it there. To start from the constant's value,

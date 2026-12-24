@@ -23,9 +23,13 @@ def null_keys(params_to_change):
 
 def model_values(sim_helper, keys, id_param_names=None, id_param_vals=None):
     """{key: the value null stands for}: the calibrated value of a key ``id_param_names``
-    names, else the model's value as loaded, whatever a protocol or set_param_vals has since
-    written to ``sim_helper``."""
+    names; None for a parameter a python derivation sets, which ``set_param_vals`` then takes from
+    the derivation; else the model's value as loaded, whatever a protocol or set_param_vals has
+    since written to ``sim_helper``."""
     vals = dict(zip(keys, sim_helper.get_default_param_vals(list(keys))))
+    runtime = getattr(sim_helper, 'python_derivations', None)
+    if runtime is not None:
+        vals.update((k, None) for k in keys if runtime.key(k) in runtime.outputs)
     if id_param_names is not None and id_param_vals is not None:
         for names, val in zip(id_param_names, id_param_vals):
             for name, v in pair_names_with_values(names, val, 'params_to_change null'):

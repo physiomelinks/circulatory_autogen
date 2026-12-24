@@ -193,10 +193,11 @@ class PythonDerivations:
                     f"runs between simulations, so its outputs cannot follow a trace. Write "
                     f"'{e['name']}' as a CellML derivation, which is part of the model's equations.")
 
-    def update(self, param_names, param_vals, run_all=False):
+    def update(self, param_names, param_vals, run_all=False, derive=()):
         '''Take the values ``set_param_vals`` was given (names and values as it takes them) and
         evaluate every derivation (``run_all``) or every one that reads a value that changed, or
-        reads an output of one evaluated here. Returns ``(names, values)`` of the outputs to set,
+        reads an output of one evaluated here. ``derive`` (model names of outputs) are evaluated
+        whether or not an input changed. Returns ``(names, values)`` of the outputs to set,
         named for the helper; empty when no input changed (setting a value it already has does
         not run a derivation). A value that is not a number (a
         symbol) is not taken; a protocol trace for an input is refused (:meth:`refuse_trace`).'''
@@ -216,7 +217,10 @@ class PythonDerivations:
                     changed.add(name)
         names, values = [], []
         for e in self.entries:
+            wanted = set(e['outputs'].values())
             if not (run_all or changed.intersection(e['inputs'].values())):
+                wanted.intersection_update(derive)
+            if not wanted:
                 continue
             result = e['function']({**{s: self.values[n] for s, n in e['inputs'].items()},
                                     **{s: dict(data) for s, data in e['series'].items()}},
@@ -229,6 +233,8 @@ class PythonDerivations:
                     f"{sorted(result) if isinstance(result, dict) else type(result).__name__}; "
                     f"its outputs are {sorted(set(e['outputs']) | e['kept'])}.")
             for symbol, name in e['outputs'].items():
+                if name not in wanted:
+                    continue
                 value = float(result[symbol])
                 if not math.isfinite(value):
                     raise DerivationFunctionError(
@@ -258,6 +264,11 @@ class PythonDerivations:
             found |= new
             reached |= new
 
+    def changed_by(self, param_names):
+        '''The outputs (model names) that setting ``param_names`` sets or changes.'''
+        return self.downstream(param_names) | self.outputs.intersection(
+            map(self.key, param_names))
+
     def evaluate(self, param_names, param_vals):
         '''``{helper name: value}`` of every parameter a derivation sets, with every derivation
         run at the values last set, ``param_names`` set to ``param_vals`` over them (names and
@@ -274,7 +285,7 @@ def attach_python_derivations(helper, model_path):
     python derivations, when it has any: each runs once now, from the values the helper starts
     with, and its ``set_param_vals`` (and a CasADi or AADC helper's
     ``_create_param_subset``) then also sets the outputs of every derivation that reads a
-    parameter it set. A helper whose reset puts the model's stored values back takes the values
+    parameter it set; an output given None there is set to what its derivation gives. A helper whose reset puts the model's stored values back takes the values
     of that first run again. ``helper.python_derivations`` is the :class:`PythonDerivations`.
     A protocol whose trace drives a parameter a derivation reads is refused.
     A model that names python derivations and has no file of them, or no file of a function, is
@@ -304,8 +315,13 @@ def attach_python_derivations(helper, model_path):
     helper.after_restoring_model_values = start_again
 
     def set_with_derivations(param_names, param_vals, change_states=True):
+        # None for an output: the value its derivation gives, from the values set here
+        derive = {runtime.key(name) for name, value in zip(param_names, param_vals)
+                  if value is None}
+        given = [(n, v) for n, v in zip(param_names, param_vals) if v is not None]
+        param_names, param_vals = [n for n, _ in given], [v for _, v in given]
         set_param_vals(param_names, param_vals, change_states=change_states)
-        outputs, values = runtime.update(param_names, param_vals)
+        outputs, values = runtime.update(param_names, param_vals, derive=derive)
         if outputs:
             set_param_vals(outputs, values, change_states=change_states)
 

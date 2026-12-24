@@ -91,7 +91,8 @@ next release; add to that section as you land a change.
   failing later as an unset value (#949).
 - **`null` in `params_to_change` is the parameter's own value**: the model's, or the calibrated
   value when the parameter is calibrated or passed to the run, whatever an earlier run or
-  `set_param_vals` wrote. On a state it is the starting value in the model file, even when the
+  `set_param_vals` wrote. On a parameter a Python derivation sets it is the value the
+  derivation gives in that sub-experiment. On a state it is the starting value in the model file, even when the
   constant that sets that start is changed or calibrated. Before, a `null` entry stopped the run
   with an error on every backend. The `CVODE_myokit` sensitivity (FSA) gradient now refuses a
   calibrated parameter that `params_to_change` sets to a number, where it gave a wrong, non-zero

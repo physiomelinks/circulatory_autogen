@@ -12,6 +12,7 @@ import re
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 from libcuflynx.errors import CAInputError
+from libcuflynx.param_id.calibrated_model import calibrated_parameter_values
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -819,7 +820,8 @@ class ParamIDPlotOutputs:
 
     def _model_param_value(self, key, exp_idx=None):
         """The model's value of parameter ``key`` at the best fit: its calibrated value when
-        it is calibrated, else the model's own; None when neither can be read."""
+        it is calibrated, else the one its python derivation gives, else the model's own; None
+        when none can be read."""
         param_id = self.client.param_id
         names = (getattr(param_id, "param_id_info", None) or {}).get("param_names") or []
         best = getattr(param_id, "best_param_vals", None)
@@ -828,6 +830,11 @@ class ParamIDPlotOutputs:
                 if key == name or (isinstance(name, (list, tuple)) and key in name):
                     return float(val)
         try:
+            runtime = getattr(param_id.sim_helper, "python_derivations", None)
+            if runtime is not None and best is not None and runtime.key(key) in runtime.outputs:
+                derived = runtime.evaluate(*calibrated_parameter_values(param_id.param_id_info,
+                                                                        best))
+                return derived[runtime.helper_names[runtime.key(key)]]
             return float(param_id.sim_helper.get_default_param_vals([key])[0])
         except Exception:  # noqa: BLE001 - any backend failure leaves the point out
             return None
