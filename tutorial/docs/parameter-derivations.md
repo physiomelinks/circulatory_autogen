@@ -307,6 +307,26 @@ parameter of the model; make that derivation `python` too. The generated folder 
 model's python derivations in `<prefix>_python_derivations.json`, with a copy of each function's
 file under `derivations/<name>/`.
 
+The model needs those files to run. Its `.cellml` (and generated `.py`) names its python
+derivations, in a component `cuflynx_python_derivations`, and `get_simulation_helper` refuses the
+model when the JSON file or a function's file is missing. Put the files back, or generate the
+model again. To copy a model, copy them too:
+
+```python
+from libcuflynx.derivations.runtime import copy_python_derivations, python_derivation_files
+python_derivation_files('generated/m/m.cellml')      # the files, as absolute paths
+copy_python_derivations('generated/m/m.cellml', 'elsewhere/copy.cellml')
+```
+
+Give each copied model its own folder. The `.cellml` holds the derived values at the
+parameters file's inputs, so a program that cannot run the functions (PhLynx, OpenCOR) starts from
+the right values, but changing an input there does not change them. A calibrated model
+(`<prefix>_calibrated.cellml`) holds the derived values at the fit and runs by itself. A model
+generated before libcuflynx named the derivations is not refused: generate it again.
+
+A derivation reads constants only. For an equation of time, a state or a computed variable, write
+a module.
+
 A series input is not a parameter and cannot be calibrated: generation copies its times and
 samples (from `param_id_obs_path`) into `<prefix>_python_derivations.json`, and the function gets
 them on every call. Changing the value of a parameter it reads is what runs the function again

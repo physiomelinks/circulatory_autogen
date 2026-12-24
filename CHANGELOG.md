@@ -11,6 +11,13 @@ next release; add to that section as you land a change.
   `update_times()`, the next run started from the last run's end state instead of the model's
   initial state, with no warning. Plain runs without a protocol were affected, such as CUFLynx's
   live plot with the CasADi solver. Runs with a protocol and calibrations were right (#1044).
+- **A generated model with Python derivations ran on the parameters file's values, with no
+  warning, when it was opened without its `<prefix>_python_derivations.json`** (a copy of the
+  `.cellml` alone, or `<prefix>_flat.cellml` even with the file beside it). Such a model now names
+  its Python derivations and is refused without their files; the flattened model runs them; and
+  the `.cellml` holds the derived values. Generate the model again, and rerun results from a copy.
+  `derivations.runtime.python_derivation_files` lists the files a copy needs and
+  `copy_python_derivations` copies them; an OMEX archive's are extracted with its model (#1036).
 - `casadi_python` with `do_ad: true`: the cost and gradient of a parameter that a python
   derivation reads were wrong (the gradient was 0, so a gradient calibration did not move the
   parameter), and so were its observable sensitivities, on `CVODE_myokit` (FSA) too, which local
@@ -94,6 +101,12 @@ next release; add to that section as you land a change.
   with an error on every backend. The `CVODE_myokit` sensitivity (FSA) gradient now refuses a
   calibrated parameter that `params_to_change` sets to a number, where it gave a wrong, non-zero
   gradient. AADC's forward run still does not carry the state across sub-experiments (#943).
+- A calibration workflow's pooled best-fit figure puts a `null` of `params_to_change` at the
+  value of its own sub-experiment; it used the experiment's first value for all of them (#1041).
+  Where the saved outputs do not hold that value the point is left out, with a warning. That is
+  every `null` after the first sub-experiment on CasADi, whose outputs hold a constant for the
+  first one only. For your own figure functions, `model_params` of the `best_fit` input now
+  holds a list per parameter, one value per sub-experiment (None where it is not known).
 - A Python derivation's input or output may be named as the generated model names it
   (`parameters/k_derivation_C_T`, `parameters_global/G`) in `set_param_vals`, `params_to_change`
   and `params_for_id`. Before, setting an input by that name did not run the derivation, with no
