@@ -33,18 +33,21 @@ def _equation(left, right):
     return f'<math {MATHML}><apply><eq/>{left}{right}</apply></math>'
 
 
-def _connection(one, two, name):
+def _connection(one, two, name, name_two=None):
     return (f'<connection component_1="{one}" component_2="{two}">'
-            f'<map_variables variable_1="{name}" variable_2="{name}"/></connection>')
+            f'<map_variables variable_1="{name}" variable_2="{name_two or name}"/></connection>')
 
 
-def toy_model(folder, backend, coupled):
-    '''Write the toy model for ``backend`` in ``folder``; its path.'''
+def toy_model(folder, backend, coupled, hoisted=False):
+    '''Write the toy model for ``backend`` in ``folder``; its path. ``hoisted`` (not coupled):
+    the parameters are in one component, ``parameters/k_drv``, ``parameters/q_drv`` and
+    ``parameters/tau_cell``, as a generated model has them.'''
     def rate(state):
         return f'<apply><diff/><bvar><ci>t</ci></bvar><ci>{state}</ci></apply>'
     product = '<apply><times/><ci>k</ci><ci>q</ci></apply>'
     cell = (_variable('t', public=True) + _variable('u', 1) + _variable('x_init', 1)
-            + _variable('x', 'x_init') + _variable('tau', None if coupled else 2.0, public=True)
+            + _variable('x', 'x_init')
+            + _variable('tau', None if coupled or hoisted else 2.0, public=True)
             + _equation(rate('x'), '<apply><minus/><ci>u</ci><apply><divide/><ci>x</ci>'
                                    '<ci>tau</ci></apply></apply>'))
     # without the coupling a state of its own keeps k and q constants of the model
@@ -53,12 +56,20 @@ def toy_model(folder, backend, coupled):
         _variable('t', public=True) + _variable('unused', 0) + _equation(rate('unused'), product))
     connections = _connection('environment', 'cell', 't') + (
         _connection('drv', 'cell', 'tau') if coupled else _connection('environment', 'drv', 't'))
+    component = 'drv'
+    if hoisted:
+        component = 'parameters'
+        drv = (drv.replace('"k"', '"k_drv"').replace('"q"', '"q_drv"')
+               .replace('<ci>k<', '<ci>k_drv<').replace('<ci>q<', '<ci>q_drv<')
+               + _variable('tau_cell', 2.0, public=True))
+        connections = connections.replace('"drv"', '"parameters"') + _connection(
+            'parameters', 'cell', 'tau_cell', 'tau')
     path = os.path.join(str(folder), 'toy.cellml')
     with open(path, 'w') as f:
         f.write('<?xml version="1.0"?><model xmlns="http://www.cellml.org/cellml/2.0#" '
                 f'name="toy"><component name="environment">{_variable("t", public=True)}'
                 f'</component><component name="cell">{cell}</component>'
-                f'<component name="drv">{drv}</component>{connections}</model>')
+                f'<component name="{component}">{drv}</component>{connections}</model>')
     model_type = BACKENDS[backend][1]
     if model_type != 'cellml':
         from libcuflynx.generators.PythonGenerator import PythonGenerator
@@ -77,7 +88,7 @@ def toy_model(folder, backend, coupled):
 
 
 def toy_param_id(folder, backend, coupled, calibrated, sim_times=((1.0,),), do_ad=False,
-                 **protocol):
+                 hoisted=False, **protocol):
     '''The calibration engine (``CVS0DParamID.param_id``) of the toy model: ``calibrated`` names
     its parameters, the mean of ``x`` over each sub-experiment is compared with 3 (std 0.5), and
     ``protocol`` adds to protocol_info.'''
@@ -102,7 +113,7 @@ def toy_param_id(folder, backend, coupled, calibrated, sim_times=((1.0,),), do_a
         with open(os.path.join(folder, name), 'w') as f:
             json.dump(document, f)
     return CVS0DParamID(
-        toy_model(folder, backend, coupled), model_type, 'genetic_algorithm', False, 'toy',
+        toy_model(folder, backend, coupled, hoisted), model_type, 'genetic_algorithm', False, 'toy',
         params_for_id_path=os.path.join(folder, 'params.json'),
         param_id_obs_path=os.path.join(folder, 'obs.json'), sim_time=2.0, pre_time=0.0,
         solver_info={'solver': solver, **solver_info}, dt=0.01, do_ad=do_ad, DEBUG=False,

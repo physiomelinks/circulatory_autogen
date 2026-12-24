@@ -96,6 +96,10 @@ next release; add to that section as you land a change.
   every `null` after the first sub-experiment on CasADi, whose outputs hold a constant for the
   first one only. For your own figure functions, `model_params` of the `best_fit` input now
   holds a list per parameter, one value per sub-experiment (None where it is not known).
+- A Python derivation's input or output may be named as the generated model names it
+  (`parameters/k_derivation_C_T`, `parameters_global/G`) in `set_param_vals`, `params_to_change`
+  and `params_for_id`. Before, setting an input by that name did not run the derivation, with no
+  warning: the model kept the output's old value.
 - A parameter with a `modifier` can be calibrated with the `solve_ivp`, `CVODE_libopencor` and
   AADC solvers, which refused it.
 - Generation failed with `UnboundLocalError` for a module whose CellML file has a comment
