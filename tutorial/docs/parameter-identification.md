@@ -811,14 +811,16 @@ Before doing calibration, a solver for the model needs to be chosen
     - C++ (`model_type: cpp`): `CVODE`, or the fixed-step `RK4`, `Heun`, `midpoint` or `explEul`.
       Calibration and the analyses run the generated model through its C interface (built with
       CMake on first use). They read its states only (no algebraic variables, so observables must
-      be states or Python derivations of them), take no gradients, and refuse `protocol_traces`.
+      be states or Python derivations of them), take gradients by finite differences only
+      (`do_ad: false`), and refuse `protocol_traces`.
 - **solver_info** defines settings for the chosen solver:
     - **dt_solver**: the step of the fixed-step and C++ solvers; sets `max_step_size` for
       `casadi_integrator` and `max_step` for `solve_ivp` when those are not given. The CellML
       (variable-step) solvers do not read it: giving it with a different `MaximumStep` is an
       error, and giving it without `MaximumStep` warns that the step is unbounded
     - **MaximumStep**: maximum step size (`CVODE_myokit`, `CVODE_libopencor`; for the C++
-      solvers when CA runs the model, default `dt_solver`)
+      solvers when CA runs the model, default `dt_solver`; the generated program run on its own
+      steps at `dt_solver`)
     - **pre_time_MaximumStep** (C++ solvers): maximum step during the `pre_time` warm-up,
       default `MaximumStep`; a larger value makes a long warm-up cheap
     - **MaximumNumberOfSteps**: maximum number of substeps before stepping (`CVODE_libopencor` and the C++ solvers)
