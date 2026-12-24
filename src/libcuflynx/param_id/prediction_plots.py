@@ -171,14 +171,16 @@ def _trace(where, protocol_info, name):
             np.asarray(traces[name]['values'], dtype=float))
 
 
-def _applied(t, values, duration):
+def applied_trace(t, values, duration):
     """The points of a trace applied over a sub-experiment of ``duration`` seconds: its own
     points inside, and its value at 0 and at ``duration`` (linear between points, held past its
-    ends, as ``myokit.TimeSeriesProtocol``)."""
+    ends, as ``myokit.TimeSeriesProtocol``). At a step (a repeated time) the value at 0 is the
+    one after it and the value at ``duration`` the one before it, as the solvers apply them."""
     inside = (t > 0.0) & (t < duration)
     knots = np.concatenate([[0.0], t[inside], [duration]])
-    vals = np.concatenate([[np.interp(0.0, t, values)], values[inside],
-                           [np.interp(duration, t, values)]])
+    at_end = np.flatnonzero(t == duration)
+    end = values[at_end[0]] if at_end.size else np.interp(duration, t, values)
+    vals = np.concatenate([[np.interp(0.0, t, values)], values[inside], [end]])
     return knots, vals
 
 
@@ -198,10 +200,10 @@ def reduce_trace(t, values, duration, reduce):
     seconds: its ``"final"`` value (at ``duration``), its ``"mean"`` over ``[0, duration]``, its
     ``"max"``/``"min"`` there, or its value ``{"at": seconds}`` from the start."""
     t, values, duration = np.asarray(t, float), np.asarray(values, float), float(duration)
-    if isinstance(reduce, dict):
+    knots, vals = applied_trace(t, values, duration)
+    if isinstance(reduce, dict) and float(reduce['at']) != duration:
         return float(np.interp(float(reduce['at']), t, values))
-    knots, vals = _applied(t, values, duration)
-    if reduce == 'final':
+    if reduce == 'final' or isinstance(reduce, dict):
         return float(vals[-1])
     if reduce == 'max':
         return float(np.max(vals))
@@ -496,7 +498,7 @@ def input_time_course(protocol_info, key, exp):
     t, v = [], []
     for sub, value in enumerate(_row(protocol_info, key, exp)):
         if isinstance(value, str):
-            knots, vals = _applied(*_trace(key, protocol_info, value), sim_times[sub])
+            knots, vals = applied_trace(*_trace(key, protocol_info, value), sim_times[sub])
         else:
             knots, vals = np.array([0.0, sim_times[sub]]), np.full(2, float(value))
         t.append(knots + starts[sub])
@@ -508,7 +510,7 @@ def input_at(protocol_info, key, exp, times):
     """``params_to_change[key]`` in experiment ``exp`` at ``times`` (since the end of the
     warm-up). A time on a boundary belongs to the sub-experiment it ends, as in the joined
     outputs."""
-    starts, _ = _sub_starts(protocol_info, exp)
+    starts, sim_times = _sub_starts(protocol_info, exp)
     row = _row(protocol_info, key, exp)
     times = np.asarray(times, dtype=float)
     subs = np.clip(np.searchsorted(starts[1:], times, side='left'), 0, len(row) - 1)
@@ -518,6 +520,7 @@ def input_at(protocol_info, key, exp, times):
         if isinstance(value, str):
             t, v = _trace(key, protocol_info, value)
             values[mask] = np.interp(times[mask] - starts[sub], t, v)
+            values[mask & (times >= starts[sub + 1])] = applied_trace(t, v, sim_times[sub])[1][-1]
         else:
             values[mask] = float(value)
     return values

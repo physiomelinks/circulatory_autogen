@@ -509,16 +509,29 @@ def test_an_analysis_figure_without_its_results_says_what_it_needs(tmp_path):
 
 
 @pytest.mark.unit
-def test_a_protocol_trace_is_drawn_over_its_sub_experiment():
-    """A trace is cut to its sub-experiment, keeps a jump (a repeated time) and is held at its
-    ends, as Myokit holds it."""
-    from libcuflynx.calibration_workflow.standard_figures import _trace_points
-    t, v = _trace_points(np.array([0.0, 0.5, 0.5, 2.0]), np.array([1.0, 1.0, 3.0, 3.0]), 1.0)
-    np.testing.assert_allclose(t, [0.0, 0.5, 0.5, 1.0])
-    np.testing.assert_allclose(v, [1.0, 1.0, 3.0, 3.0])
-    t, v = _trace_points(np.array([0.2, 0.4]), np.array([2.0, 4.0]), 1.0)
-    np.testing.assert_allclose(t, [0.0, 0.2, 0.4, 1.0])
-    np.testing.assert_allclose(v, [2.0, 2.0, 4.0, 4.0])
+def test_a_protocol_trace_is_drawn_over_its_sub_experiment(tmp_path, monkeypatch):
+    """The input figure cuts a trace to its sub-experiment, keeps a jump (a repeated time)
+    inside it, holds the trace at its ends, and draws a jump at the sub-experiment's end as the
+    solvers apply it: the value before it, up to the end (#996)."""
+    from libcuflynx.calibration_workflow import standard_figures
+    drawn = []
+
+    def save(figure, out_dir, name):
+        drawn.extend(line.get_xydata() for line in figure.axes[0].lines[:3])
+        return name
+    monkeypatch.setattr(standard_figures, '_save', save)
+    standard_figures.protocol_inputs({
+        'protocol_info': {
+            'pre_times': [0.0], 'sim_times': [[1.0, 1.0, 1.0]],
+            'params_to_change': {'A/I': [['jump', 'short', 'jump_at_end']]},
+            'protocol_traces': {
+                'jump': {'t': [0.0, 0.5, 0.5, 2.0], 'values': [1.0, 1.0, 3.0, 3.0]},
+                'short': {'t': [0.2, 0.4], 'values': [2.0, 4.0]},
+                'jump_at_end': {'t': [0.0, 1.0, 1.0, 2.0], 'values': [2.8, 2.8, 1.0, 1.0]}}},
+        'data_items': []}, str(tmp_path))
+    np.testing.assert_allclose(drawn[0], [[0.0, 1.0], [0.5, 1.0], [0.5, 3.0], [1.0, 3.0]])
+    np.testing.assert_allclose(drawn[1], [[1.0, 2.0], [1.2, 2.0], [1.4, 4.0], [2.0, 4.0]])
+    np.testing.assert_allclose(drawn[2], [[2.0, 2.8], [3.0, 2.8]])
 
 
 @pytest.mark.unit
