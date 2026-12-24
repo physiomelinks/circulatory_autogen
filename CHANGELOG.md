@@ -118,6 +118,12 @@ next release; add to that section as you land a change.
 - On `BE_batched_c` and `CVODES_batched_c`, a protocol trace in an experiment with a `pre_time`
   now starts after the warm-up, as on `CVODE_myokit`, not at its beginning (#987).
 
+### Changed
+
+- `BE_batched_c` with `bk_set_stop_at_outputs` (off by default) takes equal steps up to each stop, so
+  most steps share their LU factors, also with many steps to a stop. Results with stops change
+  within the tolerance; runs without them are bit-identical.
+
 ### Fixed
 
 - A calibration workflow's target was generated with the stored value of a parameter a CellML

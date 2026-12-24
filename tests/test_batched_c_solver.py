@@ -1024,6 +1024,48 @@ def test_soft_restarts_give_the_same_bits_on_any_number_of_threads(tmp_path):
     assert np.array_equal(results[0], results[1])
 
 
+@needs_c
+@pytest.mark.solver
+@pytest.mark.parametrize('length, runs', [(0.2, 50), (1.0, 10), (10.0, 1)])
+def test_equal_steps_to_each_stop_share_their_factors(tmp_path, length, runs):
+    """With stop_at_outputs the steps up to a run's end are equal, so few need new LU factors, whether a run takes a
+    few steps or hundreds; the solutions are as accurate."""
+    helper = _stepper(tmp_path, CELLS, True)
+    for k in range(runs):
+        assert helper.sim.run(helper.states, helper.variables, length * k, [length * (k + 1)]) == []
+    stats = helper.stats()
+    assert stats['factorisations'] < stats['steps'] / 10
+    a, b, p = (helper.states[_index(helper, n)] for n in ('cell_a/x', 'cell_b/x', 'pair/p'))
+    assert a == pytest.approx(2.0 * math.exp(-5.0), abs=2e-5)
+    assert b == pytest.approx(math.exp(-2.0), abs=2e-5)
+    assert p == pytest.approx(math.cos(30.0), abs=2e-3)
+
+
+@needs_c
+@pytest.mark.solver
+def test_equal_steps_to_a_stop_are_no_longer_than_the_maximum_step(tmp_path):
+    """1.05 s in steps of at most 0.1 s is 11 steps for each of the two blocks, not 10 of 0.105 s."""
+    helper = _helper(tmp_path, DECAYS, rtol=1e-2, atol=1e-2, method='trbdf2', MaximumStep=0.1)
+    helper.sim.set_stop_at_outputs(True)
+    assert helper.sim.run(helper.states, helper.variables, 0.0, [1.05]) == []
+    before = helper.stats()['steps']
+    assert helper.sim.run(helper.states, helper.variables, 1.05, [2.1]) == []
+    assert helper.stats()['steps'] - before == 2 * 11
+
+
+@needs_c
+@pytest.mark.solver
+def test_a_step_to_a_traces_breakpoint_is_not_resized_for_a_stop(tmp_path):
+    """u ramps 0 -> 2 over 0.5 s, then holds. With a stop at 1.05 s a step still ends on the breakpoint, so TR-BDF2,
+    exact on each side of it, gives x to rounding at any tolerance."""
+    helper = _helper(tmp_path, TRACED, sim_time=1.05, dt=1.05, rtol=1e-1, atol=1e-1, method='trbdf2')
+    helper.set_protocol_info(_ramp_protocol())
+    helper.set_param_vals(['drive/u'], ['ramp'])
+    helper.sim.set_stop_at_outputs(True)
+    assert helper.run()
+    assert helper.get_results([['drive/x']])[0][0][-1] == pytest.approx(0.5 + 2 * 0.55, rel=1e-12)
+
+
 # A motor's activation a rises from 0 towards m with a 0.3 s time constant, beside a slow state c: a restart with a
 # at zero (weight 1/atol) must still take a step that moves t, however late the restart.
 MOTOR = _cellml(f"""
