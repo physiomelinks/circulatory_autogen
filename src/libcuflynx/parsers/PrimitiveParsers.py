@@ -335,9 +335,6 @@ _LIBOPENCOR_SOLVER_INFO = [
     _SI_RTOL, _SI_ATOL,
 ]
 
-# Derived, so the key hints below and the model_type menu name the same set of solvers.
-_CPP_SOLVERS = frozenset(SOLVER_SCHEMA['solvers_by_model_type']['cpp'])
-
 # The cpp solvers (CVODE and the fixed-step RK4/explEul/Heun/midpoint): their solver_info is baked into
 # the emitted C++ by the cpp branch of script_generate_with_new_architecture (plus the framework key
 # `dt_solver`, which becomes the solver step), and solver_wrappers.cpp_helper applies the same keys when CA
@@ -346,15 +343,15 @@ _CPP_SOLVERS = frozenset(SOLVER_SCHEMA['solvers_by_model_type']['cpp'])
 _CPP_SOLVER_INFO = [
     {'name': 'MaximumNumberOfSteps', 'type': 'int', 'default': 5000, 'required': False,
      'description': 'Maximum number of internal integrator steps (emitted as CVODE mxsteps).'},
-    {**_SI_RTOL, 'default': 1e-7,
-     'description': 'Relative integration tolerance (emitted as the generated solver\'s reltol).'},
-    {**_SI_ATOL, 'default': 1e-9,
-     'description': 'Absolute integration tolerance (emitted as the generated solver\'s abstol).'},
     {'name': 'MaximumStep', 'type': 'float', 'default': None, 'required': False,
      'description': 'Largest solver step when CA runs the model (calibration, analyses); default dt_solver.'},
     {'name': 'pre_time_MaximumStep', 'type': 'float', 'default': None, 'required': False,
      'description': 'Largest solver step during the pre_time warm-up when CA runs the model; default '
                     'MaximumStep. A larger value makes a long warm-up cheap.'},
+    {**_SI_RTOL, 'default': 1e-7,
+     'description': 'Relative integration tolerance (emitted as the generated solver\'s reltol).'},
+    {**_SI_ATOL, 'default': 1e-9,
+     'description': 'Absolute integration tolerance (emitted as the generated solver\'s abstol).'},
 ]
 
 # CVODE_myokit is deliberately NOT in that family. myokit.Simulation exposes only
@@ -3522,9 +3519,6 @@ _SOLVER_INFO_KEY_HINTS = {
     ('solve_ivp', 'MaximumNumberOfSteps'): 'solve_ivp has no step-count limit',
     ('CVODE_myokit', 'MaximumNumberOfSteps'):
         "Myokit has no step-count limit; bound the step with MaximumStep",
-    **{(cpp, 'MaximumStep'): 'the generated C++ integrates at the fixed step dt_solver; '
-                             'use dt_solver instead of MaximumStep'
-       for cpp in _CPP_SOLVERS},
 }
 
 

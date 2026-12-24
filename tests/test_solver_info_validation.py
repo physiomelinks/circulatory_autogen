@@ -264,14 +264,15 @@ _EXTRA_CONSUMERS = {
     'aadc_semi_implicit': ['libcuflynx/param_id/aadc_backend.py'],
 }
 
-# Solvers with no Python backend at all, so the factory has nothing to dispatch to. cpp models are
-# never run through a SimulationHelper: solver_info is baked into the emitted C++ by the cpp branch
-# of script_generate_with_new_architecture, which hands the values to the C++ generator (generators/cpp). Those two
-# files are therefore the real consumer, and the fields are checked against them exactly as a
-# helper module would be -- this is a different consumer, not an exemption.
+# The cpp solvers have two consumers, both outside the solver-keyed dispatch (the factory picks
+# CppSimulationHelper by model_type): the cpp branch of script_generate_with_new_architecture, which
+# hands solver_info to the C++ generator (generators/cpp) to bake into the emitted code, and
+# cpp_helper, which applies the step keys through the C interface when CA runs the model. The
+# fields are checked against these files exactly as a helper module would be.
 _GENERATED_CODE_CONSUMERS = {
     solver: ['libcuflynx/scripts/script_generate_with_new_architecture.py',
-             'libcuflynx/generators/cpp/generator.py']
+             'libcuflynx/generators/cpp/generator.py',
+             'libcuflynx/solver_wrappers/cpp_helper.py']
     for solver in SOLVER_SCHEMA['solvers_by_model_type']['cpp']
 }
 
@@ -1122,11 +1123,24 @@ def test_cpp_rk4_accepts_maximum_number_of_steps():
 
 
 @pytest.mark.parametrize('solver', SOLVER_SCHEMA['solvers_by_model_type']['cpp'])
-def test_cpp_solvers_reject_the_setting_the_generated_code_never_reads(solver):
-    """The generated C++ integrates at the fixed dt_solver, so there is no maximum-step-size knob
-    for MaximumStep to control. Advertising it made CUFLynx draw a dead control (issue #330)."""
-    with pytest.raises(ValueError, match='MaximumStep'):
-        validate_solver_info(solver, {'solver': solver, 'MaximumStep': 0.001})
+def test_cpp_solvers_accept_the_step_settings_ca_applies_when_it_runs_the_model(solver):
+    """MaximumStep bounds each step (the explicit solvers' step, CVODE's maximum step) and
+    pre_time_MaximumStep the warm-up's when CA runs the model through its C interface
+    (cpp_helper); an unknown step key is still refused."""
+    validate_solver_info(solver, {'solver': solver, 'MaximumStep': 1e-4,
+                                  'pre_time_MaximumStep': 1e-2})
+    with pytest.raises(ValueError, match='max_step'):
+        validate_solver_info(solver, {'solver': solver, 'max_step': 1e-4})
+
+
+def test_cpp_helper_defaults_are_the_declared_cpp_defaults():
+    """A front-end seeds a solve from the declared defaults; cpp_helper must apply the same ones
+    when the user sets none, and default both step keys (to dt_solver, then MaximumStep)."""
+    from libcuflynx.solver_wrappers.cpp_helper import DEFAULTS
+    for solver in SOLVER_SCHEMA['solvers_by_model_type']['cpp']:
+        declared = {f['name']: f['default'] for f in SOLVER_INFO_FIELDS[solver]}
+        assert {k: declared[k] for k in DEFAULTS} == DEFAULTS
+        assert declared['MaximumStep'] is None and declared['pre_time_MaximumStep'] is None
 
 
 @pytest.mark.parametrize('solver', SOLVER_SCHEMA['solvers_by_model_type']['cpp'])
@@ -1721,9 +1735,6 @@ def test_the_parser_refuses_a_removed_form(base_user_inputs, tmp_path):
     ('casadi_integrator', 'MaximumStep', 'max_step_size'),
     ('casadi_integrator', 'MaximumNumberOfSteps', 'max_num_steps'),
     ('CVODE_myokit', 'MaximumNumberOfSteps', 'MaximumStep'),
-    ('CVODE', 'MaximumStep', 'dt_solver'),
-    ('RK4', 'MaximumStep', 'dt_solver'),
-    ('Heun', 'MaximumStep', 'dt_solver'),
 ])
 def test_a_key_of_another_solver_is_refused_with_a_hint_and_the_solvers_fields(
         solver, key, hint):

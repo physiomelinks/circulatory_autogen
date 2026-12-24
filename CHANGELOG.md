@@ -7,6 +7,11 @@ next release; add to that section as you land a change.
 
 ### Added
 
+- `model_type: cpp` models can be calibrated and analysed: CA runs the generated model through its
+  C interface (`solver_wrappers/cpp_helper.py`, built with CMake on first use), reading its states
+  and Python derivations of them. No gradients, algebraic variables or `protocol_traces` yet.
+  `solver_info` `MaximumStep` (default `dt_solver`) bounds each step and `pre_time_MaximumStep`
+  the `pre_time` warm-up's.
 - `estimate_distribution`, a workflow step that estimates a distribution over many cells for each
   feature of a template obs_data (the declared protocol and items) from the cells' own obs_data,
   and writes the obs_data that later steps name as their `obs_data_from`. It runs no model. It
