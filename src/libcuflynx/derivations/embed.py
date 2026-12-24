@@ -44,6 +44,7 @@ import shutil
 from dataclasses import dataclass, field
 
 import libcellml as lc
+import numpy as np
 
 from libcuflynx.derivations.cellml_method import (DerivationModelError, load_derivation_model,
                                                   units_factor)
@@ -71,6 +72,13 @@ RUNTIME_MARK = 'cuflynx_python_derivations'
 _CELLML_2_NS = 'http://www.cellml.org/cellml/2.0#'
 _CELLML_1_1_NS = 'http://www.cellml.org/cellml/1.1#'
 _IDENTIFIER = re.compile(r'[A-Za-z_][A-Za-z0-9_]*$')
+
+
+def read_only(values):
+    '''``values`` as a float array a derivation function cannot change: every call gets it.'''
+    array = np.asarray(values, dtype=np.float64)
+    array.setflags(write=False)
+    return array
 
 
 @dataclass
@@ -191,7 +199,8 @@ class EmbeddingPlan:
                 for name in outputs.values():
                     known.pop(name, None)
                 continue
-            inputs.update((s, dict(data)) for s, data in p.series.items())
+            inputs.update((s, {k: read_only(v) for k, v in data.items()})
+                          for s, data in p.series.items())
             result = evaluate_python(p.derivation.spec, p.derivation.base_dir, inputs, p.units,
                                      [*p.outputs, *p.kept])
             for symbol, name in outputs.items():

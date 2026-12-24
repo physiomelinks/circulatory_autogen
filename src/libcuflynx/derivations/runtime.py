@@ -31,9 +31,8 @@ import os
 import re
 import shutil
 
-import numpy as np
-
-from libcuflynx.derivations.embed import GENERATED_DIR, RUNTIME_MARK, RUNTIME_SUFFIX
+from libcuflynx.derivations.embed import (GENERATED_DIR, RUNTIME_MARK, RUNTIME_SUFFIX,
+                                         read_only)
 from libcuflynx.derivations.python_method import (DerivationFunctionError,
                                                   derivation_function, split_python_spec)
 from libcuflynx.errors import CAInputError
@@ -41,13 +40,6 @@ from libcuflynx.schemas import PYTHON_DERIVATIONS_SCHEMA
 from libcuflynx.schemas.validation import validate
 from libcuflynx.solver_wrappers.param_grouping import pair_names_with_values
 from libcuflynx.utilities.parameter_names import model_name, output_model_name
-
-
-def _read_only(values):
-    '''``values`` as a float array a derivation function cannot change: every call gets it.'''
-    array = np.asarray(values, dtype=np.float64)
-    array.setflags(write=False)
-    return array
 
 
 def runtime_file_for(model_path):
@@ -149,7 +141,7 @@ class PythonDerivations:
         base_dir = os.path.dirname(os.path.abspath(path))
         self.entries = [dict(entry, function=derivation_function(entry['python'], base_dir),
                              kept=set(entry.get('kept_outputs', ())),
-                             series={s: {k: _read_only(v) for k, v in data.items()}
+                             series={s: {k: read_only(v) for k, v in data.items()}
                                      for s, data in entry.get('series', {}).items()})
                         for entry in doc['derivations']]
         #: model name -> the name to give the simulation helper, of every parameter a
