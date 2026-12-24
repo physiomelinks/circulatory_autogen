@@ -7,6 +7,10 @@ next release; add to that section as you land a change.
 
 ### Results that change
 
+- **A repeated run on one CasADi simulation helper was wrong.** After `reset_and_clear()` and
+  `update_times()`, the next run started from the last run's end state instead of the model's
+  initial state, with no warning. Plain runs without a protocol were affected, such as CUFLynx's
+  live plot with the CasADi solver. Runs with a protocol and calibrations were right (#1044).
 - On the `solve_ivp`, `casadi_python` and `aadc_python` backends, a python derivation's output
   went back to the parameters file's stored value after each experiment, so every cost after the
   first could be wrong, with no warning. It now keeps the derived value. Rerun a calibration,
