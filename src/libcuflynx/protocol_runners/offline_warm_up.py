@@ -1,5 +1,7 @@
 """A protocol's ``offline_pre_time``: the warm-up run once, before every experiment."""
 
+from libcuflynx.utilities.protocol_shapes import traced_parameter_names
+
 OFFLINE_PRE_TIME_INIT_STATE_ERROR = (
     "varying initial state (quantity) requires doing it from the actual initial state, so "
     "offline_pre_time can't be used. Reformulate to calibrate wrt a constant parameter rather "
@@ -42,14 +44,15 @@ def params_that_set_initial_states(param_id_info, sim_helper):
 
 def warm_up_inputs(protocol_info):
     """What the end state of ``protocol_info``'s warm-up depends on besides the model: its
-    ``offline_pre_time`` and the first value of each input it changes, a trace's being the first
-    of the trace. None without a warm-up."""
+    ``offline_pre_time`` and the first value of each traced input, which the warm-up holds (a
+    trace's first value, a number, or None for the model's value). An input given only numbers
+    is not held, so it is left out. None without a warm-up."""
     offline_pre_time = float((protocol_info or {}).get('offline_pre_time') or 0)
     if offline_pre_time <= 0:
         return None
     traces = protocol_info.get('protocol_traces') or {}
-    first = {name: rows[0][0]
-             for name, rows in (protocol_info.get('params_to_change') or {}).items()}
+    first = {name: protocol_info['params_to_change'][name][0][0]
+             for name in traced_parameter_names(protocol_info)}
     return offline_pre_time, {
         name: traces[value]['values'][0] if isinstance(value, str) and value in traces else value
         for name, value in first.items()}

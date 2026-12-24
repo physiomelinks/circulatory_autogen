@@ -113,16 +113,18 @@ class _Packer:
         return self.packed[real]
 
     def cellml(self, source):
-        '''Copy a CellML model, and the files it imports at their paths relative to it, into
+        '''Copy a CellML model, and the files it imports and its python derivations' files at
+        their paths relative to it, into
         ``inputs/_target/`` (a CellML target is every step's model, so it is the pack's one
         CellML model); the CellML's path in the pack.'''
         from libcuflynx.calibration_workflow.cellml_files import cellml_imports
+        from libcuflynx.derivations.runtime import python_derivation_files
         real = os.path.realpath(source)
         if real in self.packed:
             return self.packed[real]
         directory = os.path.dirname(real)
         home = os.path.join(INPUTS_DIR, TARGET_OWNER)
-        for path in [real] + cellml_imports(real):
+        for path in [real] + cellml_imports(real) + python_derivation_files(real):
             relative = os.path.relpath(path, directory)
             if relative.startswith(os.pardir):
                 raise ValueError(f'{source} imports {path}, outside its directory; keep the '

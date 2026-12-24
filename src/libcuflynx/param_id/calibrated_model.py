@@ -109,6 +109,13 @@ def _constants(text):
     return found
 
 
+def cellml_constants(path):
+    """``(names, phlynx)`` of the CellML file ``path``, as :func:`constant_named` takes them."""
+    with open(path, encoding='utf-8') as f:
+        text = f.read()
+    return _constants(text), phlynx_parameter_components(text)
+
+
 def phlynx_parameter_components(text):
     """``{PhLynx's name for its parameter component: the name it has in text}`` for the
     components of ``text`` that carry a ``PHLYNX_PARAMETER_IDS`` id

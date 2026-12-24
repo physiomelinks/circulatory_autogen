@@ -143,6 +143,7 @@ class ProtocolRunner:
         """
         if hasattr(self.sim_helper, 'set_protocol_info'):
             if getattr(self, '_applied_protocol_info', None) is not protocol_info:
+                self._executor.undo_earlier_runs()
                 self.sim_helper.set_protocol_info(protocol_info)
                 self._applied_protocol_info = protocol_info
                 self.variable_names = self.sim_helper.get_all_variable_names()
@@ -152,6 +153,9 @@ class ProtocolRunner:
                       result_variables=None, return_segments=False):
         """Run the protocol defined by ``protocol_info`` and return result arrays.
 
+        Each call starts from the model file's values, whatever an earlier one set. Give values
+        as ``id_param_vals`` or in ``params_to_change``: one set on ``sim_helper`` directly is
+        not supported, and how long it lasts depends on the solver.
         The protocol's ``offline_pre_time`` runs once per protocol, at the model file's values,
         and is refused for the same parameters, as in calibration.
 

@@ -50,7 +50,9 @@ import libcellml
 import libcuflynx.utilities.libcellml_helper_funcs as cellml
 from libcuflynx.solver_wrappers.name_resolver import VariableNameResolver
 from libcuflynx.solver_wrappers.experiment_time import ExperimentTimeMixin
-from libcuflynx.utilities.protocol_shapes import materialise_shapes, validate_trace_references
+from libcuflynx.utilities.protocol_shapes import (first_traced_values, materialise_shapes,
+                                                  traced_parameter_names,
+                                                  validate_trace_references)
 import xml.etree.ElementTree as ET
 import tempfile
 
@@ -453,7 +455,7 @@ class SimulationHelper(ExperimentTimeMixin):
         validate_trace_references(protocol_info)
         self.protocol_info = protocol_info
         qnames = []
-        for param_name in self._traced_parameter_names(protocol_info):
+        for param_name in traced_parameter_names(protocol_info):
             kind, qname = self._resolve_name(param_name)
             if kind == "state":
                 raise ValueError(
@@ -471,7 +473,7 @@ class SimulationHelper(ExperimentTimeMixin):
                 )
             if qname not in qnames:
                 qnames.append(qname)
-        if not qnames:
+        if not qnames and not self.trace_labels:
             return
 
         # Labels left on variables this protocol does not trace would pin them to 0.
@@ -687,24 +689,6 @@ class SimulationHelper(ExperimentTimeMixin):
         if hasattr(self.simulation, "model") and callable(getattr(self.simulation, "model")):
             return self.simulation.model()
         return self.simulation._model
-
-    @staticmethod
-    def _traced_parameter_names(protocol_info):
-        """The params_to_change keys given a trace name in any sub-experiment, in key order."""
-        if not isinstance(protocol_info, dict):
-            return []
-        params_to_change = protocol_info.get("params_to_change", {})
-        if not isinstance(params_to_change, dict):
-            return []
-        names = []
-        for param_name, exp_values in params_to_change.items():
-            if not isinstance(exp_values, list):
-                continue
-            if any(isinstance(val, str)
-                   for sub_values in exp_values if isinstance(sub_values, list)
-                   for val in sub_values):
-                names.append(param_name)
-        return names
 
     def _build_variable_maps(self):
         # Qualified names for variables
@@ -970,8 +954,10 @@ class SimulationHelper(ExperimentTimeMixin):
         if offline_pre_time <= 0:
             return
         # Traced inputs hold experiment 0's first value; set_protocol_info binds them.
-        for qname, value in self._first_input_values().items():
-            self._set_trace_protocol(qname, myokit.TimeSeriesProtocol(
+        for name, value in first_traced_values(self.protocol_info).items():
+            if value is None:  # null is the model's value
+                value = self.get_default_param_vals([name])[0]
+            self._set_trace_protocol(self._resolve_name(name)[1], myokit.TimeSeriesProtocol(
                 [0.0, offline_pre_time], [value, value]))
         # From the model's initial values, not an earlier warm-up's end state, so a second
         # call (a protocol set again) gives the state the first one did.
@@ -1422,19 +1408,6 @@ class SimulationHelper(ExperimentTimeMixin):
         self._recreate_simulation()
         self.simulation.set_state(current_state)
         self.simulation.set_time(current_time)
-
-    def _first_input_values(self):
-        """{qname: value} of each traced input at the start of experiment 0."""
-        params_to_change = (self.protocol_info or {}).get("params_to_change") or {}
-        traces = (self.protocol_info or {}).get("protocol_traces") or {}
-        first = {}
-        for name, exp_values in params_to_change.items():
-            _, qname = self._resolve_name(name)
-            if qname not in self.trace_labels:
-                continue
-            val = exp_values[0][0]
-            first[qname] = float(traces[val]["values"][0] if isinstance(val, str) else val)
-        return first
 
     def _set_trace_protocol(self, qname, protocol):
         """Drive traced input *qname* with *protocol*, through its own label."""
