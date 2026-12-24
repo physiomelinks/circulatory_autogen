@@ -218,8 +218,8 @@ class SimulationHelper:
         raise CAInputError(
             f"the solver {self.SOLVER} does not support offline_pre_time ({offline_pre_time:g} s in "
             f"this protocol_info). Remove it and add its time to each of pre_times (each evaluation "
-            f"then warms up with its own parameter values, not once with the model file's), or use "
-            f"another solver, such as CVODE_myokit.")
+            f"then warms up with its own parameter values, not once with the model file's, so a "
+            f"calibration gives another cost), or use another solver, such as CVODE_myokit.")
 
     def close_simulation(self):
         self.sim.close()
