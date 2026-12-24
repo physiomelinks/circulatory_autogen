@@ -14,7 +14,7 @@ def _points(*exp_subs):
             for n, (e, s) in enumerate(exp_subs)]
 
 
-def _no_model(key, exp):
+def _no_model(key, exp, sub):
     raise AssertionError(f"the model's value of {key} was read")
 
 
@@ -34,12 +34,19 @@ def test_dose_response_a_null_dose_is_the_models_value_marked():
     """Example 1: one dose per experiment; the control leaves it null."""
     ptc = {"drug/dose": [[None], [1.0], [3.0]]}
     layout = pooled_layout("pooled", _points((0, 0), (1, 0), (2, 0)), ptc,
-                           lambda key, e: 0.0)
+                           lambda key, e, sub: 0.0)
     assert layout["xs"] == [0.0, 1.0, 3.0]
     assert layout["xlabel"] == "drug/dose"
     assert layout["from_model"] == [True, False, False]
     assert layout["series"] is None and layout["ticks"] is None
     assert layout["step"] == 1.0
+
+
+def test_a_null_differs_between_the_subexperiments_of_one_experiment():
+    """A python derivation's output does, when an input of it is set in each."""
+    layout = pooled_layout("pooled", _points((0, 0), (0, 1), (1, 0)),
+                           {"m/tau": [[None, None], [None]]}, lambda key, e, sub: 10.0 * e + sub)
+    assert layout["xs"] == [0.0, 1.0, 10.0]
 
 
 def test_factorial_the_second_varying_key_is_the_series():
@@ -86,7 +93,7 @@ def test_an_unreadable_model_value_leaves_the_point_out_with_a_warning():
     ptc = {"drug/dose": [[None], [1.0], [3.0]]}
     with pytest.warns(UserWarning, match="left out"):
         layout = pooled_layout("pooled", _points((0, 0), (1, 0), (2, 0)), ptc,
-                               lambda key, e: None)
+                               lambda key, e, sub: None)
     assert layout["xs"] == [None, 1.0, 3.0]
 
 
@@ -100,7 +107,7 @@ def test_vs_exp_name_ticks_one_per_experiment_or_per_subexperiment():
 def test_draw_pooled_marks_model_values_and_offsets_data_and_model():
     import matplotlib.pyplot as plt
     points = _points((0, 0), (1, 0))
-    layout = pooled_layout("pooled", points, {"d": [[None], [2.0]]}, lambda key, e: 0.0)
+    layout = pooled_layout("pooled", points, {"d": [[None], [2.0]]}, lambda key, e, sub: 0.0)
     fig, ax = plt.subplots()
     assert draw_pooled(ax, points, layout, "b")
     assert [t.get_text() for t in ax.texts] == ["model value"]
