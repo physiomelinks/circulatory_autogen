@@ -90,6 +90,12 @@ next release; add to that section as you land a change.
   with an error on every backend. The `CVODE_myokit` sensitivity (FSA) gradient now refuses a
   calibrated parameter that `params_to_change` sets to a number, where it gave a wrong, non-zero
   gradient. AADC's forward run still does not carry the state across sub-experiments (#943).
+- A calibration workflow's pooled best-fit figure puts a `null` of `params_to_change` at the
+  value of its own sub-experiment; it used the experiment's first value for all of them (#1041).
+  Where the saved outputs do not hold that value the point is left out, with a warning. That is
+  every `null` after the first sub-experiment on CasADi, whose outputs hold a constant for the
+  first one only. For your own figure functions, `model_params` of the `best_fit` input now
+  holds a list per parameter, one value per sub-experiment (None where it is not known).
 - A parameter with a `modifier` can be calibrated with the `solve_ivp`, `CVODE_libopencor` and
   AADC solvers, which refused it.
 - Generation failed with `UnboundLocalError` for a module whose CellML file has a comment
