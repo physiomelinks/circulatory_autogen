@@ -7,6 +7,13 @@ next release; add to that section as you land a change.
 
 ### Results that change
 
+- **A calibration or sensitivity workflow of a CellML model with Python derivations ran on the
+  model's stored values, with no warning.** The workflow's copy of the model left the derivations'
+  files behind, so a calibrated parameter that a derivation reads did nothing. The files now go
+  with every copy: each step's and the target's model, `<model>_calibrated.cellml`, a packed
+  workflow and a run's stored inputs, a pipeline bundle, and a model `store_input` stores. A value
+  that a step calibrated or set is not derived again, as in a module array, and editing a
+  derivation's function makes the workflow's steps stale. Run such a workflow again (#1055).
 - **A repeated run on one CasADi simulation helper was wrong.** After `reset_and_clear()` and
   `update_times()`, the next run started from the last run's end state instead of the model's
   initial state, with no warning. Plain runs without a protocol were affected, such as CUFLynx's

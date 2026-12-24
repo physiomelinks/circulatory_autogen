@@ -187,7 +187,9 @@ def generate_cellml(model, work_dir, file_prefix, overrides=(), model_type='cell
     runs with, ``generated_models/<prefix>/<prefix>_parameters.json`` under ``work_dir`` -- its
     constants, its parameters file's values over them, and ``overrides`` (rows named
     ``component/variable``) over those -- and ``<prefix>.cellml`` beside it, the model
-    (flattened when it has imports) with every value that differs from its own written in.
+    (flattened when it has imports) with every value that differs from its own written in, and
+    the files of its python derivations. As in a module array, a derivation does not set a value
+    a step calibrated or set, or one the parameters file marks so.
     A Python ``model_type`` (``spec.CELLML_MODEL_TYPES`` other than ``cellml``) also gets
     ``<prefix>.py``, that CellML's code by ``PythonGenerator``, which is then the model the step
     runs (``model_path``); the CellML stays ``flat_model_path``. Returns as
@@ -195,6 +197,7 @@ def generate_cellml(model, work_dir, file_prefix, overrides=(), model_type='cell
     from libcuflynx.calibration_workflow.cellml_files import (read_cellml_constants,
                                                               write_cellml_with_values)
     from libcuflynx.calibration_workflow.resolve import read_cellml_parameters
+    from libcuflynx.derivations.core import is_kept
     work_dir = os.path.abspath(work_dir)
     resources_dir = os.path.join(work_dir, 'resources')
     generated_models_dir = os.path.join(work_dir, 'generated_models')
@@ -222,7 +225,13 @@ def generate_cellml(model, work_dir, file_prefix, overrides=(), model_type='cell
         if float(leaf['value']) != own[qname]['value']:
             values[qname] = float(leaf['value'])
     model_path = os.path.join(model_dir, f'{file_prefix}.cellml')
-    write_cellml_with_values(model.path, values, model_path, model.label())
+    keep = {'/'.join(parameters_file.name_path(row['variable_name'])) for row in overrides
+            if row.get('origin') != parameters_file.DERIVED}
+    if model.parameters:
+        keep |= {'/'.join(place) for place, leaf in parameters_file.leaves(
+            parameters_file.read_parameters_file(model.parameters, kind=parameters_file.MODEL))
+            if is_kept(leaf)}
+    write_cellml_with_values(model.path, values, model_path, model.label(), keep)
     cellml_path = model_path
     if model_type != 'cellml':
         # imported here: only a Python model type needs the generator

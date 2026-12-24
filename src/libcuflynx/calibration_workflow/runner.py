@@ -292,10 +292,12 @@ def directory_digest(directory):
 
 
 def cellml_digest(path):
-    '''The sha256 of a CellML file and of every file it imports.'''
+    '''The sha256 of a CellML file, of every file it imports and of its python derivations'
+    files.'''
     from libcuflynx.calibration_workflow.cellml_files import cellml_imports
+    from libcuflynx.derivations.runtime import python_derivation_files
     digest = hashlib.sha256(sha256(path).encode('ascii'))
-    for imported in cellml_imports(path):
+    for imported in cellml_imports(path) + python_derivation_files(path):
         digest.update(sha256(imported).encode('ascii'))
     return digest.hexdigest()
 
@@ -2336,17 +2338,20 @@ def write_calibrated_cellml(target, calibrated_parameters, path=None):
     calibrated parameters file of it) that differs from its own written in. Returns ``path``.'''
     from libcuflynx.calibration_workflow.cellml_files import (read_cellml_constants,
                                                               write_cellml_with_values)
+    from libcuflynx.derivations.core import is_kept
     from libcuflynx.param_id.calibrated_model import calibrated_model_name
     from libcuflynx.utilities import parameters_file as pf
     own = read_cellml_constants(target.model.path, target.model.label())
-    values = {}
+    values, keep = {}, set()
     for place, leaf in pf.leaves(pf.read_parameters_file(calibrated_parameters, kind=pf.MODEL)):
         name = '/'.join(place)
+        if is_kept(leaf):
+            keep.add(name)
         if name in own and float(leaf['value']) != own[name]['value']:
             values[name] = float(leaf['value'])
     path = path or os.path.join(os.path.dirname(target.model.path),
                                 calibrated_model_name(target.model.prefix))
-    return write_cellml_with_values(target.model.path, values, path, target.model.label())
+    return write_cellml_with_values(target.model.path, values, path, target.model.label(), keep)
 
 
 def laplace_samples(mean, covariance, parameters, n, seed=0):

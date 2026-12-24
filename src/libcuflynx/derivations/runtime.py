@@ -110,11 +110,13 @@ def python_derivation_files(model_path):
     return files
 
 
-def copy_python_derivations(model_path, new_model_path):
+def copy_python_derivations(model_path, new_model_path, keep=()):
     '''Copy what the generated model ``model_path`` needs to run its python derivations
     (:func:`python_derivation_files`) beside its copy ``new_model_path``, and return the copies.
     Give each copied model its own folder: two models may have different functions at one path.
-    A model without python derivations leaves none for the copy.'''
+    A model without python derivations leaves none for the copy. ``keep`` names the constants
+    (``component/variable``) of the CellML copy that keep the value written in it: a derivation
+    no longer sets them (``kept_outputs``).'''
     files = python_derivation_files(model_path)
     target = os.path.splitext(os.path.abspath(new_model_path))[0] + RUNTIME_SUFFIX
     if not files:
@@ -127,7 +129,28 @@ def copy_python_derivations(model_path, new_model_path):
         os.makedirs(os.path.dirname(copy_), exist_ok=True)
         if not (os.path.exists(copy_) and os.path.samefile(file, copy_)):
             shutil.copyfile(file, copy_)
+    if keep:
+        _keep_outputs(target, new_model_path, set(keep))
     return copies
+
+
+def _keep_outputs(path, cellml_path, keep):
+    '''Move the outputs that are the constants ``keep`` of ``cellml_path`` to ``kept_outputs`` in
+    the python derivations file ``path``; a derivation left with no output is taken out.'''
+    from libcuflynx.param_id.calibrated_model import cellml_constants, constant_named
+    constants, phlynx = cellml_constants(cellml_path)
+    with open(path, encoding='utf-8') as f:
+        doc = json.load(f)
+    for entry in doc['derivations']:
+        kept = {symbol for symbol, name in entry['outputs'].items() if constant_named(
+            name if '/' in name else 'global/' + name, constants, phlynx) in keep}
+        if kept:
+            entry['outputs'] = {s: n for s, n in entry['outputs'].items() if s not in kept}
+            entry['kept_outputs'] = sorted(kept.union(entry.get('kept_outputs', ())))
+    doc['derivations'] = [entry for entry in doc['derivations'] if entry['outputs']]
+    with open(path, 'w', encoding='utf-8') as f:
+        json.dump(doc, f, indent=2)
+        f.write('\n')
 
 
 class PythonDerivations:
