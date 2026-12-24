@@ -168,7 +168,7 @@ def cost_gradient(pid, param_vals, h=1e-3, entries=None, cost=None):
     return grad
 
 
-def observable_feature_sensitivities(pid, param_vals, h=1e-3):
+def observable_feature_sensitivities(pid, param_vals, h=1e-3, entries=None):
     """d(observable feature)/d(param) by central finite differences.
 
     Returns ``{observable_label: {param_label: d(feature)/d(param)}}`` -- the same
@@ -178,6 +178,7 @@ def observable_feature_sensitivities(pid, param_vals, h=1e-3):
     ``get_cost_obs_and_pred_from_params`` expands to every member of a grouped or
     modifier entry, so those derivatives are d(feature)/d(theta) already.
 
+    Only the ``entries`` given (indices; default all) are taken, the others left out.
     Costs ``2M`` simulations for M parameters. A parameter whose perturbed runs
     do not both converge is reported as None rather than as a number derived
     from a failed solve; a caller can then see which parameter was unusable
@@ -194,7 +195,8 @@ def observable_feature_sensitivities(pid, param_vals, h=1e-3):
     if _features(pid, param_vals) is None:
         raise RuntimeError("Local sensitivity nominal simulation failed to converge.")
 
-    for j, pname in enumerate(names):
+    for j in range(len(names)) if entries is None else entries:
+        pname = names[j]
         step = _step(float(param_vals[j]), mins[j], maxs[j], h)
 
         p_plus = param_vals.copy()
