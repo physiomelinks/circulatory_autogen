@@ -334,13 +334,16 @@ def derived_model_values(model_path, values, keep=()):
     files = python_derivation_files(model_path)
     if not files:
         return {}
+    from libcuflynx.param_id.calibrated_model import cellml_constants, constant_named
     runtime = PythonDerivations(files[0])
-    names = {runtime.key(name): name for name in values}
-    if not runtime.inputs | runtime.outputs <= set(names):
+    constants, phlynx = cellml_constants(model_path)
+    names = {key: constant_named(name, constants, phlynx)
+             for key, name in runtime.helper_names.items()}
+    if not set(names.values()) <= set(values):
         return {}
     runtime.values = {key: float(values[name]) for key, name in names.items()}
-    outputs, derived = runtime.update([], [], run_all=True, keep={runtime.key(n) for n in keep})
-    return {names[runtime.key(name)]: value for name, value in zip(outputs, derived)}
+    runtime.update([], [], run_all=True, keep={key for key, name in names.items() if name in keep})
+    return {names[key]: runtime.values[key] for key in runtime.outputs if names[key] not in keep}
 
 
 def attach_python_derivations(helper, model_path):
