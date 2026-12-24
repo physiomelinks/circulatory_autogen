@@ -211,7 +211,17 @@ def fold_entry_rows(matrix, entry_map, n_entries):
 
 
 def build_functions(pid, param_names, param_vals=None, get_all_series=False):
+    """Build (or reuse) the cost, observable and gradient functions, and set the numeric point
+    they are evaluated at. The functions hold the graph, so the solver helper is left in
+    numeric mode: a run after this returns numbers."""
     require_casadi()
+    try:
+        _build_functions(pid, param_names, param_vals, get_all_series)
+    finally:
+        pid.sim_helper._do_ad = False
+
+
+def _build_functions(pid, param_names, param_vals, get_all_series):
     # Flat member names + expanded values: a modifier's theta becomes fn(theta, baseline_i)
     # per target, exactly as the numeric protocol run does (expand_modifier_param_vals), so
     # the symbolic evaluation point and the simulated one are the same point.
