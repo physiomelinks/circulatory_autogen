@@ -360,3 +360,94 @@ def test_the_myokit_loaded_values_survive_a_rebuilt_simulation(tmp_path):
     helper.set_param_vals(names[1:], [5.0, 3.0])
     helper._recreate_simulation()
     assert helper.get_default_param_vals(names) == [2.0, 2.0, 0.5]
+
+
+# --- one parameter, named differently in params_for_id and params_to_change --------------------
+
+#: a parameter's name in its component, and in the component a generated model keeps it in
+OTHER_NAMES = {'global': ('global/k', 'parameters_global/k'),
+               'vessel': ('tank/a', 'parameters/a_tank')}
+#: CELLML with k in parameters_global and a in parameters
+HOISTED = CELLML.replace(
+    '<variable name="k" units="per_s" initial_value="0.5"/>',
+    '<variable name="k" units="per_s" interface="public"/>').replace(
+    '<variable name="a" units="dimensionless" initial_value="1"/>',
+    '<variable name="a" units="dimensionless" interface="public"/>').replace(
+    '</component></model>', '''</component>
+ <component name="parameters">
+  <variable name="a_tank" units="dimensionless" initial_value="1" interface="public"/></component>
+ <component name="parameters_global">
+  <variable name="k" units="per_s" initial_value="0.5" interface="public"/></component>
+ <connection component_1="parameters" component_2="tank">
+  <map_variables variable_1="a_tank" variable_2="a"/></connection>
+ <connection component_1="parameters_global" component_2="tank">
+  <map_variables variable_1="k" variable_2="k"/></connection></model>''')
+#: one sub-experiment per experiment, which AADC runs too
+TWO_TIMES = [[1.0], [1.0]]
+
+
+def _named_engine(tmp_path, backend, calibrated, changed, rows, **kwargs):
+    return _engine(tmp_path, backend, ptc={changed: rows}, sim_times=TWO_TIMES,
+                   values={(0, 0): 1.0, (1, 0): 1.0}, cellml_text=HOISTED, params=[
+                       {'targets': [calibrated], 'min': 0.05, 'max': 5, 'name_for_plotting': 'p',
+                        'prior': 'uniform'}], **kwargs)
+
+
+@pytest.mark.parametrize('parameter', list(OTHER_NAMES))
+@pytest.mark.parametrize('backend', list(MODEL_TYPE))
+def test_null_is_the_calibrated_value_by_any_of_the_parameters_names(backend, parameter, tmp_path):
+    from types import SimpleNamespace
+
+    from libcuflynx.param_id.plot_outputs import ParamIDPlotOutputs
+    _skip_unless_available(backend)
+    here, there = OTHER_NAMES[parameter]
+    rows, costs = [[None], [0.9]], []
+    for i, (calibrated, changed) in enumerate(
+            [(here, here), (here, there), (there, here), (there, there)]):
+        engine = _named_engine(tmp_path / str(i), backend, calibrated, changed, rows)
+        costs.append([_cost(engine, [p]) for p in (0.7, 1.4)])
+        engine.best_param_vals = np.array([0.7])
+        plotter = ParamIDPlotOutputs(SimpleNamespace(param_id=engine,
+                                                     protocol_info=engine.protocol_info))
+        assert plotter._model_param_value(changed, 0, 0) == pytest.approx(0.7)
+    assert abs(costs[0][0] - costs[0][1]) > 0.1
+    np.testing.assert_allclose(costs, [costs[0]] * 4, rtol=1e-9)
+
+
+@pytest.mark.parametrize('calibrated, changed', [('global/k', 'parameters_global/k'),
+                                                 ('parameters_global/k', 'global/k')])
+def test_a_gradient_knows_the_calibrated_parameter_by_its_other_name(
+        calibrated, changed, tmp_path):
+    """Always null, both gradients are the finite differences; with a number in one experiment,
+    CasADi's still is and Myokit's FSA refuses."""
+    for backend, rows in [('CVODE_myokit', [[None], [None]]),
+                          ('casadi_integrator', [[None], [None]]),
+                          ('casadi_integrator', [[None], [0.9]])]:
+        _skip_unless_available(backend)
+        folder = tmp_path / f'{backend}{rows[1][0]}'
+        engine = _named_engine(folder, backend, calibrated, changed, rows, do_ad=True)
+        plain = _named_engine(folder, backend, calibrated, changed, rows)
+        fd = (_cost(plain, [0.701]) - _cost(plain, [0.699])) / 0.002
+        assert abs(fd) > 0.1
+        with contextlib.redirect_stdout(io.StringIO()):
+            assert float(np.ravel(engine.get_gradient(np.array([0.7])))[0]) == pytest.approx(
+                fd, rel=2e-3)
+    engine = _named_engine(tmp_path / 'set', 'CVODE_myokit', calibrated, changed,
+                           [[None], [0.9]], do_ad=True)
+    with pytest.raises(NotImplementedError, match=changed):
+        engine.get_gradient(np.array([0.7]))
+
+
+def test_a_pooled_plot_places_a_null_at_the_value_a_modifier_gives(tmp_path):
+    """k = 0.5 scaled by 1.4 is drawn at 0.7, not at the scale."""
+    from types import SimpleNamespace
+
+    from libcuflynx.param_id.plot_outputs import ParamIDPlotOutputs
+    engine = _engine(tmp_path, 'CVODE_myokit', ptc={'tank/k': [[None], [0.9]]}, sim_times=TWO_TIMES,
+                     values={(0, 0): 1.0, (1, 0): 1.0}, params=[
+                         {'name': 'k_scale', 'modifies': ['tank/k'], 'modifier': 'scale',
+                          'min': 0.1, 'max': 5}])
+    engine.best_param_vals = np.array([1.4])
+    plotter = ParamIDPlotOutputs(SimpleNamespace(param_id=engine,
+                                                 protocol_info=engine.protocol_info))
+    assert plotter._model_param_value('tank/k', 0, 0) == pytest.approx(0.7)

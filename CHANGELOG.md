@@ -7,6 +7,12 @@ next release; add to that section as you land a change.
 
 ### Results that change
 
+- **`null` in `params_to_change` ignored the calibrated value when `params_for_id` names the
+  parameter differently**, such as `global/G` and `parameters_global/G`: the calibrated parameter
+  did nothing where it is null, with no warning. Every name of a parameter now counts as that
+  parameter, also in the pooled output figure and in the check that refuses a Myokit FSA
+  gradient of a calibrated parameter set to a number (#1046). That figure also places a null
+  parameter calibrated by a modifier at the modified value, not at the modifier's.
 - **A repeated run on one CasADi simulation helper was wrong.** After `reset_and_clear()` and
   `update_times()`, the next run started from the last run's end state instead of the model's
   initial state, with no warning. Plain runs without a protocol were affected, such as CUFLynx's
