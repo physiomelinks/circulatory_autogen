@@ -10,8 +10,8 @@ next release; add to that section as you land a change.
 - **A `ProtocolRunner` used for more than one protocol kept what an earlier run set**, with no
   warning, on `CVODE_myokit` and `CVODE_libopencor`: a constant of `params_to_change` or a value
   of `id_param_vals` stayed set in a later run that did not name it, and on `CVODE_myokit` a
-  traced input stayed bound to its trace. With `casadi_integrator` this happened after a run that
-  stopped with an error. Each run now starts from the model file's values, as on a new runner.
+  traced input stayed bound to its trace. On every solver, a run that stopped with an
+  error left its parameters and initial states set. Each run now starts from the model file's values, as on a new runner.
   Calibration was right. Rerun protocols that shared a runner (#1053).
 - **`ProtocolRunner` ignored `offline_pre_time`**, with no warning, so a protocol run (a plot in
   CUFLynx, `run_prediction_items`, a sweep) started from the model's initial values where the
