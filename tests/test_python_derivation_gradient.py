@@ -1,6 +1,8 @@
 '''Gradients and sensitivities to a parameter a python derivation reads: those of the same
 equation written as a coupled CellML component (#1030).'''
 
+import json
+import os
 import shutil
 
 import numpy as np
@@ -256,3 +258,38 @@ def test_a_derivations_parameter_has_every_name_the_solver_takes(tmp_path, liste
     assert {runtime.key(n) for n in (helper_name, in_model)} == {key}
     assert runtime.key('other/x') not in runtime.inputs | runtime.outputs
     assert runtime.key('not/there') not in runtime.inputs | runtime.outputs
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize('solver', ['CVODE_myokit', 'CVODES_batched_c', 'solve_ivp',
+                                    'casadi_integrator', 'aadc_semi_implicit'])
+@pytest.mark.parametrize('one, other', [('global/k', 'parameters_global/k'),
+                                        ('tank/a', 'parameters/a_tank')])
+def test_a_derivation_knows_a_global_and_a_vessel_parameter_by_either_name(
+        tmp_path, solver, one, other):
+    '''a = 2 k, with k a global: setting k, or giving a null, by either name gives 2 k.'''
+    from test_params_to_change_null import (HOISTED, MODEL_TYPE, SOLVER_INFO, _model,
+                                            _skip_unless_available)
+
+    from libcuflynx.solver_wrappers import get_simulation_helper
+    _skip_unless_available(solver)
+    model = _model(str(tmp_path), MODEL_TYPE[solver], HOISTED)
+    (tmp_path / 'f.py').write_text('def f(inputs, units):\n    return {"a": 2 * inputs["k"]}\n')
+    with open(os.path.splitext(model)[0] + '_python_derivations.json', 'w') as f:
+        json.dump({'derivations': [{'name': 'a_of_k', 'python': 'f.py:f', 'inputs': {'k': 'k'},
+                                    'outputs': {'a': 'tank/a'},
+                                    'units': {'k': 'per_s', 'a': 'dimensionless'}}]}, f)
+    helper = get_simulation_helper(
+        model_path=model, model_type=MODEL_TYPE[solver], solver=solver, dt=0.01, sim_time=1.0,
+        solver_info={'solver': solver, **SOLVER_INFO[solver]})
+    for name in (one, other):
+        if one == 'global/k':
+            helper.set_param_vals([name], [0.7 if name == one else 0.9])
+            expected = 1.4 if name == one else 1.8
+        else:
+            helper.set_param_vals(['global/k', name], [0.6, 5.0])
+            helper.set_param_vals([name], [None])
+            expected = 1.2
+        assert helper.run()
+        a_x, x = (np.ravel(helper.get_results([v], flatten=True)[0]) for v in ('tank/y', 'tank/x'))
+        assert a_x / x == pytest.approx(np.full(len(x), expected), rel=1e-6)

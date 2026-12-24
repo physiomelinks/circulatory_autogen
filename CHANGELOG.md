@@ -7,6 +7,12 @@ next release; add to that section as you land a change.
 
 ### Results that change
 
+- **`null` in `params_to_change` ignored the calibrated value when `params_for_id` names the
+  parameter differently**, such as `global/G` and `parameters_global/G`: the calibrated parameter
+  did nothing where it is null, with no warning. Every name of a parameter now counts as that
+  parameter, also in the pooled output figure and in the check that refuses a Myokit FSA
+  gradient of a calibrated parameter set to a number (#1046). That figure also places a null
+  parameter calibrated by a modifier at the modified value, not at the modifier's.
 - `casadi_python` with `do_ad: true`: the cost and gradient of a parameter that a python
   derivation reads were wrong (the gradient was 0, so a gradient calibration did not move the
   parameter), and so were its observable sensitivities, on `CVODE_myokit` (FSA) too, which local

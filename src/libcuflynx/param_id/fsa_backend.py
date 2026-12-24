@@ -24,6 +24,7 @@ import numpy as np
 
 from libcuflynx.param_id.operation_funcs import resolve_operation_kwargs
 from libcuflynx.parsers.PrimitiveParsers import modifier_weights_by_index, param_entry_labels
+from libcuflynx.protocol_runners.protocol_executor import variable_of
 
 # Dict key under which a combined (per-entry) sensitivity is handed to
 # perturb_operands_along_sensitivity -- the perturbation machinery is unchanged and looks the
@@ -234,10 +235,11 @@ def refuse_set_calibrated_params(pid):
     number (the run does not depend on its calibrated value there): refuse rather than return
     a wrong gradient. null there is the calibrated value, which FSA follows."""
     params_to_change = (pid.protocol_info or {}).get('params_to_change') or {}
-    calibrated = {m for names in pid.param_id_info['param_names']
+    calibrated = {variable_of(pid.sim_helper, m) for names in pid.param_id_info['param_names']
                   for m in (names if isinstance(names, (list, tuple)) else [names])}
     set_ = sorted(k for k, rows in params_to_change.items()
-                  if k in calibrated and any(v is not None for row in rows for v in row))
+                  if any(v is not None for row in rows for v in row)
+                  and variable_of(pid.sim_helper, k) in calibrated)
     if set_:
         raise NotImplementedError(
             f'The Myokit CVODES FSA gradient cannot differentiate calibrated parameters that '

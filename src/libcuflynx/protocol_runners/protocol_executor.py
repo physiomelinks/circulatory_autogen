@@ -21,20 +21,34 @@ def null_keys(params_to_change):
             if any(v is None for row in rows for v in row)]
 
 
+def variable_of(sim_helper, name):
+    """The model variable ``name`` stands for, the same for every name ``sim_helper`` takes for it
+    (``global/G``, ``parameters_global/G``); ``name`` itself when it cannot tell."""
+    resolve = getattr(sim_helper, '_resolve_name', None)
+    found = resolve(name) if resolve is not None else (None, None)
+    return name if found[0] is None else found
+
+
+def values_by_variable(sim_helper, id_param_names, id_param_vals):
+    """{:func:`variable_of` each calibrated parameter: its value}."""
+    return {variable_of(sim_helper, name): v
+            for names, val in zip(id_param_names, id_param_vals)
+            for name, v in pair_names_with_values(names, val, 'params_to_change null')}
+
+
 def model_values(sim_helper, keys, id_param_names=None, id_param_vals=None):
-    """{key: the value null stands for}: the calibrated value of a key ``id_param_names``
-    names; None for a parameter a python derivation sets, which ``set_param_vals`` then takes from
-    the derivation; else the model's value as loaded, whatever a protocol or set_param_vals has
-    since written to ``sim_helper``."""
+    """{key: the value null stands for}: the calibrated value of a key whose parameter
+    ``id_param_names`` has, by any of its names; None for a parameter a python derivation sets,
+    which ``set_param_vals`` then takes from the derivation; else the model's value as loaded,
+    whatever a protocol or set_param_vals has since written to ``sim_helper``."""
     vals = dict(zip(keys, sim_helper.get_default_param_vals(list(keys))))
     runtime = getattr(sim_helper, 'python_derivations', None)
     if runtime is not None:
         vals.update((k, None) for k in keys if runtime.key(k) in runtime.outputs)
     if id_param_names is not None and id_param_vals is not None:
-        for names, val in zip(id_param_names, id_param_vals):
-            for name, v in pair_names_with_values(names, val, 'params_to_change null'):
-                if name in vals:
-                    vals[name] = v
+        calibrated = values_by_variable(sim_helper, id_param_names, id_param_vals)
+        for k in keys:
+            vals[k] = calibrated.get(variable_of(sim_helper, k), vals[k])
     return vals
 
 
