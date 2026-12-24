@@ -352,6 +352,19 @@ def test_an_input_items_units_must_be_the_models_dimension(toy):
 
 
 @pytest.mark.unit
+def test_an_obs_input_takes_the_parameters_files_own_value_as_the_model_does(toy):
+    """The parameters file's derivation_R_T0/CVP gives the input CVP its value in place of the
+    input item's, as the generated model takes it (#950)."""
+    doc = _read(toy['parameters'])
+    doc['derivation_R_T0'] = {'CVP': {'value': 10.0, 'units': 'mmHg',
+                                      'data_reference': 'for the test'}}
+    _write(toy['parameters'], doc)
+    results, _ = _evaluate(toy)
+    assert _values(results)['Systemic_T/R_T0'] == pytest.approx((93.0 - 10.0) * MMHG / Q,
+                                                                rel=1e-6)
+
+
+@pytest.mark.unit
 def test_a_python_derivation_and_its_errors(toy):
     funcs = os.path.join(toy['dir'], 'derivations', 'derivation_funcs.py')
     with open(funcs, 'a') as f:
@@ -571,6 +584,72 @@ def test_derive_never_checks_or_overwrites_a_calibrated_or_set_by_hand_value(toy
     assert 'matches its derivation (1 value calibrated or set by hand not checked).' in out
     assert derive_main(args + ['--write']) == 0
     assert _read(toy['parameters'])['Systemic_T']['R_T0'] == params['Systemic_T']['R_T0']
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize('origin', [None, 'calibrated', 'set_by_hand'])
+def test_a_later_derivation_reads_a_kept_value_as_the_model_does(toy, origin):
+    """R_T0 reads Q_T0. A calibrated or set-by-hand Q_T0 is what the model uses, so R_T0 is
+    derived from it, not from Q_T0's own derivation; a derived Q_T0 gives what it gave before."""
+    q = Q
+    if origin:
+        q = 2e-4
+        params = _read(toy['parameters'])
+        params['Systemic_T']['Q_T0'] = {'value': q, 'units': 'm3_per_s', 'origin': origin,
+                                        'data_reference': 'for the test', 'reason': 'test'}
+        _write(toy['parameters'], params)
+    values = _values(_evaluate(toy)[0])
+    assert values['Systemic_T/Q_T0'] == pytest.approx(Q, rel=1e-12)
+    assert values['Systemic_T/R_T0'] == pytest.approx((93.0 - 5.0) * MMHG / q, rel=1e-12)
+
+
+DOUBLE_CELLML = """<?xml version="1.0" encoding="UTF-8"?>
+<model xmlns="http://www.cellml.org/cellml/2.0#" name="double">
+  <component name="derivation">
+    <variable name="a" units="second" initial_value="0"/>
+    <variable name="H" units="second"/>
+    <math xmlns="http://www.w3.org/1998/Math/MathML">
+      <apply><eq/><ci>H</ci><apply><times/><cn cellml:units="dimensionless"
+        xmlns:cellml="http://www.cellml.org/cellml/2.0#">2</cn><ci>a</ci></apply></apply>
+    </math>
+  </component>
+</model>
+"""
+
+TRIPLE_MS_CELLML = """<?xml version="1.0" encoding="UTF-8"?>
+<model xmlns="http://www.cellml.org/cellml/2.0#" name="triple">
+  <units name="ms"><unit prefix="milli" units="second"/></units>
+  <component name="derivation">
+    <variable name="H" units="ms" initial_value="0"/>
+    <variable name="K" units="ms"/>
+    <math xmlns="http://www.w3.org/1998/Math/MathML">
+      <apply><eq/><ci>K</ci><apply><times/><cn cellml:units="dimensionless"
+        xmlns:cellml="http://www.cellml.org/cellml/2.0#">3</cn><ci>H</ci></apply></apply>
+    </math>
+  </component>
+</model>
+"""
+
+
+@pytest.mark.unit
+def test_an_output_with_no_units_is_read_in_its_variables_units(tmp_path):
+    """An output whose leaf gives no units (a global only another derivation reads, as the
+    workflow's target fills it) is passed on in its CellML variable's units: H = 2 a = 3 s
+    reaches the next derivation as 3000 ms, so K = 3 H = 9000 ms."""
+    (tmp_path / 'double.cellml').write_text(DOUBLE_CELLML)
+    (tmp_path / 'triple.cellml').write_text(TRIPLE_MS_CELLML)
+    _write(str(tmp_path / 'd_derivations.json'), {'derivations': [
+        {'name': 'k', 'inputs': {'H': {'parameter': 'global/H'}}, 'outputs': {'K': 'global/K'},
+         'cellml': 'triple.cellml'},
+        {'name': 'h', 'inputs': {'a': {'parameter': 'global/A'}}, 'outputs': {'H': 'global/H'},
+         'cellml': 'double.cellml'}]})
+    doc = {'global': {'A': {'value': 1.5, 'units': 'second', 'data_reference': 'test'},
+                      'H': {'value': None, 'units': ''},
+                      'K': {'value': None, 'units': 'ms'}}}
+    values = _values(evaluate_derivations(load_derivations(str(tmp_path / 'd_derivations.json')),
+                                          doc))
+    assert values['global/H'] == pytest.approx(3.0)
+    assert values['global/K'] == pytest.approx(9000.0)
 
 
 @pytest.mark.unit
@@ -923,3 +1002,46 @@ def test_a_cellml_derivation_naming_a_series_is_refused(toy, tmp_path):
     with pytest.raises(DerivationError, match="input 'CVP' \\(input_item 'breaths'\\) is a "
                                               "series, which a cellml derivation cannot read"):
         _evaluate(toy)
+
+
+MODEL_VALUES_CELLML = '''<?xml version="1.0" encoding="UTF-8"?>
+<model xmlns="http://www.cellml.org/cellml/2.0#" name="m">
+  <units name="per_s"><unit units="second" exponent="-1"/></units>
+  <component name="environment"><variable name="time" units="second" interface="public"/></component>
+  <component name="parameters">
+    <variable name="k" units="per_s" initial_value="3" interface="public"/>
+  </component>
+  <component name="lib">
+    <variable name="k" units="per_s" interface="public"/>
+    <variable name="q" units="per_s" interface="public"/>
+    <math xmlns="http://www.w3.org/1998/Math/MathML">
+      <apply><eq/><ci>q</ci><apply><plus/><ci>k</ci><ci>k</ci></apply></apply>
+    </math>
+  </component>
+  <component name="C">
+    <variable name="q" units="per_s" interface="public"/>
+    <variable name="time" units="second" interface="public"/>
+    <variable name="w" units="dimensionless" initial_value="1"/>
+    <math xmlns="http://www.w3.org/1998/Math/MathML">
+      <apply><eq/><apply><diff/><bvar><ci>time</ci></bvar><ci>w</ci></apply>
+        <apply><minus/><ci>w</ci></apply></apply>
+    </math>
+  </component>
+  <connection component_1="parameters" component_2="lib"><map_variables variable_1="k" variable_2="k"/></connection>
+  <connection component_1="lib" component_2="C"><map_variables variable_1="q" variable_2="q"/></connection>
+  <connection component_1="environment" component_2="C"><map_variables variable_1="time" variable_2="time"/></connection>
+</model>
+'''
+
+
+@pytest.mark.unit
+def test_model_values_reads_constants_through_connections_and_leaves_out_the_rest(tmp_path):
+    '''C/q is connected to lib's computed q = 2 k (an ODE model); a state and a variable the
+    model does not have are left out.'''
+    from libcuflynx.derivations.cellml_method import model_values
+    path = tmp_path / 'm.cellml'
+    path.write_text(MODEL_VALUES_CELLML)
+    assert model_values(str(path), {
+        'C/q': [('parameters', 'q_C'), ('C', 'q')], 'k': [('parameters', 'k')],
+        'C/w': [('C', 'w')], 'B/x': [('B', 'x')]}) == {
+        'C/q': (6.0, 'per_s'), 'k': (3.0, 'per_s')}

@@ -212,7 +212,8 @@ class SimulationHelper(ExperimentTimeMixin):
         # previous sub's symbolic end state so the sub-experiments chain inside the graph.
         self._sub_carry_symb = None
         # Must precede update_times below, which branches on it to choose the symbolic or the
-        # numeric carry. Set True by _create_param_subset; cleared by reset_and_clear.
+        # numeric carry. Set True by _create_param_subset; cleared by reset_and_clear and once
+        # casadi_backend.build_functions has its graph.
         self._do_ad = False
         self._state_traj_symb = None
         self._state_traj_symb_builder = None
@@ -675,6 +676,12 @@ class SimulationHelper(ExperimentTimeMixin):
                 if idx not in set_states:
                     self.states[idx] = val
                     self.default_state_inits[idx] = val
+            if self._do_ad and set_states:
+                # The cost graph is evaluated at one set of states for every experiment, so a
+                # state named here enters this experiment's start as a number.
+                self.x0_symb = ca.vertcat(*[
+                    ca.DM(float(self.states[i])) if i in set_states else self.x0_symb[i]
+                    for i in range(self.STATE_COUNT)])
         else:
             self.model.compute_computed_constants(self.variables_model)
 
@@ -852,11 +859,22 @@ class SimulationHelper(ExperimentTimeMixin):
         at the last sub-experiment's. Calibrated constants stay symbolic, the variables of the
         gradient, except one params_to_change sets to a number in this sub-experiment: this
         run does not depend on its calibrated value. Where its value is null (the model's
-        value, set_protocol_model_value_keys) it stays symbolic.
+        value, set_protocol_model_value_keys) it stays symbolic. The outputs of the model's
+        python derivations stay symbolic too, so the graph is right at other calibrated values,
+        except those that depend on a parameter params_to_change sets: they differ between the
+        runs, and ``casadi_backend.functions_cache_key`` has the graph built again for new values.
         """
         free = set(getattr(self, '_calib_const_positions', None) or [])
+        changed = (self.protocol_info or {}).get('params_to_change') or {}
+        runtime = getattr(self, 'python_derivations', None)
+        if runtime is not None:
+            # one value in every run, set again with the calibrated values
+            for name in runtime.outputs - runtime.downstream(changed):
+                kind, idx = self._resolver.resolve(runtime.helper_names[name])
+                if kind == 'var':
+                    free.add(self._var_idx_to_const_pos(idx))
         at_model_value = getattr(self, '_protocol_model_value_keys', set())
-        for name in ((self.protocol_info or {}).get('params_to_change') or {}):
+        for name in changed:
             if name in at_model_value:
                 continue
             kind, idx = self._resolver.resolve(name)

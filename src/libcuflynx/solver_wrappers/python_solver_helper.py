@@ -440,7 +440,7 @@ class SimulationHelper(ExperimentTimeMixin):
                 fallback_kwargs = copy.deepcopy(original_kwargs)
                 fallback_kwargs["max_step"] = min(float(fallback_kwargs.get("max_step", self.dt)), self.dt)
                 self.solve_ivp_kwargs = fallback_kwargs
-                self._init_state()
+                self._restore_model_values()
                 self.update_times(self.dt, 0.0, offline_pre_time, 0.0)
                 success = self.run()
             finally:

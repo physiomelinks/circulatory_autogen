@@ -2,7 +2,8 @@
 
 Every sub-experiment's trajectory must carry its own params_to_change values: the cost graph
 is evaluated once, at the values set last, so it used to evaluate every sub-experiment at the
-last sub-experiment's gamma (cost 340.2 against 194.2 by simulation on this case)."""
+last sub-experiment's gamma (cost 340.2 against 194.2 by simulation on this case). A state
+named in params_to_change must start each experiment at its own value too (#962)."""
 import json
 import os
 
@@ -15,14 +16,20 @@ _INPUTS = os.path.join(os.path.dirname(__file__), 'test_inputs')
 _LV = 'Lotka_Volterra_module/'
 
 
-def _param_id(out, model, do_ad, method, calibrated):
-    obs = {'protocol_info': {'pre_times': [0.0], 'sim_times': [[1.0, 1.0]],
-                             'params_to_change': {_LV + 'gamma': [[3.0, 4.5]]}},
-           'data_items': [{'data_item_name': f'b{sub}', 'data_type': 'constant',
+_GAMMA_PER_SUB = {'pre_times': [0.0], 'sim_times': [[1.0, 1.0]],
+                  'params_to_change': {_LV + 'gamma': [[3.0, 4.5]]}}
+_STATE_PER_EXPERIMENT = {'pre_times': [0.0, 0.0], 'sim_times': [[1.0], [1.0]],
+                         'params_to_change': {_LV + 'x': [[12.0], [6.0]]}}
+
+
+def _param_id(out, model, do_ad, method, calibrated, protocol=_GAMMA_PER_SUB):
+    segments = [(e, s) for e, subs in enumerate(protocol['sim_times']) for s in range(len(subs))]
+    obs = {'protocol_info': protocol,
+           'data_items': [{'data_item_name': f'b{exp}{sub}', 'data_type': 'constant',
                            'operation': 'mean', 'operands': [_LV + 'x'],
                            'unit': 'dimensionless', 'weight': 1.0, 'value': 12.0, 'std': 0.5,
-                           'experiment_idx': 0, 'subexperiment_idx': sub,
-                           'plot_type': 'horizontal'} for sub in (0, 1)]}
+                           'experiment_idx': exp, 'subexperiment_idx': sub,
+                           'plot_type': 'horizontal'} for exp, sub in segments]}
     obs_path = os.path.join(out, 'obs.json')
     with open(obs_path, 'w') as f:
         json.dump(obs, f)
@@ -48,13 +55,25 @@ def _param_id(out, model, do_ad, method, calibrated):
 @pytest.mark.parametrize('calibrated', [('beta', 'delta'), ('beta', 'delta', 'gamma')],
                          ids=['plain', 'gamma-overridden'])
 def test_each_sub_experiment_uses_its_own_params_to_change(method, calibrated, tmp_path):
+    # gamma, set by params_to_change in every sub-experiment, moves no run: gradient 0
+    _check_cost_and_gradient(method, calibrated, _GAMMA_PER_SUB, tmp_path)
+
+
+@pytest.mark.integration
+@pytest.mark.solver
+@pytest.mark.parametrize('method', ['cvodes', 'bdf', 'semi_implicit_euler'])
+def test_a_state_in_params_to_change_starts_each_experiment_at_its_value(method, tmp_path):
+    _check_cost_and_gradient(method, ('beta', 'delta'), _STATE_PER_EXPERIMENT, tmp_path)
+
+
+def _check_cost_and_gradient(method, calibrated, protocol, tmp_path):
     pytest.importorskip('casadi')
     from libcuflynx.generators.PythonGenerator import PythonGenerator
     out = str(tmp_path)
     model = PythonGenerator(os.path.join(_INPUTS, 'Lotka_Volterra_forced.cellml'),
                             output_dir=out, module_name='lv_ptc', casadi_compat=True).generate()
-    numeric = _param_id(out, model, False, method, calibrated)
-    ad = _param_id(out, model, True, method, calibrated)
+    numeric = _param_id(out, model, False, method, calibrated, protocol)
+    ad = _param_id(out, model, True, method, calibrated, protocol)
     p = np.array([{'beta': 0.2, 'delta': 0.2, 'gamma': 3.0}[c] for c in calibrated])
     assert float(np.asarray(ad.get_cost_ca(p)).ravel()[0]) == pytest.approx(
         numeric.get_cost_from_params(p), rel=1e-6)
@@ -63,5 +82,33 @@ def test_each_sub_experiment_uses_its_own_params_to_change(method, calibrated, t
                     - numeric.get_cost_from_params(p - h * e)) / (2 * h)
                    for e in np.eye(len(p))]
     gradient = np.asarray(ad.get_gradient(p), dtype=float).ravel()
-    # gamma, set by params_to_change in every sub-experiment, moves no run: gradient 0
     np.testing.assert_allclose(gradient, differences, rtol=1e-3, atol=1e-6)
+
+
+@pytest.mark.integration
+@pytest.mark.solver
+def test_each_observable_gets_its_own_sub_experiments_sensitivities(tmp_path):
+    """The AD sensitivities, and the Fisher information the Laplace approximation builds from
+    them, are each observable's own, not the last sub-experiment's (#970)."""
+    pytest.importorskip('casadi')
+    from libcuflynx.generators.PythonGenerator import PythonGenerator
+    from libcuflynx.identifiabilty_analysis.identifiabilityAnalysis import IdentifiabilityAnalysis
+    out = str(tmp_path)
+    model = PythonGenerator(os.path.join(_INPUTS, 'Lotka_Volterra_forced.cellml'),
+                            output_dir=out, module_name='lv_ptc', casadi_compat=True).generate()
+    p = np.array([0.2, 0.2])
+    protocol = {'pre_times': [0.0, 0.0], 'sim_times': [[1.0, 1.0, 1.0], [1.0, 1.0]],
+                'params_to_change': {_LV + 'gamma': [[3.0, 4.5, 2.0], [5.0, 1.0]]}}
+    ad, numeric = (_param_id(out, model, do_ad, 'cvodes', ('beta', 'delta'), protocol)
+                   for do_ad in (True, False))
+    sens = ad.get_observable_sensitivities(p)
+    differences = numeric.get_observable_sensitivities(p, gradient_method='FD')
+    assert len(sens) == 5 and sens.keys() == differences.keys()
+    jac, reference = (np.array([list(rows[label].values()) for label in differences])
+                      for rows in (sens, differences))
+    np.testing.assert_allclose(jac, reference, rtol=1e-3)
+
+    laplace = object.__new__(IdentifiabilityAnalysis)
+    laplace.param_id, laplace.best_param_vals = ad, p
+    np.testing.assert_allclose(laplace._fisher_information_matrix('AD'),
+                               reference.T @ reference / 0.5 ** 2, rtol=2e-3)
