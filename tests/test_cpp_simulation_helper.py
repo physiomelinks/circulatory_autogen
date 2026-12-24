@@ -188,6 +188,15 @@ def test_the_offline_warm_up_becomes_the_state_each_evaluation_starts_from(model
     _assert_same(_states(cpp), _states(myokit))
 
 
+def test_a_calibrated_initial_state_is_refused_with_an_offline_warm_up_as_on_cvode_myokit(model_dir):
+    from libcuflynx.param_id.paramID import params_that_set_initial_states
+    cpp = _cpp(model_dir, sim_time=0.1)
+    info = {'param_names': ['heart/q_lv', 'aortic_root/C']}
+    assert params_that_set_initial_states(info, cpp) == ['heart/q_lv']
+    assert params_that_set_initial_states(info, _myokit(model_dir, sim_time=0.1)) == ['heart/q_lv']
+    assert cpp._resolve_name('aortic_root/nothing') == (None, None)
+
+
 def test_python_derivations_run_on_a_cpp_model(tmp_path):
     '''The factory runs a cpp model's python derivations as it does any helper's (systemic_T/C_T = k q_us / MAP).'''
     if shutil.which('cmake') is None:

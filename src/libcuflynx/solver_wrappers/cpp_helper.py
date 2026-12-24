@@ -234,6 +234,13 @@ class CppSimulationHelper:
             return 'constant', plain
         raise CAInputError(f'{name} is neither a state nor a parameter of the cpp model ({self.model_dir}).')
 
+    def _resolve_name(self, name):
+        """As the other helpers resolve a name: ('state', index), ('constant', name) or (None, None)."""
+        try:
+            return self._kind(name)
+        except CAInputError:
+            return None, None
+
     def get_all_variable_names(self):
         """The states, as component.variable (the names CVODE_myokit logs)."""
         return [n.replace('/', '.', 1) for n in self.state_names]
