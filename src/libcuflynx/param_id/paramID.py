@@ -4217,8 +4217,8 @@ A caller that steps through the segments in order does so inside
         """``sensitivities`` (observable -> parameter -> derivative) with the columns a python
         derivation of the model reads taken by central finite differences, as
         ``_python_derivation_gradient`` does for the gradient."""
-        entries = fd_entries(self.param_id_info,
-                             getattr(self.sim_helper, 'python_derivations', None))
+        runtime = getattr(getattr(self, 'sim_helper', None), 'python_derivations', None)
+        entries = [] if runtime is None else fd_entries(self.param_id_info, runtime)
         if entries:
             fd = fd_backend.observable_feature_sensitivities(
                 self, param_vals, h=float(self._use_time_setting('fd_rel_step', 1e-3)),
