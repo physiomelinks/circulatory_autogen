@@ -1384,18 +1384,23 @@ class SimulationHelper(ExperimentTimeMixin):
         self._do_ad = False
         self._traces = {}
         self._reset_keeping_offline_warm_state()
+        self._drop_sub_carry()
+
+    def _drop_sub_carry(self):
+        """Forget the last run's end state, so the next run starts from the initial state.
+
+        update_times() would otherwise continue from it, as a sub-experiment does. x0_symb is
+        re-rooted at the pristine initial state with it, or the next experiment's graph would be
+        composed on top of the previous experiment's trajectory.
+        """
+        self._sub_carry_state = None
+        self._sub_carry_symb = None
+        self.x0_symb = self._x0_symb_pristine
 
     def reset_states(self):
         self.states = copy.copy(self.default_state_inits)
         self.model.compute_computed_constants(self.variables_model)
-        # Experiment boundary: drop any carried sub-experiment end state so the next
-        # experiment's first sub-experiment starts from the default (reset) state. The symbolic
-        # carry is dropped with it, and x0_symb is re-rooted at the pristine initial state --
-        # otherwise the next experiment's graph would still be composed on top of the previous
-        # experiment's trajectory.
-        self._sub_carry_state = None
-        self._sub_carry_symb = None
-        self.x0_symb = self._x0_symb_pristine
+        self._drop_sub_carry()  # an experiment boundary
 
     def close_simulation(self):
         # no-op for scipy solver
