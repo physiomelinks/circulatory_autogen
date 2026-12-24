@@ -152,6 +152,7 @@ class ProtocolRunner:
                       result_variables=None, return_segments=False):
         """Run the protocol defined by ``protocol_info`` and return result arrays.
 
+        Each call starts from the model file's values, whatever an earlier one set.
         The protocol's ``offline_pre_time`` runs once per protocol, at the model file's values,
         and is refused for the same parameters, as in calibration.
 

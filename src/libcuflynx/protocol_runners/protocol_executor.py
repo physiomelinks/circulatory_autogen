@@ -74,7 +74,8 @@ class ProtocolExecutor:
         The caller retains ownership; ProtocolExecutor does not close it.
     apply_offline_pre_time : bool, default False
         Apply the protocol's ``offline_pre_time`` in run_protocol. False for a caller that has
-        applied it to ``sim_helper`` itself (calibration, sensitivity analysis).
+        applied it to ``sim_helper`` itself (calibration, sensitivity analysis). True also
+        starts each run_protocol from the model file's values, not those an earlier one set.
     """
 
     def __init__(self, sim_helper, apply_offline_pre_time=False):
@@ -94,15 +95,15 @@ class ProtocolExecutor:
                or not self.sim_helper.has_offline_default_state())
         if new:
             self._warmed_up_for = None  # until the warm-up has succeeded
-            if warm_up_for is not None and self._written_names:
-                self._restore_model_constants()
         apply_offline_pre_time(self.sim_helper, protocol_info,
                                {'param_names': id_param_names or []}, warm_up=new)
         self._warmed_up_for = warm_up_for
 
-    def _restore_model_constants(self):
+    def _undo_earlier_runs(self):
         """Put the constants earlier runs wrote back at the model file's values, and drop the
         states they set. A name the solver cannot set was refused, so nothing was written."""
+        if not self._written_names:
+            return
         constants = {}
         for name in self._written_names:
             if self.sim_helper._resolve_name(name)[0] != 'state':
@@ -112,6 +113,7 @@ class ProtocolExecutor:
                     pass
         self.sim_helper.set_param_vals(list(constants), list(constants.values()))
         self.sim_helper.reset_and_clear()
+        self._written_names = {}
 
     # ------------------------------------------------------------------
     # Public API
@@ -199,6 +201,7 @@ class ProtocolExecutor:
         )
 
         if self._applies_offline_pre_time:
+            self._undo_earlier_runs()
             self._offline_pre_time(protocol_info, id_param_names)
             for names in [*(id_param_names or []), list(params_to_change or {})]:
                 self._written_names.update(dict.fromkeys(

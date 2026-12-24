@@ -4,6 +4,7 @@ The toy model's x obeys dx/dt = 1 - x/tau with tau = 2 and x(0) = 1, so a warm-u
 2 - exp(-0.5).
 """
 import contextlib
+import copy
 
 import numpy as np
 import pytest
@@ -172,3 +173,30 @@ def test_a_parameter_that_sets_an_initial_state_is_refused_as_in_calibration(run
     with pytest.raises(ValueError, match="offline_pre_time can't be used"):
         x_of(runner, protocol(offline_pre_time=1.0),
              id_param_names=[['cell/x_init']], id_param_vals=[3.0])
+
+
+TRACES = {'protocol_traces': {'trace': {'t': [0.0, 1.0], 'values': [2.0, 4.0]}}}
+EARLIER_RUNS = {
+    'constant': (protocol(params_to_change={'drv/q': [[7.0]]}), {}),
+    'state': (protocol(params_to_change={'cell/x': [[4.0]]}), {}),
+    'parameters': (protocol(), {'id_param_names': [['drv/k'], ['cell/x_init']],
+                                'id_param_vals': [5.0, 3.0]}),
+    'trace': (protocol(params_to_change={'drv/q': [['trace']]}, **TRACES), {}),
+    # cell/x cannot be set in a later sub-experiment: the run stops there
+    'stopped': ({'pre_times': [0.0], 'sim_times': [[0.5, 0.5]],
+                 'params_to_change': {'cell/x': [[4.0, None]]}},
+                {'id_param_names': [['cell/x_init']], 'id_param_vals': [3.0]}),
+}
+
+
+@pytest.mark.parametrize('extra', [{}, {'offline_pre_time': 1.0}], ids=['cold', 'warm'])
+@pytest.mark.parametrize('earlier', EARLIER_RUNS)
+def test_a_run_does_not_keep_what_an_earlier_one_set(runner, backend, earlier, extra):
+    """The later run names none of it, so it is the run of a new runner (#1053)."""
+    if earlier == 'trace' and backend not in ('myokit', 'casadi'):
+        pytest.skip('this solver takes no traces')
+    first, = x_of(runner, protocol(**extra))
+    info, values = EARLIER_RUNS[earlier]
+    with pytest.raises(Exception) if earlier == 'stopped' else contextlib.nullcontext():
+        x_of(runner, copy.deepcopy(info), **values)
+    np.testing.assert_allclose(x_of(runner, protocol(**extra))[0], first, rtol=1e-6)
