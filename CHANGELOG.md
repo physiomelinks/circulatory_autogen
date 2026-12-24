@@ -132,6 +132,9 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- A prediction item can read a `derived_series` name, as the tutorial says: it was refused as an
+  operand the model does not have (#1072). On `model_type: cpp`, a prediction item reading an
+  algebraic variable now says that only states are logged.
 - A calibration workflow's target was generated with the stored value of a parameter a CellML
   derivation sets, not the value at the best fit, and its generation failed when the
   parameters file gave a derivation's own parameter (`derivation_<name>/<symbol>`). The

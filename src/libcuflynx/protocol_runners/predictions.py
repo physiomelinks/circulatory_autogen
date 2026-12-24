@@ -76,7 +76,8 @@ def predict_on(executor, protocol_info, prediction_info, funcs,
 
     ``funcs`` is the operation registry. ``id_param_names``/``id_param_vals`` are set at the
     start of each experiment, as a calibration's are. Every operand is checked before anything
-    runs, and the ones the model does not have are reported together. ``model_path`` (the
+    runs, and the ones the model does not have are reported together (a ``derived_series``
+    name is not a model variable: its own operands are checked when it is bound). ``model_path`` (the
     model's file) lets validation compare an item that reads a variable directly in the item's
     own unit (``obs_units``).
     """
@@ -88,10 +89,13 @@ def predict_on(executor, protocol_info, prediction_info, funcs,
     operand_lists = [[str(op) for op in ops] for ops in obs_operand_lists(prediction_info)]
     n = len(operand_lists)
     names = [str(name) for name in prediction_info.get('data_item_names') or []]
-    unresolved = _unresolved(executor.sim_helper,
-                             list(dict.fromkeys(op for ops in operand_lists for op in ops)))
+    derived = {entry['name'] for entry in protocol_info.get('derived_series') or []}
+    unresolved = _unresolved(executor.sim_helper, list(dict.fromkeys(
+        op for ops in operand_lists for op in ops if op not in derived)))
     if unresolved:
-        raise ValueError(f'prediction item operand(s) the model does not have: {unresolved}')
+        note = getattr(executor.sim_helper, 'unresolved_note', '')
+        raise ValueError(f'prediction item operand(s) the model does not have: {unresolved}'
+                         + (f' ({note})' if note else ''))
 
     segments = pf.feature_segments(prediction_info, list(range(n)), protocol_info)
     feature_idxs = pf.prediction_feature_indices(prediction_info, funcs, warn=False)

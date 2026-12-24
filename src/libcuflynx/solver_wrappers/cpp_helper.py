@@ -43,6 +43,9 @@ def _ptr(a):
 class CppSimulationHelper:
     """The SimulationHelper surface over a generated C++ model's C interface (states only, no sensitivities)."""
 
+    unresolved_note = ('model_type cpp logs only states, named vessel/variable: an algebraic variable '
+                       'cannot be read from it')
+
     def __init__(self, model_path, dt, sim_time, solver_info=None, pre_time=0.0):
         self.model_path = model_path
         self.model_dir = os.path.dirname(os.path.abspath(model_path))

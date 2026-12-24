@@ -201,6 +201,32 @@ def test_the_offline_warm_up_becomes_the_state_each_evaluation_starts_from(model
     _assert_same(_states(cpp), _states(myokit))
 
 
+def _predict(model_dir, model_type, operands, derived=()):
+    """Run prediction items (the max of each operand) on the cpp or CellML 3compartment model."""
+    from libcuflynx.protocol_runners.predictions import run_prediction_items
+    items = [{'data_item_name': f'p{k}', 'trace_name_for_plotting': f'p{k}', 'data_type': 'constant',
+              'operation': 'max', 'operands': [op], 'unit': 'm3', 'experiment_idx': 0,
+              'subexperiment_idx': 0} for k, op in enumerate(operands)]
+    obs = {'protocol_info': {'pre_times': [0.0], 'sim_times': [[0.5]], 'params_to_change': {}},
+           'data_items': [], 'prediction_items': items, 'derived_series': list(derived)}
+    ext, solver = {'cpp': ('.cpp', 'CVODE'), 'cellml': ('.cellml', 'CVODE_myokit')}[model_type]
+    info = {k: TIGHT[k] for k in ('rtol', 'atol', 'MaximumStep')}
+    return _quiet(run_prediction_items, os.path.join(model_dir, PREFIX + ext), obs, 0.01, solver_info=info,
+                  solver=solver, model_type=model_type)
+
+
+@pytest.mark.parametrize('model_type', ['cpp', 'cellml'])
+def test_a_prediction_item_reads_a_derived_series(model_dir, model_type):
+    derived = [{'name': 'q_peak', 'operation': 'max', 'operands': ['heart/q_lv']}]
+    features = _predict(model_dir, model_type, ['q_peak', 'heart/q_lv'], derived).features
+    assert float(features['p0']) == pytest.approx(float(features['p1']), rel=1e-12)
+
+
+def test_a_prediction_item_on_a_cpp_algebraic_variable_says_only_states_are_logged(model_dir):
+    with pytest.raises(ValueError, match=r"\['aortic_root/u'\] \(model_type cpp logs only states"):
+        _predict(model_dir, 'cpp', ['aortic_root/u'])
+
+
 def test_a_calibrated_initial_state_is_refused_with_an_offline_warm_up_as_on_cvode_myokit(model_dir):
     from libcuflynx.param_id.paramID import params_that_set_initial_states
     cpp = _cpp(model_dir, sim_time=0.1)
