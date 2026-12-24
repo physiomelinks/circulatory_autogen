@@ -214,7 +214,7 @@ def test_a_model_rebuilt_in_the_same_process_runs_its_new_code(model_dir, tmp_pa
     '''Loading a rebuilt library from the same path would give back the library first loaded.'''
     import re
     copy = str(tmp_path / PREFIX)
-    shutil.copytree(model_dir, copy)
+    shutil.copytree(model_dir, copy, ignore=shutil.ignore_patterns('build'))
     before = _cpp(copy, sim_time=0.1).get_init_param_vals(['aortic_root/C'])[0]
     core = os.path.join(copy, 'model0d_core.c')
     with open(core) as f:
