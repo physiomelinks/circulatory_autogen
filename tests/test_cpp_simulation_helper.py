@@ -110,6 +110,33 @@ def test_each_evaluation_after_reset_and_clear_starts_at_the_parameters_it_is_gi
         assert np.ravel(values)[0] == pytest.approx(3 * q0)
 
 
+def test_every_listed_variable_of_a_pde_module_reads_back(tmp_path):
+    """A PDE module's membrane state has two levels (module/row/variable__<domain>_<node>); the
+    component.variable names get_all_variable_names lists must resolve in get_results (AXON, T-1453)."""
+    if shutil.which('cmake') is None:
+        pytest.skip('cmake not found, which model_type cpp needs')
+    from test_pde_cpp_module import _generate
+    from libcuflynx.solver_wrappers import get_simulation_helper
+    model = _quiet(_generate, tmp_path, prefix='relay', sim_time=1.0, dt=0.1)
+    cpp = _quiet(get_simulation_helper, str(model / 'relay.cpp'), 'CVODE', 'cpp', 0.1, 1.0,
+                 {'rtol': 1e-6, 'atol': 1e-8}, pre_time=0.0)
+    assert any(n.count('/') == 2 for n in cpp.state_names)
+    assert _quiet(cpp.run)
+    names = cpp.get_all_variable_names()
+    results = cpp.get_results(names, flatten=True)
+    assert len(results) == len(names) == cpp.STATE_COUNT
+    np.testing.assert_array_equal(np.asarray(results), cpp.last_states.T)
+
+
+def test_a_run_records_as_many_samples_as_the_other_solvers(model_dir):
+    """int(sim_time/dt) + 1 samples, as every helper and the plots count them: 0.3 / 1e-4 is just
+    under 3000 in floating point, so rounding gave one sample more (AXON, T-1453)."""
+    from libcuflynx.protocol_runners.predictions import segment_length
+    cpp = _cpp(model_dir, sim_time=0.3, dt=1e-4)
+    assert _quiet(cpp.run)
+    assert len(cpp.get_time()) == len(_states(cpp)[0]) == segment_length(0.3, 1e-4)
+
+
 def test_a_sub_experiment_continues_from_the_last_state_on_the_models_clock(model_dir):
     whole, parts = _cpp(model_dir, sim_time=2.0), _cpp(model_dir, sim_time=1.0)
     assert _quiet(whole.run) and _quiet(parts.run)

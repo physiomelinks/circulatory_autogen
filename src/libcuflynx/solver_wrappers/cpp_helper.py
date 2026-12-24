@@ -70,6 +70,9 @@ class CppSimulationHelper:
         self.STATE_COUNT = lib.cf_n_states()
         self.state_names = [lib.cf_state_name(i).decode() for i in range(self.STATE_COUNT)]
         self.state_index = {n: i for i, n in enumerate(self.state_names)}
+        # get_all_variable_names' component.variable form back to the state name; a PDE module's state has two
+        # levels (row/variable__<domain>_<node> under its module), so only the first '/' becomes '.'
+        self._from_logged = {n.replace('/', '.', 1): n for n in self.state_names}
         self.constant_index = {lib.cf_constant_name(i).decode(): i for i in range(lib.cf_n_constants())}
         self.default_constants = {n: lib.cf_get_constant(self._h, i) for n, i in self.constant_index.items()}
         self._state_overrides = {}
@@ -137,7 +140,7 @@ class CppSimulationHelper:
         self.pre_time = pre_time
         self.start_time = start_time
         self.stop_time = start_time + pre_time + sim_time
-        self.n_steps = int(round(sim_time / dt))
+        self.n_steps = int(sim_time / dt)
         self.tSim = np.linspace(start_time + pre_time, self.stop_time, self.n_steps + 1)
 
     def update_times(self, dt, start_time, sim_time, pre_time):
@@ -207,8 +210,8 @@ class CppSimulationHelper:
 
     # ------------------------------------------------------------------ names and values
 
-    @staticmethod
-    def _plain(name):
+    def _plain(self, name):
+        name = self._from_logged.get(name, name)
         if '/' not in name and name.count('.') == 1:
             name = name.replace('.', '/')
         return name[len('global/'):] if name.startswith('global/') else name

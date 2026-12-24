@@ -202,6 +202,24 @@ def test_a_cellml_model_brings_the_files_it_imports(study, tmp_path):
     assert os.path.isfile(os.path.join(out, folder, 'shared', 'units.cellml'))
 
 
+def test_a_cpp_model_brings_its_generated_folder_without_its_build(study, tmp_path, capsys):
+    """A cpp model is its generated folder; the model path names <prefix>.cpp in it, which is not a
+    file. The folder is copied, its CMake build folder left out, and the name kept (AXON, T-1453)."""
+    model = tmp_path / 'generated_models' / 'CAP'
+    (model / 'build' / 'CMakeFiles').mkdir(parents=True)
+    for name in ('CMakeLists.txt', 'model0d.cpp', 'CAP_parameters.json'):
+        (model / name).write_text(name)
+    (model / 'build' / 'CMakeCache.txt').write_text('CMAKE_HOME_DIRECTORY=' + str(model))
+    (model / 'build' / 'libmodel0d_capi.so').write_text('binary')
+    study['model_path'] = str(model / 'CAP.cpp')
+    raw = _raw(cuflynx_study.update_study(study))
+    assert 'does not exist' not in capsys.readouterr().out
+    folder, name = _dated(raw['model'], 'model')
+    assert name == os.path.join('CAP', 'CAP.cpp')
+    copy = os.path.join(study['param_id_output_dir'], folder, 'CAP')
+    assert sorted(os.listdir(copy)) == ['CAP_parameters.json', 'CMakeLists.txt', 'model0d.cpp']
+
+
 def test_a_generated_models_system_is_copied(study, tmp_path, monkeypatch):
     monkeypatch.setattr('libcuflynx.utilities.library_download.pinned_library_dir', lambda **_: None)
     resources = tmp_path / 'resources'
