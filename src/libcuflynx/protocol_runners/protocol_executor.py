@@ -89,8 +89,9 @@ class ProtocolExecutor:
         run has. It runs again when the warm-up time or an input's first value differs, or when
         ``sim_helper`` no longer holds the end state (binding other traces drops it)."""
         warm_up_for = warm_up_inputs(protocol_info)
-        new = (self._warmed_up_for != warm_up_for
-               or warm_up_for is not None and not self.sim_helper.has_offline_default_state())
+        # without a warm-up, always clear one: a refused protocol leaves the earlier end state
+        new = (warm_up_for is None or self._warmed_up_for != warm_up_for
+               or not self.sim_helper.has_offline_default_state())
         if new:
             self._warmed_up_for = None  # until the warm-up has succeeded
             if warm_up_for is not None and self._written_names:

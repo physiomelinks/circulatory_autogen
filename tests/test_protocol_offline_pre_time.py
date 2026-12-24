@@ -103,6 +103,14 @@ def test_a_name_that_cannot_be_set_does_not_stop_later_warm_ups(runner, name):
     assert x_of(runner, protocol(offline_pre_time=1.0))[0][0] == pytest.approx(WARM, rel=1e-3)
 
 
+def test_a_protocol_without_a_warm_up_after_a_refused_one_starts_cold(runner):
+    x_of(runner, protocol(offline_pre_time=0.5))
+    with pytest.raises(ValueError, match="offline_pre_time can't be used"):
+        x_of(runner, protocol(offline_pre_time=1.0), id_param_names=[['cell/x_init']],
+             id_param_vals=[3.0])
+    assert x_of(runner, protocol())[0][0] == pytest.approx(COLD, rel=1e-6)
+
+
 def test_a_failed_warm_up_does_not_make_the_next_run_start_cold(runner, monkeypatch):
     def fail(offline_pre_time):
         runner.sim_helper.clear_offline_default_state()
