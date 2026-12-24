@@ -40,6 +40,21 @@ def params_that_set_initial_states(param_id_info, sim_helper):
     return offenders
 
 
+def warm_up_inputs(protocol_info):
+    """What the end state of ``protocol_info``'s warm-up depends on besides the model: its
+    ``offline_pre_time`` and the first value of each input it changes, a trace's being the first
+    of the trace. None without a warm-up."""
+    offline_pre_time = float((protocol_info or {}).get('offline_pre_time') or 0)
+    if offline_pre_time <= 0:
+        return None
+    traces = protocol_info.get('protocol_traces') or {}
+    first = {name: rows[0][0]
+             for name, rows in (protocol_info.get('params_to_change') or {}).items()}
+    return offline_pre_time, {
+        name: traces[value]['values'][0] if isinstance(value, str) and value in traces else value
+        for name, value in first.items()}
+
+
 def apply_offline_pre_time(sim_helper, protocol_info, param_id_info, warm_up=True):
     """Apply the protocol's ``offline_pre_time``: refuse calibration parameters that set a
     state's initial value (OFFLINE_PRE_TIME_INIT_STATE_ERROR), then run the warm-up once.

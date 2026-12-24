@@ -45,6 +45,10 @@ class ExperimentTimeMixin:
                 self.default_state_inits[state_idx] = float(val)
         return moved
 
+    def has_offline_default_state(self):
+        """Whether reset_states() returns to an offline warm-up's end state."""
+        return self._pre_offline_state_inits is not None
+
     def clear_offline_default_state(self):
         """Forget an offline warm-up: reset_states() returns to the model's initial values."""
         saved = self._pre_offline_state_inits

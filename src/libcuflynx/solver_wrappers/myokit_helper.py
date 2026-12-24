@@ -986,6 +986,10 @@ class SimulationHelper(ExperimentTimeMixin):
         self.simulation.set_time(0.0)
         self.last_log = None
 
+    def has_offline_default_state(self):
+        """Whether reset_states() returns to an offline warm-up's end state."""
+        return self._offline_default_state is not None
+
     def clear_offline_default_state(self):
         """Forget an offline warm-up: reset_states() returns to the model's initial values."""
         if self._offline_default_state is None:

@@ -3,6 +3,8 @@
 The toy model's x obeys dx/dt = 1 - x/tau with tau = 2 and x(0) = 1, so a warm-up of 1 s ends at
 2 - exp(-0.5).
 """
+import contextlib
+
 import numpy as np
 import pytest
 
@@ -77,15 +79,66 @@ def test_a_trace_of_an_earlier_protocol_does_not_drive_the_warm_up(runner):
 
 
 def test_the_warm_up_runs_once_per_protocol(runner, monkeypatch):
+    """Also when each run has a new dict of the same protocol, as in CUFLynx."""
     warm_up, times = runner.sim_helper.run_offline_pre_and_set_default_state, []
     monkeypatch.setattr(runner.sim_helper, 'run_offline_pre_and_set_default_state',
                         lambda t: (times.append(t), warm_up(t)))
-    info = protocol(offline_pre_time=1.0)
     for k in (1.0, 2.0, 3.0):
-        x_of(runner, info, id_param_names=[['drv/k']], id_param_vals=[k])
+        x, = x_of(runner, protocol(offline_pre_time=1.0), id_param_names=[['drv/k']],
+                  id_param_vals=[k])
+        assert x[0] == pytest.approx(WARM, rel=1e-3)
     assert times == [1.0]
     x_of(runner, protocol(offline_pre_time=0.5))
     assert times == [1.0, 0.5]
+
+
+@pytest.mark.parametrize('name', ['cell/nope', 'cell/tau'])
+def test_a_name_that_cannot_be_set_does_not_stop_later_warm_ups(runner, name):
+    """An unknown name and a computed variable, each with a parameter that was set before it.
+    Some solvers accept the computed one (#1035)."""
+    for info in (protocol(), protocol(offline_pre_time=1.0)):
+        with contextlib.suppress(Exception) if name == 'cell/tau' else pytest.raises(Exception):
+            x_of(runner, info, id_param_names=[['drv/k'], [name]], id_param_vals=[5.0, 1.0])
+    x_of(runner, protocol())
+    assert x_of(runner, protocol(offline_pre_time=1.0))[0][0] == pytest.approx(WARM, rel=1e-3)
+
+
+def test_a_failed_warm_up_does_not_make_the_next_run_start_cold(runner, monkeypatch):
+    def fail(offline_pre_time):
+        runner.sim_helper.clear_offline_default_state()
+        raise RuntimeError('the warm-up failed')
+    info = protocol(offline_pre_time=1.0)
+    x_of(runner, info)
+    with monkeypatch.context() as patch:
+        patch.setattr(runner.sim_helper, 'run_offline_pre_and_set_default_state', fail)
+        with pytest.raises(RuntimeError, match='the warm-up failed'):
+            x_of(runner, protocol(offline_pre_time=0.5))
+    assert x_of(runner, info)[0][0] == pytest.approx(WARM, rel=1e-3)
+
+
+def traced(name, *values, **extra):
+    return protocol(offline_pre_time=1.0, params_to_change={name: [['trace']]},
+                    protocol_traces={'trace': {'t': [0.0, 1.0], 'values': list(values)}}, **extra)
+
+
+@pytest.mark.parametrize('backend', ['myokit'], indirect=True)
+def test_a_refused_protocol_with_another_trace_does_not_make_the_next_run_start_cold(runner):
+    """Binding the refused protocol's trace rebuilds the simulation, without the warm-up."""
+    info = traced('cell/u', 5.0, 6.0)
+    first, = x_of(runner, info)
+    with pytest.raises(ValueError, match="offline_pre_time can't be used"):
+        x_of(runner, traced('drv/q', 2.0, 4.0), id_param_names=[['cell/x_init']],
+             id_param_vals=[3.0])
+    np.testing.assert_allclose(x_of(runner, info)[0], first, rtol=1e-6)
+
+
+@pytest.mark.parametrize('backend', ['myokit'], indirect=True)
+def test_a_trace_edited_in_place_is_warmed_up_again(runner):
+    """The warm-up holds a traced input at its first value: x then ends at exp(-0.5) for u = 0."""
+    info = traced('cell/u', 5.0, 6.0)
+    x_of(runner, info)
+    info['protocol_traces']['trace']['values'][:] = [0.0, 0.0]
+    assert x_of(runner, info)[0][0] == pytest.approx(np.exp(-0.5), rel=1e-3)
 
 
 def test_the_executor_called_directly_applies_the_warm_up(runner):

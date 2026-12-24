@@ -12,7 +12,7 @@ from libcuflynx.protocol_runners.protocol_runner instead.
 
 import numpy as np
 
-from libcuflynx.protocol_runners.offline_warm_up import apply_offline_pre_time
+from libcuflynx.protocol_runners.offline_warm_up import apply_offline_pre_time, warm_up_inputs
 from libcuflynx.solver_wrappers.param_grouping import pair_names_with_values
 
 
@@ -80,26 +80,37 @@ class ProtocolExecutor:
     def __init__(self, sim_helper, apply_offline_pre_time=False):
         self.sim_helper = sim_helper
         self._applies_offline_pre_time = apply_offline_pre_time
-        self._warmed_up_for = None  # the (protocol_info, offline_pre_time) last applied
+        self._warmed_up_for = None  # what the warm-up in sim_helper depended on
         self._written_names = {}    # an ordered set of the parameters earlier runs wrote
 
     def _offline_pre_time(self, protocol_info, id_param_names):
         """Apply ``protocol_info``'s offline_pre_time, as calibration does: one warm-up at the
-        model file's values, whose end state every later run of the protocol starts from,
-        whatever values that run has."""
-        offline_pre_time = protocol_info.get('offline_pre_time')
-        applied = self._warmed_up_for
-        new = (applied is None or applied[0] is not protocol_info
-               or applied[1] != offline_pre_time)
-        if new and offline_pre_time and self._written_names:
-            constants = [name for name in self._written_names
-                         if self.sim_helper._resolve_name(name)[0] != 'state']
-            self.sim_helper.set_param_vals(
-                constants, list(model_values(self.sim_helper, constants).values()))
-            self.sim_helper.reset_and_clear()  # drops the states earlier runs set
+        model file's values, whose end state every later run starts from, whatever values that
+        run has. It runs again when the warm-up time or an input's first value differs, or when
+        ``sim_helper`` no longer holds the end state (binding other traces drops it)."""
+        warm_up_for = warm_up_inputs(protocol_info)
+        new = (self._warmed_up_for != warm_up_for
+               or warm_up_for is not None and not self.sim_helper.has_offline_default_state())
+        if new:
+            self._warmed_up_for = None  # until the warm-up has succeeded
+            if warm_up_for is not None and self._written_names:
+                self._restore_model_constants()
         apply_offline_pre_time(self.sim_helper, protocol_info,
                                {'param_names': id_param_names or []}, warm_up=new)
-        self._warmed_up_for = (protocol_info, offline_pre_time)
+        self._warmed_up_for = warm_up_for
+
+    def _restore_model_constants(self):
+        """Put the constants earlier runs wrote back at the model file's values, and drop the
+        states they set. A name the solver cannot set was refused, so nothing was written."""
+        constants = {}
+        for name in self._written_names:
+            if self.sim_helper._resolve_name(name)[0] != 'state':
+                try:
+                    constants.update(model_values(self.sim_helper, [name]))
+                except (KeyError, ValueError):
+                    pass
+        self.sim_helper.set_param_vals(list(constants), list(constants.values()))
+        self.sim_helper.reset_and_clear()
 
     # ------------------------------------------------------------------
     # Public API
