@@ -118,6 +118,12 @@ next release; add to that section as you land a change.
 - On `BE_batched_c` and `CVODES_batched_c`, a protocol trace in an experiment with a `pre_time`
   now starts after the warm-up, as on `CVODE_myokit`, not at its beginning (#987).
 
+### Changed
+
+- `BE_batched_c` skips the zeros of the LU factors when it solves for a Newton step, so a model with
+  many states in one block runs faster (a neonatal circulation model by about 30%). Results are
+  bit-identical.
+
 ### Fixed
 
 - A calibration workflow's target was generated with the stored value of a parameter a CellML
