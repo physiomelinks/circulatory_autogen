@@ -56,7 +56,7 @@ class CppSimulationHelper:
         self.protocol_info = None
 
         path = model0d_lib.capi_library(self.model_dir, build_dir=self.solver_info.get('build_dir'))
-        lib = self.lib = ctypes.CDLL(path)
+        lib = self.lib = model0d_lib.load_library(path)
         model0d_lib.declare_calibration_functions(lib)
         if lib.cf_api_version() != model0d_lib.CAPI_VERSION:
             raise model0d_lib.Model0dError(

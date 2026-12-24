@@ -112,6 +112,31 @@ def capi_library(model_dir, build=True, build_dir=None, verbose=False):
     return path
 
 
+def load_library(path):
+    '''``ctypes.CDLL`` of the library at ``path``, through a copy named for its build time: loading the same path
+    again in a process returns the library first loaded there, so a model rebuilt in the same process (a
+    regenerated model) would otherwise run its old code.'''
+    stem, ext = os.path.splitext(os.path.basename(path))
+    folder = os.path.join(os.path.dirname(path), 'loaded')
+    copy = os.path.join(folder, f'{stem}-{os.stat(path).st_mtime_ns}{ext}')
+    if not os.path.exists(copy):
+        os.makedirs(folder, exist_ok=True)
+        part = f'{copy}.{os.getpid()}.part'
+        shutil.copy2(path, part)
+        os.replace(part, copy)   # atomic: ranks loading together never see a half-written copy
+    try:
+        # RTLD_LOCAL (the default): the model's own symbols stay private to this library, so
+        # several models can be loaded in one process.
+        return ctypes.CDLL(copy)
+    except OSError as e:
+        hint = ''
+        if 'GLIBCXX' in str(e) or 'CXXABI' in str(e):
+            hint = ('\nThe library was built with a newer C++ compiler than the one this Python uses. '
+                    'In a conda environment build with its compiler (mamba install cxx-compiler cmake '
+                    'sundials) after deleting the build folder.')
+        raise Model0dError(f'Cannot load {path}: {e}{hint}') from e
+
+
 def declare_calibration_functions(lib):
     '''Declare the C interface's whole-run functions (cf_run and what it needs) on the loaded ``lib``.'''
     c, p = ctypes, ctypes.c_void_p
@@ -141,18 +166,7 @@ class Model0dLibrary:
             raise Model0dError(f"{INFO_FILE} was written for C interface version {self.info.get('capi_version')}, "
                                f"this libcuflynx uses {CAPI_VERSION}: regenerate the model.")
         path = self.path = capi_library(self.model_dir, build, build_dir, verbose)
-        try:
-            # RTLD_LOCAL (the default): the model's own symbols stay private to this library, so
-            # several models can be loaded in one process.
-            lib = ctypes.CDLL(path)
-        except OSError as e:
-            hint = ''
-            if 'GLIBCXX' in str(e) or 'CXXABI' in str(e):
-                hint = ('\nThe library was built with a newer C++ compiler than the one this Python uses. '
-                        'In a conda environment build with its compiler (mamba install cxx-compiler cmake '
-                        'sundials) after deleting the build folder.')
-            raise Model0dError(f'Cannot load {path}: {e}{hint}') from e
-        self._lib = lib
+        lib = self._lib = load_library(path)
         self._declare()
         if lib.cf_api_version() != CAPI_VERSION:
             raise Model0dError(f'{path} implements C interface version {lib.cf_api_version()}, this libcuflynx '

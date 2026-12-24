@@ -197,6 +197,22 @@ def test_a_calibrated_initial_state_is_refused_with_an_offline_warm_up_as_on_cvo
     assert cpp._resolve_name('aortic_root/nothing') == (None, None)
 
 
+def test_a_model_rebuilt_in_the_same_process_runs_its_new_code(model_dir, tmp_path):
+    '''Loading a rebuilt library from the same path would give back the library first loaded.'''
+    import re
+    copy = str(tmp_path / PREFIX)
+    shutil.copytree(model_dir, copy)
+    before = _cpp(copy, sim_time=0.1).get_init_param_vals(['aortic_root/C'])[0]
+    core = os.path.join(copy, 'model0d_core.c')
+    with open(core) as f:
+        text, n = re.subn(r'(variables\[V_parameters_c_aortic_root\] = )([^;]+);',
+                          lambda m: f'{m[1]}{2 * float(m[2])!r};', f.read())
+    assert n == 1
+    with open(core, 'w') as f:
+        f.write(text)
+    assert _cpp(copy, sim_time=0.1).get_init_param_vals(['aortic_root/C'])[0] == pytest.approx(2 * before)
+
+
 def test_python_derivations_run_on_a_cpp_model(tmp_path):
     '''The factory runs a cpp model's python derivations as it does any helper's (systemic_T/C_T = k q_us / MAP).'''
     if shutil.which('cmake') is None:
