@@ -99,9 +99,11 @@ class ProtocolExecutor:
                                {'param_names': id_param_names or []}, warm_up=new)
         self._warmed_up_for = warm_up_for
 
-    def _undo_earlier_runs(self):
+    def undo_earlier_runs(self):
         """Put the constants earlier runs wrote back at the model file's values, and drop the
-        states they set. A name the solver cannot set was refused, so nothing was written."""
+        states they set. Call it before ``set_protocol_info``, which on Myokit rebuilds the
+        simulation from the values it finds; run_protocol calls it too. A name the solver cannot
+        set was refused, so nothing was written."""
         if not self._written_names:
             return
         constants = {}
@@ -203,7 +205,7 @@ class ProtocolExecutor:
         )
 
         if self._applies_offline_pre_time:
-            self._undo_earlier_runs()
+            self.undo_earlier_runs()
             self._offline_pre_time(protocol_info, id_param_names)
             for names in [*(id_param_names or []), list(params_to_change or {})]:
                 self._written_names.update(dict.fromkeys(

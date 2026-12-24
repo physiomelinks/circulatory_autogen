@@ -200,3 +200,25 @@ def test_a_run_does_not_keep_what_an_earlier_one_set(runner, backend, earlier, e
     with pytest.raises(Exception) if earlier == 'stopped' else contextlib.nullcontext():
         x_of(runner, copy.deepcopy(info), **values)
     np.testing.assert_allclose(x_of(runner, protocol(**extra))[0], first, rtol=1e-6)
+
+
+TRACE_Q = protocol(params_to_change={'drv/q': [['trace']]}, **TRACES)
+X_INIT = {'id_param_names': [['cell/x_init']], 'id_param_vals': [3.0]}
+
+
+@pytest.mark.parametrize('backend', ['myokit', 'casadi'], indirect=True)
+@pytest.mark.parametrize('last', [protocol(offline_pre_time=1.0),
+                                  {**TRACE_Q, 'offline_pre_time': 1.0}], ids=['plain', 'traced'])
+def test_a_trace_run_with_another_initial_state_does_not_move_the_next_warm_up(runner, last):
+    first, = x_of(runner, copy.deepcopy(last))
+    x_of(runner, protocol(params_to_change={'cell/u': [['trace']]}, **TRACES), **X_INIT)
+    np.testing.assert_allclose(x_of(runner, copy.deepcopy(last))[0], first, rtol=1e-6)
+
+
+@pytest.mark.parametrize('backend', ['myokit', 'casadi'], indirect=True)
+def test_a_refused_trace_of_a_constant_an_earlier_run_set_does_not_keep_it(runner):
+    first, = x_of(runner, protocol())
+    x_of(runner, protocol(params_to_change={'drv/q': [[1.0]]}))
+    with pytest.raises(ValueError, match="offline_pre_time can't be used"):
+        x_of(runner, {**copy.deepcopy(TRACE_Q), 'offline_pre_time': 1.0}, **X_INIT)
+    np.testing.assert_allclose(x_of(runner, protocol())[0], first, rtol=1e-6)
