@@ -105,8 +105,10 @@ class ProtocolExecutor:
         if not self._written_names:
             return
         constants = {}
+        # an external model has no _resolve_name, and its parameters are never states
+        resolve = getattr(self.sim_helper, '_resolve_name', lambda name: ('var', name))
         for name in self._written_names:
-            if self.sim_helper._resolve_name(name)[0] != 'state':
+            if resolve(name)[0] != 'state':
                 try:
                     constants.update(model_values(self.sim_helper, [name]))
                 except (KeyError, ValueError):
