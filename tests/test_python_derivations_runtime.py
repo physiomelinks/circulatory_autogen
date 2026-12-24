@@ -140,8 +140,8 @@ def test_a_derivation_returning_other_outputs_is_refused(tmp_path):
 @pytest.mark.unit
 def test_the_gradient_of_what_a_python_derivation_reads_is_taken_by_finite_differences():
     from libcuflynx.param_id.paramID import ParamID
-    from libcuflynx.derivations.runtime import PythonDerivations
-    runtime = SimpleNamespace(inputs={'k_derivation_C_T'}, key=PythonDerivations.key)
+    runtime = SimpleNamespace(inputs={'k_derivation_C_T'},
+                              key={'derivation_C_T/k': 'k_derivation_C_T'}.get)
     stub = SimpleNamespace(
         param_id_info={'param_names': [['derivation_C_T/k'], ['systemic_T/R_T']],
                        'param_mins': [0.0, 0.0], 'param_maxs': [1.0, 1e9]},

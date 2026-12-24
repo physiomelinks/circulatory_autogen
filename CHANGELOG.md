@@ -11,6 +11,15 @@ next release; add to that section as you land a change.
   `update_times()`, the next run started from the last run's end state instead of the model's
   initial state, with no warning. Plain runs without a protocol were affected, such as CUFLynx's
   live plot with the CasADi solver. Runs with a protocol and calibrations were right (#1044).
+- `casadi_python` with `do_ad: true`: the cost and gradient of a parameter that a python
+  derivation reads were wrong (the gradient was 0, so a gradient calibration did not move the
+  parameter), and so were its observable sensitivities, on `CVODE_myokit` (FSA) too, which local
+  sensitivity analysis and the Laplace approximation use. The derived value now follows the
+  calibrated ones, and those sensitivities are taken by finite differences. Rerun such an
+  analysis (#1030).
+- With a CasADi model, `get_cost_from_params` returned `nan` once the same engine had computed a
+  gradient or `get_cost` (#980). It now returns the simulated cost. Gradient-based calibrations
+  take theirs from `get_cost`, which was right.
 - On the `solve_ivp`, `casadi_python` and `aadc_python` backends, a python derivation's output
   went back to the parameters file's stored value after each experiment, so every cost after the
   first could be wrong, with no warning. It now keeps the derived value. Rerun a calibration,
@@ -34,12 +43,23 @@ next release; add to that section as you land a change.
   Before, `cuflynx-derive` and a workflow's target used the value the earlier derivation
   calculated. Re-run `cuflynx-derive` if a derivation of yours reads the output of another
   derivation that you calibrated or set by hand; other derived values do not change (#954).
-- **CasADi calibrations whose `params_to_change` sets a state were wrong; run them again.** With
-  `casadi_python` and `do_ad: true`, the runs did not start from the values given for the state,
-  so the cost, gradient and best fit were wrong (#962). Setting the constant that initialises
-  the state was right, as were other solvers and `do_ad: false`.
 - A model's own CellML derivation that reads a global written `global/X` now reads its value,
   so the derivation's outputs and the best fit change.
+- On `solve_ivp` and `casadi_integrator`, calibrating or setting the constant that initialises a
+  state now moves that state whatever the constant is called. Before, `solve_ivp` needed the name
+  `<state>_init`, and CasADi a name containing "init", a constant no rate reads, and only one state
+  started by it; otherwise the state kept its old start with no warning, so the cost, gradient and
+  best fit were wrong (#965).
+- On `solve_ivp`, `casadi_integrator`, `CVODE_libopencor` and AADC, a state set in
+  `params_to_change` beside the constant that initialises it keeps its own value, or the loaded
+  one for `null`, in either order. Before, the one listed last won (#966).
+- CasADi's cost and gradient with `offline_pre_time` start from the warm-up's end state after
+  every reset; a later evaluation could start from the model's initial constants instead (#965).
+- **CasADi calibrations whose `params_to_change` sets a state were wrong; run them again.** With
+  `casadi_python` and `do_ad: true`, the runs did not start from the values given for the state,
+  so the cost, gradient and best fit were wrong (#962). Other
+  solvers and `do_ad: false` were right for a state set this way. Setting the constant that
+  initialises the state instead was right only for some constants, as described above (#965).
 - **CasADi calibrations with a grouped row were wrong; run them again.** This affects
   `casadi_python` with `do_ad: true` and a `params_for_id` row that names several parameters for
   one value, in 0.3.0 to 0.9.2 (#961). From the second evaluation on, the cost, its gradient and the
@@ -48,6 +68,9 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- `params_to_change` giving a protocol trace to a parameter that a python derivation reads is now
+  refused, naming the derivation. Before, the derivation's output silently stayed at its last
+  value, so the costs were wrong; write such a derivation as a CellML derivation (#1029).
 - A calibration workflow's target was generated with the stored value of a parameter a CellML
   derivation sets, not the value at the best fit, and its generation failed when the
   parameters file gave a derivation's own parameter (`derivation_<name>/<symbol>`). The
@@ -63,6 +86,20 @@ next release; add to that section as you land a change.
 - A derivation input naming a parameter that no module of the model has and the parameters
   file does not give is now refused when the model is generated, naming it, instead of
   failing later as an unset value (#949).
+- **`null` in `params_to_change` is the parameter's own value**: the model's, or the calibrated
+  value when the parameter is calibrated or passed to the run, whatever an earlier run or
+  `set_param_vals` wrote. On a parameter a Python derivation sets it is the value the
+  derivation gives in that sub-experiment. On a state it is the starting value in the model file, even when the
+  constant that sets that start is changed or calibrated. Before, a `null` entry stopped the run
+  with an error on every backend. The `CVODE_myokit` sensitivity (FSA) gradient now refuses a
+  calibrated parameter that `params_to_change` sets to a number, where it gave a wrong, non-zero
+  gradient. AADC's forward run still does not carry the state across sub-experiments (#943).
+- A Python derivation's input or output may be named as the generated model names it
+  (`parameters/k_derivation_C_T`, `parameters_global/G`) in `set_param_vals`, `params_to_change`
+  and `params_for_id`. Before, setting an input by that name did not run the derivation, with no
+  warning: the model kept the output's old value.
+- A parameter with a `modifier` can be calibrated with the `solve_ivp`, `CVODE_libopencor` and
+  AADC solvers, which refused it.
 - Generation failed with `UnboundLocalError` for a module whose CellML file has a comment
   containing the word "component" above its first component (#946). The header is now
   skipped up to the first `<component name`.

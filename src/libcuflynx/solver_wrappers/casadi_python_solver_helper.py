@@ -20,7 +20,7 @@ try:
 except ImportError:
     ca = None
 from .name_resolver import VariableNameResolver
-from libcuflynx.solver_wrappers.computed_states import computed_initial_states
+from libcuflynx.solver_wrappers.computed_states import computed_initial_states, initial_value_links
 from libcuflynx.solver_wrappers.param_grouping import pair_names_with_values
 from libcuflynx.solver_wrappers.experiment_time import ExperimentTimeMixin
 from libcuflynx.utilities.protocol_shapes import materialise_shapes
@@ -32,24 +32,6 @@ _GRID_METHODS = ('cvodes', 'idas')
 #: {(model path, model mtime, integrator key): integrator}. A jit integrator compiles its C
 #: when it is built, so this is what makes it compile once per model, grid and options.
 _INTEGRATORS = {}
-
-
-class _TaggedFloat(float):
-    """A variable's value as read from an _IndexTaggingList: a float that knows its index."""
-    __slots__ = ("var_idx",)
-
-
-class _IndexTaggingList(list):
-    """A variables array whose reads return _TaggedFloat, so a state assigned a variable as it
-    is shows which variable it came from (CasADiPythonSimulationHelper._discover_init_var_state_links)."""
-
-    def __getitem__(self, idx):
-        value = list.__getitem__(self, idx)
-        if isinstance(idx, int) and isinstance(value, (int, float)):
-            tagged = _TaggedFloat(value)
-            tagged.var_idx = idx
-            return tagged
-        return value
 
 
 _JIT_DIR = None
@@ -212,7 +194,8 @@ class SimulationHelper(ExperimentTimeMixin):
         # previous sub's symbolic end state so the sub-experiments chain inside the graph.
         self._sub_carry_symb = None
         # Must precede update_times below, which branches on it to choose the symbolic or the
-        # numeric carry. Set True by _create_param_subset; cleared by reset_and_clear.
+        # numeric carry. Set True by _create_param_subset; cleared by reset_and_clear and once
+        # casadi_backend.build_functions has its graph.
         self._do_ad = False
         self._state_traj_symb = None
         self._state_traj_symb_builder = None
@@ -326,9 +309,7 @@ class SimulationHelper(ExperimentTimeMixin):
         self.states_symb = self._compute_states_symb()
         self.variables_all_symb = self._compute_all_variables_symb()
         self.variables_all_symb, self.rates_symb = self._compute_rates_symb()
-        self._init_var_idx_to_state_idx = {}
-        self._discover_init_var_state_links()
-        self._build_integrator_symbols()
+        self._build_x0_symb()
 
         self.model.initialise_variables(self.states, self.rates, self.variables)
         for idx, val in computed_initial_states(self.model, self.variables).items():
@@ -338,7 +319,8 @@ class SimulationHelper(ExperimentTimeMixin):
 
     def _store_constants_defaults(self):
         self.default_constants = [self.variables[i] for i in self.constant_indices]
-        self.default_state_inits = [s for s in self.states]
+        self.loaded_states = list(self.states)  # never rewritten, unlike default_state_inits
+        self.default_state_inits = list(self.states)
 
     def _store_variable_defaults(self):
         self.variables_symb = ca.vertcat(
@@ -449,78 +431,29 @@ class SimulationHelper(ExperimentTimeMixin):
                                          ca.SX(float(self.start_time)))
         return ca.vertcat(*self.variables), rates_autonomous
 
-    def _discover_init_var_state_links(self):
-        """Map each init parameter to the state it initialises, read from initialise_variables.
-
-        A state is linked to a constant whose name contains ``init`` when initialise_variables
-        sets the state to that constant as it is (``state.q_lv = var.q_lv_init``, or a
-        supermodule chamber's ``state.heart_lv_module_q = var.q_init_heart_lv``), whatever
-        the two are called. An unlinked init parameter never reaches x0, so its AD sensitivity
-        would be zero. A constant the rates also read stays an integrator parameter, unlinked:
-        CasADi takes each symbol as one input only. Runs after _compute_rates_symb."""
-        constant_types = {"CONSTANT", "COMPUTED_CONSTANT"}
-        states = self.model.create_states_array()
-        variables = _IndexTaggingList(self.model.create_variables_array())
-        self.model.initialise_variables(states, self.model.create_states_array(), variables)
-        for state_idx, value in enumerate(states):
-            var_idx = getattr(value, "var_idx", None)
-            if var_idx is None:
-                continue
-            info = self.model.VARIABLE_INFO[var_idx]
-            vtype = info["type"]
-            type_name = vtype.name if hasattr(vtype, "name") else str(vtype)
-            if type_name not in constant_types or "init" not in info["name"]:
-                continue
-            if ca.depends_on(self.rates_symb_t, self._variables_all_symb_list()[var_idx]):
-                continue
-            self._init_var_idx_to_state_idx[var_idx] = state_idx
-
-    def _build_integrator_symbols(self):
-        """Build x0 and integrator parameter vectors with disjoint CasADi symbols.
-
-        *_init parameters set state ICs only. They must appear in x0 but not also in the
-        integrator p vector, otherwise CasADi reports non-independent inputs.
-        """
-        state_idx_to_var_idx = {s: v for v, s in self._init_var_idx_to_state_idx.items()}
-        x0_parts = []
-        for state_idx, state_sym in enumerate(self.states):
-            init_var_idx = state_idx_to_var_idx.get(state_idx)
-            if init_var_idx is not None:
-                x0_parts.append(self.variables_all_symb[init_var_idx])
-            else:
-                x0_parts.append(state_sym)
+    def _build_x0_symb(self):
+        """Build x0_symb, the symbolic start of an AD run: a state the model initialises from a
+        constant starts at that constant's symbol, so its derivative reaches the trajectory.
+        The rates may read the same constant."""
+        x0_parts = list(self.states)
+        for state_idx, var_idx in initial_value_links(self.model).items():
+            x0_parts[state_idx] = self.variables_all_symb[var_idx]
         for state_idx, expr in self._computed_initial_states_symb.items():
             x0_parts[state_idx] = expr
         self.x0_symb = ca.vertcat(*x0_parts)
         # Pristine root of the symbolic trajectory. In AD mode a sub-experiment boundary
         # re-roots x0_symb at the previous sub's symbolic end state (see update_times), so the
         # experiment boundary needs the original back. Built once -- this method is only called
-        # from __init__ -- so caching it here is safe.
-        self._x0_symb_pristine = self._x0_symb_initial = self.x0_symb
-
-        self._integrator_const_indices = [
-            i for i in self.constant_indices if i not in self._init_var_idx_to_state_idx
-        ]
-        self.variables_symb_integrator = ca.vertcat(
-            *[self.variables_all_symb[i] for i in self._integrator_const_indices]
-        )
+        # from _init_state -- so caching it here is safe.
+        # After an offline warm-up the start is the warm-up's end state, not the constants.
+        self._x0_symb_initial = self.x0_symb
+        if self._pre_offline_state_inits is not None:
+            self.x0_symb = self.states_symb
+        self._x0_symb_pristine = self.x0_symb
 
     def _x0_numeric(self):
         return np.array([self._as_float(v) for v in self.states], dtype=float)
 
-    def _integrator_p_numeric(self):
-        return np.array(
-            [self._as_float(self.variables_model[i]) for i in self._integrator_const_indices],
-            dtype=float,
-        )
-
-    def _sync_numeric_state_for_init_var(self, var_idx, val):
-        """Keep numeric state ICs aligned with *_init parameter values for AD evaluation."""
-        state_idx = self._init_var_idx_to_state_idx.get(var_idx)
-        if state_idx is not None:
-            self.states[state_idx] = float(val)
-            self.default_state_inits[state_idx] = float(val)
-    
     def _patch_math_functions(self):
         """Point the generated module's math functions (``from math import *``) at CasADi's (CASADI_MATH)."""
         patch_casadi_math(self.model)
@@ -587,7 +520,7 @@ class SimulationHelper(ExperimentTimeMixin):
             for name in name_or_list:
                 kind, idx = self._resolver.resolve(name)
                 if kind == "state":
-                    sub.append(self.default_state_inits[idx])
+                    sub.append(self.loaded_states[idx])
                 elif kind == "var":
                     sub.append(self.default_variables[self._var_idx_to_const_pos(idx)])
                 else:
@@ -634,6 +567,7 @@ class SimulationHelper(ExperimentTimeMixin):
                     f"given: {', '.join(offenders)}. change_states=False exists for mid-protocol "
                     "updates that must preserve the evolved state.")
         set_states = set()  # states named directly: not refreshed from computed constants
+        moved = set()       # states started from a constant set here
         for idx, name_or_list in enumerate(param_names):
             vals = param_vals[idx]
 
@@ -665,7 +599,8 @@ class SimulationHelper(ExperimentTimeMixin):
                     self.variables[self._var_idx_to_const_pos(idx_res)] = val
                     self.variables_model[idx_res] = val
                     if change_states:
-                        self._sync_numeric_state_for_init_var(idx_res, val)
+                        moved |= self._set_states_initialised_by(idx_res, val,
+                                                                 keep_states=set_states)
                 else:
                     raise ValueError(f"parameter name {name} not found in states or variables")
         if change_states:
@@ -674,11 +609,14 @@ class SimulationHelper(ExperimentTimeMixin):
                 if idx not in set_states:
                     self.states[idx] = val
                     self.default_state_inits[idx] = val
-            if self._do_ad and set_states:
-                # The cost graph is evaluated at one set of states for every experiment, so a
-                # state named here enters this experiment's start as a number.
+            # The cost graph is evaluated at one set of states for every experiment, so a state
+            # named here enters this experiment's start as a number. One started from a constant
+            # set here starts at the constant's symbol, also after an offline warm-up: run()
+            # makes it a number unless the constant is calibrated and null here.
+            if self._do_ad and (set_states or moved):
                 self.x0_symb = ca.vertcat(*[
-                    ca.DM(float(self.states[i])) if i in set_states else self.x0_symb[i]
+                    ca.DM(float(self.states[i])) if i in set_states
+                    else self._x0_symb_initial[i] if i in moved else self.x0_symb[i]
                     for i in range(self.STATE_COUNT)])
         else:
             self.model.compute_computed_constants(self.variables_model)
@@ -796,7 +734,7 @@ class SimulationHelper(ExperimentTimeMixin):
             p_symb = ca.repmat(self.variables_symb, 1, n_times)
             for pos, row in traced_rows.items():
                 p_symb[pos, :] = ca.DM(row).T
-            return alg_map(t_row, self.state_traj_symb[:, pre_steps:], p_symb)
+            return alg_map(t_row, self._state_traj_raw_symb()[:, pre_steps:], p_symb)
         self._var_traj_symb = None
         self._var_traj_symb_builder = _symbolic  # SX: shape (n_vars, n_times)
 
@@ -804,13 +742,20 @@ class SimulationHelper(ExperimentTimeMixin):
     def state_traj_symb(self):
         """The state trajectory of the last run() as SX in (states_symb, variables_symb)."""
         if self._state_traj_symb is None and self._state_traj_symb_builder is not None:
-            self._state_traj_symb = self._freeze(self._state_traj_symb_builder())
+            self.state_traj_symb = self._state_traj_symb_builder()
         return self._state_traj_symb
 
     @state_traj_symb.setter
     def state_traj_symb(self, value):
+        self._state_traj_raw = value
         self._state_traj_symb = self._freeze(value)
         self._state_traj_symb_builder = None
+
+    def _state_traj_raw_symb(self):
+        '''The state trajectory of the last run() before _freeze: in this run's constants and
+        its start placeholder (_run_start_symb).'''
+        self.state_traj_symb
+        return self._state_traj_raw
 
     @property
     def var_traj_symb(self):
@@ -825,11 +770,20 @@ class SimulationHelper(ExperimentTimeMixin):
         self._var_traj_symb_builder = None
 
     def _freeze(self, expr):
-        """``expr`` with the constants frozen at the start of this run() (``_run_frozen``)."""
+        """``expr``, built on this run's start placeholder, with the constants frozen at the
+        start of this run() (``_run_frozen``), then the placeholder replaced by the run's start
+        (``_run_start``). The start is substituted after the constants: a start carried from the
+        previous sub-experiment already holds that sub's constants, and a calibrated constant
+        symbolic there (null) may be a number here."""
         frozen = getattr(self, '_run_frozen', None)
         if frozen is None or expr is None:
             return expr
-        return ca.substitute(expr, self.variables_symb, frozen)
+        return ca.substitute(ca.substitute(expr, self.variables_symb, frozen),
+                             self._x0_run_symb, self._run_start)
+
+    def set_protocol_model_value_keys(self, keys):
+        """The params_to_change keys at the model's value (null) from the next run() on."""
+        self._protocol_model_value_keys = set(keys)
 
     def _frozen_variables_symb(self):
         """``variables_symb`` with every constant this run does not calibrate replaced by its
@@ -839,11 +793,26 @@ class SimulationHelper(ExperimentTimeMixin):
         evaluated once, at the values set last. A sub-experiment's trajectory must therefore
         carry its own constants (its params_to_change values) as numbers, or it is evaluated
         at the last sub-experiment's. Calibrated constants stay symbolic, the variables of the
-        gradient, except one that params_to_change sets: no run depends on its calibrated
-        value, so its gradient is zero.
+        gradient, except one params_to_change sets to a number in this sub-experiment: this
+        run does not depend on its calibrated value. Where its value is null (the model's
+        value, set_protocol_model_value_keys) it stays symbolic. The outputs of the model's
+        python derivations stay symbolic too, so the graph is right at other calibrated values,
+        except those params_to_change sets or that depend on a parameter it sets: they differ between the
+        runs, and ``casadi_backend.functions_cache_key`` has the graph built again for new values.
         """
         free = set(getattr(self, '_calib_const_positions', None) or [])
-        for name in ((self.protocol_info or {}).get('params_to_change') or {}):
+        changed = (self.protocol_info or {}).get('params_to_change') or {}
+        runtime = getattr(self, 'python_derivations', None)
+        if runtime is not None:
+            # one value in every run, set again with the calibrated values
+            for name in runtime.outputs - runtime.changed_by(changed):
+                kind, idx = self._resolver.resolve(runtime.helper_names[name])
+                if kind == 'var':
+                    free.add(self._var_idx_to_const_pos(idx))
+        at_model_value = getattr(self, '_protocol_model_value_keys', set())
+        for name in changed:
+            if name in at_model_value:
+                continue
             kind, idx = self._resolver.resolve(name)
             if kind == 'var':
                 free.discard(self._var_idx_to_const_pos(idx))
@@ -896,7 +865,7 @@ class SimulationHelper(ExperimentTimeMixin):
         stiff, discontinuous models such as 3compartment.
         """
         jac_diag = ca.diag(ca.jacobian(self.rates_symb, self.states_symb))
-        p_sym = self.variables_symb_integrator
+        p_sym = self.variables_symb
         maps = []
 
         def segment(x, n, h):
@@ -940,7 +909,7 @@ class SimulationHelper(ExperimentTimeMixin):
         convergence.
         """
         n = self.STATE_COUNT
-        p_sym = self.variables_symb_integrator
+        p_sym = self.variables_symb
         f_func = ca.Function('bdf_rhs', [self.states_symb, p_sym], [self.rates_symb])
 
         if total_steps <= 0:
@@ -1014,14 +983,11 @@ class SimulationHelper(ExperimentTimeMixin):
         segment with the same grid, traced inputs and options -- each sub-experiment of a
         protocol included. They are cached on those.
         """
-        x0_symb = self.x0_symb
-        x0_p = ca.Function('x0_p', [self.states_symb, self.variables_symb],
-                           [x0_symb, self.variables_symb_integrator])
-        x0_num, p_num = x0_p(ca.DM(self._x0_numeric()), ca.DM(self.variables))
-        if not self._do_ad:
-            # The forward path starts from self.states: a sub-experiment carry or a warm-up
-            # writes it, and set_param_vals keeps it in step with an init parameter.
-            x0_num = ca.DM(self._x0_numeric())
+        x0_symb = self._run_start_symb()
+        p_num = ca.DM(self.variables)
+        # The forward path starts from self.states: a sub-experiment carry or a warm-up writes
+        # it, and set_param_vals keeps it in step with an init parameter.
+        x0_num = self._run_start_dm if self._do_ad else ca.DM(self._x0_numeric())
         if total_steps <= 0:
             self.state_traj_dm = np.array(x0_num)
             self.state_traj_symb = x0_symb
@@ -1104,15 +1070,13 @@ class SimulationHelper(ExperimentTimeMixin):
                 x = xf[:, -1]
             return ca.horzcat(*columns)[:, out_cols]
 
-        # Numeric pass: the initial state and integrator parameters at the current values,
-        # then the integrator on numbers. x0_symb may be the symbolic end state of the
-        # previous sub-experiment (AD mode), so it is evaluated rather than read.
+        # Numeric pass: the integrator on numbers, from this run's numeric start.
         with _jit_build(integrator_opts.get('jit', False)):
             self.state_traj_dm = np.array(ca.horzcat(x0_num, integrate(x0_num, p_num)))
 
         # Symbolic pass, built on first access of state_traj_symb: calling the integrator on SX
         # makes one output node per state and output time, which costs more than the solve.
-        p_symb = self.variables_symb_integrator
+        p_symb = self.variables_symb
         self._state_traj_symb = None
         self._state_traj_symb_builder = lambda: ca.horzcat(
             x0_symb, integrate(x0_symb, p_symb, symbolic=True))
@@ -1124,7 +1088,7 @@ class SimulationHelper(ExperimentTimeMixin):
         tau = ca.SX.sym('tau')
         t_start = ca.SX.sym('t_start')
         rates = ca.substitute(self.rates_symb_t, self.t_symb, t_start + tau)
-        ode = {"x": self.states_symb, "p": ca.vertcat(self.variables_symb_integrator, t_start),
+        ode = {"x": self.states_symb, "p": ca.vertcat(self.variables_symb, t_start),
                "t": tau}
         if n_traced:
             u = ca.SX.sym('u', 2 * n_traced)
@@ -1145,13 +1109,28 @@ class SimulationHelper(ExperimentTimeMixin):
                 f"{self.start_time}. Use method 'cvodes' or 'idas', which pass the time to "
                 f"the model.")
 
+    def _set_run_start(self):
+        '''This run's symbolic start (``_run_start``) and numeric one (``_run_start_dm``): the
+        previous sub-experiment's end state when carried from it, else x0_symb in this run's
+        constants, at the current values.'''
+        if getattr(self, '_x0_run_symb', None) is None:
+            self._x0_run_symb = ca.SX.sym('x0_run', self.states_symb.numel())
+        if self._sub_carry_symb is not None and self.x0_symb is self._sub_carry_symb:
+            self._run_start = self.x0_symb
+            self._run_start_dm = ca.DM(self._sub_carry_state)
+        else:
+            self._run_start = ca.substitute(self.x0_symb, self.variables_symb, self._run_frozen)
+            self._run_start_dm = ca.Function(
+                'x0', [self.states_symb, self.variables_symb], [self.x0_symb])(
+                ca.DM(self._x0_numeric()), ca.DM(self.variables))
+
     def _run_start_symb(self):
-        """The symbolic start of this run's trajectory. Under do_ad it is x0_symb, which ties a
-        state to the initial-value constant that sets it (and, after a sub-experiment, to the
-        previous sub's end state). A forward run starts from the helper's state instead: x0_symb
-        evaluated there would restart every state linked to a constant from that constant at a
-        sub-experiment carry or a change_states=False update."""
-        return self.x0_symb if self._do_ad else self.states_symb
+        """The symbolic start of this run's trajectory. Under do_ad it is a placeholder that
+        _freeze replaces by ``_run_start`` (x0_symb, which ties a state to the initial-value
+        constant that sets it, or the previous sub's end state). A forward run starts from the
+        helper's state instead: x0_symb evaluated there would restart every state linked to a
+        constant from that constant at a sub-experiment carry or a change_states=False update."""
+        return self._x0_run_symb if self._do_ad else self.states_symb
 
     def run(self):
         if self._traces and self.solve_ivp_method not in _GRID_METHODS:
@@ -1160,6 +1139,8 @@ class SimulationHelper(ExperimentTimeMixin):
                 f"protocol trace; use method 'cvodes' or 'idas'.")
         # Symbolic trajectories of this run carry this run's constants (see _freeze).
         self._run_frozen = self._frozen_variables_symb() if self._do_ad else None
+        if self._do_ad:
+            self._set_run_start()
         # Integrate full pre_time + sim_time horizon so slicing by pre_steps
         # returns the expected sim-time segment.
         total_steps = int(max(0, len(self.t_eval) - 1))
@@ -1178,7 +1159,7 @@ class SimulationHelper(ExperimentTimeMixin):
             self._warn_if_time_dependent()
             ode = {
                 "x": self.states_symb,
-                "p": self.variables_symb_integrator,
+                "p": self.variables_symb,
                 "ode": self.rates_symb,
             }
             integrator_opts = self._build_integrator_opts()
@@ -1188,19 +1169,28 @@ class SimulationHelper(ExperimentTimeMixin):
                 with _jit_build(integrator_opts.get('jit', False)):
                     F = ca.integrator("F", self.solve_ivp_method, ode, 0, h, integrator_opts)
                     maps.append((F, F.mapaccum(n)))
-                return maps[-1][1](x0=x, p=self.variables_symb_integrator)["xf"]
+                return maps[-1][1](x0=x, p=self.variables_symb)["xf"]
 
             res_xf = self._chain_segments(self._run_start_symb(), segment)
             self.F, self.F_map = maps[0] if maps else (None, None)
 
         if res_xf is not None:
             # Symbolic trajectory — SX function of (states_symb, variables_symb); required for AD
-            self.state_traj_symb = ca.horzcat(self._run_start_symb(), res_xf)
+            start = self._run_start_symb()
+            self.state_traj_symb = ca.horzcat(start, res_xf)
 
-            # Numeric trajectory — evaluate symbolic graph at current param values for get_results()
-            x0 = self._x0_numeric()
-            traj_func = ca.Function('state_traj', [self.states_symb, self.variables_symb], [self.state_traj_symb])
-            self.state_traj_dm = np.array(traj_func(ca.DM(x0), ca.DM(self.variables)))  # (n_states, total_steps+1)
+            # Numeric trajectory: this run's graph at the current values, for get_results()
+            raw = self._state_traj_raw_symb()
+            x0 = ca.DM(self._x0_numeric())
+            if self._do_ad:
+                traj_func = ca.Function('state_traj', [start, self.states_symb,
+                                                       self.variables_symb], [raw])
+                args = (self._run_start_dm, x0, ca.DM(self.variables))
+            else:
+                traj_func = ca.Function('state_traj', [self.states_symb, self.variables_symb],
+                                        [raw])
+                args = (x0, ca.DM(self.variables))
+            self.state_traj_dm = np.array(traj_func(*args))  # (n_states, total_steps+1)
 
         self._has_run = True
         self._post_process()
@@ -1353,7 +1343,9 @@ class SimulationHelper(ExperimentTimeMixin):
                 self.variables[const_pos] = val
             for var_idx, val in zip(var_indices, param_vals):
                 self.variables_model[var_idx] = val
-                self._sync_numeric_state_for_init_var(var_idx, val)
+                self._set_states_initialised_by(var_idx, val)
+            if self._pre_offline_state_inits is not None:
+                self.states = list(self.default_state_inits)  # every evaluation's start
             self.variables_subset = param_vals
         else:
             self.variables_subset = np.array(
