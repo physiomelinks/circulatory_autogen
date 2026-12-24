@@ -218,18 +218,20 @@ class SimulationHelper:
     # ------------------------------------------------------------------ names and values
 
     def _resolve_name(self, name):
-        """(kind, index): kind 'state' (into the states) or 'var' (into the one variables array)."""
+        """(kind, index): kind 'state' (into the states) or 'var' (into the one variables array), the
+        same for every name of a variable (systemic_T/C_T, parameters/C_T_systemic_T); (None, None)
+        for a name the model does not have."""
         if '/' not in name and name.count('.') == 1:
             name = name.replace('.', '/')
-        return VariableNameResolver.resolve_key(name, [('state', self.state_index), ('var', self.var_index)])
+        indices = {'state': self.state_index, 'var': self.var_index}
+        kind, key = VariableNameResolver.resolve_key(name, indices.items())
+        return kind, None if kind is None else indices[kind][key]
 
     def _index(self, name):
-        kind, key = self._resolve_name(name)
-        if kind == 'state':
-            return kind, self.state_index[key]
-        if kind == 'var':
-            return kind, self.var_index[key]
-        raise ValueError(f'variable {name} not found')
+        kind, index = self._resolve_name(name)
+        if kind is None:
+            raise ValueError(f'variable {name} not found')
+        return kind, index
 
     def get_time(self, include_pre_time=False):
         return self.tSim if include_pre_time else self.tSim - self.pre_time
