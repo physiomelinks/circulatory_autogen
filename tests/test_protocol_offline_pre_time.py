@@ -222,3 +222,45 @@ def test_a_refused_trace_of_a_constant_an_earlier_run_set_does_not_keep_it(runne
     with pytest.raises(ValueError, match="offline_pre_time can't be used"):
         x_of(runner, {**copy.deepcopy(TRACE_Q), 'offline_pre_time': 1.0}, **X_INIT)
     np.testing.assert_allclose(x_of(runner, protocol())[0], first, rtol=1e-6)
+
+
+FIRST_INPUTS = {'trace': (['trace', 3.0], 5.0), 'number': ([4.0, 'trace'], 4.0),
+                'null': ([None, 'trace'], 1.0)}
+
+
+def first_input_protocol(first):
+    """drv/k is calibrated; cell/u, 1 in the model, starts at 5, at 4 or at the model's value."""
+    values, held = FIRST_INPUTS[first]
+    protocol_info = {'offline_pre_time': 1.0, 'params_to_change': {'cell/u': [values, [2.0]]},
+                     'protocol_traces': {'trace': {'t': [0.0, 1.0], 'values': [5.0, 6.0]}}}
+    return protocol_info, 2 * held + (1 - 2 * held) * np.exp(-0.5)
+
+
+@pytest.mark.parametrize('backend', ['myokit', 'casadi'], indirect=True)
+@pytest.mark.parametrize('first', FIRST_INPUTS)
+def test_the_warm_up_holds_a_traced_input_at_its_first_value(backend, runner, first):
+    """Null is the model's value. The input is back at the model's value afterwards (#1052)."""
+    info, start = first_input_protocol(first)
+    info.update(pre_times=[0.0, 0.0], sim_times=[[0.5, 0.5], [1.0]])
+    for x in x_of(runner, info):
+        assert x[0] == pytest.approx(start, rel=1e-3)
+    if backend == 'casadi':
+        runner.sim_helper.run_offline_pre_and_set_default_state(1.0)
+        assert runner.sim_helper.get_init_param_vals(['cell/u']) == [1.0]
+
+
+@pytest.mark.parametrize('first', FIRST_INPUTS)
+def test_a_calibration_with_a_warm_up_and_a_trace_has_one_cost_on_myokit_and_casadi(
+        tmp_path, first):
+    pytest.importorskip('casadi')
+    info, _ = first_input_protocol(first)
+    engine = {b: toy_param_id(tmp_path / b, b, True, ['drv/k'], sim_times=((0.5, 0.5), (1.0,)),
+                              do_ad=b == 'casadi', **copy.deepcopy(info))
+              for b in ('myokit', 'casadi')}
+    points = [1.0], [3.0], [1.0]
+    np.testing.assert_allclose(costs(engine['casadi'], *points), costs(engine['myokit'], *points),
+                               rtol=1e-5)
+    h = 1e-4
+    low, high = costs(engine['myokit'], [3.0 - h], [3.0 + h])
+    gradient = np.ravel(engine['casadi'].get_gradient(np.array([3.0])))[0]
+    assert gradient == pytest.approx((high - low) / (2 * h), rel=1e-2)

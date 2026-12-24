@@ -339,8 +339,8 @@ def _cellml_imports(path, found):
 
 def _bundle(path):
     """``(base, {relative path: source file}, main)``: the files ``path`` needs, relative to
-    ``base``, and where ``path`` itself is among them. A file brings the CellML it imports;
-    a directory brings its files (not hidden ones)."""
+    ``base``, and where ``path`` itself is among them. A file brings the CellML it imports
+    and a generated model's python derivations; a directory brings its files (not hidden ones)."""
     if os.path.isdir(path):
         base = os.path.dirname(path)
         files = []
@@ -351,6 +351,9 @@ def _bundle(path):
         files = [path]
         if path.endswith('.cellml'):
             _cellml_imports(path, files)
+        if path.endswith(('.cellml', '.py')):
+            from libcuflynx.derivations.runtime import python_derivation_files
+            files += [f for f in python_derivation_files(path) if f not in files]
         base = os.path.commonpath([os.path.dirname(f) for f in files])
     return base, {os.path.relpath(f, base): f for f in files}, os.path.relpath(path, base)
 
