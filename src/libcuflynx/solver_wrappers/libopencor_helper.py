@@ -37,7 +37,7 @@ else:
 import libcuflynx.utilities.libcellml_helper_funcs as cellml
 from libcuflynx.solver_wrappers.name_resolver import VariableNameResolver
 from libcuflynx.solver_wrappers.experiment_time import ExperimentTimeMixin
-from libcuflynx.solver_wrappers.param_grouping import pair_names_with_values
+from libcuflynx.solver_wrappers.param_grouping import pair_names_with_values, scaled_param_vals
 
 SOLVER_NAME = 'CVODE_libopencor'
 
@@ -489,8 +489,7 @@ class SimulationHelper(ExperimentTimeMixin):
         if absolute:
             new_param_vals = mod_factors
         else:
-            init_param_vals = self.get_init_param_vals(param_names)
-            new_param_vals = [a * b for a, b in zip(init_param_vals, mod_factors)]
+            new_param_vals = scaled_param_vals(self, param_names, mod_factors)
         self.set_param_vals(param_names, new_param_vals)
         if not self.run():
             raise RuntimeError(f'{SOLVER_NAME}: simulation failed')

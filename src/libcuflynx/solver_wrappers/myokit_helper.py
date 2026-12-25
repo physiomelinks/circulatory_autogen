@@ -7,7 +7,7 @@ import warnings
 
 import numpy as np
 
-from libcuflynx.solver_wrappers.param_grouping import pair_names_with_values
+from libcuflynx.solver_wrappers.param_grouping import pair_names_with_values, scaled_param_vals
 
 
 def _import_myokit_tolerating_first_run_race(attempts=5, delay=0.2):
@@ -1419,8 +1419,7 @@ class SimulationHelper(ExperimentTimeMixin):
         if absolute:
             new_param_vals = mod_factors
         else:
-            init_param_vals = self.get_init_param_vals(param_names)
-            new_param_vals = [a * b for a, b in zip(init_param_vals, mod_factors)]
+            new_param_vals = scaled_param_vals(self, param_names, mod_factors)
 
         self.set_param_vals(param_names, new_param_vals)
         success = self.run()
