@@ -48,7 +48,7 @@ _C_FUNCTIONS = {
     'sqrt': 'sqrt', 'exp': 'exp', 'ln': 'log', 'log10': 'log10', 'abs': 'fabs', 'sign': 'bk_sign',
     'floor': 'floor', 'ceil': 'ceil', 'trunc': 'trunc', 'sin': 'sin', 'cos': 'cos', 'tan': 'tan',
     'sinh': 'sinh', 'cosh': 'cosh', 'tanh': 'tanh', 'asin': 'asin', 'acos': 'acos', 'atan': 'atan',
-    'asinh': 'asinh', 'acosh': 'acosh', 'atanh': 'atanh', 'pow': 'pow', 'min': 'bk_min', 'max': 'bk_max',
+    'asinh': 'asinh', 'acosh': 'acosh', 'atanh': 'atanh', 'pow': 'bk_pow', 'min': 'bk_min', 'max': 'bk_max',
     'rem': 'fmod',
 }
 _C_INFIX = {'add': '+', 'sub': '-', 'mul': '*', 'div': '/', 'lt': '<', 'le': '<=', 'gt': '>', 'ge': '>=',

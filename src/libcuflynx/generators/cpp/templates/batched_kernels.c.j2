@@ -6,6 +6,21 @@
 static inline double bk_min(double a, double b) { return a < b ? a : b; }
 static inline double bk_max(double a, double b) { return a > b ? a : b; }
 static inline double bk_sign(double a) { return (double) ((a > 0.0) - (a < 0.0)); }
+/* pow, by multiplications for the integer exponents 1 to 16 (Hill coefficients are often parameters, so the
+   exponent is tested as the model runs) */
+static inline double bk_pow(double x, double n)
+{
+    if (n == 2.0)
+        return x * x;
+    if (n >= 1.0 && n <= 16.0 && n == (double) (int) n) {
+        double r = 1.0;
+        for (int k = (int) n; k; k >>= 1, x *= x)
+            if (k & 1)
+                r *= x;
+        return r;
+    }
+    return pow(x, n);
+}
 {% for k in kernels %}
 
 /* Kernel {{ k.index }}: {{ k.n_states }} states, {{ k.n_inputs }} inputs, used by {{ k.n_blocks }} block(s). */

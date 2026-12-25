@@ -501,6 +501,48 @@ def test_newton_converges_where_the_residual_is_all_rounding(tmp_path, method):
     assert stats['rejected_steps'] < 10 and stats['steps'] < 5000, stats
 
 
+@pytest.mark.unit
+@pytest.mark.skipif((shutil.which('cc') or shutil.which('gcc')) is None, reason='needs a C compiler')
+def test_powers_by_multiplication_match_pow(tmp_path):
+    """bk_pow is within 16 units in the last place of pow for the exponents 1 to 16, and pow itself for the others."""
+    import subprocess
+    for name, text in _library_sources(tmp_path, 'BE_batched_c').items():
+        (tmp_path / name).write_text(text)
+    (tmp_path / 'powers.c').write_text("""
+#include "batched_kernels.c"
+#include <stdio.h>
+#include <string.h>
+static int same(double a, double b) { return memcmp(&a, &b, sizeof(a)) == 0 || (isnan(a) && isnan(b)); }
+int main(void)
+{
+    const double bases[] = {0.0, 1e-3, 0.3, 1.0, 1.7, 42.0, 1e3, -0.3, -1.7, INFINITY, NAN};
+    const double others[] = {0.0, 0.5, 2.5, 3.6, 17.0, -1.0, -2.0, -2.5, 1e30, INFINITY, NAN};
+    double worst = 0.0;
+    int wrong = 0;
+    for (int i = 0; i < 11; ++i) {
+        for (int k = 0; k < 11; ++k)
+            wrong += !same(bk_pow(bases[i], others[k]), pow(bases[i], others[k]));
+        for (int n = 1; n <= 16; ++n) {
+            double p = pow(bases[i], n), q = bk_pow(bases[i], n);
+            if (!isfinite(p) || p == 0.0)
+                wrong += !same(p, q);
+            else
+                worst = fmax(worst, fabs(q - p) / (nextafter(fabs(p), INFINITY) - fabs(p)));
+        }
+    }
+    printf("%d %g\\n", wrong, worst);
+    return 0;
+}
+""")
+    program = tmp_path / 'powers'
+    done = subprocess.run([shutil.which('cc') or shutil.which('gcc'), '-O2', '-std=c99', '-I', str(tmp_path),
+                           str(tmp_path / 'powers.c'), '-lm', '-o', str(program)], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    wrong, worst = subprocess.run([str(program)], capture_output=True, text=True, check=True).stdout.split()
+    assert int(wrong) == 0
+    assert float(worst) <= 16
+
+
 class _Instances:
     """The instance API of a built library, through ctypes."""
 

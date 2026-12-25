@@ -126,6 +126,9 @@ next release; add to that section as you land a change.
 
 ### Changed
 
+- `BE_batched_c` and `CVODES_batched_c` compute a power with an integer exponent from 1 to 16 by
+  multiplications, which is faster for models with Hill terms, also when the exponent is a
+  parameter. The values can differ from before in their last bits.
 - `BE_batched_c` with `bk_set_stop_at_outputs` (off by default) takes equal steps up to each stop, so
   most steps share their LU factors, also with many steps to a stop. Results with stops change
   within the tolerance; runs without them are bit-identical.
