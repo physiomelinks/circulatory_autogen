@@ -290,3 +290,14 @@ def current_param_values(protocol_info, exp_idx, sub_idx, id_param_names=None,
         for each in as_name_list(name):
             values[each] = per_exp[exp_idx][sub_idx]
     return values
+
+
+def always_overridden(names, protocol_info):
+    """True when ``params_to_change`` gives every name in ``names`` (a calibrated entry: a name
+    or a list of them) a value in every sub-experiment, so no run uses the entry's value."""
+    fixed = set()
+    for key, per_exp in ((protocol_info or {}).get('params_to_change') or {}).items():
+        # null is the model's value, so the calibrated one.
+        if all(value is not None for row in per_exp for value in row):
+            fixed.update(s for each in as_name_list(key) for s in _spellings(_slash(each)))
+    return all(_slash(name) in fixed for name in as_name_list(names))

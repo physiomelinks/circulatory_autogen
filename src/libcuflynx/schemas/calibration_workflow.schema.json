@@ -39,11 +39,22 @@
           {
             "type": "object",
             "properties": {
-              "url": {"type": "string", "minLength": 1},
-              "sha256": {"type": "string", "pattern": "^[0-9a-fA-F]{64}$"},
-              "tag": {"type": "string"}
+              "url": {
+                "type": "string",
+                "minLength": 1
+              },
+              "sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-fA-F]{64}$"
+              },
+              "tag": {
+                "type": "string"
+              }
             },
-            "required": ["url", "sha256"],
+            "required": [
+              "url",
+              "sha256"
+            ],
             "additionalProperties": false,
             "description": "A library release archive (.tar.gz or .zip) and its sha256, downloaded on first use."
           }
@@ -703,10 +714,11 @@
             "combine",
             "shared_fit",
             "simulate",
-            "figure"
+            "figure",
+            "estimate_distribution"
           ],
           "default": "calibration",
-          "description": "calibration: a param_id run (MCMC with store_distribution). sensitivity: sensitivity analysis (settings.sa_options). reduction: chooses the parameters to calibrate from a Sobol sensitivity step (sensitivity_from, settings.param_reduction_options), for a calibration's or emulation's params_for_id_from. With method manual the choice is made by hand: the parameters named, of the step's own params_for_id, and no sensitivity_from. emulation: trains an emulator (settings.emulator_settings) for steps with emulator_from. identifiability: identifiability analysis (settings.ia_options) at the values of result_from, or at the model's own. uq: uncertainty quantification (settings.UQ_options, method mcmc or laplace) at the values of result_from, or at the model's own, with no fit of its own; it stores the distribution it finds, for priors_from. set: declares values or scales by hand (set), for fixed_from and the target. combine: gives one value per parameter from several calibration, set or combine steps (combine_from, combine), for fixed_from and the target in place of theirs. shared_fit: fits two or more parts together in one fit, each a model with its own obs_data and params_for_id, with the target values each tie names as one parameter; its values pass on as a calibration's do. sweep: runs a model across chosen parameter values (sweep), feeding nothing forward. A step of any other kind than reduction, set, combine, shared_fit or sweep needs model, obs_data and params_for_id (a calibration or emulation may give params_for_id_from instead)."
+          "description": "calibration: a param_id run (MCMC with store_distribution). sensitivity: sensitivity analysis (settings.sa_options). reduction: chooses the parameters to calibrate from a Sobol sensitivity step (sensitivity_from, settings.param_reduction_options), for a calibration's or emulation's params_for_id_from. With method manual the choice is made by hand: the parameters named, of the step's own params_for_id, and no sensitivity_from. emulation: trains an emulator (settings.emulator_settings) for steps with emulator_from. identifiability: identifiability analysis (settings.ia_options) at the values of result_from, or at the model's own. uq: uncertainty quantification (settings.UQ_options, method mcmc or laplace) at the values of result_from, or at the model's own, with no fit of its own; it stores the distribution it finds, for priors_from. set: declares values or scales by hand (set), for fixed_from and the target. combine: gives one value per parameter from several calibration, set or combine steps (combine_from, combine), for fixed_from and the target in place of theirs. shared_fit: fits two or more parts together in one fit, each a model with its own obs_data and params_for_id, with the target values each tie names as one parameter; its values pass on as a calibration's do. sweep: runs a model across chosen parameter values (sweep), feeding nothing forward. estimate_distribution: estimates a distribution over many cells for each feature of a template obs_data (obs_data, template, estimate_distribution), for obs_data_from; it runs no model. A step of any other kind than these six (reduction, set, combine, shared_fit, sweep, estimate_distribution) needs model, obs_data and params_for_id (a calibration or emulation may give params_for_id_from instead)."
         },
         "description": {
           "type": "string"
@@ -982,6 +994,55 @@
             "minLength": 1
           },
           "description": "a figure step: other files its script reads or imports (helpers, a style module), relative to this file. A change to one makes the figure out of date, and they are packed with the script"
+        },
+        "obs_data_from": {
+          "type": "string",
+          "minLength": 1,
+          "description": "a calibration, sensitivity, emulation, identifiability or uq step: the estimate_distribution step whose obs_data it uses instead of its own"
+        },
+        "template": {
+          "type": "string",
+          "minLength": 1,
+          "description": "an estimate_distribution step: the obs_data file it fills in and later steps use (obs_data_from): the declared protocol and the items, those to estimate with cost_type distribution_MLE and prob_dist_params null. Relative to this file"
+        },
+        "estimate_distribution": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "features"
+          ],
+          "description": "an estimate_distribution step: how each distribution is estimated from its obs_data, the cells (protocol_info.experiment_ids <cell>_sw<sweep> name them)",
+          "properties": {
+            "match": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "parameter",
+                "tolerance"
+              ],
+              "description": "the input whose value pairs a cell's experiment with a template item's, such as the injected current",
+              "properties": {
+                "parameter": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "the model parameter, a params_to_change key of both files"
+                },
+                "tolerance": {
+                  "type": "number",
+                  "minimum": 0,
+                  "description": "the largest difference, in the parameter's unit, between what the cell and the model are given"
+                }
+              }
+            },
+            "features": {
+              "type": "object",
+              "minProperties": 1,
+              "description": "{data_item_name of the template: how it is estimated}",
+              "additionalProperties": {
+                "$ref": "#/$defs/distribution_feature"
+              }
+            }
+          }
         }
       },
       "allOf": [
@@ -1367,6 +1428,26 @@
         },
         {
           "if": {
+            "properties": {
+              "kind": {
+                "const": "estimate_distribution"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "obs_data",
+              "template",
+              "estimate_distribution"
+            ],
+            "description": "An estimate_distribution step needs obs_data (the cells), template (the obs_data it fills in) and estimate_distribution (its options)."
+          }
+        },
+        {
+          "if": {
             "anyOf": [
               {
                 "properties": {
@@ -1378,7 +1459,8 @@
                       "shared_fit",
                       "sweep",
                       "simulate",
-                      "figure"
+                      "figure",
+                      "estimate_distribution"
                     ]
                   }
                 },
@@ -1405,28 +1487,51 @@
           },
           "else": {
             "required": [
-              "model",
-              "obs_data"
+              "model"
             ],
-            "anyOf": [
+            "allOf": [
               {
-                "required": [
-                  "params_for_id"
-                ]
+                "anyOf": [
+                  {
+                    "required": [
+                      "obs_data"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "obs_data_from"
+                    ]
+                  }
+                ],
+                "not": {
+                  "required": [
+                    "obs_data",
+                    "obs_data_from"
+                  ]
+                }
               },
               {
-                "required": [
-                  "params_for_id_from"
-                ]
+                "anyOf": [
+                  {
+                    "required": [
+                      "params_for_id"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "params_for_id_from"
+                    ]
+                  }
+                ],
+                "not": {
+                  "required": [
+                    "params_for_id",
+                    "params_for_id_from"
+                  ]
+                }
               }
             ],
-            "not": {
-              "required": [
-                "params_for_id",
-                "params_for_id_from"
-              ]
-            },
-            "description": "A step that is not a reduction, set, combine, shared_fit, sweep, simulate or figure step names its model, obs_data and params_for_id (a calibration or emulation may take params_for_id from a reduction instead: params_for_id_from, not both). A uq step with no model samples the shared fit step its result_from names."
+            "description": "A step that is not a reduction, set, combine, shared_fit, sweep, simulate, figure or estimate_distribution step names its model, obs_data and params_for_id (a calibration or emulation may take params_for_id from a reduction instead: params_for_id_from, not both; obs_data may come from an estimate_distribution step: obs_data_from, not both). A uq step with no model samples the shared fit step its result_from names."
           }
         }
       ]
@@ -1524,6 +1629,95 @@
         "pattern": "\\S"
       },
       "description": "{\"<kind>\": \"<step id>\"}: one kind of result of one step. sweep: a sweep or simulate step's arrays; values: what a calibration or set step gave; obs_data and params_for_id: a step's files; sensitivity: Sobol indices; distribution: a stored posterior; laplace: an identifiability step's approximation"
+    },
+    "distribution_feature": {
+      "type": "object",
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": [
+            "family"
+          ]
+        },
+        {
+          "required": [
+            "no_data"
+          ],
+          "maxProperties": 1
+        }
+      ],
+      "description": "One feature of an estimate_distribution step: the family, and which of the cells' items it is estimated from; or no_data.",
+      "properties": {
+        "family": {
+          "enum": [
+            "count",
+            "gaussian",
+            "poisson",
+            "negative_binomial",
+            "poisson_mixture",
+            "rate_histogram"
+          ],
+          "description": "count: negative_binomial below 10 cells, poisson_mixture from 10. The others are the prob_dist_params families of distribution_MLE; rate_histogram is estimated from rates in Hz and scores a count"
+        },
+        "operation": {
+          "type": "string",
+          "minLength": 1,
+          "description": "the operation of the cells' items. Default: the template item's"
+        },
+        "items": {
+          "type": "string",
+          "minLength": 1,
+          "description": "a pattern (with * and ?) the cells' data_item_name matches. Default: any"
+        },
+        "experiments": {
+          "description": "which of the cells' experiments: matching (the input of match within its tolerance, the default with a match), all, or a list of experiment_ids patterns",
+          "anyOf": [
+            {
+              "enum": [
+                "matching",
+                "all"
+              ]
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          ]
+        },
+        "within_sd": {
+          "type": "number",
+          "minimum": 0,
+          "description": "gaussian: a cell's own standard deviation, combined with the spread between cells"
+        },
+        "min_sd": {
+          "type": "number",
+          "minimum": 0,
+          "description": "gaussian: the smallest standard deviation"
+        },
+        "edges_hz": {
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "type": "number",
+            "minimum": 0
+          },
+          "description": "rate_histogram: the edges of its bins (Hz), increasing"
+        },
+        "pseudocount": {
+          "type": "number",
+          "minimum": 0,
+          "description": "rate_histogram: cells added to every bin, so a rate no cell showed is unlikely, not impossible. Default 0.5"
+        },
+        "no_data": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "why there is no data for this item: it keeps its place with weight 0"
+        }
+      }
     }
   }
 }

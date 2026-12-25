@@ -79,6 +79,11 @@ typedef struct {
     double *y, *f, *g, *dx, *ftmp, *y1, *c, *fz;
     double *J, *lu;
     int *piv;
+    int *lu_cols, *lu_row;         /* where the factors can be non-zero: row i's columns in L are
+                                      lu_cols[lu_row[2i]..lu_row[2i+1]), in U (without the diagonal) from there to
+                                      lu_row[2i+2] */
+    int *pat_piv, pat_valid;       /* the pivots lu_cols was built for; pat_valid is 0 once J changes */
+    char *pat;
     double lu_h;                   /* the a of the factors of I - a J */
     double crate;                  /* Newton's rate of convergence, from earlier iterations */
     int rejected_last;
@@ -162,6 +167,10 @@ BK_API BkSim *bk_create(int n_blocks, const int *kernel, const int *state_offset
         B->crate = 1.0;
         B->J = bk_zeros(n * n); B->lu = bk_zeros(n * n);
         B->piv = (int *) calloc(n > 0 ? n : 1, sizeof(int));
+        B->lu_cols = (int *) calloc(n > 0 ? n * n : 1, sizeof(int));
+        B->lu_row = (int *) calloc(2 * n + 1, sizeof(int));
+        B->pat_piv = (int *) calloc(n > 0 ? n : 1, sizeof(int));
+        B->pat = (char *) calloc(n > 0 ? n * n : 1, 1);
         B->lu_h = NAN;
 {% endblock %}
     }
@@ -264,6 +273,7 @@ BK_API void bk_destroy(BkSim *sim)
         free(B->ya); free(B->yb); free(B->fa); free(B->fb); free(B->scale);
         free(B->y); free(B->f); free(B->g); free(B->dx); free(B->ftmp); free(B->y1); free(B->c); free(B->fz);
         free(B->J); free(B->lu); free(B->piv);
+        free(B->lu_cols); free(B->lu_row); free(B->pat_piv); free(B->pat);
 {% endblock %}
     }
     for (int r = 0; r < sim->n_traces; ++r)
@@ -392,6 +402,7 @@ static void bk_rates(BkBlock *B, double t, const double *y, double *f)
 static void bk_jacobian(const BkOptions *o, BkBlock *B, double t, const double *y, const double *f)
 {
     int n = B->n;
+    B->pat_valid = 0;
     if (B->n_traced)
         bk_apply_traces(B, t);
     if (!o->finite_difference_jacobian) {
@@ -414,7 +425,47 @@ static void bk_jacobian(const BkOptions *o, BkBlock *B, double t, const double *
     B->fd_jacobians++;
 }
 
-/* LU factors (partial pivoting) of I - h J; 0 if singular. */
+/* Lists where the factors can be non-zero, for bk_solve: J's non-zeros and the diagonal, with the factors' row
+   interchanges and the fill-in of the elimination. An entry left out is exactly zero. */
+static void bk_pattern(BkBlock *B)
+{
+    int n = B->n;
+    char *s = B->pat;
+    for (int i = 0; i < n * n; ++i)
+        s[i] = B->J[i] != 0.0;
+    for (int i = 0; i < n; ++i)
+        s[i * n + i] = 1;
+    for (int c = 0; c < n; ++c) {
+        int p = B->piv[c];
+        if (p != c)
+            for (int j = 0; j < n; ++j) {
+                char tmp = s[c * n + j];
+                s[c * n + j] = s[p * n + j];
+                s[p * n + j] = tmp;
+            }
+        for (int i = c + 1; i < n; ++i)
+            if (s[i * n + c])
+                for (int j = c + 1; j < n; ++j)
+                    s[i * n + j] |= s[c * n + j];
+    }
+    int k = 0;
+    for (int i = 0; i < n; ++i) {
+        B->lu_row[2 * i] = k;
+        for (int j = 0; j < i; ++j)
+            if (s[i * n + j])
+                B->lu_cols[k++] = j;
+        B->lu_row[2 * i + 1] = k;
+        for (int j = i + 1; j < n; ++j)
+            if (s[i * n + j])
+                B->lu_cols[k++] = j;
+    }
+    B->lu_row[2 * n] = k;
+    memcpy(B->pat_piv, B->piv, sizeof(int) * n);
+    B->pat_valid = 1;
+}
+
+/* LU factors (partial pivoting) of I - h J; 0 if singular. The elimination is dense, which vectorises; only
+   bk_solve skips the zeros. */
 static int bk_factor(BkBlock *B, double h)
 {
     int n = B->n;
@@ -451,12 +502,15 @@ static int bk_factor(BkBlock *B, double h)
                     a[i * n + j] -= m * a[c * n + j];
         }
     }
+    if (!B->pat_valid || memcmp(B->pat_piv, B->piv, sizeof(int) * n) != 0)
+        bk_pattern(B);
     B->lu_h = h;
     B->factorisations++;
     return 1;
 }
 
-/* Solves (I - h J) x = dx in place with the factors: row interchanges first, then the triangular solves. */
+/* Solves (I - h J) x = dx in place with the factors: row interchanges first, then the triangular solves
+   over the entries bk_pattern lists. */
 static void bk_solve(BkBlock *B)
 {
     int n = B->n;
@@ -470,13 +524,17 @@ static void bk_solve(BkBlock *B)
             x[p] = tmp;
         }
     }
-    for (int c = 0; c < n; ++c)
-        for (int i = c + 1; i < n; ++i)
-            x[i] -= a[i * n + c] * x[c];
+    const int *cols = B->lu_cols, *row = B->lu_row;
+    for (int i = 1; i < n; ++i) {
+        double s = x[i];
+        for (int k = row[2 * i]; k < row[2 * i + 1]; ++k)
+            s -= a[i * n + cols[k]] * x[cols[k]];
+        x[i] = s;
+    }
     for (int i = n - 1; i >= 0; --i) {
         double s = x[i];
-        for (int j = i + 1; j < n; ++j)
-            s -= a[i * n + j] * x[j];
+        for (int k = row[2 * i + 1]; k < row[2 * i + 2]; ++k)
+            s -= a[i * n + cols[k]] * x[cols[k]];
         x[i] = s / a[i * n + i];
     }
 }
@@ -981,6 +1039,9 @@ BK_API BkInstance *bk_instance_copy(const BkInstance *src)
         memcpy(B->scale, S->scale, n);
         memcpy(B->J, S->J, n * B->n); memcpy(B->lu, S->lu, n * B->n);
         memcpy(B->piv, S->piv, sizeof(int) * B->n);
+        memcpy(B->lu_row, S->lu_row, sizeof(int) * (2 * B->n + 1));
+        memcpy(B->lu_cols, S->lu_cols, sizeof(int) * S->lu_row[2 * B->n]);
+        memcpy(B->pat_piv, S->pat_piv, sizeof(int) * B->n); B->pat_valid = S->pat_valid;
         B->ta = S->ta; B->tb = S->tb; B->h = S->h; B->lu_h = S->lu_h; B->crate = S->crate;
         B->rejected_last = S->rejected_last; B->origin = S->origin;
         B->jacobian_valid = S->jacobian_valid; B->jacobian_age = S->jacobian_age; B->active = S->active;

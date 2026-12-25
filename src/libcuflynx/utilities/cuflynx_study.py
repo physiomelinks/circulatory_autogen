@@ -337,15 +337,31 @@ def _cellml_imports(path, found):
             _cellml_imports(target, found)
 
 
+def _kept_dirs(root, dirs):
+    """The subfolders of ``root`` a directory input brings: not hidden ones, nor a CMake build
+    folder (a cpp model's ``build``, which holds absolute paths and is rebuilt on first use)."""
+    return sorted(d for d in dirs if not d.startswith('.')
+                  and not os.path.isfile(os.path.join(root, d, 'CMakeCache.txt')))
+
+
+def cpp_model_folder(path):
+    """The generated folder of the cpp model ``path`` names (``<folder>/<prefix>.cpp``, a name
+    only: the model is the folder its CMakeLists.txt builds), else None."""
+    folder = os.path.dirname(path)
+    if path.endswith('.cpp') and os.path.isfile(os.path.join(folder, 'CMakeLists.txt')):
+        return folder
+    return None
+
+
 def _bundle(path):
     """``(base, {relative path: source file}, main)``: the files ``path`` needs, relative to
     ``base``, and where ``path`` itself is among them. A file brings the CellML it imports;
-    a directory brings its files (not hidden ones)."""
+    a directory brings its files (not hidden ones, nor a CMake build folder)."""
     if os.path.isdir(path):
         base = os.path.dirname(path)
         files = []
         for root, dirs, names in os.walk(path):
-            dirs[:] = sorted(d for d in dirs if not d.startswith('.'))
+            dirs[:] = _kept_dirs(root, dirs)
             files += [os.path.join(root, n) for n in sorted(names) if not n.startswith('.')]
     else:
         files = [path]
@@ -668,7 +684,7 @@ def store_input(working_dir, kind, source, name=None):
         if os.path.isdir(path):
             sources = {}
             for d, dirs, names in os.walk(path):
-                dirs[:] = [x for x in dirs if not x.startswith('.')]
+                dirs[:] = _kept_dirs(d, dirs)
                 sources.update({os.path.relpath(os.path.join(d, n), path): os.path.join(d, n)
                                 for n in names if not n.startswith('.')})
             main = os.path.normpath(name) if name else None
@@ -1017,7 +1033,11 @@ class _Paths:
         if not self.copy:
             return _study_path(self.here, value)
         full = os.path.abspath(str(value))
-        if not _inside(full, self.in_place):
+        cpp_folder = None if os.path.exists(full) else cpp_model_folder(full)
+        if cpp_folder is not None and not _inside(full, self.in_place):
+            # the folder is the model: copy it, and record the model's name inside the copy
+            full = os.path.join(bring_in(self.in_place, kind, cpp_folder), os.path.basename(full))
+        elif not _inside(full, self.in_place):
             if not os.path.exists(full):
                 print(f'[cuflynx_study] WARNING: {full} does not exist, so it is recorded '
                       f'by absolute path rather than copied into the working dir')
@@ -1631,7 +1651,8 @@ def _portable_manifest(raw, location, moved, found):
 
 def _held_inputs(raw, location, root):
     """A manifest's ``yaml_inputs``, its yamls and inputs relative to the working dir ``root``,
-    an input that is not there being None."""
+    an input that is not there being None (a cpp model's ``<folder>/<prefix>.cpp`` is there when
+    its folder is)."""
     here = os.path.dirname(location)
 
     def held(value):
@@ -1642,7 +1663,8 @@ def _held_inputs(raw, location, root):
         if not isinstance(value, str):
             return value
         full = os.path.normpath(os.path.join(here, value))
-        return os.path.relpath(full, root) if _inside(full, root) and os.path.exists(full) else None
+        there = os.path.exists(full) or cpp_model_folder(full) is not None
+        return os.path.relpath(full, root) if _inside(full, root) and there else None
 
     return {os.path.relpath(os.path.normpath(os.path.join(here, name)), root): held(used)
             for name, used in (raw.get('yaml_inputs') or {}).items()}

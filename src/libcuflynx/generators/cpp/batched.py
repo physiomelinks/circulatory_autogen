@@ -173,32 +173,16 @@ def build_dir_for(files, parent):
     return os.path.join(parent, f'batched_c_{digest.hexdigest()[:12]}')
 
 
-def _lock(f):
-    """An exclusive lock on open file ``f`` until it is closed: flock on POSIX, a one-byte region lock on Windows."""
-    try:
-        import fcntl
-    except ImportError:
-        import msvcrt
-        f.seek(0)
-        while True:
-            try:
-                msvcrt.locking(f.fileno(), msvcrt.LK_LOCK, 1)   # retries for ~10 s, then raises
-                return
-            except OSError:
-                continue
-    fcntl.flock(f, fcntl.LOCK_EX)
-
-
 def build(files, parent=None, verbose=False, target=TARGET):
     """Write ``files`` to a folder named after their digest under ``parent`` (the system temp folder by
     default) and build the library there unless it is already built; return (library path, seconds spent
     building, 0 when it was already built). A lock file serialises concurrent builds of the same sources."""
-    from libcuflynx.coupling.model0d_lib import _library_path, build_library
+    from libcuflynx.coupling.model0d_lib import _library_path, build_library, lock_file
     parent = parent or os.path.join(tempfile.gettempdir(), 'libcuflynx_batched_c')
     out = build_dir_for(files, parent)
     os.makedirs(out, exist_ok=True)
     with open(os.path.join(out, '.lock'), 'a+') as lock:
-        _lock(lock)
+        lock_file(lock)
         path = _library_path(os.path.join(out, 'build'), target)
         if path is not None:
             return path, 0.0

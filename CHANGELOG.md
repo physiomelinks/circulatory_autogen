@@ -7,6 +7,21 @@ next release; add to that section as you land a change.
 
 ### Added
 
+- `model_type: cpp` models can be calibrated and analysed: CA runs the generated model through its
+  C interface (`solver_wrappers/cpp_helper.py`, built with CMake on first use), reading its states
+  and Python derivations of them. Gradients are by finite differences (`do_ad: false`); no
+  sensitivities, algebraic variables or `protocol_traces` yet. `solver_info` `MaximumStep` (default
+  `dt_solver`) bounds each step and `pre_time_MaximumStep` the `pre_time` warm-up's, when CA runs
+  the model (the generated program run on its own steps at `dt_solver`).
+- `estimate_distribution`, a workflow step that estimates a distribution over many cells for each
+  feature of a template obs_data (the declared protocol and items) from the cells' own obs_data,
+  and writes the obs_data that later steps name as their `obs_data_from`. It runs no model. It
+  also writes each cell's value, each count family's leave-one-out score, the recorded against
+  the simulated input, and a figure. `WorkflowBuilder.add_estimate_distribution`.
+- An emulator's cost-weighted metric weights a `gaussian` `distribution_MLE` item by its `sd`.
+- A calibration warns, naming the parameter, when `params_to_change` sets a calibrated
+  parameter in every sub-experiment: its calibrated value is never used, so the fit returned
+  its start value as if it were a result (#971).
 - `distribution_MLE`, one cost for a distribution over many cells: `prob_dist_params` names its
   `family` (`gaussian`, `poisson`, `negative_binomial`, `poisson_mixture` or `rate_histogram`)
   and parameters. `cost_kwargs` `absent_at` leaves out a feature the model does not have, such
@@ -79,8 +94,68 @@ next release; add to that section as you land a change.
   half cell) is interpolated with the ghost node the boundary condition gives, so it meets the
   condition: a sealed end's face value is its end node's, a dirichlet end's the condition's.
 
+### Results that change
+
+- A calibration workflow's target, and the step's result, now hold the values the step's own
+  CellML derivations give at the best fit, as they did for Python derivations. Before, the
+  target kept the parameters file's stored value, so it was not the fitted model.
+- `cuflynx-derive` gives an obs_data input the parameters file's `derivation_<name>/<input>`
+  value when the file has one, as the generated model does.
+- In a chain of derivations, a derivation reading a parameter that the parameters file keeps
+  (origin `calibrated` or `set_by_hand`) now reads the kept value, as the generated model does.
+  Before, `cuflynx-derive` and a workflow's target used the value the earlier derivation
+  calculated. Re-run `cuflynx-derive` if a derivation of yours reads the output of another
+  derivation that you calibrated or set by hand; other derived values do not change (#954).
+- **CasADi calibrations whose `params_to_change` sets a state were wrong; run them again.** With
+  `casadi_python` and `do_ad: true`, the runs did not start from the values given for the state,
+  so the cost, gradient and best fit were wrong (#962). Setting the constant that initialises
+  the state was right, as were other solvers and `do_ad: false`.
+- A model's own CellML derivation that reads a global written `global/X` now reads its value,
+  so the derivation's outputs and the best fit change.
+- **CasADi calibrations with a grouped row were wrong; run them again.** This affects
+  `casadi_python` with `do_ad: true` and a `params_for_id` row that names several parameters for
+  one value, in 0.3.0 to 0.9.2 (#961). From the second evaluation on, the cost, its gradient and the
+  observable sensitivities used wrong values for some parameters, so the best fit and its
+  reported cost were wrong. Modifiers, other solvers and `do_ad: false` were right.
+- On `CVODE_myokit`, `BE_batched_c` and `CVODES_batched_c`, a model whose equations read time
+  gave a wrong result from the second sub-experiment on, with no warning: its clock went back
+  to 0 at the start of each one (#987). Its time now continues from the start of the
+  experiment's warm-up, as on the other solvers. Runs with several sub-experiments of a model
+  with, for example, a periodic stimulus or inflow given as a function of time change, unless
+  each earlier sub-experiment (with its warm-up) lasted whole periods. Models whose equations
+  do not read time, and experiments with one sub-experiment, are unchanged.
+- On `BE_batched_c` and `CVODES_batched_c`, a protocol trace in an experiment with a `pre_time`
+  now starts after the warm-up, as on `CVODE_myokit`, not at its beginning (#987).
+
+### Changed
+
+- `BE_batched_c` skips the zeros of the LU factors when it solves for a Newton step, so a model with
+  many states in one block runs faster (a neonatal circulation model by about 30%). Results are
+  bit-identical.
+
 ### Fixed
 
+- A prediction item can read a `derived_series` name, as the tutorial says: it was refused as an
+  operand the model does not have (#1072). On `model_type: cpp`, a prediction item reading an
+  algebraic variable now says that only states are logged.
+- `cuflynx-plot False` (plot without regenerating) runs on a `model_type: cpp` model, with the
+  calibrated values set at run time: it failed writing a best-fit CellML file the model does not
+  have (#1071).
+- A calibration workflow's target was generated with the stored value of a parameter a CellML
+  derivation sets, not the value at the best fit, and its generation failed when the
+  parameters file gave a derivation's own parameter (`derivation_<name>/<symbol>`). The
+  target now gets the derived values, and leaves out the derivations' own parameters and a
+  global that only a derivation reads. A derivation reading a Python derivation's output, or a
+  global only another derivation sets, now gets that value, and a target value that cannot be
+  derived stops the workflow instead of keeping the stored one. A derivation reading a value
+  that a module library's derivation gives reads it from the step's calibrated model, so the
+  target gets the fitted model's value; before, the workflow stopped after the fit (#950).
+- A CellML derivation in a model's own derivations file that read a global constant written
+  `{"parameter": "global/X"}` got no value for it, and the calibration went on as if its
+  output were 0 with no error. `global/X` and `X` now both name the global (#949).
+- A derivation input naming a parameter that no module of the model has and the parameters
+  file does not give is now refused when the model is generated, naming it, instead of
+  failing later as an unset value (#949).
 - Generation failed with `UnboundLocalError` for a module whose CellML file has a comment
   containing the word "component" above its first component (#946). The header is now
   skipped up to the first `<component name`.
@@ -88,6 +163,9 @@ next release; add to that section as you land a change.
   `cmeta:id`), on the next line or in single quotes was not copied into the generated model,
   so generation failed with "requires component named ... which cannot be found" (#955).
   A component is now found by its start tag wherever `name` stands.
+- A generated C++ model's forward sensitivity run (`cf_run_sensitivities`) that stops, usually
+  with `CV_TOO_MUCH_WORK`, names the sensitivity parameters whose value is 0 and what to do:
+  their size is unknown, so a tight `atol` can stall the run.
 
 ## 0.9.2 — 2026-12-23
 

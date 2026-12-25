@@ -188,6 +188,7 @@ public:
     void stopSensitivities();
     // Why the difference step of parameter i to value refused: what (the value set itself runs).
     std::string sensitivityStepError(size_t i, double value, const std::string &what) const;
+    std::string zeroParametersHint() const; // for the error of a failed run: the parameters at 0
     int sensitivityRates(double t, N_Vector yv, N_Vector *yS, N_Vector *ySdot, N_Vector tmp1, N_Vector tmp2);
 #endif
 {% endif %}
@@ -260,7 +261,7 @@ private:
 {% if sensitivities %}
 #ifdef CF_CVODES
     void setConstant(size_t index, double value); // and the computed constants and PDE coefficients from it
-    std::vector<double> sensPbar;                 // each parameter's scale, |value| or 1
+    std::vector<double> sensPbar;                 // each parameter's scale, |value|, or 1 for a value of 0
     N_Vector *sensVectors = nullptr;
     int sensCount = 0;                            // the sensitivities CVodeSensInit was called with
     bool sensOn = false;

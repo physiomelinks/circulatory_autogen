@@ -23,6 +23,7 @@ plan and read a workflow file however it was written.
         - add_calibration
         - add_sensitivity
         - add_reduction
+        - add_estimate_distribution
         - add_emulation
         - add_identifiability
         - add_uq

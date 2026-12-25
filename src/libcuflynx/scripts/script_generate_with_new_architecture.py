@@ -199,6 +199,10 @@ def generate_with_new_architecture(do_generation_with_fit_parameters=False,
         # used to be emitted, so a config that sets neither generates exactly what it did before.
         reltol = solver_info.get('rtol', 1e-7)
         abstol = solver_info.get('atol', 1e-9)
+        stepped = [key for key in ('MaximumStep', 'pre_time_MaximumStep') if solver_info.get(key) is not None]
+        if stepped:
+            print(f"model_type cpp: {' and '.join(stepped)} apply when libcuflynx runs the model; the generated "
+                  f"program run on its own takes steps of dt_solver ({dtSolver}).")
 
         if inp_data_dict['couple_to_1d']:
             # object from class CVS0DCppGenerator

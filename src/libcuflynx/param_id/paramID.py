@@ -26,7 +26,7 @@ from libcuflynx.utilities.utility_funcs import Normalise_class
 from libcuflynx.utilities.paths import default_param_id_output_dir, default_resources_dir
 from libcuflynx.solver_wrappers import get_simulation_helper
 from libcuflynx.protocol_runners.protocol_executor import ProtocolExecutor
-from libcuflynx.protocol_runners.derived_series import rejecting_entries
+from libcuflynx.protocol_runners.derived_series import always_overridden, rejecting_entries
 from libcuflynx.parsers.PrimitiveParsers import scriptFunctionParser, cost_experiment_idxs
 from libcuflynx.param_id.held_entries import HeldEntries
 from libcuflynx.param_id import validation
@@ -197,11 +197,10 @@ _require_casadi = casadi_backend.require_casadi
 _as_casadi_column = casadi_backend.as_casadi_column
 
 
-#: The model types parameter identification can actually run. Deliberately not every entry
-#: in SOLVER_SCHEMA's model types: `cpp` is a valid model_type for *generation*, but neither
-#: this module nor solver_wrappers can simulate one, so it cannot be calibrated. Naming the
-#: set here keeps the check and the error message reading from one list.
-PARAM_ID_MODEL_TYPES = ('cellml', 'python', 'casadi_python', 'aadc_python', 'external_python')
+#: The model types parameter identification can run (every model type of SOLVER_SCHEMA; cpp through
+#: its C interface, solver_wrappers.cpp_helper). Naming the set here keeps the check and the error
+#: message reading from one list.
+PARAM_ID_MODEL_TYPES = ('cellml', 'python', 'casadi_python', 'aadc_python', 'external_python', 'cpp')
 
 #: What an MCMC run's directory is named for, in place of a calibration's param_id_method.
 UQ_CASE_METHOD = 'mcmc'
@@ -473,19 +472,11 @@ class CVS0DParamID():
                                                emulator_settings=self.emulator_settings)
                 self.n_steps = self.param_id.n_steps
             else:
-                # Say so here rather than leaving self.param_id unset. set_output_dir()
-                # dereferences it a few lines below, so an unsupported model_type used to
-                # surface as `'CVS0DParamID' object has no attribute 'param_id'` -- a
-                # message about an attribute, several frames from the config key that
-                # actually caused it (CUFLynx #270). `cpp` is the one that reaches here by
-                # being *valid*: it is a real model_type for generation, but nothing in
-                # param_id or solver_wrappers can run one, so calibrating it was never
-                # going to work and should say which part is missing.
+                # Say so here rather than leaving self.param_id unset: set_output_dir()
+                # dereferences it a few lines below (CUFLynx #270).
                 raise ValueError(
                     f'model_type {model_type!r} cannot be used for parameter '
-                    f'identification. Supported: {sorted(PARAM_ID_MODEL_TYPES)}. '
-                    f'(cpp models can be generated, but not calibrated or simulated by '
-                    f'libcuflynx -- build and run the generated code yourself.)')
+                    f'identification. Supported: {sorted(PARAM_ID_MODEL_TYPES)}.')
         if self.rank == 0:
             self.set_output_dir(self.output_dir)
         
@@ -600,6 +591,7 @@ class CVS0DParamID():
         """
         self._require_data_items('calibration')
         self._check_info_available()
+        self._warn_params_no_run_uses()
         self._remove_best_fit_errors()
         with self._run_recorded(self.param_id_method, self.output_dir):
             try:
@@ -767,6 +759,21 @@ class CVS0DParamID():
                 f'The obs_data has no data_items, so there is nothing for {what} to fit: '
                 f'prediction_items are held out and never fitted. Add at least one data_item '
                 f'to the obs_data file.')
+
+    def _warn_params_no_run_uses(self):
+        """Warn, on rank 0, of each calibrated parameter that params_to_change sets in every
+        sub-experiment: the data cannot change it (#971)."""
+        if self.rank != 0:
+            return
+        chosen = self.param_id.calibrated_entries
+        for names, label in zip(self.param_id_info['param_names'],
+                                param_entry_labels(self.param_id_info)):
+            if (chosen is None or label in chosen) and always_overridden(names,
+                                                                         self.protocol_info):
+                warnings.warn(f'{label} is calibrated, but params_to_change sets it in every '
+                              f'sub-experiment, so its calibrated value is never used and the '
+                              f'fit cannot find it. Remove it from params_for_id or from '
+                              f'params_to_change.')
 
     def _check_info_available(self):
         #new check, need ensure 'operands' or 'operation_kwargs' exist

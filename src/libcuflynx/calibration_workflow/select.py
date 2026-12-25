@@ -218,8 +218,8 @@ def step_input_paths(step_dir, step):
             os.path.join(directory, f'{step.file_name}_params_for_id.json'))
 
 
-def write_step_inputs(step_dir, step, params_for_id, vessel_map, target_vessels):
-    '''Write the step's obs_data and ``params_for_id`` with every target vessel renamed by
+def write_step_inputs(step_dir, step, obs_data, params_for_id, vessel_map, target_vessels):
+    '''Write the step's ``obs_data`` and ``params_for_id`` with every target vessel renamed by
     ``vessel_map`` (a naming.Placed) for the step's model. Returns the two paths.'''
     from libcuflynx.utilities.params_for_id_file import read_params_for_id, write_params_for_id
 
@@ -236,7 +236,7 @@ def write_step_inputs(step_dir, step, params_for_id, vessel_map, target_vessels)
                                 f'selection {", ".join(step.model.names)}.')
         return f'{mapped}/{variable}'
 
-    with open(step.obs_data, encoding='utf-8-sig') as f:
+    with open(obs_data, encoding='utf-8-sig') as f:
         obs = json.load(f)
     for key in ('data_items', 'prediction_items'):
         for item in obs.get(key) or []:

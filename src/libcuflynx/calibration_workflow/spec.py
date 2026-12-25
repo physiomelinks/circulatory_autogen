@@ -100,13 +100,16 @@ PRIOR_KINDS = ('mvnormal', 'normal', 'kde')
 DEFAULT_PRIOR_KIND = 'mvnormal'
 
 STEP_KINDS = ('calibration', 'sensitivity', 'reduction', 'emulation', 'identifiability', 'set',
-              'sweep', 'uq', 'combine', 'shared_fit', 'simulate', 'figure')
+              'sweep', 'uq', 'combine', 'shared_fit', 'simulate', 'figure',
+              'estimate_distribution')
 #: the kinds that run a model at chosen points and keep every run (``Step.sweep``)
 SWEEP_KINDS = ('sweep', 'simulate')
 DEFAULT_KIND = 'calibration'
 #: the kinds that name no model, and read no files of their own (but a reduction chosen by
-#: hand, which names the params_for_id it keeps entries of)
-_NO_MODEL_KINDS = ('reduction', 'set', 'combine', 'shared_fit', 'figure')
+#: hand, which names the params_for_id it keeps entries of, and an estimate_distribution step,
+#: which names its obs_data and template)
+_NO_MODEL_KINDS = ('reduction', 'set', 'combine', 'shared_fit', 'figure',
+                   'estimate_distribution')
 #: the keys only a figure step has
 FIGURE_KEYS = ('function', 'inputs', 'files')
 #: the reduction method that is a choice made by hand
@@ -124,7 +127,8 @@ INHERITED_BASE = 'inherited'
 #: the source keys of a step and the kinds of step each may name
 SOURCE_KINDS = {'fixed_from': VALUE_KINDS, 'emulator_from': ('emulation',),
                 'result_from': VALUE_KINDS, 'sensitivity_from': ('sensitivity',),
-                'params_for_id_from': ('reduction',), 'scale_from': VALUE_KINDS,
+                'params_for_id_from': ('reduction',),
+                'obs_data_from': ('estimate_distribution',), 'scale_from': VALUE_KINDS,
                 'start_from': VALUE_KINDS, 'priors_from': ('calibration', 'uq'),
                 'combine_from': VALUE_KINDS}
 #: which kinds may use each source key (priors_from and store_distribution: calibration)
@@ -135,6 +139,8 @@ _SOURCE_USERS = {'fixed_from': ('calibration', 'sensitivity', 'emulation', 'iden
                  'result_from': ('sensitivity', 'identifiability', 'sweep', 'simulate', 'uq'),
                  'sensitivity_from': ('reduction',),
                  'params_for_id_from': ('calibration', 'emulation'),
+                 'obs_data_from': ('calibration', 'sensitivity', 'emulation', 'identifiability',
+                                   'uq'),
                  'start_from': ('calibration',)}
 #: the analysis options each kind needs in its settings
 _KIND_SETTINGS = {'sensitivity': 'sa_options', 'identifiability': 'ia_options'}
@@ -294,7 +300,8 @@ class Step:
     id: str
     model: object                  # Target (a library module), ModuleArray or Selection;
                                    # None: a reduction or a set step
-    obs_data: str                  # None for a reduction, a set step, or a sweep without one
+    obs_data: str                  # None for a reduction, a set step, a sweep without one, or
+                                   # a step with obs_data_from
     params_for_id: str             # None for a set step, a sweep, a step with
                                    # params_for_id_from, or a reduction not chosen by hand
     kind: str = DEFAULT_KIND
@@ -313,6 +320,10 @@ class Step:
     start_from: str = None         # (calibration) the step its own parameters start from
     sensitivity_from: str = None   # (reduction) the Sobol step whose indices it reads
     params_for_id_from: str = None  # (calibration, emulation) the reduction whose params it uses
+    # (the kinds that score a model) the estimate_distribution step whose obs_data it uses
+    obs_data_from: str = None
+    template: str = None           # (estimate_distribution) the obs_data it fills in
+    estimate: dict = field(default_factory=dict)     # (estimate_distribution) its options
     reduction: dict = field(default_factory=dict)
     set_values: list = field(default_factory=list)   # (set) the entries it declares
     # (set) its modifier thetas: [{'entry', 'theta', 'reason'}], a point for the steps whose
@@ -353,7 +364,7 @@ class Step:
         out = {'fixed_from': list(self.fixed_from),
                'priors_from': [p.step for p in self.priors_from]}
         for key in ('emulator_from', 'result_from', 'sensitivity_from', 'params_for_id_from',
-                    'start_from'):
+                    'obs_data_from', 'start_from'):
             if getattr(self, key):
                 out[key] = [getattr(self, key)]
         scaled = scale_sources(self.set_values)
@@ -694,7 +705,7 @@ def _step(value, where, base_dir, fixed_entries=()):
     kind = value.get('kind', DEFAULT_KIND)
     refs = {key: (value[key].strip() if value.get(key) else None) for key in
             ('emulator_from', 'result_from', 'sensitivity_from', 'params_for_id_from',
-             'start_from')}
+             'obs_data_from', 'start_from')}
     emulator_path = _path(value['emulator_dir'], base_dir) if value.get('emulator_dir') else None
     fixed_from, fixed_parameters = _fixed_sources(fixed_entries, label)
     priors_from = [_prior_source(p) for p in value.get('priors_from', [])]
@@ -724,10 +735,16 @@ def _step(value, where, base_dir, fixed_entries=()):
                             f'it.')
     if 'tie' in value and kind != 'shared_fit':
         raise WorkflowError(f'{label}: "tie" is for a shared fit step, not a {kind} step.')
-    for options_key in ('set', 'sweep', 'combine'):
+    for options_key in ('set', 'sweep', 'combine', 'estimate_distribution'):
         if (kind == options_key) != (options_key in value):
             raise WorkflowError(f'{label}: "{options_key}" (the options) is for a {options_key} '
                                 f'step, and a {options_key} step needs it.')
+    if 'template' in value and kind != 'estimate_distribution':
+        raise WorkflowError(f'{label}: "template" is for an estimate_distribution step, not a '
+                            f'{kind} step.')
+    if 'obs_data' in value and refs['obs_data_from']:
+        raise WorkflowError(f'{label}: "obs_data" and "obs_data_from" both name its data; give '
+                            f'one.')
     if 'simulate' in value and kind != 'simulate':
         raise WorkflowError(f'{label}: "simulate" (the options) is for a simulate step.')
     if 'reduction' in value:
@@ -739,14 +756,16 @@ def _step(value, where, base_dir, fixed_entries=()):
     if kind in _NO_MODEL_KINDS:
         present = sorted(k for k in ('model', 'obs_data', 'params_for_id', 'submodule',
                                      'module', 'module_map')
-                         if k in value and not (by_hand and k == 'params_for_id'))
+                         if k in value and not (by_hand and k == 'params_for_id')
+                         and not (kind == 'estimate_distribution' and k == 'obs_data'))
         if present:
             reads = {'reduction': 'keeps entries of its params_for_id' if by_hand else
                                   'reads a sensitivity step\'s results',
                      'set': 'declares values for the target',
                      'combine': 'combines the values of other steps',
                      'shared_fit': 'names a model, obs_data and params_for_id per part',
-                     'figure': 'reads the results of the steps its inputs name'}[kind]
+                     'figure': 'reads the results of the steps its inputs name',
+                     'estimate_distribution': 'reads its obs_data and template'}[kind]
             raise WorkflowError(f'{label}: a {kind} step {reads} and has no {present}.')
     if 'point' in value and kind != 'set':
         raise WorkflowError(f'{label}: "point" is for a set step, not a {kind} step.')
@@ -776,6 +795,14 @@ def _step(value, where, base_dir, fixed_entries=()):
         return Step(id=step_id, model=None, obs_data=None, params_for_id=None, kind=kind,
                     depends_on=scale_sources(entries), set_values=entries, set_thetas=thetas,
                     point=value.get('point', False), description=value.get('description', '') or '')
+    if kind == 'estimate_distribution':
+        if 'settings' in value:
+            raise WorkflowError(f'{label}: an estimate_distribution step runs no model and has '
+                                f'no "settings"; its options are "estimate_distribution".')
+        return Step(id=step_id, model=None, obs_data=_path(value['obs_data'], base_dir),
+                    params_for_id=None, kind=kind, template=_path(value['template'], base_dir),
+                    estimate=copy.deepcopy(value['estimate_distribution']),
+                    description=value.get('description', '') or '')
     if kind == 'combine':
         if 'settings' in value:
             raise WorkflowError(f'{label}: a combine step runs nothing and has no "settings".')
@@ -871,6 +898,7 @@ def _step(value, where, base_dir, fixed_entries=()):
                 priors_from=priors_from, store_distribution=store,
                 emulator_from=refs['emulator_from'], result_from=refs['result_from'],
                 params_for_id_from=refs['params_for_id_from'],
+                obs_data_from=refs['obs_data_from'],
                 start_from=refs['start_from'], emulator_dir=emulator_path,
                 sweep=_step_sweep(value) if kind in SWEEP_KINDS else {},
                 settings=_settings(value.get('settings', {}), base_dir),
@@ -904,7 +932,8 @@ def _shared_fit_uq_step(value, step_id, label, result_from, base_dir):
     if not result_from:
         raise WorkflowError(f'{label}: a uq step with no model samples a shared fit step; give '
                             f'"result_from" naming it, or a "model".')
-    named = sorted(k for k in ('obs_data', 'params_for_id', 'params_for_id_from', 'fixed_from',
+    named = sorted(k for k in ('obs_data', 'obs_data_from', 'params_for_id',
+                               'params_for_id_from', 'fixed_from',
                                'priors_from', 'emulator_from', 'emulator_dir', 'start_from',
                                'submodule', 'module', 'module_map') if k in value)
     if named:
@@ -1214,7 +1243,7 @@ def _check_combine_step(workflow, step):
         raise WorkflowError(f'combine step "{step.id}" takes the best fit of calibrations, which '
                             f'have a cost; {", ".join(others)} has none. Combine calibration '
                             f'steps, or use "method": "mean".')
-    for what, of in (('obs_data', lambda s: s.obs_data),
+    for what, of in (('obs_data', lambda s: s.obs_data or s.obs_data_from),
                      ('cost_type', lambda s: cost_type(workflow.step_settings(s)))):
         found = {s.id: of(s) for s in inputs}
         if len(set(found.values())) > 1:

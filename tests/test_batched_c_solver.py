@@ -642,6 +642,118 @@ def test_a_copy_continues_from_its_original(tmp_path):
     api.lib.bk_instance_destroy(inst)
 
 
+DENSE_SOLVE = """
+#include "batched_runtime.c"
+#include <stdio.h>
+#define N 24
+
+/* bk_solve against the same substitutions over every entry of the factors, for random sparse Jacobians */
+static void dense(const BkBlock *B, double *x)
+{
+    const double *a = B->lu;
+    for (int c = 0; c < N; ++c) {
+        double tmp = x[c]; x[c] = x[B->piv[c]]; x[B->piv[c]] = tmp;
+    }
+    for (int c = 0; c < N; ++c)
+        for (int i = c + 1; i < N; ++i)
+            x[i] -= a[i * N + c] * x[c];
+    for (int i = N - 1; i >= 0; --i) {
+        double s = x[i];
+        for (int j = i + 1; j < N; ++j)
+            s -= a[i * N + j] * x[j];
+        x[i] = s / a[i * N + i];
+    }
+}
+
+static double uniform(void) { return 2.0 * rand() / RAND_MAX - 1.0; }
+
+int main(void)
+{
+    static double J[N * N], lu[N * N], dx[N], x[N];
+    static int piv[N], lu_cols[N * N], lu_row[2 * N + 1], pat_piv[N];
+    static char pat[N * N];
+    BkBlock B = {0};
+    B.n = N; B.J = J; B.lu = lu; B.dx = dx; B.piv = piv;
+    B.lu_cols = lu_cols; B.lu_row = lu_row; B.pat_piv = pat_piv; B.pat = pat;
+    long wrong = 0, swaps = 0, listed = 0, repivoted = 0;
+    for (int m = 0; m < 500; ++m) {
+        for (int i = 0; i < N * N; ++i)
+            J[i] = rand() % 10 == 0 ? 50.0 * uniform() : 0.0;
+        B.pat_valid = 0;                /* as bk_jacobian leaves it */
+        for (int f = 0; f < 4; ++f) {   /* one Jacobian, factored for four step sizes: the pivots change */
+            int before[N];
+            memcpy(before, piv, sizeof(piv));
+            if (!bk_factor(&B, 1e-3 * pow(10.0, f)))
+                continue;
+            repivoted += f > 0 && memcmp(before, piv, sizeof(piv)) != 0;
+            for (int i = 0; i < N; ++i) {
+                x[i] = dx[i] = uniform();
+                swaps += piv[i] != i;
+            }
+            listed += lu_row[2 * N];
+            bk_solve(&B);
+            dense(&B, x);
+            for (int i = 0; i < N; ++i)
+                wrong += !(x[i] == dx[i]);
+        }
+    }
+    printf("%ld %ld %ld %g\\n", wrong, swaps, repivoted, listed / (2000.0 * N * (N - 1)));
+    return 0;
+}
+"""
+
+
+@pytest.mark.unit
+@pytest.mark.skipif((shutil.which('cc') or shutil.which('gcc')) is None, reason='needs a C compiler')
+def test_the_sparse_triangular_solves_equal_the_dense_ones_exactly(tmp_path):
+    """bk_solve skips the factors' structural zeros: the same numbers, with pivoting and with factors for another
+    step size of the same Jacobian."""
+    import subprocess
+    for name, text in _library_sources(tmp_path, 'BE_batched_c').items():
+        (tmp_path / name).write_text(text)
+    (tmp_path / 'dense_solve.c').write_text(DENSE_SOLVE)
+    program = tmp_path / 'dense_solve'
+    done = subprocess.run([shutil.which('cc') or shutil.which('gcc'), '-O2', '-std=c99', '-I', str(tmp_path),
+                           str(tmp_path / 'dense_solve.c'), str(tmp_path / 'batched_kernels.c'),
+                           str(tmp_path / 'model0d_core.c'), '-lm', '-o', str(program)],
+                          capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    out = subprocess.run([str(program)], capture_output=True, text=True, check=True).stdout.split()
+    wrong, swaps, repivoted, listed = int(out[0]), int(out[1]), int(out[2]), float(out[3])
+    assert wrong == 0
+    assert swaps > 0 and repivoted > 0   # rows are interchanged, and differently at another step size
+    assert listed < 0.8                  # of the off-diagonal entries
+
+
+# a chain of six states with a slow feedback: one block with a sparse Jacobian
+CHAIN = _cellml(f"""
+  <component name="chain">
+    <variable name="t" units="second" interface="public"/>
+    {''.join(f'<variable name="x{i}" units="dimensionless" initial_value="{float(i == 0)}"/>' for i in range(6))}
+    <math {MATHML}>
+      {''.join(_ode(f'x{i}', f'<apply><minus/><apply><times/>{_cn(3.0, "per_s")}<ci>x{(i - 1) % 6}</ci></apply>'
+                             f'<apply><times/>{_cn(5.0, "per_s")}<ci>x{i}</ci></apply></apply>') for i in range(6))}
+    </math>
+  </component>""")
+
+
+@needs_c
+@pytest.mark.solver
+def test_a_copy_of_a_block_with_a_sparse_jacobian_continues_from_its_original(tmp_path):
+    """The copy has the original's factors and the list of their non-zeros: the same steps, bit for bit."""
+    api = _Instances(tmp_path, CHAIN)
+    inst = api.create()
+    for _ in range(5):
+        api.lib.bk_instance_advance(inst, 0.1)
+    copy = api.lib.bk_instance_copy(inst)
+    for _ in range(5):
+        api.lib.bk_instance_advance(inst, 0.01)
+        api.lib.bk_instance_advance(copy, 0.01)
+        assert np.array_equal(api.states(copy), api.states(inst))
+    api.lib.bk_instance_destroy(copy)
+    api.lib.bk_instance_destroy(inst)
+
+
 @needs_c
 @pytest.mark.solver
 def test_outputs_are_computed_alone_as_libcellml_computes_them(tmp_path):

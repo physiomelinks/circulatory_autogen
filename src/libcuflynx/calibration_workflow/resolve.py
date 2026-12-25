@@ -261,6 +261,7 @@ class ResolvedStep:
     parameters: list = field(default_factory=list)   # [CalibratedParameter]
     target: object = None          # the workflow target, resolved
     selection: object = None       # select.ResolvedSelection of a selection step
+    obs_template: str = None       # the template of the step's obs_data_from
 
     def in_model(self, parameter):
         '''``parameter`` (a CalibratedParameter, as a params_for_id names it) as the step's
@@ -289,7 +290,9 @@ class ResolvedStep:
 
     @property
     def obs_data_path(self):
-        return self.step.obs_data
+        '''The step's obs_data; for a step with ``obs_data_from``, the template that step fills
+        in, which has its protocol and items (the filled one exists only in a run).'''
+        return self.obs_template or self.step.obs_data
 
     @property
     def params_for_id_path(self):
@@ -448,6 +451,11 @@ def resolve_workflow(workflow, target_overlap='warn'):
             resolved[step.id] = ResolvedStep(step=step, model=None, vessel_map=None,
                                              parameters=[], target=target)
             continue
+        if step.kind == 'estimate_distribution':
+            _check_estimate_step(step, where)
+            resolved[step.id] = ResolvedStep(step=step, model=None, vessel_map=None,
+                                             parameters=[], target=target)
+            continue
         if step.kind == 'set':
             resolved[step.id] = _resolve_set_step(step, target, claimed)
             continue
@@ -506,7 +514,9 @@ def resolve_workflow(workflow, target_overlap='warn'):
             parameters = _in_step_naming(parameters, vessel_map, target.vessels, step)
         resolved_step = ResolvedStep(step=step, model=model, vessel_map=vessel_map,
                                      parameters=parameters, target=target,
-                                     selection=selection)
+                                     selection=selection,
+                                     obs_template=(workflow.step(step.obs_data_from).template
+                                                   if step.obs_data_from else None))
         for parameter in parameters:
             declared = f'{parameter.vessel}/{parameter.param}'
             if model.kind in ('external', 'cellml') and declared not in model.parameters:
@@ -640,6 +650,19 @@ def cellml_parameter(model, parameter, where):
             f'({model_qname_candidates(declared)}); its constants: {sorted(model.constants)}.')
     component, variable = qname.split('/', 1)
     return CalibratedParameter(vessel=component, param=variable)
+
+
+def _check_estimate_step(step, where):
+    '''Its two files exist, and its features are the items its template leaves to estimate.'''
+    from libcuflynx.calibration_workflow import estimate_distribution
+    for path, what in ((step.obs_data, 'obs_data'), (step.template, 'template')):
+        if not os.path.isfile(path):
+            raise WorkflowError(f'{where}: its {what} file {path} does not exist.')
+    try:
+        estimate_distribution.check_features(
+            estimate_distribution.read_obs_data(step.template), step.estimate)
+    except ValueError as exc:
+        raise WorkflowError(f'{where}: {exc}') from exc
 
 
 def _swept_parameters(step, model):

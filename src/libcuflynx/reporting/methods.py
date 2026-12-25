@@ -212,7 +212,28 @@ def _feature(item, symbols):
     return shown or '--'
 
 
+def _scored_obs(step, resolved_step, workflow, results, run_dir):
+    '''The obs_data ``step`` is scored against. With ``obs_data_from`` it is the one that step
+    wrote, or until it has run the template, each item it will estimate marked
+    ``estimated_in``.'''
+    from libcuflynx.calibration_workflow import estimate_distribution
+    source = step.obs_data_from
+    if not source:
+        return _load_obs_data(resolved_step.obs_data_path)
+    if results.get(source):
+        return _load_obs_data(estimate_distribution.obs_data_path(run_dir, source))
+    obs = _load_obs_data(resolved_step.obs_data_path)
+    features = workflow.step(source).estimate['features']
+    for item in obs.get('data_items') or []:
+        feature = features.get(item.get('data_item_name'))
+        if feature is not None:
+            item.update({'weight': 0} if 'no_data' in feature else {'estimated_in': source})
+    return obs
+
+
 def _observed(item):
+    if item.get('estimated_in'):
+        return f'estimated in step {escape(item["estimated_in"])}'
     if item.get('prob_dist_params'):
         return 'distribution: ' + escape(json.dumps(item['prob_dist_params']))
     value, std = item.get('value'), item.get('std')
@@ -448,6 +469,8 @@ KIND_NAMES = {'calibration': ('calibration', 'calibrations'),
               'identifiability': ('identifiability analysis', 'identifiability analyses'),
               'set': ('step of values set by hand', 'steps of values set by hand'),
               'combine': ('combination of steps', 'combinations of steps'),
+              'estimate_distribution': ('estimation of distributions over cells',
+                                        'estimations of distributions over cells'),
               'shared_fit': ('shared fit calibration', 'shared fit calibrations'),
               'sweep': ('parameter sweep', 'parameter sweeps'),
               'uq': ('uncertainty quantification', 'uncertainty quantifications'),
@@ -484,7 +507,8 @@ def _step_section(step, symbols, entries=()):
     out.append(step.get('intro') or _step_intro(step))
     if step.get('description'):
         out.append(_sentence(step['description']))
-    if _kind(step) in ('reduction', 'set', 'combine', 'shared_fit', 'figure'):
+    if _kind(step) in ('reduction', 'set', 'combine', 'shared_fit', 'figure',
+                       'estimate_distribution'):
         return '\n\n'.join(out)
     if step.get('emulator_from'):
         out.append(f'It runs on the emulator trained in step {escape(step["emulator_from"])} '
@@ -644,6 +668,19 @@ def _step_intro(step):
     if _kind(step) == 'set':
         lines = [flowchart.latex(flowchart.set_line(entry)) for entry in step['set']]
         return 'This step sets values by hand: ' + '; '.join(lines) + '.'
+    if _kind(step) == 'estimate_distribution':
+        done = (step.get('result') or {}).get('distributions') or {}
+        lines = []
+        for name, feature in step['estimate_distribution']['features'].items():
+            if 'no_data' in feature:
+                lines.append(f'{_tt(name)}: not scored ({escape(feature["no_data"].rstrip("."))})')
+                continue
+            family = done.get(name, {}).get('family', feature['family']).replace('_', ' ')
+            cells = f' ({done[name]["n_cells"]} cells)' if name in done else ''
+            lines.append(f'{_tt(name)}: {escape(family)}{cells}')
+        return ('This step estimates, by maximum likelihood, the distribution over the recorded '
+                'cells of each feature, which later steps score the model against: '
+                + '; '.join(lines) + '. It runs no simulation.')
     if _kind(step) == 'combine':
         inputs = _join([escape(s) for s in step['combine_from']])
         result = step.get('result') or {}
@@ -687,8 +724,11 @@ def _step_intro(step):
             'uq': 'quantifies the uncertainty of the parameters of'}[_kind(step)]
     at = (f', at the values calibrated in step {escape(step["result_from"])}'
           if step.get('result_from') else '')
-    against = (f', against the observations in {_tt(os.path.basename(step["obs_path"]))}'
-               if step['obs_path'] else '')
+    against = ''
+    if step.get('obs_data_from'):
+        against = f', against the distributions estimated in step {escape(step["obs_data_from"])}'
+    elif step['obs_path']:
+        against = f', against the observations in {_tt(os.path.basename(step["obs_path"]))}'
     return f'This step {verb} {what}{where}{at}{against}.'
 
 
@@ -767,6 +807,7 @@ def workflow_methods_latex(workflow_path, run_dir=None, mapping=None, module_lib
             'params_for_id_from': step.params_for_id_from, 'reduction': step.reduction,
             'set': step.set_values + step.set_thetas, 'sweep': step.sweep,
             'on_target': step.on_target,
+            'estimate_distribution': step.estimate, 'obs_data_from': step.obs_data_from,
             'combine': step.combine, 'combine_from': list(step.combine_from),
             'parts': [{'id': part.part_id, 'model': part.model.as_dict(),
                        'n_params': len(read_params_for_id(part.params_for_id))}
@@ -788,7 +829,8 @@ def workflow_methods_latex(workflow_path, run_dir=None, mapping=None, module_lib
                     workflow.step(reduction.sensitivity_from).params_for_id
             entry.update({
                 'model': step.model.as_dict(), 'place': rs.place, 'to_target': rs.to_target,
-                'obs_path': rs.obs_data_path, 'obs': _load_obs_data(rs.obs_data_path),
+                'obs_path': rs.obs_data_path,
+                'obs': _scored_obs(step, rs, workflow, results, run_dir),
                 'params': read_params_for_id(params_path)})
         else:
             entry.update({'model': None, 'place': '', 'to_target': None, 'obs_path': None,

@@ -59,7 +59,8 @@ import warnings
 import numpy as np
 
 from libcuflynx.errors import CAInputError
-from libcuflynx.calibration_workflow import figures, naming, overwrites, sweep as sweep_runs
+from libcuflynx.calibration_workflow import (estimate_distribution, figures, naming, overwrites,
+                                             sweep as sweep_runs)
 from libcuflynx.parsers.PrimitiveParsers import DEFAULT_DO_AD, DEFAULT_MODEL_TYPE
 from libcuflynx.utilities import cuflynx_study
 from libcuflynx.calibration_workflow.distributions import (DISTRIBUTION_DIR,
@@ -147,6 +148,7 @@ STEP_OUTPUTS = {'calibration': ('param_id_output_dir', 'distribution_dir', 'cali
                                 'percent_error_vec', 'error_vec_names', 'validation_results'),
                 'sensitivity': ('sensitivity_dir', 'sobol_indices', 'local_sensitivity_signed'),
                 'reduction': ('params_for_id',),
+                'estimate_distribution': ('obs_data', 'report', 'figure'),
                 'emulation': ('emulator_dir',),
                 'identifiability': ('laplace', 'profile_likelihood_dir'),
                 'set': (),
@@ -227,6 +229,8 @@ def step_settings_digest(workflow, step):
                                 'settings': digest_settings(workflow.step_settings(step))})
     if step.kind == 'reduction':
         return settings_digest(step.reduction)
+    if step.kind == 'estimate_distribution':
+        return settings_digest(step.estimate)
     settings = digest_settings(workflow.step_settings(step))
     if step.kind in SWEEP_KINDS:
         return settings_digest({'settings': settings, 'sweep': step.sweep})
@@ -539,6 +543,39 @@ def target_values(step, result):
     return [] if step.point else given_values(result)
 
 
+def _fill_missing_leaves(doc, other):
+    '''Add to the parameters document ``doc`` each leaf of ``other`` it lacks.'''
+    from libcuflynx.utilities.parameters_file import is_leaf
+    for key, value in other.items():
+        if key not in doc:
+            doc[key] = value
+        elif isinstance(value, dict) and not is_leaf(value) \
+                and isinstance(doc[key], dict) and not is_leaf(doc[key]):
+            _fill_missing_leaves(doc[key], value)
+
+
+def _fill_from_model(doc, derivations, model_path, resolved):
+    '''Give each parameter input of ``derivations`` that ``doc`` (a parameters document) lacks
+    its value in the CellML model at ``model_path``, where the model holds it as a constant or a
+    computed constant (``cellml_method.model_values``). A module's parameter is looked for only
+    in ``parameters`` and its own component, so a global of the same name is never taken.'''
+    from libcuflynx.derivations.cellml_method import model_values
+    from libcuflynx.derivations.core import parameter_path
+    from libcuflynx.utilities.parameters_file import get_leaf, set_leaf
+    missing = {name for d in derivations for kind, name in d.inputs.values()
+               if kind == 'parameter' and get_leaf(doc, list(parameter_path(doc, name))) is None}
+    wanted = {}
+    for name in sorted(missing):
+        vessel, _, param = name.rpartition('/')
+        model_name = resolved.in_model(CalibratedParameter(vessel=vessel or 'global',
+                                                           param=param)).model_name
+        wanted[name] = [('parameters', model_name)] + (
+                [(vessel, param)] if vessel not in ('', 'global')
+                else [('parameters_global', param), ('global', param)])
+    for name, (value, units) in (model_values(model_path, wanted) if wanted else {}).items():
+        set_leaf(doc, list(parameter_path(doc, name)), {'value': value, 'units': units})
+
+
 def _value_row(resolved, qname, value):
     '''The row of a step's result giving parameter ``qname`` (``vessel/param``) ``value``: the
     parameter as the step's model names it (a CellML's constant) and as the target does.'''
@@ -602,7 +639,7 @@ class _Run:
         resolved = self.resolved.steps[step.id]
         if resolved.reads_step_inputs:
             return step_input_paths(self.step_dir(step.id), step)[0]
-        return resolved.obs_data_path
+        return self.obs_data_of(step)
 
     def step_result(self, step_id):
         path = os.path.join(self.step_dir(step_id), STEP_RESULT)
@@ -635,10 +672,11 @@ class _Run:
             return self._model_free_inputs(rs.step)
         settings = {'path': self.workflow.path,
                     'sha256': step_settings_digest(self.workflow, rs.step)}
-        files = {'obs_data': rs.obs_data_path,
+        files = {'obs_data': self.obs_data_of(rs.step),
                  'params_for_id': self.params_for_id_of(rs.step)}
-        if not files['obs_data']:
-            del files['obs_data']         # a sweep without one
+        if not files['obs_data'] or (rs.step.obs_data_from
+                                     and not os.path.isfile(files['obs_data'])):
+            del files['obs_data']         # a sweep without one, or one not yet written
         if not files['params_for_id'] or not os.path.isfile(files['params_for_id']):
             del files['params_for_id']    # a sweep's, or a reduction's not yet written
         if rs.model.parameters_path and os.path.isfile(rs.model.parameters_path):
@@ -683,6 +721,10 @@ class _Run:
         if step.chosen_by_hand and os.path.isfile(step.params_for_id):
             inputs['params_for_id'] = {'path': step.params_for_id,
                                        'sha256': sha256(step.params_for_id)}
+        if step.kind == 'estimate_distribution':
+            inputs.update({key: {'path': path, 'sha256': sha256(path)}
+                           for key, path in (('obs_data', step.obs_data),
+                                             ('template', step.template))})
         if step.kind == 'figure':
             inputs.update({key: {'path': path, 'sha256': sha256(path)}
                            for key, path in figures.input_files(step).items()})
@@ -857,7 +899,8 @@ class _Run:
                'identifiability': self._run_identifiability, 'set': self._run_set,
                'combine': self._run_combine, 'shared_fit': self._run_shared_fit,
                'sweep': self._run_sweep, 'uq': self._run_uq, 'simulate': self._run_sweep,
-               'figure': self._run_figure}[step.kind]
+               'figure': self._run_figure,
+               'estimate_distribution': self._run_estimate_distribution}[step.kind]
         record = run(step, self.workflow.step_settings(step))
 
         def finish():
@@ -877,6 +920,13 @@ class _Run:
         self.emit('step_finished', step=step.id, index=index, total=total, kind=step.kind,
                   best_cost=result.get('best_cost'), duration_s=result['duration_s'])
         return result
+
+    def obs_data_of(self, step):
+        '''The obs_data a step is scored against: its own, or the one its estimate_distribution
+        step wrote.'''
+        if step.obs_data_from:
+            return estimate_distribution.obs_data_path(self.output_dir, step.obs_data_from)
+        return step.obs_data
 
     def params_for_id_of(self, step):
         '''The params_for_id a step runs with: its own, or the one its reduction wrote. A sweep
@@ -943,6 +993,8 @@ class _Run:
         params_for_id = self.params_for_id_of(step)
         if step.params_for_id_from:
             self.require_current(step.params_for_id_from, step.id)
+        if step.obs_data_from:
+            self.require_current(step.obs_data_from, step.id)
         own = self.own_parameters(step, params_for_id)
         if step.on_target:
             # the values merge() gives the target: each source's own values, in run order, a
@@ -997,10 +1049,10 @@ class _Run:
         if os.path.isdir(step_dir):
             shutil.rmtree(step_dir)
         os.makedirs(step_dir)
-        obs_data = resolved.obs_data_path
+        obs_data = self.obs_data_of(step)
         if resolved.renames_inputs:
             obs_data, params_for_id = write_step_inputs(
-                step_dir, step, params_for_id, resolved.vessel_map, self.resolved.target.vessels)
+                step_dir, step, obs_data, params_for_id, resolved.vessel_map, self.resolved.target.vessels)
         if step.emulator_from:
             source = self.require_current(step.emulator_from, step.id)
             source_dir = self.step_dir(step.emulator_from)
@@ -1165,6 +1217,17 @@ class _Run:
                 for qname, value in zip(names, entry_values):
                     row = _value_row(resolved, qname, value)
                     rows.append(dict(row, units=units.get(row['model_name'], '')))
+            try:
+                outputs['derived'] = outputs['derived'] + self._cellml_derived(
+                    step, generated, info['param_names'], member_values, outputs['derived'],
+                    outputs['calibrated_model'])
+            except Exception as exc:
+                # the target would hold the stored values, not the fitted model's
+                fit_at = ', '.join(p for p in (case_dir, outputs['calibrated_model']) if p)
+                raise WorkflowStepError(
+                    step.id, f'the values its CellML derivations give at the best fit could not '
+                             f'be found, so the target cannot be the fitted model: {exc} The fit '
+                             f'is kept in {fit_at}.') from exc
             return {
                 'method': settings.get('param_id_method'), 'best_cost': best_cost,
                 'point_estimate': point_estimate,
@@ -1221,6 +1284,63 @@ class _Run:
         resolved = self.resolved.steps[step.id]
         return [dict(_value_row(resolved, name, value), units=units)
                 for name, (value, units) in sorted(param_id.derived_values().items())]
+
+    def _cellml_derived(self, step, generated, qnames, values, python_rows=(),
+                        calibrated_model=None):
+        '''Rank 0: the rows (as a calibrated one's) of the values the step model's own CellML
+        derivations give at the best fit (each parameter of ``qnames`` at its ``values``, each
+        Python derivation's output at its row of ``python_rows``, what the parameters file
+        leaves to the modules at the generated model's value, and an input the generated
+        parameters file does not hold, such as one a library derivation gives, at its value in
+        ``calibrated_model``, the step's model at the best fit), of the parameters the step does
+        not calibrate and the parameters file does not keep (``derivations.core.is_kept``):
+        the target, generated without them, takes these.'''
+        from libcuflynx.derivations.core import (derivations_file_for, evaluate_derivations,
+                                                 is_kept, load_derivations, parameter_path,
+                                                 read_parameters)
+        from libcuflynx.utilities.parameters_file import get_leaf, set_leaf
+        inp = generated['inp_data_dict']
+        parameters_path = inp.get('parameters_csv_abs_path')
+        if not parameters_path:
+            # a model with no parameters file (a CellML file, an external Python model)
+            return []
+        path = derivations_file_for(parameters_path)
+        derivations = [d for d in load_derivations(path) if d.method == 'cellml'] \
+            if os.path.isfile(path) else []
+        if not derivations:
+            return []
+        doc = read_parameters(parameters_path)
+        _fill_missing_leaves(doc, read_parameters(generated['parameters_path']))
+        for row in python_rows:
+            name = row['param'] if row['module'] in ('', 'global') else \
+                f"{row['module']}/{row['param']}"
+            leaf = get_leaf(doc, list(parameter_path(doc, name)))
+            if leaf is not None:
+                leaf['value'] = row['value']
+        # not rows of the target: the calibrated parameters, and each output only another
+        # derivation reads (no row, no module parameter), evaluated for that derivation
+        not_rows = set()
+        for d in derivations:
+            for name in d.outputs.values():
+                if get_leaf(doc, list(parameter_path(doc, name))) is None:
+                    set_leaf(doc, list(parameter_path(doc, name)), {'value': None, 'units': ''})
+                    not_rows.add(parameter_path(doc, name))
+        for names, entry_values in zip(qnames, values):
+            names = names if isinstance(names, (list, tuple)) else [names]
+            for name, value in zip(names, np.atleast_1d(entry_values)):
+                where = parameter_path(doc, name)
+                not_rows.add(where)
+                leaf = get_leaf(doc, list(where))
+                if leaf is not None:
+                    leaf['value'] = float(value)
+        resolved = self.resolved.steps[step.id]
+        if calibrated_model:
+            _fill_from_model(doc, derivations, calibrated_model, resolved)
+        return [dict(_value_row(resolved, out['parameter'], out['value']),
+                     units=out['units'] or '')
+                for result in evaluate_derivations(derivations, doc, inp.get('param_id_obs_path'))
+                for out in result.outputs.values()
+                if out['path'] not in not_rows and not is_kept(get_leaf(doc, list(out['path'])))]
 
     def _calibration_outputs(self, step, outcome, generated):
         '''Rank 0: what a calibration step leaves after its fit, with CA's own writers -- the
@@ -1349,6 +1469,32 @@ class _Run:
 
         return self.on_root(reduce)
 
+    def _run_estimate_distribution(self, step, settings):
+        def estimate():
+            read = estimate_distribution.read_obs_data
+            try:
+                obs_data, report = estimate_distribution.estimate_distributions(
+                    read(step.obs_data), read(step.template), step.estimate)
+            except ValueError as exc:
+                raise WorkflowStepError(step.id, str(exc)) from exc
+            step_dir = self.step_dir(step.id)
+            if os.path.isdir(step_dir):
+                shutil.rmtree(step_dir)
+            os.makedirs(step_dir)
+            out = estimate_distribution.obs_data_path(self.output_dir, step.id)
+            report_path = os.path.join(step_dir, estimate_distribution.REPORT_FILE)
+            _write_json(out, obs_data)
+            _write_json(report_path, report)
+            figure = estimate_distribution.draw(report,
+                                                os.path.join(step_dir, 'distributions.png'))
+            return {'obs_data': out, 'report': report_path, 'figure': figure,
+                    'distributions': {
+                        name: {k: entry[k] for k in ('no_data', 'family', 'distribution',
+                                                     'n_cells') if k in entry}
+                        for name, entry in report.items()}}
+
+        return self.on_root(estimate)
+
     def _run_emulation(self, step, settings):
         from libcuflynx.scripts.train_emulator_run_script import train_emulator
 
@@ -1470,7 +1616,8 @@ class _Run:
                                               info['param_maxs'])
             source = {'workflow': self.workflow.name, 'step': step.id, 'method': method,
                       'model': step.model.as_dict(), 'at': [float(v) for v in at],
-                      'obs_data_sha256': sha256(step.obs_data), 'created': _now()}
+                      'obs_data_sha256': sha256(self.obs_data_of(step)),
+                      'created': _now()}
             record = {'method': method, 'parameters': names, 'at': [float(v) for v in at],
                       'at_source': step.result_from or 'model', 'uq_output_dir': out_dir,
                       'fixed': [dict(row) for _, row in sorted(fixed.items())],
@@ -1955,7 +2102,8 @@ class _Run:
             chain, parameters, burn_in_index=start,
             source={'workflow': self.workflow.name, 'step': step.id,
                     'model': step.model.as_dict() if step.model else None,
-                    'obs_data_sha256': sha256(step.obs_data) if step.obs_data else None,
+                    'obs_data_sha256': (sha256(self.obs_data_of(step))
+                                        if self.obs_data_of(step) else None),
                     'chain': chain_path, 'created': _now()})
         return distribution.save(os.path.join(self.step_dir(step.id), DISTRIBUTION_DIR),
                                  chain=chain)
@@ -2567,7 +2715,7 @@ def plan_workflow(source, module_library_dirs=None):
                                'params_for_id': part.params_for_id} for part in step.parts]
             entry['tie'] = [list(group) for group in step.tie]
         for key in ('emulator_from', 'emulator_dir', 'result_from', 'start_from',
-                    'sensitivity_from', 'params_for_id_from'):
+                    'sensitivity_from', 'params_for_id_from', 'obs_data_from', 'template'):
             if getattr(step, key):
                 entry[key] = getattr(step, key)
         if rs.selection is not None:
@@ -2579,6 +2727,8 @@ def plan_workflow(source, module_library_dirs=None):
                  'records': [r['name'] for r in rs.selection.model.records]})
         if step.kind == 'reduction':
             entry['reduction'] = dict(step.reduction)
+        if step.kind == 'estimate_distribution':
+            entry['estimate_distribution'] = copy.deepcopy(step.estimate)
         if step.kind == 'set':
             entry['set'] = [dict(e, target_model_name=rs.target_model_name(p))
                             for e, p in zip(step.set_values, rs.parameters)]
@@ -3085,9 +3235,9 @@ def workflow_model(source, view, *, output_dir, work_dir, module_library_dirs=No
     the view's own (for the target, the merged set: each value from the last step that set it,
     with ``origin`` and ``reason`` when it was set by hand); ``waiting_for``
     the steps whose results it should have but that have not run (for the target, those that
-    give it values); ``stale`` those whose
+    give it values), with the ``obs_data_from`` step of the obs_data shown; ``stale`` those whose
     inputs changed since they ran. obs_data / params_for_id are None when the parameterisation has
-    none (a target with no step of its own). For the target, ``step_id``, its obs_data,
+    none (a target with no step of its own) or the step that writes it has not run. For the target, ``step_id``, its obs_data,
     params_for_id, ``result`` and ``param_id_output_dir`` are those of the last calibration on the
     target that has run, or of the last one when none has.
     """
@@ -3207,13 +3357,17 @@ def workflow_model(source, view, *, output_dir, work_dir, module_library_dirs=No
         shutil.rmtree(view_dir)
     settings = workflow.step_settings(own_step) if kind == 'step' else workflow.settings
     has_own = own_step is not None
-    obs_data = own_step.obs_data if has_own else None
+    obs_data = run.obs_data_of(own_step) if has_own else None
+    awaits_obs_data = bool(has_own and own_step.obs_data_from
+                           and available(own_step.obs_data_from) is None)
+    if awaits_obs_data:
+        obs_data = resolved.steps[own_step.id].obs_data_path   # the template, for its protocol
     params_for_id = run.params_for_id_of(own_step) if has_own else None
     if kind == 'step':
         if rs.renames_inputs and os.path.isfile(params_for_id):
             os.makedirs(view_dir)
-            obs_data, params_for_id = write_step_inputs(view_dir, own_step, params_for_id,
-                                                        rs.vessel_map, resolved.target.vessels)
+            obs_data, params_for_id = write_step_inputs(view_dir, own_step, obs_data,
+                                                        params_for_id, rs.vessel_map, resolved.target.vessels)
         generated = generate_step_model(rs, view_dir, view_name, under(base_rows, rows), obs_data,
                                         library_inputs, settings)
     else:
@@ -3241,7 +3395,7 @@ def workflow_model(source, view, *, output_dir, work_dir, module_library_dirs=No
         'model_path': generated['model_path'],
         'flat_model_path': generated['flat_model_path'],
         'parameters_path': generated['parameters_path'],
-        'obs_data_path': existing(obs_data),
+        'obs_data_path': None if awaits_obs_data else existing(obs_data),
         'params_for_id_path': existing(params_for_id),
         'fixed': fixed, 'calibrated': calibrated,
         'waiting_for': sorted(set(waiting)), 'stale': sorted(set(stale)),
