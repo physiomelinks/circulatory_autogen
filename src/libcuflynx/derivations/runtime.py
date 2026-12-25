@@ -415,8 +415,9 @@ def attach_python_derivations(helper, model_path):
 def refuse_input_and_output(param_id_info, runtime):
     '''Raise CAInputError when params_for_id lists a parameter a python derivation of
     ``runtime`` sets together with one the derivation reads to set it (also through another
-    derivation): the derivation would set the calibrated value again on every run.'''
-    if runtime is None:
+    derivation): the derivation would set the calibrated value again on every run.
+    Nothing to check before params_for_id is given (``param_id_info`` None).'''
+    if runtime is None or param_id_info is None:
         return
     given = {}
     for names in param_id_info['param_names']:

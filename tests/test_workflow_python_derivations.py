@@ -210,28 +210,41 @@ K_SCALE = {'name': 'k_scale', 'modifies': ['drv/k'], 'modifier': 'scale', 'min':
            'max': 10.0, 'name_for_plotting': 'k_scale'}
 
 
+@pytest.mark.parametrize('route', ['files', 'set_params_for_id'])
 @pytest.mark.parametrize('entries, refused', [
     (K_AND_TAU, True), ([K_SCALE, K_AND_TAU[1]], True),
     (K_AND_TAU[:1], False), (K_AND_TAU[1:], False)], ids=['k+tau', 'k modifier+tau', 'k', 'tau'])
 def test_a_calibration_of_a_derivations_input_and_its_output_is_refused(workflow, tmp_path,
-                                                                         entries, refused):
+                                                                         entries, refused, route):
     """tau = k q: calibrating k and tau together is refused at setup (#1082), as the
-    derivation would set tau from k on every run; either one alone is calibrated."""
+    derivation would set tau from k on every run; either one alone is calibrated. The same
+    holds when the engine is built first and params_for_id is given afterwards (the API route)."""
     from libcuflynx.errors import CAInputError
     from libcuflynx.param_id.paramID import CVS0DParamID
     folder = os.path.dirname(workflow)
     params = write(os.path.join(folder, 'both.json'), {'version': 1, 'params': entries})
+    obs = os.path.join(folder, 'obs.json')
+    files = route == 'files'
 
     def setup():
-        return CVS0DParamID(os.path.join(folder, 'toy.cellml'), 'cellml', 'CMA-ES', False, 'toy',
-                            params_for_id_path=params,
-                            param_id_obs_path=os.path.join(folder, 'obs.json'), dt=0.01,
-                            solver_info={'solver': 'CVODE_myokit', 'MaximumStep': 0.01},
-                            param_id_output_dir=str(tmp_path / 'out'), resources_dir=folder)
+        engine = CVS0DParamID(os.path.join(folder, 'toy.cellml'), 'cellml', 'CMA-ES', False,
+                              'toy', params_for_id_path=params if files else None,
+                              param_id_obs_path=obs if files else None, dt=0.01,
+                              sim_time=None if files else 1.0, pre_time=None if files else 0.0,
+                              solver_info={'solver': 'CVODE_myokit', 'MaximumStep': 0.01},
+                              param_id_output_dir=str(tmp_path / 'out'), resources_dir=folder)
+        if not files:
+            with open(obs) as f:
+                engine.set_ground_truth_data(json.load(f))
+            engine.set_params_for_id({'version': 1, 'params': entries})
+        return engine
 
     if refused:
         with pytest.raises(CAInputError, match=r'cell/tau \(set by a python derivation from '
                                                r'drv/k\)'):
             setup()
     else:
-        assert setup().param_id_info['param_names']
+        engine = setup()
+        assert engine.param_id_info['param_names']
+        cost = engine.param_id.get_cost_from_params(np.ones(len(entries)))
+        assert np.isfinite(np.ravel(cost)[0])
