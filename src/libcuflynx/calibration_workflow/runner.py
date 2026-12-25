@@ -471,15 +471,20 @@ def rebase_step_paths(result, step_dir):
     ``step_dir``. That directory is ``result['step_dir']``; a result written without it uses
     the first recorded path that has a directory named the step's id. Paths outside it (the
     step's inputs) are kept.'''
-    written_in = result.get('step_dir')
-    if written_in is None:
-        step = str(result.get('step') or '')
-        for value in _strings(result):
-            parts = value.replace('\\', '/').split('/')
-            if step and os.path.isabs(value) and step in parts:
-                written_in = '/'.join(parts[:parts.index(step) + 1])
-                break
-    return _move_paths(result, written_in, step_dir)
+    return _move_paths(result, _step_written_in(result), step_dir)
+
+
+def _step_written_in(result):
+    '''The step directory a step_result was written in: its ``step_dir``, or for one written
+    without it, the first recorded path that has a directory named the step's id.'''
+    if result.get('step_dir') is not None:
+        return result['step_dir']
+    step = str(result.get('step') or '')
+    for value in _strings(result):
+        parts = value.replace('\\', '/').split('/')
+        if step and os.path.isabs(value) and step in parts:
+            return '/'.join(parts[:parts.index(step) + 1])
+    return None
 
 
 def read_workflow_result(path):
@@ -3409,14 +3414,23 @@ def load_workflow_run(output_dir):
     result_path = os.path.join(output_dir, WORKFLOW_RESULT)
     has_result = os.path.isfile(result_path)
     # inputs outside the run directory (the workflow file, obs_data, params_for_id) are read
-    # where a study moved or copied whole has them now, when they are there
-    was, now = _study_move(_read_json(result_path).get('output_dir') if has_result else None,
-                           output_dir)
+    # where a study moved or copied whole has them now, when they are there. Each step's move
+    # comes from the folder its own step_result was written in: a step run after the move
+    # rewrites workflow_result.json, but leaves the earlier steps' records as they were.
+    moves = [_study_move(_read_json(result_path).get('output_dir'), output_dir)] \
+        if has_result else []
     steps = {}
     for step in raw.get('steps', []):
-        path = os.path.join(output_dir, step.get('id', ''), STEP_RESULT)
-        steps[step.get('id')] = _move_paths(read_step_result(path), was, now, True) \
-            if os.path.isfile(path) else None
-    result = _move_paths(read_workflow_result(result_path), was, now, True) if has_result \
-        else None
+        step_dir = os.path.join(output_dir, step.get('id', ''))
+        path = os.path.join(step_dir, STEP_RESULT)
+        if not os.path.isfile(path):
+            steps[step.get('id')] = None
+            continue
+        was, now = _study_move(_step_written_in(_read_json(path)), step_dir)
+        moves.append((was, now))
+        steps[step.get('id')] = _move_paths(read_step_result(path), was, now, True)
+    result = read_workflow_result(result_path) if has_result else None
+    if result is not None:
+        for was, now in dict.fromkeys(moves):
+            result = _move_paths(result, was, now, True)
     return {'output_dir': output_dir, 'workflow': raw, 'result': result, 'steps': steps}
