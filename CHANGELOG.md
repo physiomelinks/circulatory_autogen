@@ -107,6 +107,9 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- A calibration or protocol run with `offline_pre_time` on `BE_batched_c` or `CVODES_batched_c`
+  now stops with a message that names the solver and says to use `pre_times`. Before, it stopped
+  with an `AttributeError` (#1054).
 - `params_to_change` giving a protocol trace to a parameter that a python derivation reads is now
   refused, naming the derivation. Before, the derivation's output silently stayed at its last
   value, so the costs were wrong; write such a derivation as a CellML derivation (#1029).

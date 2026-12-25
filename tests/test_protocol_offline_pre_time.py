@@ -5,11 +5,13 @@ The toy model's x obeys dx/dt = 1 - x/tau with tau = 2 and x(0) = 1, so a warm-u
 """
 import contextlib
 import copy
+import shutil
 
 import numpy as np
 import pytest
 
-from derivation_toy import BACKENDS, SOLVERS, costs, toy_model, toy_param_id
+from derivation_toy import BACKENDS, BATCHED, SOLVERS, costs, toy_model, toy_param_id
+from libcuflynx.errors import CAInputError
 from libcuflynx.protocol_runners import ProtocolRunner
 
 pytestmark = [pytest.mark.integration, pytest.mark.solver]
@@ -173,6 +175,19 @@ def test_a_parameter_that_sets_an_initial_state_is_refused_as_in_calibration(run
     with pytest.raises(ValueError, match="offline_pre_time can't be used"):
         x_of(runner, protocol(offline_pre_time=1.0),
              id_param_names=[['cell/x_init']], id_param_vals=[3.0])
+
+
+@pytest.mark.skipif(shutil.which('cmake') is None, reason='the batched C solvers need cmake')
+@pytest.mark.parametrize('backend', BATCHED, indirect=True)
+def test_the_batched_solvers_refuse_a_warm_up_by_name(backend, runner, tmp_path):
+    """In a calibration and in a protocol run; the runner then runs without it (#1054)."""
+    refused = pytest.raises(CAInputError,
+                            match=f'{SOLVERS[backend][0]} does not support offline_pre_time.*its own parameter values')
+    with refused:
+        toy_param_id(tmp_path / 'calibration', backend, True, ['drv/k'], offline_pre_time=1.0)
+    with refused:
+        x_of(runner, protocol(offline_pre_time=1.0))
+    assert x_of(runner, protocol())[0][0] == pytest.approx(COLD, rel=1e-6)
 
 
 TRACES = {'protocol_traces': {'trace': {'t': [0.0, 1.0], 'values': [2.0, 4.0]}}}
