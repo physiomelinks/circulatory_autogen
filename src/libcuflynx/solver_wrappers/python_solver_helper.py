@@ -221,8 +221,8 @@ class SimulationHelper(ExperimentTimeMixin):
                         f"model_type 'casadi_python' with method 'cvodes' or 'idas'."
                     )
                 elif type(val) not in [float, np.float64, int]:
-                    raise ValueError(f"Parameter value {param_vals[JJ]} is not a valid type. {type(param_vals[JJ])}" + \
-                                    "must be a float, np.float64, or int.")
+                    raise ValueError(f"'{name}' was given {val!r} ({type(val).__name__}); a parameter "
+                                     f"value must be a float, np.float64 or int.")
                 kind, idx_res = self._resolve_name(name)
                 if kind == "state":
                     self.states[idx_res] = val
