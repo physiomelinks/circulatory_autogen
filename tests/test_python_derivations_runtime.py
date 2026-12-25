@@ -63,14 +63,16 @@ def test_generation_lists_the_python_derivations_beside_the_model(generated):
 
 
 @pytest.mark.integration
-def test_the_simulation_helper_runs_the_derivation_when_an_input_is_set(generated):
+@pytest.mark.parametrize('solver', [
+    'CVODE_myokit', pytest.param('CVODE_libopencor', marks=pytest.mark.need_libopencor)])
+def test_the_simulation_helper_runs_the_derivation_when_an_input_is_set(generated, solver):
     from libcuflynx.solver_wrappers import _simulation_helper, get_simulation_helper
     path = os.path.join(generated, PREFIX + '.cellml')
-    helper = get_simulation_helper(path, 'CVODE_myokit', model_type='cellml_only', dt=0.01,
+    helper = get_simulation_helper(path, solver, model_type='cellml', dt=0.01,
                                    sim_time=0.5)
     assert helper.python_derivations is not None
     # the same model without its python derivations, its C_T set by hand
-    plain = _simulation_helper(path, 'CVODE_myokit', 'cellml_only', 0.01, 0.5, None, 0.0,
+    plain = _simulation_helper(path, solver, 'cellml', 0.01, 0.5, None, 0.0,
                                False, None, None, None)
 
     def pressure(h):

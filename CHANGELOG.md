@@ -5,6 +5,13 @@ next release; add to that section as you land a change.
 
 ## Unreleased
 
+### Fixed
+
+- **Models with Python derivations load on `CVODE_libopencor`** (#1043). Loading one stopped
+  with `TypeError: float() argument must be a string or a real number, not 'list'`.
+  `get_init_param_vals` of the libOpenCOR helper now gives a number for a name and a list for a
+  list of names, as the other solvers do.
+
 ## 0.9.3 — 2026-12-26
 
 Fixes results that were wrong with no warning: CasADi calibrations, gradients and sensitivities,
