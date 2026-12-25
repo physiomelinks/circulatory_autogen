@@ -93,7 +93,7 @@ def test_parameter_changes_between_runs():
         for helper in (lo, mk):
             helper.set_param_vals(['Lotka_Volterra_module/alpha'], [alpha])
             assert helper.run()
-        assert lo.get_init_param_vals(['Lotka_Volterra_module/alpha']) == [[alpha]]
+        assert lo.get_init_param_vals(['Lotka_Volterra_module/alpha']) == [alpha]
         _assert_close(lo.get_results(names, flatten=True), mk.get_results(names, flatten=True),
                       names)
         lo.reset_and_clear()
@@ -106,9 +106,9 @@ def test_parameter_changes_between_runs():
 
 def test_setting_a_state_directly_and_through_its_init_constant(three_compartment):
     lo = _helper('CVODE_libopencor', three_compartment, 0.1)
-    [[q_lv0]] = lo.get_init_param_vals(['heart/q_lv'])
+    [q_lv0] = lo.get_init_param_vals(['heart/q_lv'])
     lo.set_param_vals(['heart/q_lv_init'], [1.5 * q_lv0])
-    assert lo.get_init_param_vals(['heart/q_lv']) == [[pytest.approx(1.5 * q_lv0)]]
+    assert lo.get_init_param_vals(['heart/q_lv']) == [pytest.approx(1.5 * q_lv0)]
     assert lo.run()
     assert lo.get_results(['heart/q_lv'], flatten=True)[0][0] == pytest.approx(1.5 * q_lv0)
 

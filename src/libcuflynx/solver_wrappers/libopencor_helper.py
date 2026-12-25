@@ -397,6 +397,8 @@ class SimulationHelper(ExperimentTimeMixin):
         return values
 
     def get_init_param_vals(self, param_names):
+        """The values the next run starts from. A name's value is a number, a list's is a
+        list."""
         return self._read_param_vals(param_names, self._current_initial_values())
 
     def get_default_param_vals(self, param_names):
@@ -409,8 +411,7 @@ class SimulationHelper(ExperimentTimeMixin):
                 self._default_values = self._evaluate_initial_values({})
             finally:
                 self._constant_values, self._state_values = written
-        rows = self._read_param_vals(param_names, self._default_values)
-        return [row if len(row) > 1 else row[0] for row in rows]
+        return self._read_param_vals(param_names, self._default_values)
 
     def _read_param_vals(self, param_names, values):
         param_init = []
@@ -424,7 +425,7 @@ class SimulationHelper(ExperimentTimeMixin):
                     raise ValueError(f'parameter name {param_name} is not a state or constant '
                                      f'of {self.cellml_path}')
                 row.append(values[resolved])
-            param_init.append(row)
+            param_init.append(row if len(row) > 1 else row[0])
         return param_init
 
     def set_param_vals(self, param_names, param_vals, change_states=True):
