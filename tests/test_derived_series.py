@@ -477,7 +477,7 @@ def test_the_casadi_graph_is_rebuilt_when_the_derived_series_change():
     entry = {'name': 'd', 'operation': 'scaled', 'operands': ['a/x'],
              'operation_kwargs': {'w': 2.0}}
     pid = SimpleNamespace(protocol_info={'derived_series': [entry]}, obs_info={}, cost_type='mse',
-                          dt=0.01, solver_info={})
+                          dt=0.01, solver_info={}, sim_helper=None)
     before = functions_cache_key(pid, ['a/b'], False)
     entry['operation_kwargs']['w'] = 3.0
     assert functions_cache_key(pid, ['a/b'], False) != before
