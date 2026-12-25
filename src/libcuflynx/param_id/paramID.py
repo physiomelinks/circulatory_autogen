@@ -1515,14 +1515,22 @@ class CVS0DParamID():
         f = self._unit_factor(obs_idx)
         try:
             if data_type == 'constant':
-                return obs_proc['const'][obs_idx] / f
+                return obs_proc['const'][self._index_in_type(obs_idx)] / f
             if data_type == 'series':
-                return np.max(obs_proc['series'][obs_idx]) / f
+                return np.max(obs_proc['series'][self._index_in_type(obs_idx)]) / f
             if data_type == 'frequency':
-                return obs_proc['amp'][obs_idx] / f
+                return obs_proc['amp'][self._index_in_type(obs_idx)] / f
         except (IndexError, KeyError, TypeError):
             return None
         return None
+
+    def _index_in_type(self, obs_idx):
+        """A data_item's index among the items of its data_type: the index into the
+        per-type arrays (``ground_truth_const``, ``get_obs_output_dict``'s ``const``,
+        ``series`` and ``amp``)."""
+        kind = {'constant': 'const', 'series': 'series',
+                'frequency': 'freq'}[self.obs_info['data_types'][obs_idx]]
+        return self.obs_info[f'{kind}_idx_to_obs_idx'].index(obs_idx)
 
     def _unit_factor(self, obs_idx):
         """Value in the model's units / value in the item's unit (utilities.obs_units)."""
@@ -1531,7 +1539,6 @@ class CVS0DParamID():
 
     def _add_measured_values(self, values):
         """Add the measured data each feature is answerable to, under 'exp_data'."""
-        const_idx = {o: c for c, o in enumerate(self.obs_info['const_idx_to_obs_idx'])}
         for obs_idx, name in enumerate(obs_item_labels(self.obs_info)):
             data_type = self.obs_info['data_types'][obs_idx]
             measured = values[name].setdefault('exp_data', [])
@@ -1544,8 +1551,8 @@ class CVS0DParamID():
                     measured.extend(np.asarray(params['data_points'], dtype=float))
                 else:
                     f = self._unit_factor(obs_idx)
-                    mean = self.obs_info['ground_truth_const'][const_idx[obs_idx]] / f
-                    std = self.obs_info['std_const_vec'][const_idx[obs_idx]] / f
+                    mean = self.obs_info['ground_truth_const'][self._index_in_type(obs_idx)] / f
+                    std = self.obs_info['std_const_vec'][self._index_in_type(obs_idx)] / f
                     if np.isfinite(mean):           # NaN: an item with no data
                         measured.extend(np.random.normal(mean, std, 20))
 

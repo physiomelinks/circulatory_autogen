@@ -11,10 +11,10 @@ next release; add to that section as you land a change.
   with `TypeError: float() argument must be a string or a real number, not 'list'`.
   `get_init_param_vals` of the libOpenCOR helper now gives a number for a name and a list for a
   list of names, as the other solvers do.
-- **MCMC posterior predictive boxplots and `posterior_predictions.csv` show each constant's own
-  measured value** (#1086). With a series or frequency item before a constant in the obs_data,
-  a constant was drawn from another constant's mean and std, with no warning, or the plot
-  stopped with an `IndexError`.
+- **MCMC posterior predictive boxplots and `posterior_predictions.csv` show each item's own
+  simulated and measured values** (#1086). When the obs_data mixed constant, series and frequency
+  items, an item could show another item's simulated value, a constant another constant's mean
+  and std, or nothing at all, with no warning; or the plot stopped with an `IndexError`.
 
 ## 0.9.3 — 2026-12-26
 

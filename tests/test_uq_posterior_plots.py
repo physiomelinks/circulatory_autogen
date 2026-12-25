@@ -65,6 +65,8 @@ def _plotter(tmp_path, engine, names=('x',), data_types=('constant',), units=('d
         'subexperiment_idxs': [0] * len(names),
         # Like the parser: the const arrays hold only the constant items.
         'const_idx_to_obs_idx': [i for i, t in enumerate(data_types) if t == 'constant'],
+        'series_idx_to_obs_idx': [i for i, t in enumerate(data_types) if t == 'series'],
+        'freq_idx_to_obs_idx': [i for i, t in enumerate(data_types) if t == 'frequency'],
         'ground_truth_const': [1.0] * list(data_types).count('constant'),
         'std_const_vec': [0.1] * list(data_types).count('constant'),
         'ground_truth_prob_dist_params': [None] * len(names),
@@ -91,6 +93,28 @@ def test_each_posterior_draw_is_simulated_and_collected(tmp_path):
 
     assert sorted(values['x'][0]) == [1.0, 2.0, 3.0]
     assert engine.resets == 3, 'the simulation must be reset between posterior draws'
+
+
+class _MixedEngine(_StubEngine):
+    """Returns observables shaped as get_obs_output_dict shapes them: one array per data_type,
+    indexed among the items of that type."""
+
+    def get_cost_and_obs_from_params(self, param_vals, reset=True):
+        return 0.0, [{'const': [1.25, 1.47], 'series': [np.array([0.0, 2.0]), np.array([7.0, 5.0])],
+                      'amp': [0.3]}]
+
+
+@pytest.mark.unit
+def test_each_item_is_simulated_from_its_own_entry_whatever_the_order(tmp_path):
+    """Series, two constants, a frequency item and a second series: each feature's simulated
+    value is its own, not the entry at its position among all items (#1086)."""
+    names = ('s1', 'a', 'b', 'f', 's2')
+    plotter = _plotter(tmp_path, _MixedEngine([0.0]), names=names,
+                       data_types=('series', 'constant', 'constant', 'frequency', 'series'),
+                       units=('dimensionless',) * 5)
+    values = plotter._posterior_predictive_values(np.zeros((1, 1)), n_sims=1)
+    assert {n: values[n][0] for n in names} == {'s1': [2.0], 'a': [1.25], 'b': [1.47],
+                                                'f': [0.3], 's2': [7.0]}
 
 
 @pytest.mark.unit
