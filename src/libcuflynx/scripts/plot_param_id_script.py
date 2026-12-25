@@ -69,6 +69,9 @@ def plot_param_id(inp_data_dict=None, generate=True):
     # run the generation script with new param values
     if generate:
         generate_with_new_architecture(True, inp_data_dict=inp_data_dict)
+    elif model_type == 'cpp':
+        # a cpp model has no CellML file to edit: it runs with the calibrated values set at run time
+        model_path = uncalibrated_model_path
     else:
         # if we arent doing the autogeneration then we need to create a model with the best fit parameters anyway
         # load the best parameter values from the param_id_output_dir
