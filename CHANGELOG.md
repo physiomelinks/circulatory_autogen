@@ -7,6 +7,9 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- **A Sobol sensitivity analysis runs with a modifier parameter** (#1037), e.g. a `scale`
+  modifier of a model parameter. It stopped on the first sample with `ValueError: modifier ...
+  has no resolved baselines`; theta now multiplies the model value, as in calibrations.
 - **Models with Python derivations load on `CVODE_libopencor`** (#1043). Loading one stopped
   with `TypeError: float() argument must be a string or a real number, not 'list'`.
   `get_init_param_vals` of the libOpenCOR helper now gives a number for a name and a list for a
