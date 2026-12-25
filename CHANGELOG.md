@@ -7,6 +7,9 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- **A Sobol analysis samples the parameters last given to `set_params_for_id`** (#1095).
+  Called after `set_sa_options`, it kept sampling the earlier parameters' bounds, with no
+  warning, or stopped with a broadcast error when the number of parameters changed.
 - **Models with Python derivations load on `CVODE_libopencor`** (#1043). Loading one stopped
   with `TypeError: float() argument must be a string or a real number, not 'list'`.
   `get_init_param_vals` of the libOpenCOR helper now gives a number for a name and a list for a

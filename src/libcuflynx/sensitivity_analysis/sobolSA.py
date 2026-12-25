@@ -322,7 +322,7 @@ class sobol_SA():
                 modifier_funcs_external_path=getattr(self, 'modifier_funcs_external_path', None))
         self.param_id_info = self.obs_and_param_parser.get_param_id_info_from_entries(params_for_id_dict)
         self.obs_and_param_parser.save_param_names(self.param_id_info, self.output_dir)
-        self._create_SA_info(self.sample_type, self.SA_info["num_samples"])
+        self.SA_info = self._create_SA_info(self.sample_type, self.SA_info["num_samples"])
         if self._sim_helper is not None:
             self._apply_offline_pre_time(self._sim_helper, warm_up=False)
         if self.rank == 0:

@@ -516,6 +516,28 @@ def test_the_sobol_manager_is_built_only_when_used(resources_dir, tmp_path):
     assert os.path.exists(os.path.join(out_dir, 'param_names.csv'))
 
 
+def test_sobol_samples_the_bounds_of_the_last_params_for_id_set(resources_dir, tmp_path):
+    """set_params_for_id after set_sa_options samples the new parameters and bounds, not the
+    ones set before (#1095)."""
+    from libcuflynx.sensitivity_analysis.sensitivityAnalysis import SensitivityAnalysis
+    sa_options = {'method': 'sobol', 'sample_type': 'saltelli', 'num_samples': 8,
+                  'output_dir': str(tmp_path / 'sa')}
+    sa = SensitivityAnalysis(
+        os.path.join(resources_dir, '3compartment.cellml'), 'cellml', '3compartment', sa_options,
+        solver_info={'solver': 'CVODE_myokit', 'MaximumStep': 0.001},
+        param_id_obs_path=os.path.join(resources_dir, '3compartment_obs_data.json'),
+        params_for_id_path=os.path.join(resources_dir, '3compartment_params_for_id.json'))
+    sa.set_sa_options(sa_options)
+    manager = sa.SA_manager
+    manager.set_params_for_id([{'targets': ['aortic_root/C'], 'min': 1e-9, 'max': 2e-9}])
+    manager.set_params_for_id([{'targets': ['aortic_root/C'], 'min': 1e-8, 'max': 2e-8},
+                               {'targets': ['aortic_root/R'], 'min': 1e6, 'max': 2e6}])
+    samples = manager.generate_samples()
+    assert samples.shape[1] == 2
+    assert samples[:, 0].min() >= 1e-8 and samples[:, 0].max() <= 2e-8
+    assert samples[:, 1].min() >= 1e6 and samples[:, 1].max() <= 2e6
+
+
 @pytest.mark.integration
 @pytest.mark.mpi
 def test_a_failed_sobol_sample_is_filled_from_its_own_outputs(
