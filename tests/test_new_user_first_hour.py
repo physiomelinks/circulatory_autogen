@@ -345,8 +345,8 @@ def test_an_invalid_solver_raises_with_the_valid_solvers(tmp_path):
 @pytest.mark.unit
 def test_an_unsupported_solver_info_key_raises(tmp_path):
     config = dict(_study(tmp_path), model_type='cpp', solver='CVODE',
-                  solver_info={'MaximumStep': 1e-4})
-    with pytest.raises(UserInputsError, match=r"not supported by solver 'CVODE': \['MaximumStep'\]"):
+                  solver_info={'max_step': 1e-4})
+    with pytest.raises(UserInputsError, match=r"not supported by solver 'CVODE': \['max_step'\]"):
         YamlFileParser().parse_user_inputs_file(config)
 
 

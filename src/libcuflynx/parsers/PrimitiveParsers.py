@@ -335,21 +335,19 @@ _LIBOPENCOR_SOLVER_INFO = [
     _SI_RTOL, _SI_ATOL,
 ]
 
-# Derived, so the key hints below and the model_type menu name the same set of solvers.
-_CPP_SOLVERS = frozenset(SOLVER_SCHEMA['solvers_by_model_type']['cpp'])
-
-# The cpp solvers (CVODE and the fixed-step RK4/explEul/Heun/midpoint) are not run through a
-# SimulationHelper at all: their solver_info is baked into the emitted C++ by the cpp branch of
-# script_generate_with_new_architecture, which forwards these values to the C++ generator (generators/cpp) (plus the
-# framework key `dt_solver`, which becomes the solver step).
-#
-# 'MaximumStep' is deliberately absent: the generated C++ integrates at the fixed `dt_solver`, so
-# there is no maximum-step-size knob for it to control. Advertising a setting nothing reads makes
-# a downstream tool (e.g. CUFLynx) render a control the user can change with no effect and no way
-# to tell -- the same reasoning as the notes on 'CVODE_myokit' and 'aadc_semi_implicit'.
+# The cpp solvers (CVODE and the fixed-step RK4/explEul/Heun/midpoint): their solver_info is baked into
+# the emitted C++ by the cpp branch of script_generate_with_new_architecture (plus the framework key
+# `dt_solver`, which becomes the solver step), and solver_wrappers.cpp_helper applies the same keys when CA
+# runs the model through its C interface (calibration, sensitivity analysis). The two step keys are read
+# only there: cpp_helper.DEFAULTS mirrors these defaults (a test pins them equal).
 _CPP_SOLVER_INFO = [
     {'name': 'MaximumNumberOfSteps', 'type': 'int', 'default': 5000, 'required': False,
      'description': 'Maximum number of internal integrator steps (emitted as CVODE mxsteps).'},
+    {'name': 'MaximumStep', 'type': 'float', 'default': None, 'required': False,
+     'description': 'Largest solver step when CA runs the model (calibration, analyses); default dt_solver.'},
+    {'name': 'pre_time_MaximumStep', 'type': 'float', 'default': None, 'required': False,
+     'description': 'Largest solver step during the pre_time warm-up when CA runs the model; default '
+                    'MaximumStep. A larger value makes a long warm-up cheap.'},
     {**_SI_RTOL, 'default': 1e-7,
      'description': 'Relative integration tolerance (emitted as the generated solver\'s reltol).'},
     {**_SI_ATOL, 'default': 1e-9,
@@ -3521,9 +3519,6 @@ _SOLVER_INFO_KEY_HINTS = {
     ('solve_ivp', 'MaximumNumberOfSteps'): 'solve_ivp has no step-count limit',
     ('CVODE_myokit', 'MaximumNumberOfSteps'):
         "Myokit has no step-count limit; bound the step with MaximumStep",
-    **{(cpp, 'MaximumStep'): 'the generated C++ integrates at the fixed step dt_solver; '
-                             'use dt_solver instead of MaximumStep'
-       for cpp in _CPP_SOLVERS},
 }
 
 

@@ -7,6 +7,12 @@ next release; add to that section as you land a change.
 
 ### Added
 
+- `model_type: cpp` models can be calibrated and analysed: CA runs the generated model through its
+  C interface (`solver_wrappers/cpp_helper.py`, built with CMake on first use), reading its states
+  and Python derivations of them. Gradients are by finite differences (`do_ad: false`); no
+  sensitivities, algebraic variables or `protocol_traces` yet. `solver_info` `MaximumStep` (default
+  `dt_solver`) bounds each step and `pre_time_MaximumStep` the `pre_time` warm-up's, when CA runs
+  the model (the generated program run on its own steps at `dt_solver`).
 - `estimate_distribution`, a workflow step that estimates a distribution over many cells for each
   feature of a template obs_data (the declared protocol and items) from the cells' own obs_data,
   and writes the obs_data that later steps name as their `obs_data_from`. It runs no model. It
@@ -123,12 +129,21 @@ next release; add to that section as you land a change.
 - `BE_batched_c` and `CVODES_batched_c` compute a power with an integer exponent from 1 to 16 by
   multiplications, which is faster for models with Hill terms, also when the exponent is a
   parameter. The values can differ from before in their last bits.
+- `BE_batched_c` with `bk_set_stop_at_outputs` (off by default) takes equal steps up to each stop, so
+  most steps share their LU factors, also with many steps to a stop. Results with stops change
+  within the tolerance; runs without them are bit-identical.
 - `BE_batched_c` skips the zeros of the LU factors when it solves for a Newton step, so a model with
   many states in one block runs faster (a neonatal circulation model by about 30%). Results are
   bit-identical.
 
 ### Fixed
 
+- A prediction item can read a `derived_series` name, as the tutorial says: it was refused as an
+  operand the model does not have (#1072). On `model_type: cpp`, a prediction item reading an
+  algebraic variable now says that only states are logged.
+- `cuflynx-plot False` (plot without regenerating) runs on a `model_type: cpp` model, with the
+  calibrated values set at run time: it failed writing a best-fit CellML file the model does not
+  have (#1071).
 - A calibration workflow's target was generated with the stored value of a parameter a CellML
   derivation sets, not the value at the best fit, and its generation failed when the
   parameters file gave a derivation's own parameter (`derivation_<name>/<symbol>`). The

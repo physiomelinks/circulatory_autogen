@@ -202,6 +202,43 @@ def test_a_cellml_model_brings_the_files_it_imports(study, tmp_path):
     assert os.path.isfile(os.path.join(out, folder, 'shared', 'units.cellml'))
 
 
+def test_a_cpp_model_brings_its_generated_folder_without_its_build(study, tmp_path, capsys):
+    """A cpp model is its generated folder; the model path names <prefix>.cpp in it, which is not a
+    file. The folder is copied, its CMake build folder left out, and the name kept (AXON, T-1453)."""
+    model = tmp_path / 'generated_models' / 'CAP'
+    (model / 'build' / 'CMakeFiles').mkdir(parents=True)
+    for name in ('CMakeLists.txt', 'model0d.cpp', 'CAP_parameters.json'):
+        (model / name).write_text(name)
+    (model / 'build' / 'CMakeCache.txt').write_text('CMAKE_HOME_DIRECTORY=' + str(model))
+    (model / 'build' / 'libmodel0d_capi.so').write_text('binary')
+    study['model_path'] = str(model / 'CAP.cpp')
+    raw = _raw(cuflynx_study.update_study(study))
+    assert 'does not exist' not in capsys.readouterr().out
+    folder, name = _dated(raw['model'], 'model')
+    assert name == os.path.join('CAP', 'CAP.cpp')
+    copy = os.path.join(study['param_id_output_dir'], folder, 'CAP')
+    assert sorted(os.listdir(copy)) == ['CAP_parameters.json', 'CMakeLists.txt', 'model0d.cpp']
+
+
+def test_an_exported_yaml_names_its_cpp_model_inside_the_zip(study, tmp_path):
+    """The cpp model's name (<folder>/<prefix>.cpp, not a file) is rewritten to its copy in the
+    zip as a file input is, not left as this machine's absolute path."""
+    model = tmp_path / 'generated_models' / 'CAP'
+    model.mkdir(parents=True)
+    for name in ('CMakeLists.txt', 'model0d.cpp'):
+        (model / name).write_text(name)
+    study['model_path'] = str(model / 'CAP.cpp')
+    _rewrite_given_yaml(study, generated_model_path=study['model_path'])
+    cuflynx_study.update_study(study)
+    root, left = _export(study, tmp_path)
+    given = _given_yaml(root)
+    relative = yaml.safe_load(open(given).read())['generated_model_path']
+    assert not os.path.isabs(relative), relative
+    folder = os.path.dirname(os.path.join(os.path.dirname(given), relative))
+    assert sorted(os.listdir(folder)) == ['CMakeLists.txt', 'model0d.cpp']
+    assert not [entry for entry in left if entry['relative'] is None]
+
+
 def test_a_generated_models_system_is_copied(study, tmp_path, monkeypatch):
     monkeypatch.setattr('libcuflynx.utilities.library_download.pinned_library_dir', lambda **_: None)
     resources = tmp_path / 'resources'

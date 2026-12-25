@@ -158,8 +158,11 @@ def get_simulation_helper(model_path: str = None, solver: str = None,
               ``model_type='casadi_python'`` (cvodes, idas, collocation, rk).
             - ``'external'``: a user-supplied solver class that does its own time
               stepping, for ``model_type='external_python'``.
-        model_type: ``'cellml'``, ``'python'``, ``'casadi_python'`` or
-            ``'external_python'``.
+            - ``'CVODE'``, ``'RK4'``, ``'explEul'``, ``'Heun'``, ``'midpoint'``: the generated
+              C++ model's own solvers, for ``model_type='cpp'`` (states only;
+              `libcuflynx.solver_wrappers.cpp_helper`).
+        model_type: ``'cellml'``, ``'python'``, ``'casadi_python'``, ``'external_python'``
+            or ``'cpp'``.
         dt: Output sampling step (s).
         sim_time: Logged simulation duration (s).
         solver_info: Solver config dict (e.g. ``MaximumStep``, ``method``).
@@ -221,6 +224,16 @@ def _simulation_helper(model_path, solver, model_type, dt, sim_time, solver_info
     is_aadc_python_model = (model_type == 'aadc_python')
     is_external_model = (model_type == 'external_python')
 
+
+    if model_type == 'cpp':
+        from libcuflynx.parsers.PrimitiveParsers import SOLVER_SCHEMA
+        from libcuflynx.solver_wrappers.cpp_helper import CppSimulationHelper
+        cpp_solvers = SOLVER_SCHEMA['solvers_by_model_type']['cpp']
+        solver = solver or (solver_info or {}).get('solver') or 'CVODE'
+        if solver not in cpp_solvers:
+            raise ValueError(f"Solver {solver} cannot run a cpp model: use one of {cpp_solvers}.")
+        return CppSimulationHelper(model_path, dt, sim_time, {**(solver_info or {}), 'solver': solver},
+                                   pre_time=pre_time)
 
     # Check for explicit solver specification with validation
     solver = canonical_solver_name(solver)
