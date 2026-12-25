@@ -6,9 +6,6 @@ only builds `self.param_id` for the model types parameter identification support
 `set_output_dir` -- called a few lines later, unconditionally -- then dereferenced it. So
 any unsupported model_type surfaced several frames from the config key that caused it, in
 terms that name an internal attribute rather than the setting the user chose.
-
-`cpp` is the case that reaches this by being *valid*: a real model_type for generation that
-neither param_id nor solver_wrappers can run.
 """
 import pytest
 
@@ -16,16 +13,15 @@ from libcuflynx.param_id.paramID import CVS0DParamID, PARAM_ID_MODEL_TYPES
 
 
 @pytest.mark.unit
-def test_cpp_is_valid_to_generate_but_not_to_calibrate():
-    """The list is a capability statement, so pin what it excludes and why."""
+def test_every_model_type_can_be_calibrated():
+    """cpp included, through its C interface (tests/test_cpp_simulation_helper.py calibrates one)."""
     from libcuflynx.parsers.PrimitiveParsers import SOLVER_SCHEMA
 
-    assert 'cpp' in SOLVER_SCHEMA['solvers_by_model_type'], 'cpp is a real model type'
-    assert 'cpp' not in PARAM_ID_MODEL_TYPES, 'and param-id cannot run one'
+    assert sorted(PARAM_ID_MODEL_TYPES) == sorted(SOLVER_SCHEMA['model_types'])
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize('model_type', ['cpp', 'not_a_model_type', None])
+@pytest.mark.parametrize('model_type', ['not_a_model_type', None])
 def test_an_unsupported_model_type_names_itself(model_type):
     with pytest.raises(ValueError) as excinfo:
         CVS0DParamID(model_path='/nonexistent/model.cellml', model_type=model_type,
