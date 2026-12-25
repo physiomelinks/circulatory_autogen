@@ -273,6 +273,53 @@ def test_python_derivations_run_on_a_cpp_model(tmp_path):
     assert helper.get_init_param_vals(['systemic_T/C_T']) == [pytest.approx(_c_t(q=2 * Q_US), rel=1e-12)]
 
 
+def test_plotting_a_calibration_without_regenerating_runs_a_cpp_model(model_dir, user_inputs_dir, tmp_path):
+    """cuflynx-plot False on a cpp model writes no best-fit model file (there is no CellML file to edit) and
+    simulates with the calibrated values: its cost is CVODE_myokit's at those values, not at the model's own."""
+    import re
+    from libcuflynx.param_id.paramID import CVS0DParamID
+    from libcuflynx.scripts.plot_param_id_script import plot_param_id
+    root = os.path.dirname(os.path.dirname(model_dir))
+    resources = os.path.join(root, 'resources')
+    with open(os.path.join(resources, f'{PREFIX}_obs_data.json')) as f:
+        obs = json.load(f)
+    obs['data_items'] = [d for d in obs['data_items'] if all(o in STATES for o in d['operands'])]
+    obs['prediction_items'] = []
+    obs['protocol_info']['pre_times'] = [1.0]
+    obs_path = tmp_path / 'obs_data.json'
+    obs_path.write_text(json.dumps(obs))
+    params_path = os.path.join(resources, f'{PREFIX}_params_for_id.json')
+    with open(params_path) as f:
+        params = json.load(f)['params']
+    best = np.array([(p['min'] + p['max']) / 2 for p in params])
+    myokit = _quiet(CVS0DParamID, model_path=os.path.join(model_dir, PREFIX + '.cellml'), model_type='cellml',
+                    param_id_method='genetic_algorithm', file_name_prefix=PREFIX, params_for_id_path=params_path,
+                    param_id_obs_path=str(obs_path), sim_time=None, pre_time=None, dt=0.01,
+                    solver_info={'solver': 'CVODE_myokit', 'rtol': 1e-9, 'atol': 1e-10, 'MaximumStep': 1e-3},
+                    param_id_output_dir=str(tmp_path / 'myokit')).param_id
+    expected = float(_quiet(myokit.get_cost_and_obs_from_params, best)[0])
+    x0 = np.array([np.ravel(v)[0] for v in myokit.sim_helper.get_init_param_vals(
+        myokit.param_id_info['param_names'])])
+    assert float(_quiet(myokit.get_cost_and_obs_from_params, x0)[0]) != pytest.approx(expected, rel=1e-3)
+
+    config = _generation_inputs(user_inputs_dir, resources, tmp_path / 'unused', PREFIX, 'CVODE')
+    config.update(resources_dir=resources, generated_models_dir=os.path.join(root, 'generated_models'),
+                  param_id_obs_path=str(obs_path), param_id_output_dir=str(tmp_path / 'out'),
+                  param_id_method='genetic_algorithm', solver_info={'solver': 'CVODE', **TIGHT, 'dt_solver': 1e-4},
+                  DEBUG=True, do_uq=False, plot_predictions=False, do_sensitivity=False, do_ia=False)
+    out = tmp_path / 'out' / f'genetic_algorithm_{PREFIX}_obs_data'
+    out.mkdir(parents=True)
+    np.save(out / 'best_param_vals.npy', best)
+    np.save(out / 'best_cost.npy', expected)
+    (out / 'param_names.csv').write_text(''.join(p['targets'][0] + '\n' for p in params))
+    printed = io.StringIO()
+    with contextlib.redirect_stdout(printed):
+        plot_param_id(config, generate=False)
+    cost = float(re.search(r'cost check after single simulation is (\S+)', printed.getvalue()).group(1))
+    assert cost == pytest.approx(expected, rel=1e-6)
+    assert not os.listdir(os.path.join(root, 'generated_models', f'{PREFIX}_obs_data'))
+
+
 def test_a_calibration_cost_of_a_cpp_model_equals_cvode_myokits(model_dir, resources_dir, tmp_path):
     '''3compartment's calibration cost at its starting point, from states-only data, as CVODE_myokit gives it.'''
     from libcuflynx.param_id.paramID import CVS0DParamID
