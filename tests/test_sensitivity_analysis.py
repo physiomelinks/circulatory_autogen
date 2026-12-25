@@ -678,7 +678,8 @@ def test_sobol_scales_a_modifier_parameter_from_its_model_value(
         helper_first):
     """A modifier's theta multiplies the model value of what it modifies (#1037): theta 1
     gives the same outputs as that value set directly, theta 2 as twice it. Both orders of
-    building the helper and setting params_for_id resolve the baselines."""
+    building the helper and setting params_for_id resolve the baselines, and setting it again
+    after samples have run reads the model value, not the last sample's."""
     from libcuflynx.parsers.PrimitiveParsers import YamlFileParser
     from libcuflynx.sensitivity_analysis.sensitivityAnalysis import SensitivityAnalysis
     config = base_user_inputs.copy()
@@ -704,9 +705,14 @@ def test_sobol_scales_a_modifier_parameter_from_its_model_value(
         manager.set_params_for_id(entries)
         return manager
 
-    modified = manager_with([{'name': 'C_scale', 'modifies': ['aortic_root/C'],
-                              'modifier': 'scale', 'min': 0.5, 'max': 2.0}], helper_first)
+    modifier = [{'name': 'C_scale', 'modifies': ['aortic_root/C'], 'modifier': 'scale',
+                 'min': 0.5, 'max': 2.0}]
+    modified = manager_with(modifier, helper_first)
     scaled = np.array(modified.generate_outputs_mpi(np.array([[1.0], [2.0]])), dtype=float)
+    # set again on the same helper after samples have written C: the baseline is still the
+    # model's own value, not the last sample's
+    modified.set_params_for_id(modifier)
+    again = np.array(modified.generate_outputs_mpi(np.array([[1.0], [2.0]])), dtype=float)
 
     c0 = float(np.ravel(modified.sim_helper.get_default_param_vals(['aortic_root/C']))[0])
     direct = manager_with([{'vessel_name': 'aortic_root', 'param_name': 'C',
@@ -716,3 +722,4 @@ def test_sobol_scales_a_modifier_parameter_from_its_model_value(
     assert np.all(np.isfinite(scaled))
     assert not np.allclose(scaled[0], scaled[1])
     np.testing.assert_allclose(scaled, expected, rtol=1e-8)
+    np.testing.assert_allclose(again, expected, rtol=1e-8)
