@@ -15,6 +15,12 @@ next release; add to that section as you land a change.
   frequency (#1021). It stopped at its first likelihood evaluation with `ValueError: setting an
   array element with a sequence`. Each entry is now set to 1, and a 0 still leaves its frequency
   out of the likelihood.
+- **A moved or copied study reads its own files** (#1001). After the folder holding a
+  workflow, its module library and its results was moved, a `uq` step on a shared fit (or a
+  fit after a reduction) run alone stopped with `FileNotFoundError` on the old folder's
+  params_for_id; in a copy it read the original's file. The provenance graph compared the
+  original's inputs, so a file changed in the copy showed as current, and a refusal to reuse a
+  result named the original's file. Each now reads the files where the study is now.
 
 ## 0.9.3 — 2026-12-26
 

@@ -490,9 +490,10 @@ def read_workflow_result(path):
     return _move_paths(result, result.get('output_dir'), os.path.dirname(os.path.abspath(path)))
 
 
-def _move_paths(result, written_in, now_dir):
+def _move_paths(result, written_in, now_dir, only_existing=False):
     '''``result`` with each string that is ``written_in`` or a path under it moved onto
-    ``now_dir``; unchanged when ``written_in`` is empty or already ``now_dir``.'''
+    ``now_dir``; unchanged when ``written_in`` is empty or already ``now_dir``. With
+    ``only_existing``, a path is moved only when its new place exists.'''
     if not written_in or os.path.normpath(written_in) == os.path.normpath(now_dir):
         return result
     written_in = written_in.replace('\\', '/').rstrip('/')
@@ -504,12 +505,29 @@ def _move_paths(result, written_in, now_dir):
             return [move(item) for item in value]
         if isinstance(value, str) and value.replace('\\', '/').startswith(written_in + '/'):
             rest = value.replace('\\', '/')[len(written_in) + 1:]
-            return os.path.join(now_dir, *rest.split('/'))
+            moved = os.path.join(now_dir, *rest.split('/'))
+            return value if only_existing and not os.path.exists(moved) else moved
         if isinstance(value, str) and value == written_in:
             return now_dir
         return value
 
     return move(result)
+
+
+def _study_move(recorded_dir, now_dir):
+    '''``(was, now)``: the folder that held a run directory when it was written in
+    ``recorded_dir``, and where that folder is now, found by leaving off the trailing path
+    components ``recorded_dir`` and ``now_dir`` share. A study moved or copied whole keeps its
+    inputs at the same place under it. ``(None, None)`` when the run has not moved.'''
+    was = (recorded_dir or '').replace('\\', '/').rstrip('/').split('/')
+    now = os.path.abspath(now_dir)
+    if not recorded_dir or os.path.normpath(recorded_dir) == os.path.normpath(now):
+        return None, None
+    while len(was) > 1 and was[-1] and was[-1] == os.path.basename(now) and \
+            os.path.dirname(now) != now:
+        was.pop()
+        now = os.path.dirname(now)
+    return '/'.join(was), now
 
 
 def _strings(value):
@@ -779,6 +797,7 @@ class _Run:
                 f'step "{needed_by}" needs the result of "{step_id}", which has not been run '
                 f'into {self.output_dir}. Run the workflow from "{step_id}": '
                 f'{_from_step_hint(step_id)}, or run every step.')
+        current = self.inputs(step_id)
         for key in self.changed_inputs(step_id, result):
             if key == LIBRARY_INPUT:
                 warnings.warn(f'the module library has changed since "{step_id}" ran; its result '
@@ -786,7 +805,7 @@ class _Run:
                 continue
             changed = {SETTINGS_INPUT: 'its settings', MODEL_INPUT: 'its model',
                        MODULES_INPUT: 'a library module its model uses'}.get(key) or \
-                result['inputs'][key]['path']
+                current[key]['path']
             raise WorkflowError(
                 f'step "{needed_by}" needs the result of "{step_id}", but {changed} has changed '
                 f'since "{step_id}" ran. Run the workflow from "{step_id}": '
@@ -3388,10 +3407,16 @@ def load_workflow_run(output_dir):
     raw = _read_json(snapshot)
     refuse_older_step_keys(raw, snapshot)
     result_path = os.path.join(output_dir, WORKFLOW_RESULT)
+    has_result = os.path.isfile(result_path)
+    # inputs outside the run directory (the workflow file, obs_data, params_for_id) are read
+    # where a study moved or copied whole has them now, when they are there
+    was, now = _study_move(_read_json(result_path).get('output_dir') if has_result else None,
+                           output_dir)
     steps = {}
     for step in raw.get('steps', []):
         path = os.path.join(output_dir, step.get('id', ''), STEP_RESULT)
-        steps[step.get('id')] = read_step_result(path) if os.path.isfile(path) else None
-    return {'output_dir': output_dir, 'workflow': raw,
-            'result': read_workflow_result(result_path) if os.path.isfile(result_path) else None,
-            'steps': steps}
+        steps[step.get('id')] = _move_paths(read_step_result(path), was, now, True) \
+            if os.path.isfile(path) else None
+    result = _move_paths(read_workflow_result(result_path), was, now, True) if has_result \
+        else None
+    return {'output_dir': output_dir, 'workflow': raw, 'result': result, 'steps': steps}
