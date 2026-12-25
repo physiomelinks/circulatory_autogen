@@ -273,12 +273,14 @@ class DerivedSeries:
 
 
 def current_param_values(protocol_info, exp_idx, sub_idx, id_param_names=None,
-                         id_param_vals=None, symbol_of=None):
+                         id_param_vals=None, symbol_of=None, null_values=None):
     """``{name: value}`` of the parameters a sub-experiment sets: the calibrated ones, then its
     ``params_to_change`` (which win, as they are set after).
 
     ``symbol_of(name)``, when given, is a calibrated parameter's symbol (CasADi ``do_ad``) or
-    None; a symbol stands in for the number so the gradient includes it.
+    None; a symbol stands in for the number so the gradient includes it. A ``null``
+    params_to_change value keeps the calibrated value (or symbol) of a calibrated name, else
+    takes ``null_values[key]``, the model's value (``protocol_executor.model_values``).
     """
     values = {}
     for names, val in zip(id_param_names or [], id_param_vals if id_param_vals is not None
@@ -287,8 +289,12 @@ def current_param_values(protocol_info, exp_idx, sub_idx, id_param_names=None,
             symbol = symbol_of(name) if symbol_of is not None else None
             values[name] = number if symbol is None else symbol
     for name, per_exp in (protocol_info.get('params_to_change') or {}).items():
+        value = per_exp[exp_idx][sub_idx]
         for each in as_name_list(name):
-            values[each] = per_exp[exp_idx][sub_idx]
+            if value is not None:
+                values[each] = value
+            elif each not in values:
+                values[each] = (null_values or {}).get(name)
     return values
 
 

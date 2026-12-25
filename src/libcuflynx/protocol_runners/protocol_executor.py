@@ -312,7 +312,8 @@ class ProtocolExecutor:
                                 model_names, flatten=True))) if model_names else {},
                             current_param_values(
                                 protocol_info, exp_idx, sub_idx, id_param_names, id_param_vals,
-                                getattr(self.sim_helper, 'symbolic_param_value', None)))
+                                getattr(self.sim_helper, 'symbolic_param_value', None),
+                                null_values))
                     except RunRejected as err:
                         print(f"[protocol] {err} (experiment {exp_idx}, "
                               f"sub-experiment {sub_idx})")
