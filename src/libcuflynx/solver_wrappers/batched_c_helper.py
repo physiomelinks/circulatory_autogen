@@ -37,6 +37,7 @@ import warnings
 
 import numpy as np
 
+from libcuflynx.errors import CAInputError
 from libcuflynx.generators.cpp import batched
 from libcuflynx.solver_wrappers.name_resolver import VariableNameResolver
 from libcuflynx.solver_wrappers.param_grouping import pair_names_with_values
@@ -211,6 +212,14 @@ class SimulationHelper:
         self._restart_clock()
         self.last_states = None
         self.sim.invalidate()
+
+    def run_offline_pre_and_set_default_state(self, offline_pre_time):
+        """Refused: these solvers cannot start every run from a warm-up's end state."""
+        raise CAInputError(
+            f"the solver {self.SOLVER} does not support offline_pre_time ({offline_pre_time:g} s in "
+            f"this protocol_info). Remove it and add its time to each of pre_times (each evaluation "
+            f"then warms up with its own parameter values, not once with the model file's, so a "
+            f"calibration gives another cost), or use another solver, such as CVODE_myokit.")
 
     def close_simulation(self):
         self.sim.close()

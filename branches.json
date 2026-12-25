@@ -4,7 +4,7 @@
     "about": "fixes to the released line",
     "base": "master",
     "route": "open the PR directly against base; once it merges, merge master into devel",
-    "next_release": "0.9.3"
+    "next_release": "0.9.4"
   },
   "features": {
     "about": "new features, and fixes to those features",
