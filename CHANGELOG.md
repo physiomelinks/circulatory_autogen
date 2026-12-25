@@ -7,19 +7,16 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- **Models with Python derivations load on `CVODE_libopencor`** (#1043). Loading one stopped
+  with `TypeError: float() argument must be a string or a real number, not 'list'`.
+  `get_init_param_vals` of the libOpenCOR helper now gives a number for a name and a list for a
+  list of names, as the other solvers do.
 - **A calibration of a python derivation's input together with its output is refused at
   setup** (#1082). With `drv/k` and `cell/tau` both in params_for_id, where a derivation sets
   tau = k q, the run used k q while the calibrated tau was searched as a flat dimension, with no
   warning (and a derived series read the calibrated tau). A `CAInputError` now names both: keep
   the input, with the output derived from it, or the output alone. A modifier of the input
   counts as the input.
-
-### Fixed
-
-- **Models with Python derivations load on `CVODE_libopencor`** (#1043). Loading one stopped
-  with `TypeError: float() argument must be a string or a real number, not 'list'`.
-  `get_init_param_vals` of the libOpenCOR helper now gives a number for a name and a list for a
-  list of names, as the other solvers do.
 
 ## 0.9.3 — 2026-12-26
 
