@@ -37,6 +37,7 @@ else:
 import libcuflynx.utilities.libcellml_helper_funcs as cellml
 from libcuflynx.solver_wrappers.name_resolver import VariableNameResolver
 from libcuflynx.solver_wrappers.experiment_time import ExperimentTimeMixin
+from libcuflynx.solver_wrappers.param_grouping import pair_names_with_values
 
 SOLVER_NAME = 'CVODE_libopencor'
 
@@ -132,6 +133,7 @@ class SimulationHelper(ExperimentTimeMixin):
         self._has_run = False
         self._last_results_dict = None
         self._initial_values = None
+        self._default_values = None
 
         names = self._read_variable_names()
         self._states, self._constants, self._computed_constants, self._algebraics = names
@@ -293,6 +295,10 @@ class SimulationHelper(ExperimentTimeMixin):
         self._initial_values = None
         self._has_run = False
 
+    def has_offline_default_state(self):
+        """Whether reset_states() returns to an offline warm-up's end state."""
+        return bool(self._offline_state)
+
     def clear_offline_default_state(self):
         """Forget an offline warm-up: reset_states() returns to the model's initial values."""
         if not self._offline_state:
@@ -374,21 +380,39 @@ class SimulationHelper(ExperimentTimeMixin):
     def _current_initial_values(self):
         """Every state and constant at the start of the next run, by name."""
         if self._initial_values is None:
-            outcome = self._run_course((0.0, 0.0, 1e-12, 1), self._start_state())
-            if outcome is None:
-                raise RuntimeError(f'{SOLVER_NAME}: could not evaluate the initial values of '
-                                   f'{self.cellml_path}.')
-            _, task = outcome
-            values = {name: float(task.state(i)[0]) for i, name in enumerate(self._states)}
-            values.update({name: float(task.constant(i)[0])
-                           for i, name in enumerate(self._constants)})
-            values.update({name: float(task.computed_constant(i)[0])
-                           for i, name in enumerate(self._computed_constants)})
-            self._initial_values = values
+            self._initial_values = self._evaluate_initial_values(self._start_state())
         return self._initial_values
 
+    def _evaluate_initial_values(self, state):
+        outcome = self._run_course((0.0, 0.0, 1e-12, 1), state)
+        if outcome is None:
+            raise RuntimeError(f'{SOLVER_NAME}: could not evaluate the initial values of '
+                               f'{self.cellml_path}.')
+        _, task = outcome
+        values = {name: float(task.state(i)[0]) for i, name in enumerate(self._states)}
+        values.update({name: float(task.constant(i)[0])
+                       for i, name in enumerate(self._constants)})
+        values.update({name: float(task.computed_constant(i)[0])
+                       for i, name in enumerate(self._computed_constants)})
+        return values
+
     def get_init_param_vals(self, param_names):
-        values = self._current_initial_values()
+        return self._read_param_vals(param_names, self._current_initial_values())
+
+    def get_default_param_vals(self, param_names):
+        """The model's values as loaded, whatever set_param_vals has written since. A name's
+        value is a number, a list's is a list."""
+        if self._default_values is None:
+            written = self._constant_values, self._state_values
+            self._constant_values, self._state_values = {}, {}
+            try:
+                self._default_values = self._evaluate_initial_values({})
+            finally:
+                self._constant_values, self._state_values = written
+        rows = self._read_param_vals(param_names, self._default_values)
+        return [row if len(row) > 1 else row[0] for row in rows]
+
+    def _read_param_vals(self, param_names, values):
         param_init = []
         for param_name_or_list in param_names:
             if not isinstance(param_name_or_list, list):
@@ -411,30 +435,30 @@ class SimulationHelper(ExperimentTimeMixin):
         state the previous sub-experiment ended in; naming a state there is an error.
         """
         updates = []
-        for param_name_or_list, value in zip(param_names, param_vals):
+        pairs = [pair for names, vals in zip(param_names, param_vals)
+                 for pair in pair_names_with_values(names, vals, 'set_param_vals')]
+        for param_name, value in pairs:
             if isinstance(value, str):
                 raise NotImplementedError(
                     f'{SOLVER_NAME} has no time-varying inputs, so it cannot set '
-                    f'{param_name_or_list} to the protocol trace {value!r}. '
+                    f'{param_name} to the protocol trace {value!r}. '
                     'Use solver CVODE_myokit for protocol traces.')
             if not isinstance(value, (float, int, np.floating, np.integer)):
                 raise ValueError(f'Parameter value {value} ({type(value)}) must be a float, '
                                  'np.float64 or int.')
-            names = (param_name_or_list if isinstance(param_name_or_list, list)
-                     else [param_name_or_list])
-            for param_name in names:
-                kind, resolved = self._resolve_name(param_name)
-                if kind not in ('state', 'const'):
-                    raise ValueError(f'parameter name {param_name} is not a state or constant '
-                                     f'of {self.cellml_path}')
-                if kind == 'state' and not change_states:
-                    raise ValueError(
-                        'set_param_vals(change_states=False) cannot set states directly, but was '
-                        f'given: {param_name}. change_states=False exists for mid-protocol '
-                        'updates that must preserve the evolved state.')
-                updates.append((kind, resolved, float(value)))
+            kind, resolved = self._resolve_name(param_name)
+            if kind not in ('state', 'const'):
+                raise ValueError(f'parameter name {param_name} is not a state or constant '
+                                 f'of {self.cellml_path}')
+            if kind == 'state' and not change_states:
+                raise ValueError(
+                    'set_param_vals(change_states=False) cannot set states directly, but was '
+                    f'given: {param_name}. change_states=False exists for mid-protocol '
+                    'updates that must preserve the evolved state.')
+            updates.append((kind, resolved, float(value)))
 
-        for kind, resolved, value in updates:
+        # States last: a state named beside its initial-value constant keeps its own value.
+        for kind, resolved, value in sorted(updates, key=lambda u: u[0] == 'state'):
             if kind == 'state':
                 self._state_values[resolved] = value
                 self._carried_state.pop(resolved, None)

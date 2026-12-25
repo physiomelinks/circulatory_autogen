@@ -1,6 +1,8 @@
 """The local sensitivity analysis's signed relative coefficients, d ln Y / d ln p, and their row
 labels, which are the Sobol indices' so one heatmap can show both."""
+import json
 import os
+import shutil
 from types import SimpleNamespace
 
 import numpy as np
@@ -12,6 +14,7 @@ from libcuflynx.sensitivity_analysis.sensitivityAnalysis import (LOCAL_SIGNED_FI
                                                                  SensitivityAnalysis)
 from libcuflynx.sensitivity_analysis.sobolSA import observable_indices, sobol_SA
 
+_AFFINE = os.path.join(os.path.dirname(__file__), 'test_inputs', 'affine_native.cellml')
 K, B, C = 2.0, 3.0, 6.0
 OBS_INFO = {'num_obs': 3, 'item_names_for_plotting': ['dec', 'inc', 'zero'],
             'experiment_idxs': [0, 0, 1], 'subexperiment_idxs': [0, 0, 0],
@@ -24,17 +27,17 @@ class _Engine:
     ``inc = -b k`` (negative, its magnitude increasing in k and b) and ``zero = 0``."""
     obs_info = OBS_INFO
     param_id_info = {'param_names': [['A/k'], ['A/b']], 'param_labels': ['A/k', 'A/b']}
+    protocol_info = {'num_sub_per_exp': [1, 1]}
     sim_helper = SimpleNamespace(get_init_param_vals=lambda names: [K, B])
 
     def _observable_label(self, i):
         return observable_labels(self.obs_info)[i]
 
-    def get_cost_obs_and_pred_from_params(self, p, reset=True, only_one_exp=0):
-        return None, [p], None
+    def get_cost_obs_and_pred_from_params(self, p, reset=True):
+        return None, [p, p], None
 
-    def get_obs_output_dict(self, p):
-        k, b = p
-        return {'const': [C / k, -b * k, 0.0]}
+    def obs_output_dicts_per_segment(self, operands_list):
+        return [{'const': [C / k, -b * k, 0.0]} for k, b in operands_list]
 
     def get_observable_sensitivities(self, p, gradient_method=None, fd_rel_step=None):
         k, b = p
@@ -100,3 +103,60 @@ def test_an_item_named_in_two_experiments_keeps_the_sobol_label(tmp_path):
     assert local['output_names'][2] == 'y [exp 1, sub 0]'
     assert local['signed_output_names'] == columns == ['y (Exp0, Sub0)', 'zero (Exp0, Sub0)',
                                                        'y (Exp1, Sub0)']
+
+
+@pytest.mark.integration
+@pytest.mark.solver
+@pytest.mark.parametrize('solver, gradient_method', [
+    ('CVODE_myokit', 'FD'), ('casadi_integrator', 'FD'), ('casadi_integrator', 'auto')])
+def test_each_row_is_relative_to_its_own_sub_experiments_value(solver, gradient_method, tmp_path):
+    """Several experiments and sub-experiments, each with its own c1, against the exact
+    solution: dx/dt = -theta c1 x from x(0) = 2, so at the end of a sub-experiment
+    d ln x / d ln theta = -theta S, with S the sum of c1 dt over the experiment so far."""
+    out = str(tmp_path)
+    model_dir = tmp_path / 'affine'
+    model_dir.mkdir()
+    model_type, solver_info = 'cellml', {'rtol': 1e-10, 'atol': 1e-12}
+    if solver == 'casadi_integrator':
+        pytest.importorskip('casadi')
+        from libcuflynx.generators.PythonGenerator import PythonGenerator
+        PythonGenerator(_AFFINE, output_dir=str(model_dir), module_name='affine',
+                        casadi_compat=True).generate()
+        model_type = 'casadi_python'
+        solver_info = {'method': 'cvodes', 'reltol': 1e-10, 'abstol': 1e-12}
+    else:
+        pytest.importorskip('myokit')
+        shutil.copy(_AFFINE, model_dir / 'affine.cellml')
+    sim_times, c1 = [[1.0, 0.5, 2.0], [1.5, 1.0]], [[0.7, 1.5, 0.2], [0.4, 1.1]]
+    segments = [(exp, sub) for exp, row in enumerate(c1) for sub in range(len(row))]
+    obs = {'protocol_info': {'pre_times': [0.0, 0.0], 'sim_times': sim_times,
+                             'params_to_change': {'affine/c1': c1}},
+           'data_items': [{'data_item_name': f'x{exp}{sub}', 'data_type': 'constant',
+                           'operation': 'min', 'operands': ['affine/x'], 'unit': 'dimensionless',
+                           'weight': 1.0, 'value': 1.0, 'std': 0.1, 'experiment_idx': exp,
+                           'subexperiment_idx': sub, 'plot_type': 'horizontal'}
+                          for exp, sub in segments]}
+    params = {'version': 1, 'params': [{'name': 'theta', 'targets': ['affine/theta'],
+                                        'min': 0.2, 'max': 5.0}]}
+    paths = {}
+    for name, doc in (('obs', obs), ('params', params)):
+        paths[name] = os.path.join(out, f'{name}.json')
+        with open(paths[name], 'w') as f:
+            json.dump(doc, f)
+    sa_options = {'method': 'local', 'output_dir': out, 'gradient_method': gradient_method}
+    sa = SensitivityAnalysis.init_from_dict({
+        'file_prefix': 'affine', 'input_param_file': 'unused.json', 'model_type': model_type,
+        'solver': solver, 'solver_info': dict(solver_info, solver=solver), 'dt': 0.01,
+        'pre_time': 0.0, 'sim_time': 1.0, 'param_id_method': 'sp_minimize',
+        'do_ad': solver == 'casadi_integrator', 'param_id_obs_path': paths['obs'],
+        'params_for_id_path': paths['params'], 'param_id_output_dir': out,
+        'resources_dir': out, 'generated_models_dir': out, 'sa_options': sa_options})
+    sa.run_local_sensitivity()
+
+    exponent = np.array([np.dot(c1[exp][:sub + 1], sim_times[exp][:sub + 1])
+                         for exp, sub in segments])
+    expected = {'signed': -exponent, 'relative': -exponent,
+                'absolute': -exponent * 2.0 * np.exp(-exponent)}
+    for kind, values in expected.items():
+        table = pd.read_csv(os.path.join(out, f'local_sensitivity_{kind}.csv'), index_col=0)
+        np.testing.assert_allclose(table.iloc[:, 0], values, rtol=1e-4, err_msg=kind)

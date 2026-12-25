@@ -14,6 +14,55 @@ import numpy as np
 
 from libcuflynx.protocol_runners.derived_series import (DerivedSeries, RunRejected,
                                                         current_param_values)
+from libcuflynx.protocol_runners.offline_warm_up import apply_offline_pre_time, warm_up_inputs
+from libcuflynx.solver_wrappers.param_grouping import pair_names_with_values
+
+
+def null_keys(params_to_change):
+    """The params_to_change keys given null (the model's value) in any sub-experiment."""
+    return [k for k, rows in (params_to_change or {}).items()
+            if any(v is None for row in rows for v in row)]
+
+
+def variable_of(sim_helper, name):
+    """The model variable ``name`` stands for, the same for every name ``sim_helper`` takes for it
+    (``global/G``, ``parameters_global/G``); ``name`` itself when it cannot tell."""
+    resolve = getattr(sim_helper, '_resolve_name', None)
+    found = resolve(name) if resolve is not None else (None, None)
+    return name if found[0] is None else found
+
+
+def values_by_variable(sim_helper, id_param_names, id_param_vals):
+    """{:func:`variable_of` each calibrated parameter: its value}."""
+    return {variable_of(sim_helper, name): v
+            for names, val in zip(id_param_names, id_param_vals)
+            for name, v in pair_names_with_values(names, val, 'params_to_change null')}
+
+
+def model_values(sim_helper, keys, id_param_names=None, id_param_vals=None):
+    """{key: the value null stands for}: the calibrated value of a key whose parameter
+    ``id_param_names`` has, by any of its names; None for a parameter a python derivation sets,
+    which ``set_param_vals`` then takes from the derivation; else the model's value as loaded,
+    whatever a protocol or set_param_vals has since written to ``sim_helper``."""
+    vals = dict(zip(keys, sim_helper.get_default_param_vals(list(keys))))
+    runtime = getattr(sim_helper, 'python_derivations', None)
+    if runtime is not None:
+        vals.update((k, None) for k in keys if runtime.key(k) in runtime.outputs)
+    if id_param_names is not None and id_param_vals is not None:
+        calibrated = values_by_variable(sim_helper, id_param_names, id_param_vals)
+        for k in keys:
+            vals[k] = calibrated.get(variable_of(sim_helper, k), vals[k])
+    return vals
+
+
+def protocol_values(params_to_change, exp_idx, sub_idx, null_values):
+    """Each params_to_change key's value in one sub-experiment, null replaced by
+    ``null_values[key]``."""
+    vals = []
+    for k, rows in params_to_change.items():
+        v = rows[exp_idx][sub_idx]
+        vals.append(null_values[k] if v is None else v)
+    return vals
 
 
 class ProtocolExecutor:
@@ -28,12 +77,21 @@ class ProtocolExecutor:
     operation_funcs_dict : dict, optional
         The operation funcs a protocol_info's ``derived_series`` use (numpy built-ins when
         None).
+    apply_offline_pre_time : bool, default False
+        Apply the protocol's ``offline_pre_time`` in run_protocol. False for a caller that has
+        applied it to ``sim_helper`` itself (calibration, sensitivity analysis). True also
+        starts each run_protocol from the model file's values, not those an earlier one set.
     """
 
-    def __init__(self, sim_helper, operation_funcs_dict=None):
+    def __init__(self, sim_helper, operation_funcs_dict=None, apply_offline_pre_time=False):
         self.sim_helper = sim_helper
         self.operation_funcs_dict = operation_funcs_dict
         self._derived = None
+        self._applies_offline_pre_time = apply_offline_pre_time
+        self._warmed_up_for = None  # what the warm-up in sim_helper depended on
+        self._written_names = {}    # an ordered set of the parameters earlier runs wrote
+
+
 
     def _derived_series(self, protocol_info):
         """The bound ``derived_series`` of ``protocol_info``, or None. An emulator predicts the
@@ -61,6 +119,41 @@ class ProtocolExecutor:
         fetched.update(derived_values)
         return [[fetched[n] for n in g] for g in groups]
 
+    def _offline_pre_time(self, protocol_info, id_param_names):
+        """Apply ``protocol_info``'s offline_pre_time, as calibration does: one warm-up at the
+        model file's values, whose end state every later run starts from, whatever values that
+        run has. It runs again when the warm-up time or an input's first value differs, or when
+        ``sim_helper`` no longer holds the end state (binding other traces drops it)."""
+        warm_up_for = warm_up_inputs(protocol_info)
+        # without a warm-up, always clear one: a refused protocol leaves the earlier end state
+        new = (warm_up_for is None or self._warmed_up_for != warm_up_for
+               or not self.sim_helper.has_offline_default_state())
+        if new:
+            self._warmed_up_for = None  # until the warm-up has succeeded
+        apply_offline_pre_time(self.sim_helper, protocol_info,
+                               {'param_names': id_param_names or []}, warm_up=new)
+        self._warmed_up_for = warm_up_for
+
+    def undo_earlier_runs(self):
+        """Put the constants earlier runs wrote back at the model file's values, and drop the
+        states they set. Call it before ``set_protocol_info``, which on Myokit rebuilds the
+        simulation from the values it finds; run_protocol calls it too. A name the solver cannot
+        set was refused, so nothing was written."""
+        if not self._written_names:
+            return
+        constants = {}
+        # an external model has no _resolve_name, and its parameters are never states
+        resolve = getattr(self.sim_helper, '_resolve_name', lambda name: ('var', name))
+        for name in self._written_names:
+            if resolve(name)[0] != 'state':
+                try:
+                    constants.update(model_values(self.sim_helper, [name]))
+                except (KeyError, ValueError):
+                    pass
+        self.sim_helper.set_param_vals(list(constants), list(constants.values()))
+        self.sim_helper.reset_and_clear()
+        self._written_names = {}
+
     # ------------------------------------------------------------------
     # Public API
     # ------------------------------------------------------------------
@@ -83,6 +176,7 @@ class ProtocolExecutor:
               - 'sim_times'       list[list[float]]  — sim duration per (exp, sub)
               - 'pre_times'       list[float]        — pre-simulation time per exp
               - 'params_to_change' dict              — {param_name: [[val_exp0_sub0, ...], ...]}
+            May contain 'offline_pre_time' (float); see ``apply_offline_pre_time`` above.
             May also contain pre-computed keys added by process_protocol_and_weights:
               - 'num_experiments'  int
               - 'num_sub_per_exp'  list[int]
@@ -145,15 +239,29 @@ class ProtocolExecutor:
             else set(exp_indices)
         )
 
+        if self._applies_offline_pre_time:
+            self.undo_earlier_runs()
+            self._offline_pre_time(protocol_info, id_param_names)
+            for names in [*(id_param_names or []), list(params_to_change or {})]:
+                self._written_names.update(dict.fromkeys(
+                    names if isinstance(names, (list, tuple)) else [names]))
+
         results_by_sub = {}
         extra_by_sub = {}
         t_by_exp = [None] * num_experiments
         derived = self._derived_series(protocol_info)
+        nulls = null_keys(params_to_change)
+        # A backend that differentiates the run (CasADi) keeps a calibrated key symbolic in a
+        # sub-experiment where it is null; elsewhere its params_to_change value is a number.
+        note_nulls = getattr(self.sim_helper, 'set_protocol_model_value_keys', None)
 
         for exp_idx in range(num_experiments):
             if exp_idx not in run_set:
                 continue
 
+            null_values = {}
+            if nulls:
+                null_values = model_values(self.sim_helper, nulls, id_param_names, id_param_vals)
             if id_param_names is not None and id_param_vals is not None:
                 self.sim_helper.set_param_vals(id_param_names, id_param_vals)
             self.sim_helper.reset_states()
@@ -182,12 +290,15 @@ class ProtocolExecutor:
                     # state the previous one evolved into and break continuity -- so the flag is
                     # off there. A params_to_change entry naming a state directly is therefore
                     # only honoured in the first sub-experiment and raises after that.
+                    # null is the model's value: the calibrated value when the key is calibrated.
                     self.sim_helper.set_param_vals(
                         list(params_to_change.keys()),
-                        [params_to_change[k][exp_idx][sub_idx]
-                         for k in params_to_change],
+                        protocol_values(params_to_change, exp_idx, sub_idx, null_values),
                         change_states=(sub_idx == 0),
                     )
+                    if note_nulls is not None:
+                        note_nulls({k for k in nulls
+                                    if params_to_change[k][exp_idx][sub_idx] is None})
 
                 success = self.sim_helper.run()
                 is_last_sub = (sub_idx == num_sub_per_exp[exp_idx] - 1)

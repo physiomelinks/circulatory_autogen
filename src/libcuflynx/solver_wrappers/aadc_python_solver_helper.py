@@ -213,6 +213,7 @@ class SimulationHelper(ExperimentTimeMixin):
         self.variables = np.array([_v0[i] for i in self.constant_indices], dtype=float)
 
         self.default_constants = list(self.variables)
+        self.loaded_states = list(self.states)  # never rewritten, unlike default_state_inits
         self.default_state_inits = list(self.states)
 
     def _patch_math_functions(self):
@@ -295,6 +296,15 @@ class SimulationHelper(ExperimentTimeMixin):
 
     # ---- parameter helpers ----
     def get_init_param_vals(self, param_names):
+        return self._read_param_vals(param_names, self.states, self.variables)
+
+    def get_default_param_vals(self, param_names):
+        """The model's values as loaded, whatever set_param_vals has written since; same shape
+        as get_init_param_vals."""
+        return self._read_param_vals(param_names, self.loaded_states,
+                                     self.default_constants)
+
+    def _read_param_vals(self, param_names, states, constants):
         vals = []
         for name_or_list in param_names:
             if not isinstance(name_or_list, list):
@@ -303,9 +313,9 @@ class SimulationHelper(ExperimentTimeMixin):
             for name in name_or_list:
                 kind, idx = self._resolve_name(name)
                 if kind == "state":
-                    sub.append(self.states[idx])
+                    sub.append(states[idx])
                 elif kind == "var":
-                    sub.append(self.variables[self._var_idx_to_const_pos(idx)])
+                    sub.append(constants[self._var_idx_to_const_pos(idx)])
                 else:
                     raise ValueError(f"parameter name {name} not found")
             vals.append(sub if len(sub) > 1 else sub[0])
@@ -332,7 +342,8 @@ class SimulationHelper(ExperimentTimeMixin):
                     "set_param_vals(change_states=False) cannot set states directly, but was "
                     f"given: {', '.join(offenders)}. change_states=False exists for mid-protocol "
                     "updates that must preserve the evolved state.")
-        set_states = set()  # states named directly: not refreshed from computed constants
+        named_states = set()  # their own value wins over their initial-value constant's
+        set_states = set()  # these and those started from a constant: not refreshed
         set_vars = set()    # variables named directly: a computed constant named here is kept
         for idx, name_or_list in enumerate(param_names):
             # A grouped entry (N names) takes one shared value for all its names, or one value
@@ -356,11 +367,12 @@ class SimulationHelper(ExperimentTimeMixin):
                 if kind == "state":
                     self.states[idx_res] = val
                     set_states.add(idx_res)
+                    named_states.add(idx_res)
                 elif kind == "var":
                     set_vars.add(idx_res)
                     self.variables[self._var_idx_to_const_pos(idx_res)] = val
                     state_idx = self.init_state_index(idx_res) if change_states else None
-                    if state_idx is not None:
+                    if state_idx is not None and state_idx not in named_states:
                         self.states[state_idx] = val
                         self.default_state_inits[state_idx] = val
                         set_states.add(state_idx)
@@ -386,7 +398,10 @@ class SimulationHelper(ExperimentTimeMixin):
         the model's initialise_variables (any name); the ``<state>_init`` name rule is kept as
         a fallback for a model that cannot be probed."""
         try:
-            return dict(initial_value_links(self.model))
+            links = {}
+            for state_idx, var_idx in initial_value_links(self.model).items():
+                links.setdefault(var_idx, state_idx)
+            return links
         except Exception:
             pass
         links = {}

@@ -806,10 +806,10 @@ def test_casadi_cvodes_integrates_the_output_grid_in_one_solve(
 
     # The per-step restart, integrated here as the reference.
     step = ca.integrator("step", "cvodes",
-                         {"x": h.states_symb, "p": h.variables_symb_integrator,
+                         {"x": h.states_symb, "p": h.variables_symb,
                           "ode": h.rates_symb},
                          0, dt, h._build_integrator_opts())
-    x0, p = h._x0_numeric(), h._integrator_p_numeric()
+    x0, p = h._x0_numeric(), ca.DM(h.variables)
     ref = np.array(ca.horzcat(ca.DM(x0), step.mapaccum(n_out)(x0=x0, p=p)["xf"]))
     scale = np.max(np.abs(ref), axis=1, keepdims=True)
     assert np.max(np.abs(h.state_traj_dm - ref) / scale) < 1e-5
