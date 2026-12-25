@@ -127,3 +127,33 @@ def test_a_python_derivations_output_is_the_derived_value(tmp_path, backend, nul
                     **({'params_to_change': {'cell/tau': [[None]]}} if null else {}))
     _quiet(engine.get_cost_obs_and_pred_from_params, np.array([1.25]))
     assert float(np.ravel(engine.temp_results['d_max'])[0]) == pytest.approx(2.5)
+
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize('protocol', [{}, {'params_to_change': {'drv/k': [[None]]}}])
+def test_do_ad_follows_a_kwarg_derived_from_a_calibrated_parameter(tmp_path, protocol):
+    # tau = k q is a python derivation read by a derived series: under do_ad the graph holds
+    # tau as a number, so it is rebuilt at each k, and the cost and its gradient (finite
+    # differences for k) are those without do_ad (#1080)
+    derived = [{'name': 'd', 'operation': 'scaled', 'operands': ['cell/x'],
+                'operation_kwargs': {'w': 'cell/tau'}}]
+    item = {'data_item_name': 'd_mean', 'data_type': 'constant', 'operation': 'mean',
+            'operands': ['d'], 'unit': 'dimensionless', 'weight': 1.0, 'value': 5.0, 'std': 0.5,
+            'experiment_idx': 0, 'subexperiment_idx': 0}
+    ad, num = (_quiet(toy_param_id, tmp_path / sub, 'casadi', False, ['drv/k'], do_ad=sub == 'ad',
+                      derived_series=derived, extra_items=[item],
+                      operation_funcs_external_path=_ops(tmp_path), **protocol)
+               for sub in ('ad', 'num'))
+
+    def cost(engine, get, k):
+        return float(np.ravel(_quiet(getattr(engine, get), np.array([k])))[0])
+
+    for k in (1.25, 0.6, 2.0):
+        assert cost(ad, 'get_cost', k) == pytest.approx(cost(num, 'get_cost_from_params', k),
+                                                        rel=1e-6)
+    h = 1e-5
+    fd = (cost(num, 'get_cost_from_params', 1.25 + h)
+          - cost(num, 'get_cost_from_params', 1.25 - h)) / (2 * h)
+    grad = np.ravel(np.asarray(_quiet(ad.get_gradient, np.array([1.25])), float))
+    np.testing.assert_allclose(grad, [fd], rtol=2e-3)

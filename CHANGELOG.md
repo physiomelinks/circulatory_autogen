@@ -93,6 +93,12 @@ next release; add to that section as you land a change.
 
 ### Results that change
 
+- On CasADi with `do_ad`, a derived series whose `operation_kwargs` read a python derivation's
+  output gave a wrong cost and gradient, with no warning, when a calibrated parameter is an input
+  of that derivation (#1080): the output kept the value it had when the cost was first built
+  (toy model: cost 3.85 at k 0.6, right 9.73; gradient 1.62, right 14.94). The cost is now
+  rebuilt at each new value of those parameters, as it already was when `params_to_change` sets
+  the output or its inputs, so it and its gradient match a run without `do_ad`.
 - On `CVODE_myokit`, `BE_batched_c` and `CVODES_batched_c`, a model whose equations read time
   gave a wrong result from the second sub-experiment on, with no warning: its clock went back
   to 0 at the start of each one (#987). Its time now continues from the start of the
