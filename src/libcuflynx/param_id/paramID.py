@@ -1576,7 +1576,8 @@ class CVS0DParamID():
                     rows.append({'feature': feature, 'experiment_idx': key,
                                  'value': value, 'data_type': kind})
         path = os.path.join(self.output_dir, 'posterior_predictions.csv')
-        pd.DataFrame(rows).to_csv(path, index=False)
+        pd.DataFrame(rows, columns=['feature', 'experiment_idx', 'value', 'data_type']).to_csv(
+            path, index=False)
         print(f'Saved posterior predictions to {path}')
         return path
 
@@ -1659,12 +1660,16 @@ class CVS0DParamID():
 
     @paper_style()
     def plot_distribution_grid(self, values):
-        """One figure of KDE panels, model posterior against measurement, for every feature."""
+        """One figure of KDE panels, model posterior against measurement, one per feature of
+        ``values`` (as _posterior_predictive_values gives them: no frequency items)."""
         if self.rank != 0:
             return None
         import seaborn as sns
 
-        features = list(obs_item_labels(self.obs_info))
+        features = list(values)
+        units = {}
+        for name, unit in zip(obs_item_labels(self.obs_info), self.obs_info['units']):
+            units.setdefault(name, unit)
         if not features:
             return None
         cols = min(3, len(features))
@@ -1674,14 +1679,14 @@ class CVS0DParamID():
 
         for idx, feature in enumerate(features):
             ax = flat_axes[idx]
-            by_experiment = values.get(feature, {})
+            by_experiment = values[feature]
             model_vals = [v for key, vals in by_experiment.items() if key != 'exp_data'
                           for v in vals]
             self._draw_density(ax, model_vals, 'Model posterior', '#1f77b4')
             self._draw_density(ax, by_experiment.get('exp_data', []), 'Experimental', '#d62728')
 
             ax.set_title(feature, fontweight='bold')
-            ax.set_xlabel(f"Value ({self.obs_info['units'][idx]})")
+            ax.set_xlabel(f"Value ({units[feature]})")
             ax.set_ylabel('Density')
             ax.legend(fontsize=8, frameon=False)
             sns.despine(ax=ax)

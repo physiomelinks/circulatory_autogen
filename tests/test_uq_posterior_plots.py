@@ -185,6 +185,19 @@ def test_the_predictions_are_saved_long_format(tmp_path):
 
 
 @pytest.mark.unit
+def test_with_only_frequency_items_the_csv_still_has_its_header(tmp_path):
+    """Every item left out gives no rows, and the csv must still read back (#1086)."""
+    import pandas as pd
+
+    plotter = _plotter(tmp_path, _StubEngine([1.0]), names=('f',), data_types=('frequency',))
+    plotter.save_posterior_predictions(plotter._posterior_predictive_values(np.zeros((1, 1)), 1))
+
+    df = pd.read_csv(os.path.join(tmp_path, 'posterior_predictions.csv'))
+    assert list(df.columns) == ['feature', 'experiment_idx', 'value', 'data_type']
+    assert df.empty
+
+
+@pytest.mark.unit
 def test_the_grid_is_drawn_once_not_once_per_feature(tmp_path, monkeypatch):
     """#367 called plot_distribution_grid inside the per-feature loop, redrawing the whole grid
     once per feature and keeping only the last."""
@@ -199,6 +212,22 @@ def test_the_grid_is_drawn_once_not_once_per_feature(tmp_path, monkeypatch):
 
     plotter.plot_boxplots_for_predictions(np.zeros((4, 1)), n_sims=2)
     assert len(calls) == 1
+
+
+@pytest.mark.unit
+def test_the_grid_draws_one_panel_per_feature_and_none_for_a_frequency_item(tmp_path,
+                                                                            monkeypatch):
+    """A frequency item gets no panel, and a series and a frequency item sharing a label get one
+    panel, not two (#1086)."""
+    pytest.importorskip('seaborn')
+    plotter = _plotter(tmp_path, _MixedEngine([0.0]), names=('x', 'x', 'c'),
+                       data_types=('series', 'frequency', 'constant'),
+                       units=('dimensionless',) * 3)
+    drawn = []
+    monkeypatch.setattr(type(plotter), '_draw_density',
+                        staticmethod(lambda ax, data, label, color: drawn.append(ax.get_title())))
+    plotter.plot_distribution_grid(plotter._posterior_predictive_values(np.zeros((1, 1)), 1))
+    assert len(drawn) == 4, 'two curves for each of the two features x and c'
 
 
 @pytest.mark.unit
