@@ -63,8 +63,10 @@ def _plotter(tmp_path, engine, names=('x',), data_types=('constant',), units=('d
         'units': list(units),
         'experiment_idxs': [0] * len(names),
         'subexperiment_idxs': [0] * len(names),
-        'ground_truth_const': [1.0] * len(names),
-        'std_const_vec': [0.1] * len(names),
+        # Like the parser: the const arrays hold only the constant items.
+        'const_idx_to_obs_idx': [i for i, t in enumerate(data_types) if t == 'constant'],
+        'ground_truth_const': [1.0] * list(data_types).count('constant'),
+        'std_const_vec': [0.1] * list(data_types).count('constant'),
         'ground_truth_prob_dist_params': [None] * len(names),
     }
     obj.protocol_info = {
@@ -122,6 +124,21 @@ def test_distribution_measurements_are_used_as_given(tmp_path):
     values = {'x': {}}
     plotter._add_measured_values(values)
     assert list(values['x']['exp_data']) == [1.0, 2.0, 3.0]
+
+
+@pytest.mark.unit
+def test_each_constant_is_measured_against_its_own_value_after_a_series(tmp_path):
+    """The const arrays hold only the constant items: a series before two constants must not
+    shift which value and std each constant is drawn from (#1086)."""
+    plotter = _plotter(tmp_path, _StubEngine([1.0]), names=('s', 'a', 'b'),
+                       data_types=('series', 'constant', 'constant'), units=('dimensionless',) * 3)
+    plotter.obs_info['ground_truth_const'] = [10.0, 1000.0]
+    plotter.obs_info['std_const_vec'] = [1e-6, 1e-3]
+    values = {'s': {}, 'a': {}, 'b': {}}
+    plotter._add_measured_values(values)
+    assert np.mean(values['a']['exp_data']) == pytest.approx(10.0)
+    assert np.mean(values['b']['exp_data']) == pytest.approx(1000.0)
+    assert np.std(values['b']['exp_data']) < 1e-2
 
 
 # ---------------------------------------------------------------------------

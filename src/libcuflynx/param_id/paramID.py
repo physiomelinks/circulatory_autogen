@@ -1531,6 +1531,7 @@ class CVS0DParamID():
 
     def _add_measured_values(self, values):
         """Add the measured data each feature is answerable to, under 'exp_data'."""
+        const_idx = {o: c for c, o in enumerate(self.obs_info['const_idx_to_obs_idx'])}
         for obs_idx, name in enumerate(obs_item_labels(self.obs_info)):
             data_type = self.obs_info['data_types'][obs_idx]
             measured = values[name].setdefault('exp_data', [])
@@ -1543,8 +1544,8 @@ class CVS0DParamID():
                     measured.extend(np.asarray(params['data_points'], dtype=float))
                 else:
                     f = self._unit_factor(obs_idx)
-                    mean = self.obs_info['ground_truth_const'][obs_idx] / f
-                    std = self.obs_info['std_const_vec'][obs_idx] / f
+                    mean = self.obs_info['ground_truth_const'][const_idx[obs_idx]] / f
+                    std = self.obs_info['std_const_vec'][const_idx[obs_idx]] / f
                     if np.isfinite(mean):           # NaN: an item with no data
                         measured.extend(np.random.normal(mean, std, 20))
 
