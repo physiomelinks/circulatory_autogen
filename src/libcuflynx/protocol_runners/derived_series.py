@@ -251,8 +251,11 @@ class DerivedSeries:
                 f"derived series {entry['name']!r}: kwarg {val!r} is a state or a computed "
                 f"variable, which has no single value; pass it as an operand instead.")
         by_key = {self._key(name): value for name, value in param_values.items()}
+        runtime = getattr(self._sim_helper, 'python_derivations', None)
         if key in by_key:
             value = by_key[key]
+        elif runtime is not None and runtime.key(val) in runtime.outputs & runtime.values.keys():
+            value = runtime.values[runtime.key(val)]   # what the derivation gave, on every backend
         else:
             try:
                 value = self._sim_helper.get_init_param_vals([val])[0]
@@ -279,8 +282,9 @@ def current_param_values(protocol_info, exp_idx, sub_idx, id_param_names=None,
 
     ``symbol_of(name)``, when given, is a calibrated parameter's symbol (CasADi ``do_ad``) or
     None; a symbol stands in for the number so the gradient includes it. A ``null``
-    params_to_change value keeps the calibrated value (or symbol) of a calibrated name, else
-    takes ``null_values[key]``, the model's value (``protocol_executor.model_values``).
+    params_to_change value takes ``null_values[key]`` (``protocol_executor.derived_null_values``:
+    the model's value) when it has the key, else the name is left out: a calibrated name keeps its
+    value (or symbol), and a python derivation's output is read as the derived value.
     """
     values = {}
     for names, val in zip(id_param_names or [], id_param_vals if id_param_vals is not None
@@ -293,8 +297,8 @@ def current_param_values(protocol_info, exp_idx, sub_idx, id_param_names=None,
         for each in as_name_list(name):
             if value is not None:
                 values[each] = value
-            elif each not in values:
-                values[each] = (null_values or {}).get(name)
+            elif each not in values and name in (null_values or {}):
+                values[each] = null_values[name]
     return values
 
 

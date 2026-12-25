@@ -97,10 +97,12 @@ def toy_model(folder, backend, coupled, hoisted=False):
 
 
 def toy_param_id(folder, backend, coupled, calibrated, sim_times=((1.0,),), do_ad=False,
-                 hoisted=False, **protocol):
+                 hoisted=False, derived_series=None, extra_items=(),
+                 operation_funcs_external_path=None, **protocol):
     '''The calibration engine (``CVS0DParamID.param_id``) of the toy model: ``calibrated`` names
     its parameters, the mean of ``x`` over each sub-experiment is compared with 3 (std 0.5), and
-    ``protocol`` adds to protocol_info.'''
+    ``protocol`` adds to protocol_info; ``derived_series`` and ``extra_items`` (data items) add
+    to the obs_data.'''
     from libcuflynx.param_id.paramID import CVS0DParamID
     folder = os.path.join(str(folder), 'coupled' if coupled else 'python')
     os.makedirs(folder)
@@ -114,7 +116,8 @@ def toy_param_id(folder, backend, coupled, calibrated, sim_times=((1.0,),), do_a
         'obs.json': {'protocol_info': {'pre_times': [0.0] * len(sim_times),
                                        'sim_times': [list(times) for times in sim_times],
                                        'params_to_change': {}, **protocol},
-                     'data_items': items},
+                     'data_items': items + list(extra_items),
+                     **({'derived_series': derived_series} if derived_series else {})},
         'params.json': {'version': 1, 'params': [
             {'targets': [name], 'min': 0.01, 'max': 20.0, 'name_for_plotting': name}
             for name in calibrated]}}
@@ -126,7 +129,8 @@ def toy_param_id(folder, backend, coupled, calibrated, sim_times=((1.0,),), do_a
         params_for_id_path=os.path.join(folder, 'params.json'),
         param_id_obs_path=os.path.join(folder, 'obs.json'), sim_time=2.0, pre_time=0.0,
         solver_info={'solver': solver, **solver_info}, dt=0.01, do_ad=do_ad, DEBUG=False,
-        param_id_output_dir=folder, resources_dir=folder).param_id
+        param_id_output_dir=folder, resources_dir=folder,
+        operation_funcs_external_path=operation_funcs_external_path).param_id
 
 
 def costs(engine, *points):

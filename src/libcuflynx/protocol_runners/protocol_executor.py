@@ -55,6 +55,16 @@ def model_values(sim_helper, keys, id_param_names=None, id_param_vals=None):
     return vals
 
 
+def derived_null_values(sim_helper, null_values, id_param_names, id_param_vals):
+    """The ``null_values`` a derived series takes: none for a calibrated parameter, under any of
+    its names (its calibrated value, or CasADi symbol, stays), nor for a python derivation's
+    output (None in ``null_values``; the series reads the derived value)."""
+    calibrated = (values_by_variable(sim_helper, id_param_names, id_param_vals)
+                  if id_param_names is not None and id_param_vals is not None else {})
+    return {k: v for k, v in null_values.items()
+            if v is not None and variable_of(sim_helper, k) not in calibrated}
+
+
 def protocol_values(params_to_change, exp_idx, sub_idx, null_values):
     """Each params_to_change key's value in one sub-experiment, null replaced by
     ``null_values[key]``."""
@@ -262,6 +272,8 @@ class ProtocolExecutor:
             null_values = {}
             if nulls:
                 null_values = model_values(self.sim_helper, nulls, id_param_names, id_param_vals)
+            derived_nulls = derived_null_values(self.sim_helper, null_values, id_param_names,
+                                                id_param_vals)
             if id_param_names is not None and id_param_vals is not None:
                 self.sim_helper.set_param_vals(id_param_names, id_param_vals)
             self.sim_helper.reset_states()
@@ -313,7 +325,7 @@ class ProtocolExecutor:
                             current_param_values(
                                 protocol_info, exp_idx, sub_idx, id_param_names, id_param_vals,
                                 getattr(self.sim_helper, 'symbolic_param_value', None),
-                                null_values))
+                                derived_nulls))
                     except RunRejected as err:
                         print(f"[protocol] {err} (experiment {exp_idx}, "
                               f"sub-experiment {sub_idx})")
