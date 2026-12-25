@@ -5,6 +5,13 @@ next release; add to that section as you land a change.
 
 ## Unreleased
 
+### Fixed
+
+- **MCMC runs when a `frequency` item's `weight` or `phase_weight` is a list**, one per
+  frequency (#1021). It stopped at its first likelihood evaluation with `ValueError: setting an
+  array element with a sequence`. Each entry is now set to 1, and a 0 still leaves its frequency
+  out of the likelihood.
+
 ## 0.9.3 — 2026-12-26
 
 Fixes results that were wrong with no warning: CasADi calibrations, gradients and sensitivities,
