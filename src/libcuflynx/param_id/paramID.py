@@ -71,7 +71,7 @@ import csv
 import shutil
 from datetime import date, datetime
 # from skopt import gp_minimize, Optimizer
-from libcuflynx.derivations.runtime import fd_entries
+from libcuflynx.derivations.runtime import fd_entries, refuse_input_and_output
 from libcuflynx.parsers.PrimitiveParsers import (CSVFileParser, ObsAndParamDataParser, PARAM_ID_METHODS,
                                       PARAM_PRIOR_TYPES, prior_param_default,
                                       check_dt_solver_and_max_step)
@@ -2303,6 +2303,8 @@ class ParamID():
         # Resolve modifier baselines here and nowhere else: the helper exists and nothing has
         # written a parameter yet. Deriving them later would read values the optimiser had
         # already scaled, and theta would compound every iteration.
+        refuse_input_and_output(self.param_id_info,
+                                getattr(self.sim_helper, 'python_derivations', None))
         resolve_modifier_baselines(self.param_id_info, self.sim_helper)
 
         if self.sim_time is not None and self.pre_time is not None:
@@ -2546,6 +2548,8 @@ class ParamID():
         # that set it afterwards resolve here instead. Idempotent, and still before any
         # parameter has been written, which is the property that stops theta compounding.
         if getattr(self, 'sim_helper', None) is not None:
+            refuse_input_and_output(self.param_id_info,
+                                    getattr(self.sim_helper, 'python_derivations', None))
             resolve_modifier_baselines(self.param_id_info, self.sim_helper)
             apply_offline_pre_time(self.sim_helper, self.protocol_info, self.param_id_info,
                                    warm_up=False)

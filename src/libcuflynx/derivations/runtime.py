@@ -412,6 +412,30 @@ def attach_python_derivations(helper, model_path):
     return helper
 
 
+def refuse_input_and_output(param_id_info, runtime):
+    '''Raise CAInputError when params_for_id lists a parameter a python derivation of
+    ``runtime`` sets together with one the derivation reads to set it (also through another
+    derivation): the derivation would set the calibrated value again on every run.'''
+    if runtime is None:
+        return
+    given = {}
+    for names in param_id_info['param_names']:
+        for name in names if isinstance(names, (list, tuple)) else [names]:
+            given.setdefault(runtime.key(name), name)
+    clashes = []
+    for key, name in given.items():
+        if key in runtime.outputs:
+            readers = sorted(n for k, n in given.items()
+                             if k != key and key in runtime.downstream([n]))
+            if readers:
+                clashes.append(f"{name} (set by a python derivation from {', '.join(readers)})")
+    if clashes:
+        raise CAInputError(
+            'params_for_id calibrates a python derivation\'s output together with an input it is '
+            f"derived from: {'; '.join(clashes)}. Calibrate one of them: the input, with the "
+            'output derived from it, or the output, with the input left out of params_for_id.')
+
+
 def fd_entries(param_id_info, runtime):
     '''The indices of the params_for_id entries one of whose parameters a python derivation of
     ``runtime`` reads: their gradient is taken by finite differences.'''

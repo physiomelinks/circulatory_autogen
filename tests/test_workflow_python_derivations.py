@@ -202,3 +202,36 @@ def test_derived_model_values_takes_the_names_of_the_model(tmp_path, hoisted, k,
     assert derived_model_values(path, values) == {tau: 6.0}
     assert derived_model_values(path, values, keep=[tau]) == {}
     assert derived_model_values(path, {k: 3.0, tau: 2.0}) == {}
+
+
+K_AND_TAU = [{'targets': ['drv/k'], 'min': 0.5, 'max': 10.0, 'name_for_plotting': 'k'},
+             {'targets': ['cell/tau'], 'min': 0.5, 'max': 20.0, 'name_for_plotting': 'tau'}]
+K_SCALE = {'name': 'k_scale', 'modifies': ['drv/k'], 'modifier': 'scale', 'min': 0.1,
+           'max': 10.0, 'name_for_plotting': 'k_scale'}
+
+
+@pytest.mark.parametrize('entries, refused', [
+    (K_AND_TAU, True), ([K_SCALE, K_AND_TAU[1]], True),
+    (K_AND_TAU[:1], False), (K_AND_TAU[1:], False)], ids=['k+tau', 'k modifier+tau', 'k', 'tau'])
+def test_a_calibration_of_a_derivations_input_and_its_output_is_refused(workflow, tmp_path,
+                                                                         entries, refused):
+    """tau = k q: calibrating k and tau together is refused at setup (#1082), as the
+    derivation would set tau from k on every run; either one alone is calibrated."""
+    from libcuflynx.errors import CAInputError
+    from libcuflynx.param_id.paramID import CVS0DParamID
+    folder = os.path.dirname(workflow)
+    params = write(os.path.join(folder, 'both.json'), {'version': 1, 'params': entries})
+
+    def setup():
+        return CVS0DParamID(os.path.join(folder, 'toy.cellml'), 'cellml', 'CMA-ES', False, 'toy',
+                            params_for_id_path=params,
+                            param_id_obs_path=os.path.join(folder, 'obs.json'), dt=0.01,
+                            solver_info={'solver': 'CVODE_myokit', 'MaximumStep': 0.01},
+                            param_id_output_dir=str(tmp_path / 'out'), resources_dir=folder)
+
+    if refused:
+        with pytest.raises(CAInputError, match=r'cell/tau \(set by a python derivation from '
+                                               r'drv/k\)'):
+            setup()
+    else:
+        assert setup().param_id_info['param_names']
