@@ -25,6 +25,8 @@ import traceback
 from libcuflynx.utilities.utility_funcs import Normalise_class
 from libcuflynx.utilities.paths import default_param_id_output_dir, default_resources_dir
 from libcuflynx.solver_wrappers import get_simulation_helper
+from libcuflynx.protocol_runners.offline_warm_up import (
+    OFFLINE_PRE_TIME_INIT_STATE_ERROR, apply_offline_pre_time, params_that_set_initial_states)
 from libcuflynx.protocol_runners.protocol_executor import ProtocolExecutor
 from libcuflynx.parsers.PrimitiveParsers import scriptFunctionParser, cost_experiment_idxs
 from libcuflynx.param_id.held_entries import HeldEntries
@@ -1969,7 +1971,9 @@ class CVS0DParamID():
                             calibrated_model_name(self.file_name_prefix))
         self.calibrated_model_report = write_calibrated_model(
             cellml_path, engine.param_id_info, best, path, flatten=flatten, return_report=True,
-            derived={name: value for name, (value, _) in self.derived_values().items()})
+            derived=None if getattr(getattr(engine, 'sim_helper', None), 'python_derivations',
+                                    None) is None else
+            {name: value for name, (value, _) in self.derived_values().items()})
         if self._study_inp:
             cuflynx_study.update_study(self._study_inp)
         print(f'calibrated model saved in {path}')
@@ -2180,79 +2184,6 @@ def emulated_feature_labels(obs_info):
     """
     names = obs_item_names(obs_info)
     return [str(names[obs_idx]) for obs_idx in obs_info["const_idx_to_obs_idx"]]
-
-
-OFFLINE_PRE_TIME_INIT_STATE_ERROR = (
-    "varying initial state (quantity) requires doing it from the actual initial state, so "
-    "offline_pre_time can't be used. Reformulate to calibrate wrt a constant parameter rather "
-    "than a initial state if offline_pre_time is essential. e.g. rather than setting initial LV "
-    "volume, set the total volume and calculate the intial LV volume from that."
-)
-
-
-def params_that_set_initial_states(param_id_info, sim_helper):
-    """Calibration parameters that set a state's initial value.
-
-    These are incompatible with an offline warm-up: the offline pass freezes one state and
-    every evaluation restarts from it, so a parameter whose only role is to initialise a state
-    never enters the simulation at all. Its gradient is then exactly zero and it is silently
-    unrecoverable -- measured on 3compartment, q_lv_init's response to a 25% perturbation
-    drops from 8.49% to 0.0000% once an offline warm-up is used.
-
-    Detected two ways: a name that resolves to a state directly, and the ``<state>_init``
-    naming convention that ties a constant to a state's initial value (the convention the
-    python/CasADi/AADC backends already key on).
-    """
-    offenders = []
-    param_names = (param_id_info or {}).get('param_names') or []
-    resolve = getattr(sim_helper, '_resolve_name', None)
-    for name_or_list in param_names:
-        names = name_or_list if isinstance(name_or_list, (list, tuple)) else [name_or_list]
-        for name in names:
-            var_part = str(name).split('/')[-1]
-            if var_part.endswith('_init'):
-                offenders.append(str(name))
-                continue
-            if resolve is not None:
-                try:
-                    if resolve(name)[0] == 'state':
-                        offenders.append(str(name))
-                except Exception:
-                    pass
-    return offenders
-
-
-def apply_offline_pre_time(sim_helper, protocol_info, param_id_info, warm_up=True):
-    """Apply the protocol's ``offline_pre_time``: refuse calibration parameters that set a
-    state's initial value (OFFLINE_PRE_TIME_INIT_STATE_ERROR), then run the warm-up once.
-
-    The one place this happens, so every route applies it the same way: the constructors, the
-    setters that change the protocol or the parameters afterwards (``warm_up=False`` when only
-    the parameters changed: the guard is rechecked, the warm-up is not rerun), and Sobol SA.
-    Call it after ``sim_helper.set_protocol_info``: that binds the traced inputs the warm-up
-    holds at their first value, and the rebuild it does would discard the warm-up's state.
-
-    The warm-up runs ONCE and its end state is the initial condition of every evaluation's
-    pre_time + sim_time -- the speed-up offline_pre_time exists for. It is only sound because
-    of the guard: for every remaining parameter the frozen state is a constant with respect to
-    the parameters being fitted, so its sensitivity is zero and FSA/AD accumulate d/dp correctly
-    across the per-evaluation pre_time (issue #269). pre_time still runs per evaluation and must
-    be long enough for the trial parameters to re-settle from the warm start (issue #328).
-    """
-    offline_pre_time = (protocol_info or {}).get('offline_pre_time')
-    if offline_pre_time is None or float(offline_pre_time) <= 0:
-        # a protocol without one, set after a protocol with one: back to the initial values
-        clear = getattr(sim_helper, 'clear_offline_default_state', None)
-        if warm_up and clear is not None:
-            clear()
-        return
-    offenders = params_that_set_initial_states(param_id_info, sim_helper)
-    if offenders:
-        raise ValueError(
-            OFFLINE_PRE_TIME_INIT_STATE_ERROR
-            + f" Offending calibration parameter(s): {', '.join(offenders)}.")
-    if warm_up:
-        sim_helper.run_offline_pre_and_set_default_state(float(offline_pre_time))
 
 
 class ParamID():
@@ -4213,6 +4144,20 @@ A caller that steps through the segments in order does so inside
         gradient[entries] = fd[entries]
         return gradient
 
+    def _python_derivation_sensitivities(self, param_vals, sensitivities):
+        """``sensitivities`` (observable -> parameter -> derivative) with the columns a python
+        derivation of the model reads taken by central finite differences, as
+        ``_python_derivation_gradient`` does for the gradient."""
+        runtime = getattr(getattr(self, 'sim_helper', None), 'python_derivations', None)
+        entries = [] if runtime is None else fd_entries(self.param_id_info, runtime)
+        if entries:
+            fd = fd_backend.observable_feature_sensitivities(
+                self, param_vals, h=float(self._use_time_setting('fd_rel_step', 1e-3)),
+                entries=entries)
+            for observable, row in fd.items():
+                sensitivities[observable].update(row)
+        return sensitivities
+
     def _backend_gradient(self, param_vals):
         if self.emulates_features:
             # Finite differences on the emulator's own cost -- the same function get_cost
@@ -4300,6 +4245,9 @@ A caller that steps through the segments in order does so inside
           backend that runs a forward simulation, which is how AADC and the plain scipy
           backend get a local SA at all (issue #338). Costs 2M simulations for M parameters.
 
+        An analytic arm takes the parameters a python derivation reads by finite differences
+        (``_python_derivation_sensitivities``).
+
         ``fd_rel_step`` is the FD step, relative to each parameter, and is ignored by the
         analytic arms. It matters more than it looks: on Lotka-Volterra, moving it from
         1e-3 to 1e-2 changes a sensitivity coefficient by up to 48%, because `max` of an
@@ -4354,7 +4302,8 @@ A caller that steps through the segments in order does so inside
                 + "; ".join(missing) + ". Use 'AD' for casadi_python, or 'FD'.")
 
         if self.model_type == 'casadi_python':
-            return casadi_backend.get_observable_sensitivities(self, param_vals)
+            return self._python_derivation_sensitivities(
+                param_vals, casadi_backend.get_observable_sensitivities(self, param_vals))
         elif self.model_type == 'aadc_python':
             raise NotImplementedError(
                 "Local (derivative-based) sensitivity analysis is not yet implemented for the "
@@ -4362,7 +4311,8 @@ A caller that steps through the segments in order does so inside
                 "'casadi_python', or 'cellml' with solver 'CVODE_myokit', or global "
                 "Sobol SA (sa_options method 'sobol').")
         elif fsa_backend.gradient_available(self):
-            return fsa_backend.observable_feature_sensitivities(self, param_vals)
+            return self._python_derivation_sensitivities(
+                param_vals, fsa_backend.observable_feature_sensitivities(self, param_vals))
         else:
             raise NotImplementedError(
                 "Local (derivative-based) sensitivity analysis needs an analytic sensitivity "
@@ -4662,6 +4612,19 @@ def sample_with_checkpoints(sampler, initial_state, num_steps, save_chain, save_
     return checkpoints
 
 
+def _flat_weights(vec):
+    """``vec`` (one weight per data_item row) with every non-zero weight 1 and every zero kept.
+    A row's weight is a number, or a list with one weight per frequency, flattened entry by
+    entry; a vector with any list row comes back as an object array of rows."""
+    rows = [(np.asarray(w, dtype=float) != 0).astype(float) if np.ndim(w) else float(w != 0)
+            for w in vec]
+    if all(np.ndim(r) == 0 for r in rows):
+        return np.asarray(rows, dtype=float)
+    out = np.empty(len(rows), dtype=object)
+    out[:] = rows
+    return out
+
+
 class MCMC(ParamID):
     """
     Class for doing mcmc on simulated models
@@ -4804,12 +4767,12 @@ class MCMC(ParamID):
         vectors = super()._cost_weight_vectors(exp_idx, sub_idx)
         if not getattr(self, '_flatten_weights', True):
             return vectors
-        flattened = tuple(np.asarray(vec != 0, dtype=float) for vec in vectors)
+        flattened = tuple(_flat_weights(vec) for vec in vectors)
 
         if not getattr(self, '_warned_about_flattened_weights', False):
             for original, flat in zip(vectors, flattened):
-                original = np.asarray(original, dtype=float)
-                if original.size and not np.allclose(original, flat):
+                if any(not np.allclose(np.asarray(w, dtype=float), f)
+                       for w, f in zip(original, flat)):
                     print(
                         'WARNING: obs_data weights are ignored for UQ -- every feature entering '
                         'the likelihood is weighted 1. A weighted likelihood is not a posterior: '

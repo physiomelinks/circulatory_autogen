@@ -1,0 +1,204 @@
+"""A calibration workflow of a CellML model with python derivations, and every copy the package
+makes of such a model, run the derivations (#1055).
+
+The toy model's x obeys dx/dt = 1 - x/tau with x(0) = 1; ``f.py`` gives tau = k q (q = 2), and the
+file itself stores tau = 2. The obs_data's mean of x over 1 s is the one of k = 3.
+"""
+import json
+import os
+import shutil
+
+import numpy as np
+import pytest
+
+from derivation_toy import BACKENDS, DIMENSIONLESS, toy_model
+from libcuflynx.calibration_workflow import (load_workflow, pack_workflow,
+                                             run_calibration_workflow)
+from libcuflynx.calibration_workflow.generate import generate_cellml
+from libcuflynx.calibration_workflow.spec import CellMLModel
+from libcuflynx.derivations.runtime import derived_model_values, python_derivation_files
+from libcuflynx.protocol_runners import ProtocolRunner
+
+pytestmark = [pytest.mark.integration, pytest.mark.solver]
+
+MODEL_TYPES = {'cellml': 'myokit', 'python': 'solve_ivp', 'casadi_python': 'casadi'}
+
+
+def x_end(tau):
+    return tau + (1 - tau) * np.exp(-1 / tau)
+
+
+X_MEAN = 6 - 5 * 6 * (1 - np.exp(-1 / 6))   # tau = 6
+
+
+def run(path, backend='myokit', **values):
+    """x after 1 s of the model at ``path``, its parameters set to ``values`` (``drv__k=3``)."""
+    solver, model_type, solver_info = BACKENDS[backend]
+    runner = ProtocolRunner(str(path), solver=solver, model_type=model_type, inp_data_dict={
+        'dt': 0.01, 'solver_info': {'solver': solver, **solver_info}})
+    names = [name.replace('__', '/') for name in values]
+    _, results, _ = runner.run_protocols(
+        protocol_info={'pre_times': [0.0], 'sim_times': [[1.0]], 'params_to_change': {}},
+        id_param_names=[[n] for n in names] or None, id_param_vals=list(values.values()) or None,
+        result_variables=[['cell/x']])
+    return float(np.ravel(np.asarray(results[0][0], dtype=float))[-1])
+
+
+def write(path, document):
+    with open(path, 'w') as f:
+        json.dump(document, f)
+    return str(path)
+
+
+@pytest.fixture
+def model(tmp_path):
+    folder = tmp_path / 'model'
+    folder.mkdir()
+    return toy_model(folder, 'myokit', coupled=False)
+
+
+@pytest.fixture
+def workflow(model):
+    """The workflow file: ``fit`` calibrates k."""
+    folder = os.path.dirname(model)
+    write(os.path.join(folder, 'obs.json'), {
+        'protocol_info': {'pre_times': [0.0], 'sim_times': [[1.0]], 'params_to_change': {}},
+        'data_items': [{'data_item_name': 'x_mean', 'data_type': 'constant', 'operation': 'mean',
+                        'operands': ['cell/x'], 'unit': DIMENSIONLESS, 'weight': 1.0,
+                        'value': X_MEAN, 'std': 0.1, 'experiment_idx': 0, 'subexperiment_idx': 0,
+                        'plot_type': 'horizontal'}]})
+    write(os.path.join(folder, 'params.json'), {'version': 1, 'params': [
+        {'targets': ['drv/k'], 'min': 0.5, 'max': 10.0, 'name_for_plotting': 'k'}]})
+    target = {'cellml_model_path': 'toy.cellml'}
+    return write(os.path.join(folder, 'workflow.json'), {
+        'schema_version': 1, 'workflow_name': 'toy', 'target': target,
+        'settings': {'dt': 0.01, 'param_id_method': 'CMA-ES', 'solver_info': {'MaximumStep': 0.01},
+                     'optimiser_options': {'num_calls_to_function': 150, 'max_patience': 40,
+                                           'seed': 1, 'cost_type': 'gaussian_MLE'}},
+        'steps': [{'id': 'fit', 'model': target, 'obs_data': 'obs.json',
+                   'params_for_id': 'params.json'}]})
+
+
+def fitted_k(result):
+    k, = [r['value'] for r in result['merged_parameters'] if r.get('origin') != 'derived']
+    return k
+
+
+def add_step(workflow, **step):
+    with open(workflow) as f:
+        raw = json.load(f)
+    raw['steps'].append(step)
+    write(workflow, raw)
+
+
+def test_a_workflow_its_pack_and_its_stored_inputs_run_the_derivations(workflow, tmp_path):
+    out = str(tmp_path / 'out')
+    result = run_calibration_workflow(workflow, output_dir=out, write_calibrated=True)
+    assert fitted_k(result) == pytest.approx(3.0, rel=1e-2)
+    # the target with the fitted values, and the calibrated CellML, run at tau = k q
+    for path in (result['target_model']['model_path'], result['calibrated_model_file']):
+        assert run(path) == pytest.approx(x_end(6.0), rel=1e-2)
+        assert run(path, drv__k=2.0) == pytest.approx(x_end(4.0), rel=1e-3)
+    # each copy of the inputs runs without the folder they came from
+    packed = pack_workflow(workflow, str(tmp_path / 'pack'))['workflow']
+    stored, = [os.path.join(folder, name) for folder, _, names in os.walk(
+        os.path.join(out, 'inputs', 'workflows')) for name in names if 'workflow' in name]
+    shutil.move(os.path.dirname(workflow), str(tmp_path / 'moved'))
+    for i, copy in enumerate((packed, stored)):
+        again = run_calibration_workflow(copy, output_dir=str(tmp_path / f'again{i}'))
+        assert fitted_k(again) == pytest.approx(fitted_k(result), rel=1e-9)
+
+
+def test_a_sensitivity_step_runs_the_derivations(workflow, tmp_path):
+    with open(workflow) as f:
+        raw = json.load(f)
+    raw['steps'][0].update(kind='sensitivity', settings={
+        'sa_options': {'method': 'local', 'sample_type': 'local'}})
+    result = run_calibration_workflow(write(workflow, raw), output_dir=str(tmp_path / 'out'))
+    assert result['complete']
+    with open(tmp_path / 'out' / 'fit' / 'sensitivity' / 'local_sensitivity_signed.csv') as f:
+        value = float(f.read().split(',')[-1])
+    assert value == pytest.approx(0.2, rel=0.05)   # k acts only through the derivation
+
+
+@pytest.mark.parametrize('model_type', MODEL_TYPES)
+def test_every_model_type_runs_the_derivations(model, tmp_path, model_type):
+    if model_type == 'casadi_python':
+        pytest.importorskip('casadi')
+    generated = generate_cellml(CellMLModel(model, None), str(tmp_path / 'gen'), 'step', [
+        {'variable_name': 'drv/k', 'value': '3.0', 'units': DIMENSIONLESS,
+         'data_reference': 'a test'}], model_type)
+    assert run(generated['model_path'], MODEL_TYPES[model_type]) == pytest.approx(
+        x_end(6.0), rel=1e-3)
+
+
+@pytest.mark.parametrize('origin, tau', [(None, 5.0), ('set_by_hand', 5.0), ('derived', 2.0)])
+def test_a_value_a_step_calibrated_or_set_is_not_derived_again(model, tmp_path, origin, tau):
+    """tau is the derivation's output: only a value it derived itself is derived again."""
+    row = {'variable_name': 'cell/tau', 'value': '5.0', 'units': DIMENSIONLESS,
+           'data_reference': 'a test', **({'origin': origin} if origin else {})}
+    generated = generate_cellml(CellMLModel(model, None), str(tmp_path / 'gen'), 'step', [row])
+    assert run(generated['model_path']) == pytest.approx(x_end(tau), rel=1e-3)
+
+
+def test_a_set_step_of_a_derived_parameter_reaches_the_target(workflow, tmp_path):
+    add_step(workflow, id='hand', kind='set', set=[
+        {'parameter': 'cell/tau', 'value': 5.0, 'reason': 'a test'}])
+    result = run_calibration_workflow(workflow, output_dir=str(tmp_path / 'out'),
+                                      write_calibrated=True)
+    for path in (result['target_model']['model_path'], result['calibrated_model_file']):
+        assert run(path) == pytest.approx(x_end(5.0), rel=1e-3)
+
+
+def test_a_derived_value_listed_for_the_target_is_the_targets(workflow, tmp_path):
+    """The second step fits x_init with k at the model's 1, so its own tau is 2; the target has
+    the first step's k."""
+    folder = os.path.dirname(workflow)
+    with open(os.path.join(folder, 'params.json')) as f:
+        params = json.load(f)
+    params['params'][0].update(targets=['cell/x_init'], name_for_plotting='x0')
+    write(os.path.join(folder, 'params_x0.json'), params)
+    add_step(workflow, id='fit_x0', model={'cellml_model_path': 'toy.cellml'},
+             obs_data='obs.json', params_for_id='params_x0.json')
+    result = run_calibration_workflow(workflow, output_dir=str(tmp_path / 'out'),
+                                      write_calibrated=True)
+    merged = {r['host_name']: r['value'] for r in result['merged_parameters']}
+    assert merged['drv/k'] == pytest.approx(3.0, rel=1e-2)
+    assert merged['cell/tau'] == pytest.approx(2 * merged['drv/k'], rel=1e-9)
+    for path in (result['target_model']['parameters_path'], result['calibrated_parameters_file']):
+        with open(path) as f:
+            assert json.load(f)['cell']['tau']['value'] == pytest.approx(merged['cell/tau'])
+
+
+def test_an_edited_function_makes_the_steps_stale(model):
+    from libcuflynx.calibration_workflow.runner import cellml_digest
+    before = cellml_digest(model)
+    with open(os.path.join(os.path.dirname(model), 'f.py'), 'a') as f:
+        f.write('\n# edited\n')
+    assert cellml_digest(model) != before
+
+
+def test_a_stored_model_and_a_pipeline_bundle_have_the_derivations(model, tmp_path):
+    from libcuflynx.scripts.generate_pipeline_script import write_pipeline_bundle
+    from libcuflynx.utilities.cuflynx_study import store_input
+    work, bundle = tmp_path / 'work', tmp_path / 'bundle'
+    work.mkdir()
+    written = write_pipeline_bundle({'file_prefix': 'study', 'model_path': model,
+                                     'model_type': 'python'}, str(bundle))
+    folder = 'generated_models/study/'
+    assert {folder + 'toy_python_derivations.json', folder + 'study_python_derivations.json',
+            folder + 'f.py'} <= set(written)
+    stored = str(work / store_input(str(work), 'model', model))
+    for copy in (stored, str(bundle / folder / 'toy.cellml')):
+        assert len(python_derivation_files(copy)) == 2
+        assert run(copy, drv__k=3.0) == pytest.approx(x_end(6.0), rel=1e-3)
+
+
+@pytest.mark.parametrize('hoisted, k, q, tau', [(False, 'drv/k', 'drv/q', 'cell/tau'), (
+    True, 'parameters/k_drv', 'parameters/q_drv', 'parameters/tau_cell')])
+def test_derived_model_values_takes_the_names_of_the_model(tmp_path, hoisted, k, q, tau):
+    path = toy_model(tmp_path, 'myokit', coupled=False, hoisted=hoisted)
+    values = {k: 3.0, q: 2.0, tau: 2.0}
+    assert derived_model_values(path, values) == {tau: 6.0}
+    assert derived_model_values(path, values, keep=[tau]) == {}
+    assert derived_model_values(path, {k: 3.0, tau: 2.0}) == {}

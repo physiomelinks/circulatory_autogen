@@ -106,7 +106,9 @@ class SimulationHelper(ExperimentTimeMixin):
 
     def _store_constants_defaults(self):
         self.default_constants = [self.variables[i] for i in self.constant_indices]
-        self.default_state_inits = [s for s in self.states]
+        self.default_variables = list(self.variables)
+        self.loaded_states = list(self.states)  # never rewritten, unlike default_state_inits
+        self.default_state_inits = list(self.states)
 
     # ---- name resolution ----
     def _resolve_name(self, name: str):
@@ -146,6 +148,15 @@ class SimulationHelper(ExperimentTimeMixin):
         Returns:
             list: Initial value(s) for each requested parameter.
         """
+        return self._read_param_vals(param_names, self.states, self.variables)
+
+    def get_default_param_vals(self, param_names):
+        """The model's values as loaded, whatever set_param_vals has written since; same shape
+        as get_init_param_vals."""
+        return self._read_param_vals(param_names, self.loaded_states,
+                                     self.default_variables)
+
+    def _read_param_vals(self, param_names, states, variables):
         vals = []
         for name_or_list in param_names:
             if not isinstance(name_or_list, list):
@@ -154,9 +165,9 @@ class SimulationHelper(ExperimentTimeMixin):
             for name in name_or_list:
                 kind, idx = self._resolve_name(name)
                 if kind == "state":
-                    sub.append(self.states[idx])
+                    sub.append(states[idx])
                 elif kind == "var":
-                    sub.append(self.variables[idx])
+                    sub.append(variables[idx])
                 else:
                     raise ValueError(f"parameter name {name} not found in states or variables")
             vals.append(sub if len(sub) > 1 else sub[0])
@@ -218,23 +229,8 @@ class SimulationHelper(ExperimentTimeMixin):
                     set_states.add(idx_res)
                 elif kind == "var":
                     self.variables[idx_res] = val
-                    resolved_name = self.var_idx_to_name.get(idx_res, "")
-                    # If a constant follows the common "<state>_init" naming,
-                    # keep the corresponding state/default-init synchronized.
-                    # Use just the variable part (after '/') for the _init lookup.
-                    var_part = resolved_name.split("/")[-1] if "/" in resolved_name else resolved_name
-                    if change_states and var_part.endswith("_init"):
-                        state_var = var_part[:-5]
-                        # Try component/state_var first, then bare state_var
-                        state_idx = self.state_name_to_idx.get(state_var)
-                        if state_idx is None:
-                            for qname, sidx in self.state_name_to_idx.items():
-                                if (qname.split("/")[-1] if "/" in qname else qname) == state_var:
-                                    state_idx = sidx
-                                    break
-                        if state_idx is not None:
-                            self.states[state_idx] = val
-                            self.default_state_inits[state_idx] = val
+                    if change_states:
+                        self._set_states_initialised_by(idx_res, val, keep_states=set_states)
                 else:
                     raise ValueError(f"parameter name {name} not found in states or variables")
         if change_states:
@@ -429,7 +425,7 @@ class SimulationHelper(ExperimentTimeMixin):
                 fallback_kwargs = copy.deepcopy(original_kwargs)
                 fallback_kwargs["max_step"] = min(float(fallback_kwargs.get("max_step", self.dt)), self.dt)
                 self.solve_ivp_kwargs = fallback_kwargs
-                self._init_state()
+                self._restore_model_values()
                 self.update_times(self.dt, 0.0, offline_pre_time, 0.0)
                 success = self.run()
             finally:

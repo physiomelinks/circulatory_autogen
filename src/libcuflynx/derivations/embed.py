@@ -23,7 +23,8 @@ reads has been set (:mod:`.runtime`), so a calibration may vary its inputs. Its 
 and fixed constants (``{name, value, units}``) are parameters of the model as a CellML
 derivation's are, ``derivation_<name>/<symbol>``, valued by the parameters file, else the
 obs_data item (in its own units) or the constant's ``value``. It may not read the output of an
-embedded CellML derivation, which is not a parameter. Generation writes the generated model's
+embedded CellML derivation, which is not a parameter. The model holds the values the derivations give its
+parameters, and a component that names them (:data:`RUNTIME_MARK`). Generation writes the generated model's
 python derivations, with the names its parameters file gives their parameters, to
 ``<prefix>_python_derivations.json``
 (:data:`RUNTIME_SUFFIX`) with a copy of each function's file.
@@ -43,6 +44,7 @@ import shutil
 from dataclasses import dataclass, field
 
 import libcellml as lc
+import numpy as np
 
 from libcuflynx.derivations.cellml_method import (DerivationModelError, load_derivation_model,
                                                   units_factor)
@@ -50,8 +52,10 @@ from libcuflynx.derivations.core import (DERIVATIONS_SUFFIX, OWN_PREFIX, Derivat
                                          derivations_file_for, is_kept, is_series,
                                          load_derivations, load_obs_items, order_derivations,
                                          parameter_path, read_parameters, resolve_inputs)
-from libcuflynx.derivations.python_method import derivation_function, split_python_spec
+from libcuflynx.derivations.python_method import (derivation_function, evaluate_python,
+                                                  split_python_spec)
 from libcuflynx.errors import CAInputError
+from libcuflynx.generators.naming import make_identifier
 from libcuflynx.utilities import parameters_file as pf
 from libcuflynx.utilities.parameter_names import (LEVEL_SEPARATOR, check_instance_name,
                                                   flat_name, model_name)
@@ -62,9 +66,19 @@ COMPONENT_PREFIX = OWN_PREFIX
 GENERATED_DIR = 'derivations'
 #: a generated model's python derivations (:mod:`.runtime` reads it)
 RUNTIME_SUFFIX = '_python_derivations.json'
+#: the component of a generated model that names its python derivations, one constant each, so a
+#: copy of the model without the RUNTIME_SUFFIX file is refused (:mod:`.runtime`)
+RUNTIME_MARK = 'cuflynx_python_derivations'
 _CELLML_2_NS = 'http://www.cellml.org/cellml/2.0#'
 _CELLML_1_1_NS = 'http://www.cellml.org/cellml/1.1#'
 _IDENTIFIER = re.compile(r'[A-Za-z_][A-Za-z0-9_]*$')
+
+
+def read_only(values):
+    '''``values`` as a float array a derivation function cannot change: every call gets it.'''
+    array = np.asarray(values, dtype=np.float64)
+    array.setflags(write=False)
+    return array
 
 
 @dataclass
@@ -157,6 +171,42 @@ class EmbeddingPlan:
                 found.setdefault(units.name(), units)
         return found
 
+    def mark_xml(self):
+        '''The CellML 1.1 component :data:`RUNTIME_MARK`, with a constant named for each python
+        derivation; '' without any.'''
+        if not self.python:
+            return ''
+        names = sorted({make_identifier(p.folder) for p in self.python})
+        return (f'<component name="{RUNTIME_MARK}">\n'
+                + ''.join(f'<variable initial_value="1" name="{name}" units="dimensionless"/>\n'
+                          for name in names) + '</component>\n')
+
+    def python_values(self, values):
+        '''``{model name: value}`` of every parameter a python derivation sets, evaluated from
+        ``values`` (``{model name: value}`` of the model's parameters). A derivation that reads
+        a parameter with no number is left out, and so is one that reads its outputs.'''
+        known = {}
+        for name, value in values.items():
+            try:
+                known[name] = float(value)
+            except (TypeError, ValueError):
+                continue
+        found = {}
+        for p in self.python:
+            inputs = {s: known.get(model_name(ref)) for s, ref in p.inputs.items()}
+            outputs = {s: model_name(ref) for s, ref in p.outputs.items()}
+            if None in inputs.values():
+                for name in outputs.values():
+                    known.pop(name, None)
+                continue
+            inputs.update((s, {k: read_only(v) for k, v in data.items()})
+                          for s, data in p.series.items())
+            result = evaluate_python(p.derivation.spec, p.derivation.base_dir, inputs, p.units,
+                                     [*p.outputs, *p.kept])
+            for symbol, name in outputs.items():
+                found[name] = known[name] = result[symbol]
+        return found
+
     def write_generated(self, output_dir, prefix):
         '''Write into ``output_dir`` ``<prefix>_derivations.json`` with the embedded and python
         derivations of the host's file, each reading a copy of its files (a CellML model with
@@ -186,16 +236,44 @@ class EmbeddingPlan:
                     f.write('\n')
 
 
+def _global_or_path(name):
+    '''The parameters-file name ``name`` with ``global/X`` written ``X``: a global.'''
+    name = str(name)
+    return name[len(GLOBAL_PREFIX):] if name.startswith(GLOBAL_PREFIX) else name
+
+
 def _kind(name):
-    return 'constant' if '/' in str(name) else 'global_constant'
+    return 'constant' if '/' in _global_or_path(name) else 'global_constant'
 
 
 def _accept(accepted, name, component):
     '''Add the parameters-file name ``name`` to ``accepted`` (``host_model_names``' vessels).'''
     from libcuflynx.utilities.parameter_names import flat_name, split_path_name
+    name = _global_or_path(name)
     path, variable = split_path_name(name) if '/' in name else ([], name)
     vessel = flat_name(path) if path else component
     accepted.setdefault(vessel, {}).setdefault(variable, _kind(name))
+
+
+def _accept_derivation(accepted, derivation, component):
+    '''Add to ``accepted`` every parameter ``derivation`` reads or sets: names the parameters
+    file may hold.'''
+    for kind, ref in derivation.inputs.values():
+        if kind == 'parameter':
+            _accept(accepted, ref, component)
+    for ref in derivation.outputs.values():
+        _accept(accepted, ref, component)
+
+
+def unembedded_accepted(derivations_path):
+    '''``host_model_names``' vessels naming the parameters the derivations of
+    ``derivations_path`` read or set, for a model generated without them (a calibration
+    workflow's target): its parameters file may still hold them, and those no module has are
+    left out of the model.'''
+    accepted = {}
+    for d in load_derivations(derivations_path):
+        _accept_derivation(accepted, d, flat_name((COMPONENT_PREFIX + d.name,)))
+    return accepted
 
 
 def remove_generated(output_dir, prefix):
@@ -336,12 +414,7 @@ def plan_embedding(parameters_path, obs_data_path=None, library=(), require_obs=
     plan = EmbeddingPlan([])
     obs_items = None
     for d in derivations:
-        # every parameter a derivation reads or sets is a name the parameters file may hold
-        for kind, ref in d.inputs.values():
-            if kind == 'parameter':
-                _accept(plan.accepted, ref, component_of(d))
-        for ref in d.outputs.values():
-            _accept(plan.accepted, ref, component_of(d))
+        _accept_derivation(plan.accepted, d, component_of(d))
 
     def own_parameter(d, source, symbol, kind, ref, what, units, fixed_value):
         """The model name of the derivation's own parameter ``symbol`` (an obs_data input or a

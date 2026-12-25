@@ -163,19 +163,8 @@ def _check_initial_states(myokit_helper, opencor_helper, model_name):
         if state_var_names:
             try:
                 init_vals = opencor_helper.get_init_param_vals(state_var_names)
-                for var_name, init_val_list in zip(state_var_names, init_vals):
-                    if init_val_list and len(init_val_list) > 0:
-                        val = init_val_list[0] if isinstance(init_val_list, list) else init_val_list
-                        try:
-                            # Handle numpy arrays and other types
-                            if hasattr(val, 'item'):
-                                results["opencor_initial_states"][var_name] = float(val.item())
-                            elif isinstance(val, (int, float, np.number)):
-                                results["opencor_initial_states"][var_name] = float(val)
-                            else:
-                                results["opencor_initial_states"][var_name] = float(val)
-                        except (TypeError, ValueError, AttributeError):
-                            pass
+                for var_name, init_val in zip(state_var_names, init_vals):
+                    results["opencor_initial_states"][var_name] = float(init_val)
             except Exception as e:
                 print(f"Warning: Could not get libOpenCOR initial states: {e}")
     
@@ -319,7 +308,7 @@ def _check_python_family_initial_states(helpers, model_name, tolerance=0.01):
     ref_label = None
     if "CVODE_libopencor" in helpers:
         lo = helpers["CVODE_libopencor"]
-        for name, (val,) in zip(lo._states, lo.get_init_param_vals(lo._states)):
+        for name, val in zip(lo._states, lo.get_init_param_vals(lo._states)):
             ref_state_map[name] = float(val)
         ref_label = "CVODE_libopencor"
     elif "CVODE_myokit" in helpers:
@@ -806,10 +795,10 @@ def test_casadi_cvodes_integrates_the_output_grid_in_one_solve(
 
     # The per-step restart, integrated here as the reference.
     step = ca.integrator("step", "cvodes",
-                         {"x": h.states_symb, "p": h.variables_symb_integrator,
+                         {"x": h.states_symb, "p": h.variables_symb,
                           "ode": h.rates_symb},
                          0, dt, h._build_integrator_opts())
-    x0, p = h._x0_numeric(), h._integrator_p_numeric()
+    x0, p = h._x0_numeric(), ca.DM(h.variables)
     ref = np.array(ca.horzcat(ca.DM(x0), step.mapaccum(n_out)(x0=x0, p=p)["xf"]))
     scale = np.max(np.abs(ref), axis=1, keepdims=True)
     assert np.max(np.abs(h.state_traj_dm - ref) / scale) < 1e-5
