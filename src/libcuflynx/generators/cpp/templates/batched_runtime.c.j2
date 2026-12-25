@@ -733,16 +733,21 @@ static int bk_advance(const BkOptions *o, BkBlock *B)
             return BK_TOO_MANY_STEPS;
         if (h < o->h_min || B->tb + h == B->tb)
             return BK_STEP_TOO_SMALL;
+        double longest = fmin(1.1 * h, o->h_max);
+        int to_breakpoint = 0;
         if (B->n_traced) {
             double next = bk_next_breakpoint(B, B->tb);   /* end the step on the trace's next breakpoint */
-            if (B->tb + h > next)
+            longest = fmin(longest, next - B->tb);
+            to_breakpoint = B->tb + h >= next;
+            if (to_breakpoint)
                 h = next - B->tb;
         }
         double wanted = h, rest = B->t_stop - B->tb;
-        if (rest <= 1.1 * h)
-            h = rest;                /* end on t_stop, stretching the step by up to 10% to get there */
-        else if (rest <= 2.2 * h)
-            h = 0.5 * rest;          /* two equal steps to t_stop rather than a step and a sliver */
+        if (rest <= longest * (1.0 + 1e-9))
+            h = rest;                /* end on t_stop, stretching the step by up to 10%, within h_max and the breakpoint */
+        else if (isfinite(rest) && !to_breakpoint)
+            h = rest / ceil((1.0 - 1e-9) * rest / h);   /* equal steps to t_stop, which share their factors, none
+                                                           longer than the error control asks for */
         double a = bk_try_step(o, B, h);
         if (a == 0.0) {
             B->rejected++;
@@ -775,12 +780,14 @@ static int bk_advance(const BkOptions *o, BkBlock *B)
         B->jacobian_age++;
         double grow = err > 0.0 ? fmin(4.0, 0.9 * pow(err, -1.0 / (order + 1.0))) : 4.0;
         int after_rejection = B->rejected_last;
-        if (after_rejection || (grow >= 1.0 && grow <= 1.2))
-            grow = fmin(grow, 1.0);  /* h, and so the factors, kept unless it can grow by more than 20% */
+        if (after_rejection)
+            grow = fmin(grow, 1.0);
+        double next = h * grow;
+        if (!after_rejection && next <= 1.2 * wanted && (next >= wanted || grow >= 1.0))
+            next = wanted;           /* the size, and so the factors, kept unless it can grow by more than 20%; a
+                                        step resized for t_stop does not resize the next */
         B->rejected_last = 0;
-        B->h = fmin(h * grow, o->h_max);
-        if (h < wanted && !after_rejection && grow >= 1.0 && B->h < wanted)
-            B->h = wanted;           /* a step cut short for t_stop does not shrink the next */
+        B->h = fmin(next, o->h_max);
         return BK_OK;
     }
 }
