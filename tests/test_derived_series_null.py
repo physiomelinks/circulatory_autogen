@@ -133,9 +133,9 @@ def test_a_python_derivations_output_is_the_derived_value(tmp_path, backend, nul
 @pytest.mark.integration
 @pytest.mark.parametrize('protocol', [{}, {'params_to_change': {'drv/k': [[None]]}}])
 def test_do_ad_follows_a_kwarg_derived_from_a_calibrated_parameter(tmp_path, protocol):
-    # tau = k q is a python derivation read by a derived series: under do_ad the graph holds
-    # tau as a number, so it is rebuilt at each k, and the cost and its gradient (finite
-    # differences for k) are those without do_ad (#1080)
+    # tau = k q is a python derivation read by a derived series: CasADi's graph (get_cost, with
+    # or without do_ad) holds tau as a number, so it is rebuilt at each k, and the cost and its
+    # gradient (finite differences for k) are those of the numeric run (#1080)
     derived = [{'name': 'd', 'operation': 'scaled', 'operands': ['cell/x'],
                 'operation_kwargs': {'w': 'cell/tau'}}]
     item = {'data_item_name': 'd_mean', 'data_type': 'constant', 'operation': 'mean',
@@ -150,8 +150,9 @@ def test_do_ad_follows_a_kwarg_derived_from_a_calibrated_parameter(tmp_path, pro
         return float(np.ravel(_quiet(getattr(engine, get), np.array([k])))[0])
 
     for k in (1.25, 0.6, 2.0):
-        assert cost(ad, 'get_cost', k) == pytest.approx(cost(num, 'get_cost_from_params', k),
-                                                        rel=1e-6)
+        want = cost(num, 'get_cost_from_params', k)
+        assert cost(ad, 'get_cost', k) == pytest.approx(want, rel=1e-6)
+        assert cost(num, 'get_cost', k) == pytest.approx(want, rel=1e-6)
     h = 1e-5
     fd = (cost(num, 'get_cost_from_params', 1.25 + h)
           - cost(num, 'get_cost_from_params', 1.25 - h)) / (2 * h)
