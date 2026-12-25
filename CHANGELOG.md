@@ -12,10 +12,12 @@ next release; add to that section as you land a change.
   `get_init_param_vals` of the libOpenCOR helper now gives a number for a name and a list for a
   list of names, as the other solvers do.
 - **`modify_params_and_run_and_get_results` with relative factors scales the value as loaded**
-  on `CVODE_myokit`, `CVODE_libopencor` and the batched C solvers (#1084). On `CVODE_libopencor`
-  it scaled the value the previous call or `set_param_vals` had left, so repeated calls on one
-  helper gave different results. A grouped row now scales each of its members; before, it
-  stopped with a `TypeError` on every solver.
+  on `CVODE_myokit`, `CVODE_libopencor` and the batched C solvers (#1084). On `CVODE_libopencor`,
+  and on the batched C solvers for an initial state, it scaled the value the previous call or
+  `set_param_vals` had left, so repeated calls on one helper gave different results. After an
+  `offline_pre_time` warm-up, a factor on a state now scales its loaded initial value, not the
+  warmed-up one. A grouped row now scales each of its members; before, it stopped with a
+  `TypeError` on every solver.
 
 ## 0.9.3 — 2026-12-26
 

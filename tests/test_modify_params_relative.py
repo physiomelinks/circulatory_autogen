@@ -55,3 +55,9 @@ def test_a_grouped_row_scales_each_member(helper):
     # u loads as 1 and a as 1: a factor of 0.5 on the row sets both to 0.5.
     assert _run(helper, [['tank/u', 'tank/a']], [0.5]) == pytest.approx(mean_y(0.5, a=0.5),
                                                                        rel=1e-6)
+
+
+def test_repeated_calls_on_an_initial_state_scale_its_loaded_value(helper):
+    # x loads as 2: a factor of 0.5 starts every run from x = 1, the steady state for u = 1.
+    for _ in range(3):
+        assert _run(helper, ['tank/x'], [0.5]) == pytest.approx(mean_y(1.0, x0=1.0), rel=1e-6)
