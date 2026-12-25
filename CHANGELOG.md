@@ -7,6 +7,10 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- **Models with Python derivations load on `CVODE_libopencor`** (#1043). Loading one stopped
+  with `TypeError: float() argument must be a string or a real number, not 'list'`.
+  `get_init_param_vals` of the libOpenCOR helper now gives a number for a name and a list for a
+  list of names, as the other solvers do.
 - **MCMC runs when a `frequency` item's `weight` or `phase_weight` is a list**, one per
   frequency (#1021). It stopped at its first likelihood evaluation with `ValueError: setting an
   array element with a sequence`. Each entry is now set to 1, and a 0 still leaves its frequency
