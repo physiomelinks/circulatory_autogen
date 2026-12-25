@@ -444,8 +444,8 @@ class sobol_SA():
 
     def _prepare_helper(self, helper, warm_up=True):
         """Resolve the modifiers' baselines, then apply the protocol's offline_pre_time and its
-        guard, as param_id does. Called before any sample writes a parameter, so a modifier
-        scales the model's own value."""
+        guard, as param_id does. The baselines come from the model's defaults, so a modifier
+        scales the model's own value even after samples have written parameters."""
         from libcuflynx.protocol_runners.offline_warm_up import apply_offline_pre_time
         param_id_info = getattr(self, 'param_id_info', None)
         resolve_modifier_baselines(param_id_info, helper)
