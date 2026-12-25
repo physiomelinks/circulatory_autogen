@@ -5,6 +5,16 @@ next release; add to that section as you land a change.
 
 ## Unreleased
 
+## 0.9.3 — 2026-12-26
+
+Fixes results that were wrong with no warning: CasADi calibrations, gradients and sensitivities,
+workflows and generated models with Python derivations, and `ProtocolRunner` runs that kept an
+earlier run's values or skipped `offline_pre_time`. Rerun the calibrations each entry under
+*Results that change* names. Models now build offline and on Windows without long paths, and
+module CellML files that failed to generate now do. No input format, dependency or
+minimum-Python changes (Python >=3.10; `[emulation]` and `[all]` need <3.13). CUFLynx 0.8.0 pins
+it.
+
 ### Results that change
 
 - **A `ProtocolRunner` used for more than one protocol kept what an earlier run set**, with no
@@ -16,13 +26,13 @@ next release; add to that section as you land a change.
   earlier protocol gave that input also kept the earlier warm-up. Calibration was right. Rerun
   protocols that shared a runner (#1053).
 - **A calibration or sensitivity workflow of a CellML model with Python derivations ran on the
-  model's stored values, with no warning.** The workflow's copy of the model left the derivations'
-  files behind, so a calibrated parameter that a derivation reads did nothing. The files now go
-  with every copy: each step's and the target's model, `<model>_calibrated.cellml`, a packed
-  workflow and a run's stored inputs, a pipeline bundle, and a model `store_input` stores. A value
-  that a step calibrated or set is not derived again, as in a module array, and editing a
-  derivation's function makes the workflow's steps stale. The target's parameters list each
-  derived value at every step's values together. Run such a workflow again (#1055).
+  model's stored values, with no warning,** in 0.9.0 to 0.9.2. The workflow's copy of the model left
+  the derivations' files behind, so a calibrated parameter that a derivation reads did nothing. The
+  files now go with every copy: each step's and the target's model, `<model>_calibrated.cellml`, a
+  packed workflow and a run's stored inputs, a pipeline bundle, and a model `store_input` stores. A
+  value that a step calibrated or set is not derived again, as in a module array, and editing a
+  derivation's function makes the workflow's steps stale. The target's parameters list each derived
+  value at every step's values together. Run such a workflow again (#1055).
 - **`ProtocolRunner` ignored `offline_pre_time`**, with no warning, so a protocol run (a plot in
   CUFLynx, `run_prediction_items`, a sweep) started from the model's initial values where the
   calibration started from the warm-up's end state, and showed another cost. It now runs the
@@ -104,6 +114,10 @@ next release; add to that section as you land a change.
   value of experiment 0. The two solvers calibrated from different states and gave different
   costs. Rerun a `casadi_integrator` calibration that has both a warm-up and a trace. On
   `CVODE_myokit`, a warm-up no longer fails when that first value is `null` (#1052).
+- A Python derivation's input or output may be named as the generated model names it
+  (`parameters/k_derivation_C_T`, `parameters_global/G`) in `set_param_vals`, `params_to_change`
+  and `params_for_id`. Before, setting an input by that name did not run the derivation, with no
+  warning: the model kept the output's old value.
 
 ### Fixed
 
@@ -142,10 +156,6 @@ next release; add to that section as you land a change.
   every `null` after the first sub-experiment on CasADi, whose outputs hold a constant for the
   first one only. For your own figure functions, `model_params` of the `best_fit` input now
   holds a list per parameter, one value per sub-experiment (None where it is not known).
-- A Python derivation's input or output may be named as the generated model names it
-  (`parameters/k_derivation_C_T`, `parameters_global/G`) in `set_param_vals`, `params_to_change`
-  and `params_for_id`. Before, setting an input by that name did not run the derivation, with no
-  warning: the model kept the output's old value.
 - A parameter with a `modifier` can be calibrated with the `solve_ivp`, `CVODE_libopencor` and
   AADC solvers, which refused it.
 - Generation failed with `UnboundLocalError` for a module whose CellML file has a comment
@@ -155,22 +165,6 @@ next release; add to that section as you land a change.
   `cmeta:id`), on the next line or in single quotes was not copied into the generated model,
   so generation failed with "requires component named ... which cannot be found" (#955).
   A component is now found by its start tag wherever `name` stands.
-
-## 0.9.2 — 2026-12-23
-
-Fixes two calibration errors that gave wrong results with no warning. No input format,
-dependency or minimum-Python changes (Python >=3.10; `[emulation]` and `[all]` need <3.13).
-Pairs with CUFLynx 0.8.0, which pins it.
-
-### Results that change
-
-- CasADi calibrations whose sub-experiments set different `params_to_change` values now
-  evaluate each sub-experiment at its own values, so their cost, gradient and best fit change.
-- In a model CA generated and PhLynx sent back, `<instance>/<param>` now sets that instance's
-  parameter, where before it failed or set another instance's.
-
-### Fixed
-
 - **A model builds offline from a module library you give, on first use.** With an empty cache
   and no network, building a model failed with "could not download module library" even when
   `module_library_dirs` or `external_modules_dir` named a library. It now warns
@@ -192,6 +186,33 @@ Pairs with CUFLynx 0.8.0, which pins it.
   module library. It reads no modules, but resolving it looked up the pinned physiome-modules
   release, so with an empty cache and no network it failed with "could not download". It now
   never asks for the release.
+
+### Known limits
+
+- Setting a Python derivation's input and its output in the same call uses the output's value
+  only when the input did not change in that call; otherwise the derivation overwrites it (#985).
+- `plot_outputs()` stops with an error after a CasADi fit with two sub-experiments per
+  experiment. The fit and its cost are right (#1040).
+- A model with Python derivations does not load on `CVODE_libopencor` (`TypeError` in
+  `attach_python_derivations`) (#1043).
+- Plots spread a recorded series that is shorter than the run over the whole run, and show a
+  wrong percent error when `obs_dt` differs from `dt`. The calibration cost is not affected
+  (#1070).
+
+## 0.9.2 — 2026-12-23
+
+Fixes two calibration errors that gave wrong results with no warning. No input format,
+dependency or minimum-Python changes (Python >=3.10; `[emulation]` and `[all]` need <3.13).
+
+### Results that change
+
+- CasADi calibrations whose sub-experiments set different `params_to_change` values now
+  evaluate each sub-experiment at its own values, so their cost, gradient and best fit change.
+- In a model CA generated and PhLynx sent back, `<instance>/<param>` now sets that instance's
+  parameter, where before it failed or set another instance's.
+
+### Fixed
+
 - CasADi calibrations (`casadi_python`, with `do_ad` or a gradient optimiser) evaluated every
   sub-experiment at the last sub-experiment's `params_to_change` values when they differed
   between sub-experiments, giving a wrong cost and gradient with no warning. Each
