@@ -136,7 +136,7 @@ def refuse_multi_segment_protocol(protocol_info):
             f'single-experiment obs_data, or turn off do_ad.')
 
 
-def prepare_first_segment(sim_helper, protocol_info):
+def prepare_first_segment(sim_helper, protocol_info, id_param_names=None, id_param_vals=None):
     """Put the helper at the start of the segment the AADC gradient integrates (#267).
 
     Every AADC gradient path reads the horizon (``pre_steps``/``n_steps``), the initial state
@@ -147,6 +147,8 @@ def prepare_first_segment(sim_helper, protocol_info):
     instead of 500 on Lotka-Volterra with offline_pre_time 1.3 s and sim_time 5 s), and after a
     forward run the defaults without params_to_change. Same steps as ProtocolExecutor, for the
     one cost experiment's first segment; a protocol without times (hand-built) is left alone.
+    A null params_to_change value is the model's value, or the calibrated one in
+    ``id_param_vals``.
     """
     if not protocol_info or not protocol_info.get('sim_times') or \
             protocol_info.get('pre_times') is None:
@@ -158,8 +160,12 @@ def prepare_first_segment(sim_helper, protocol_info):
                             float(protocol_info['pre_times'][exp_idx]))
     params_to_change = protocol_info.get('params_to_change') or {}
     if params_to_change:
+        from libcuflynx.protocol_runners.protocol_executor import (
+            model_values, null_keys, protocol_values)
+        nulls = model_values(sim_helper, null_keys(params_to_change), id_param_names,
+                             id_param_vals)
         sim_helper.set_param_vals(list(params_to_change.keys()),
-                                  [params_to_change[k][exp_idx][0] for k in params_to_change],
+                                  protocol_values(params_to_change, exp_idx, 0, nulls),
                                   change_states=True)
 
 
@@ -194,7 +200,8 @@ def cost_and_grad(pid, param_vals):
             param_names.append(pn)
 
     pid.sim_helper.set_param_vals(param_names_raw, param_vals)
-    prepare_first_segment(pid.sim_helper, getattr(pid, 'protocol_info', None))
+    prepare_first_segment(pid.sim_helper, getattr(pid, 'protocol_info', None), param_names_raw,
+                          param_vals)
     pid.sim_helper._ad_param_names = list(param_names)
 
     ad_indices = []

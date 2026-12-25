@@ -5,15 +5,159 @@ next release; add to that section as you land a change.
 
 ## Unreleased
 
-## 0.9.3 — 2026-12-24
+## 0.9.3 — 2026-12-26
 
-Fixes CasADi calibrations that gave wrong results with no warning. Models now build offline and on
-Windows without long paths, and module CellML files that failed to generate now do. No input
-format, dependency or minimum-Python changes (Python >=3.10; `[emulation]` and `[all]` need
-<3.13). CUFLynx 0.8.0 pins it.
+Fixes results that were wrong with no warning: CasADi calibrations, gradients and sensitivities,
+workflows and generated models with Python derivations, and `ProtocolRunner` runs that kept an
+earlier run's values or skipped `offline_pre_time`. Rerun the calibrations each entry under
+*Results that change* names. Models now build offline and on Windows without long paths, and
+module CellML files that failed to generate now do. No input format, dependency or
+minimum-Python changes (Python >=3.10; `[emulation]` and `[all]` need <3.13). CUFLynx 0.8.0 pins
+it.
+
+### Results that change
+
+- **A `ProtocolRunner` used for more than one protocol kept what an earlier run set**, with no
+  warning, on `CVODE_myokit` and `CVODE_libopencor`: a constant of `params_to_change` or a value
+  of `id_param_vals` stayed set in a later run that did not name it, and on `CVODE_myokit` a
+  traced input stayed bound to its trace. On every solver, a run that stopped with an error left
+  its parameters and initial states set. Each run now starts from the model file's values, as on
+  a new runner. On `casadi_integrator`, a protocol whose traced input started at the number an
+  earlier protocol gave that input also kept the earlier warm-up. Calibration was right. Rerun
+  protocols that shared a runner (#1053).
+- **A calibration or sensitivity workflow of a CellML model with Python derivations ran on the
+  model's stored values, with no warning,** in 0.9.0 to 0.9.2. The workflow's copy of the model left
+  the derivations' files behind, so a calibrated parameter that a derivation reads did nothing. The
+  files now go with every copy: each step's and the target's model, `<model>_calibrated.cellml`, a
+  packed workflow and a run's stored inputs, a pipeline bundle, and a model `store_input` stores. A
+  value that a step calibrated or set is not derived again, as in a module array, and editing a
+  derivation's function makes the workflow's steps stale. The target's parameters list each derived
+  value at every step's values together. Run such a workflow again (#1055).
+- **`ProtocolRunner` ignored `offline_pre_time`**, with no warning, so a protocol run (a plot in
+  CUFLynx, `run_prediction_items`, a sweep) started from the model's initial values where the
+  calibration started from the warm-up's end state, and showed another cost. It now runs the
+  warm-up once per protocol, at the model file's values, as calibration does, and refuses it in
+  the same cases: a run that sets a state's initial value, and external models (#1048).
+- **`null` in `params_to_change` ignored the calibrated value when `params_for_id` names the
+  parameter differently**, such as `global/G` and `parameters_global/G`: the calibrated parameter
+  did nothing where it is null, with no warning. Every name of a parameter now counts as that
+  parameter, also in the pooled output figure and in the check that refuses a Myokit FSA
+  gradient of a calibrated parameter set to a number (#1046). That figure also places a null
+  parameter calibrated by a modifier at the modified value, not at the modifier's.
+- **A repeated run on one CasADi simulation helper was wrong.** After `reset_and_clear()` and
+  `update_times()`, the next run started from the last run's end state instead of the model's
+  initial state, with no warning. Plain runs without a protocol were affected, such as CUFLynx's
+  live plot with the CasADi solver. Runs with a protocol and calibrations were right (#1044).
+- **A generated model with Python derivations ran on the parameters file's values, with no
+  warning, when it was opened without its `<prefix>_python_derivations.json`** (a copy of the
+  `.cellml` alone, or `<prefix>_flat.cellml` even with the file beside it). Such a model now names
+  its Python derivations and is refused without their files; the flattened model runs them; and
+  the `.cellml` holds the derived values. Generate the model again, and rerun results from a copy.
+  `derivations.runtime.python_derivation_files` lists the files a copy needs and
+  `copy_python_derivations` copies them; an OMEX archive's are extracted with its model (#1036).
+- `casadi_python` with `do_ad: true`: the cost and gradient of a parameter that a python
+  derivation reads were wrong (the gradient was 0, so a gradient calibration did not move the
+  parameter), and so were its observable sensitivities, on `CVODE_myokit` (FSA) too, which local
+  sensitivity analysis and the Laplace approximation use. The derived value now follows the
+  calibrated ones, and those sensitivities are taken by finite differences. Rerun such an
+  analysis (#1030).
+- With a CasADi model, `get_cost_from_params` returned `nan` once the same engine had computed a
+  gradient or `get_cost` (#980). It now returns the simulated cost. Gradient-based calibrations
+  take theirs from `get_cost`, which was right.
+- On the `solve_ivp`, `casadi_python` and `aadc_python` backends, a python derivation's output
+  went back to the parameters file's stored value after each experiment, so every cost after the
+  first could be wrong, with no warning. It now keeps the derived value. Rerun a calibration,
+  sensitivity analysis or MCMC on these backends that calibrates an input of a python derivation,
+  or sets one with `params_to_change`. `CVODE_myokit` and the batched C solvers were right
+  (#1028).
+- **Laplace uncertainties and local sensitivities from CasADi (`AD`) were wrong when the
+  data comes from several sub-experiments; run them again.** Every observable got the
+  sensitivities of the last sub-experiment. Costs, gradients and best fits were right (#970).
+- **`local_sensitivity_relative.csv` and `local_sensitivity_signed.csv` were wrong with every
+  solver when the data comes from several experiments or sub-experiments; run them again.**
+  Every observable was divided by its value in the first sub-experiment instead of its own
+  (#970).
+- A calibration workflow's target, and the step's result, now hold the values the step's own
+  CellML derivations give at the best fit, as they did for Python derivations. Before, the
+  target kept the parameters file's stored value, so it was not the fitted model.
+- `cuflynx-derive` gives an obs_data input the parameters file's `derivation_<name>/<input>`
+  value when the file has one, as the generated model does.
+- In a chain of derivations, a derivation reading a parameter that the parameters file keeps
+  (origin `calibrated` or `set_by_hand`) now reads the kept value, as the generated model does.
+  Before, `cuflynx-derive` and a workflow's target used the value the earlier derivation
+  calculated. Re-run `cuflynx-derive` if a derivation of yours reads the output of another
+  derivation that you calibrated or set by hand; other derived values do not change (#954).
+- A model's own CellML derivation that reads a global written `global/X` now reads its value,
+  so the derivation's outputs and the best fit change.
+- On `solve_ivp` and `casadi_integrator`, calibrating or setting the constant that initialises a
+  state now moves that state whatever the constant is called. Before, `solve_ivp` needed the name
+  `<state>_init`, and CasADi a name containing "init", a constant no rate reads, and only one state
+  started by it; otherwise the state kept its old start with no warning, so the cost, gradient and
+  best fit were wrong (#965).
+- On `solve_ivp`, `casadi_integrator`, `CVODE_libopencor` and AADC, a state set in
+  `params_to_change` beside the constant that initialises it keeps its own value, or the loaded
+  one for `null`, in either order. Before, the one listed last won (#966).
+- CasADi's cost and gradient with `offline_pre_time` start from the warm-up's end state after
+  every reset; a later evaluation could start from the model's initial constants instead (#965).
+- **CasADi calibrations whose `params_to_change` sets a state were wrong; run them again.** With
+  `casadi_python` and `do_ad: true`, the runs did not start from the values given for the state,
+  so the cost, gradient and best fit were wrong (#962). Other
+  solvers and `do_ad: false` were right for a state set this way. Setting the constant that
+  initialises the state instead was right only for some constants, as described above (#965).
+- **CasADi calibrations with a grouped row were wrong; run them again.** This affects
+  `casadi_python` with `do_ad: true` and a `params_for_id` row that names several parameters for
+  one value, in 0.3.0 to 0.9.2 (#961). From the second evaluation on, the cost, its gradient and the
+  observable sensitivities used wrong values for some parameters, so the best fit and its
+  reported cost were wrong. Modifiers, other solvers and `do_ad: false` were right.
+- **With a CasADi model, the `offline_pre_time` warm-up ignored a traced input's first value**, with
+  no warning: the input kept the model's own value, where `CVODE_myokit` holds it at the first
+  value of experiment 0. The two solvers calibrated from different states and gave different
+  costs. Rerun a `casadi_integrator` calibration that has both a warm-up and a trace. On
+  `CVODE_myokit`, a warm-up no longer fails when that first value is `null` (#1052).
+- A Python derivation's input or output may be named as the generated model names it
+  (`parameters/k_derivation_C_T`, `parameters_global/G`) in `set_param_vals`, `params_to_change`
+  and `params_for_id`. Before, setting an input by that name did not run the derivation, with no
+  warning: the model kept the output's old value.
 
 ### Fixed
 
+- A calibration or protocol run with `offline_pre_time` on `BE_batched_c` or `CVODES_batched_c`
+  now stops with a message that names the solver and says to use `pre_times`. Before, it stopped
+  with an `AttributeError` (#1054).
+- `params_to_change` giving a protocol trace to a parameter that a python derivation reads is now
+  refused, naming the derivation. Before, the derivation's output silently stayed at its last
+  value, so the costs were wrong; write such a derivation as a CellML derivation (#1029).
+- A calibration workflow's target was generated with the stored value of a parameter a CellML
+  derivation sets, not the value at the best fit, and its generation failed when the
+  parameters file gave a derivation's own parameter (`derivation_<name>/<symbol>`). The
+  target now gets the derived values, and leaves out the derivations' own parameters and a
+  global that only a derivation reads. A derivation reading a Python derivation's output, or a
+  global only another derivation sets, now gets that value, and a target value that cannot be
+  derived stops the workflow instead of keeping the stored one. A derivation reading a value
+  that a module library's derivation gives reads it from the step's calibrated model, so the
+  target gets the fitted model's value; before, the workflow stopped after the fit (#950).
+- A CellML derivation in a model's own derivations file that read a global constant written
+  `{"parameter": "global/X"}` got no value for it, and the calibration went on as if its
+  output were 0 with no error. `global/X` and `X` now both name the global (#949).
+- A derivation input naming a parameter that no module of the model has and the parameters
+  file does not give is now refused when the model is generated, naming it, instead of
+  failing later as an unset value (#949).
+- **`null` in `params_to_change` is the parameter's own value**: the model's, or the calibrated
+  value when the parameter is calibrated or passed to the run, whatever an earlier run or
+  `set_param_vals` wrote. On a parameter a Python derivation sets it is the value the
+  derivation gives in that sub-experiment. On a state it is the starting value in the model file, even when the
+  constant that sets that start is changed or calibrated. Before, a `null` entry stopped the run
+  with an error on every backend. The `CVODE_myokit` sensitivity (FSA) gradient now refuses a
+  calibrated parameter that `params_to_change` sets to a number, where it gave a wrong, non-zero
+  gradient. AADC's forward run still does not carry the state across sub-experiments (#943).
+- A calibration workflow's pooled best-fit figure puts a `null` of `params_to_change` at the
+  value of its own sub-experiment; it used the experiment's first value for all of them (#1041).
+  Where the saved outputs do not hold that value the point is left out, with a warning. That is
+  every `null` after the first sub-experiment on CasADi, whose outputs hold a constant for the
+  first one only. For your own figure functions, `model_params` of the `best_fit` input now
+  holds a list per parameter, one value per sub-experiment (None where it is not known).
+- A parameter with a `modifier` can be calibrated with the `solve_ivp`, `CVODE_libopencor` and
+  AADC solvers, which refused it.
 - Generation failed with `UnboundLocalError` for a module whose CellML file has a comment
   containing the word "component" above its first component (#946). The header is now
   skipped up to the first `<component name`.
@@ -42,6 +186,18 @@ format, dependency or minimum-Python changes (Python >=3.10; `[emulation]` and `
   module library. It reads no modules, but resolving it looked up the pinned physiome-modules
   release, so with an empty cache and no network it failed with "could not download". It now
   never asks for the release.
+
+### Known limits
+
+- Setting a Python derivation's input and its output in the same call uses the output's value
+  only when the input did not change in that call; otherwise the derivation overwrites it (#985).
+- `plot_outputs()` stops with an error after a CasADi fit with two sub-experiments per
+  experiment. The fit and its cost are right (#1040).
+- A model with Python derivations does not load on `CVODE_libopencor` (`TypeError` in
+  `attach_python_derivations`) (#1043).
+- Plots spread a recorded series that is shorter than the run over the whole run, and show a
+  wrong percent error when `obs_dt` differs from `dt`. The calibration cost is not affected
+  (#1070).
 
 ## 0.9.2 — 2026-12-23
 

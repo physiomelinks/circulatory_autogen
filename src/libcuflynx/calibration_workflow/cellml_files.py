@@ -55,12 +55,15 @@ def read_cellml_constants(path, where=''):
     return constants
 
 
-def write_cellml_with_values(source, values, output_path, where=''):
+def write_cellml_with_values(source, values, output_path, where='', keep=()):
     '''Write ``source`` with each ``{'component/variable': value}`` of ``values`` as its initial
     value to ``output_path``, by the calibrated-model writer
     (``param_id.calibrated_model.write_cellml_values``): flattened when ``source`` has imports,
     else the file itself with only those values changed. Checks each value is in the file
-    written. Returns ``output_path``.'''
+    written. The files of the model's python derivations go with it; the constants ``keep`` are
+    set by none of them (``derivations.runtime.copy_python_derivations``). Returns
+    ``output_path``.'''
+    from libcuflynx.derivations.runtime import copy_python_derivations
     from libcuflynx.param_id.calibrated_model import write_cellml_values
     names = list(values)
     report = write_cellml_values(source, {n: float(values[n]) for n in names}, output_path)
@@ -71,6 +74,7 @@ def write_cellml_with_values(source, values, output_path, where=''):
     if wrong:
         raise WorkflowError(f'{where}: writing the values of {wrong} into a copy of {source} '
                             f'failed; they are not constants of the model it writes.')
+    copy_python_derivations(source, output_path, keep)
     return output_path
 
 

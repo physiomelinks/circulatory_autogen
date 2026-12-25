@@ -85,6 +85,7 @@ def content_hash(obj):
 
 from libcuflynx.parsers.PrimitiveParsers import (expand_modifier_param_vals,
                                       modifier_weights_by_index, param_entry_labels)
+from libcuflynx.solver_wrappers.param_grouping import pair_names_with_values
 
 
 def functions_cache_key(pid, param_names, get_all_series):
@@ -105,6 +106,15 @@ def functions_cache_key(pid, param_names, get_all_series):
     """
     pnames = tuple(n[0] if isinstance(n, (list, tuple)) else n for n in param_names)
     proto = pid.protocol_info or {}
+    # A python derivation's outputs that params_to_change sets or changes are numbers in the graph
+    # (``_frozen_variables_symb``), so there the values of its calibrated inputs are in the key.
+    derived_from = None
+    runtime = getattr(pid.sim_helper, 'python_derivations', None)
+    if runtime is not None and runtime.changed_by(proto.get('params_to_change') or {}):
+        derived_from = tuple(
+            float(value) for name, value in zip(flatten_entries(pid.param_id_info)[0],
+                                                pid.sim_helper.variables_subset)
+            if runtime.key(name) in runtime.inputs)
     obs = pid.obs_info or {}
     data_sig = content_hash([
         obs.get('ground_truth_const'), obs.get('ground_truth_series'),
@@ -118,7 +128,7 @@ def functions_cache_key(pid, param_names, get_all_series):
     return (pnames, bool(get_all_series), float(pid.dt),
             repr(proto.get('sim_times')), repr(proto.get('pre_times')),
             repr(pid.solver_info.get('method') if pid.solver_info else None),
-            data_sig)
+            data_sig, derived_from)
 
 
 #: casadi_integrator methods differentiated by forward sensitivities (CVODES/IDAS FSA, one
@@ -201,7 +211,17 @@ def fold_entry_rows(matrix, entry_map, n_entries):
 
 
 def build_functions(pid, param_names, param_vals=None, get_all_series=False):
+    """Build (or reuse) the cost, observable and gradient functions, and set the numeric point
+    they are evaluated at. The functions hold the graph, so the solver helper is left in
+    numeric mode: a run after this returns numbers."""
     require_casadi()
+    try:
+        _build_functions(pid, param_names, param_vals, get_all_series)
+    finally:
+        pid.sim_helper._do_ad = False
+
+
+def _build_functions(pid, param_names, param_vals, get_all_series):
     # Flat member names + expanded values: a modifier's theta becomes fn(theta, baseline_i)
     # per target, exactly as the numeric protocol run does (expand_modifier_param_vals), so
     # the symbolic evaluation point and the simulated one are the same point.
@@ -210,9 +230,9 @@ def build_functions(pid, param_names, param_vals=None, get_all_series=False):
     flat_vals = None
     if param_vals is not None:
         expanded = expand_modifier_param_vals(pid.param_id_info, param_vals)
-        flat_vals = []
-        for value in expanded:
-            flat_vals.extend(value if isinstance(value, (list, tuple)) else [value])
+        # a grouped row's one shared value goes to each of its members
+        flat_vals = [value for names, entry in zip(pid.param_id_info["param_names"], expanded)
+                     for _, value in pair_names_with_values(names, entry, 'params_for_id')]
     # Always refresh the numeric evaluation point (parameter values + init-seeded states).
     pid.sim_helper._create_param_subset(flat_names, flat_vals)
 
@@ -261,6 +281,9 @@ def build_functions(pid, param_names, param_vals=None, get_all_series=False):
                 obs_outputs.append(val)
                 obs_meta.append((key, i, val.size1()))
 
+    # the graph's own symbols: a numeric run in between gives the helper new ones
+    pid._casadi_graph_symbols = (pid.sim_helper.states_symb, pid.sim_helper.variables_symb,
+                                 pid.sim_helper.variables_symb_subset)
     pid.obs_vec = ca.vertcat(*obs_outputs)
     pid.obs_meta = obs_meta
 
@@ -280,6 +303,10 @@ def build_functions(pid, param_names, param_vals=None, get_all_series=False):
     pid.jac_cost_func = ca.Function('jac_cost_func', [pid.sim_helper.states_symb, pid.sim_helper.variables_symb], [pid.jac_cost_symb])
 
     pid._casadi_functions_cache_key_val = functions_cache_key(pid, param_names, get_all_series)
+    # The graph is evaluated at the helper's values: the protocol run that built it left each
+    # params_to_change key at its last sub-experiment's value, and a calibrated key symbolic
+    # where it is null must be at its calibrated value.
+    pid.sim_helper._create_param_subset(flat_names, flat_vals)
 
 
 def get_jac_cost(pid, param_vals):
@@ -317,28 +344,27 @@ def get_observable_sensitivities(pid, param_vals):
     build_functions(pid, param_names, param_vals)
 
     # jacobian of the flattened observable vector w.r.t. the differentiated parameter subset.
-    jac_symb = jacobian(pid, pid.obs_vec, pid.sim_helper.variables_symb_subset)
-    jac_func = ca.Function(
-        'obs_jac_func',
-        [pid.sim_helper.states_symb, pid.sim_helper.variables_symb],
-        [jac_symb])
+    states_symb, variables_symb, subset_symb = pid._casadi_graph_symbols
+    jac_func = ca.Function('obs_jac_func', [states_symb, variables_symb],
+                           [jacobian(pid, pid.obs_vec, subset_symb)])
     jac = np.array(_call_jit(pid, jac_func, pid.sim_helper.states, pid.sim_helper.variables))  # [rows x members]
     jac = fold_entry_rows(jac, pid._casadi_entry_map, len(flat_names))  # [rows x entries]
 
-    # obs_meta slices obs_vec by (field, observable-item, size); the single 'const' entry holds
-    # all scalar-feature rows in const-index order, so row idx+k is const observable k, whose
-    # observable index is const_idx_to_obs_idx[k] (identical mapping to the Myokit arm). See
-    # casadi_backend.get_obs, which slices obs_vec the same way.
-    const_to_obs = pid.obs_info["const_idx_to_obs_idx"]
+    # Each segment (sub-experiment, flat over the experiments) has its own 'const' block in
+    # obs_vec, with a row for every scalar observable in const-index order. An observable's row
+    # is the one in the block of the segment it was measured in.
+    obs_info = pid.obs_info
+    first_segment = np.concatenate([[0], np.cumsum(pid.protocol_info["num_sub_per_exp"])])
     out = {}
     idx = 0
-    for key, _item, size in pid.obs_meta:
-        n_rows = sum(size) if isinstance(size, list) else size
+    for key, segment, size in pid.obs_meta:
         if key == 'const':
-            for k in range(n_rows):
-                label = pid._observable_label(const_to_obs[k])
-                out[label] = {flat_names[j]: float(jac[idx + k, j]) for j in range(len(flat_names))}
-        idx += n_rows
+            for k, obs_idx in enumerate(obs_info["const_idx_to_obs_idx"]):
+                if segment == (first_segment[int(obs_info["experiment_idxs"][obs_idx])]
+                               + int(obs_info["subexperiment_idxs"][obs_idx])):
+                    out[pid._observable_label(obs_idx)] = {
+                        name: float(jac[idx + k, j]) for j, name in enumerate(flat_names)}
+        idx += sum(size) if isinstance(size, list) else size
     return out
 
 

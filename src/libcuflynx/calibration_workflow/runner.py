@@ -292,10 +292,12 @@ def directory_digest(directory):
 
 
 def cellml_digest(path):
-    '''The sha256 of a CellML file and of every file it imports.'''
+    '''The sha256 of a CellML file, of every file it imports and of its python derivations'
+    files.'''
     from libcuflynx.calibration_workflow.cellml_files import cellml_imports
+    from libcuflynx.derivations.runtime import python_derivation_files
     digest = hashlib.sha256(sha256(path).encode('ascii'))
-    for imported in cellml_imports(path):
+    for imported in cellml_imports(path) + python_derivation_files(path):
         digest.update(sha256(imported).encode('ascii'))
     return digest.hexdigest()
 
@@ -537,6 +539,39 @@ def target_values(step, result):
     '''The records of what a step's result gives the target: none for a point step, whose values
     are only for ``start_from``, ``result_from`` or ``fixed_from``.'''
     return [] if step.point else given_values(result)
+
+
+def _fill_missing_leaves(doc, other):
+    '''Add to the parameters document ``doc`` each leaf of ``other`` it lacks.'''
+    from libcuflynx.utilities.parameters_file import is_leaf
+    for key, value in other.items():
+        if key not in doc:
+            doc[key] = value
+        elif isinstance(value, dict) and not is_leaf(value) \
+                and isinstance(doc[key], dict) and not is_leaf(doc[key]):
+            _fill_missing_leaves(doc[key], value)
+
+
+def _fill_from_model(doc, derivations, model_path, resolved):
+    '''Give each parameter input of ``derivations`` that ``doc`` (a parameters document) lacks
+    its value in the CellML model at ``model_path``, where the model holds it as a constant or a
+    computed constant (``cellml_method.model_values``). A module's parameter is looked for only
+    in ``parameters`` and its own component, so a global of the same name is never taken.'''
+    from libcuflynx.derivations.cellml_method import model_values
+    from libcuflynx.derivations.core import parameter_path
+    from libcuflynx.utilities.parameters_file import get_leaf, set_leaf
+    missing = {name for d in derivations for kind, name in d.inputs.values()
+               if kind == 'parameter' and get_leaf(doc, list(parameter_path(doc, name))) is None}
+    wanted = {}
+    for name in sorted(missing):
+        vessel, _, param = name.rpartition('/')
+        model_name = resolved.in_model(CalibratedParameter(vessel=vessel or 'global',
+                                                           param=param)).model_name
+        wanted[name] = [('parameters', model_name)] + (
+                [(vessel, param)] if vessel not in ('', 'global')
+                else [('parameters_global', param), ('global', param)])
+    for name, (value, units) in (model_values(model_path, wanted) if wanted else {}).items():
+        set_leaf(doc, list(parameter_path(doc, name)), {'value': value, 'units': units})
 
 
 def _value_row(resolved, qname, value):
@@ -1165,6 +1200,17 @@ class _Run:
                 for qname, value in zip(names, entry_values):
                     row = _value_row(resolved, qname, value)
                     rows.append(dict(row, units=units.get(row['model_name'], '')))
+            try:
+                outputs['derived'] = outputs['derived'] + self._cellml_derived(
+                    step, generated, info['param_names'], member_values, outputs['derived'],
+                    outputs['calibrated_model'])
+            except Exception as exc:
+                # the target would hold the stored values, not the fitted model's
+                fit_at = ', '.join(p for p in (case_dir, outputs['calibrated_model']) if p)
+                raise WorkflowStepError(
+                    step.id, f'the values its CellML derivations give at the best fit could not '
+                             f'be found, so the target cannot be the fitted model: {exc} The fit '
+                             f'is kept in {fit_at}.') from exc
             return {
                 'method': settings.get('param_id_method'), 'best_cost': best_cost,
                 'point_estimate': point_estimate,
@@ -1221,6 +1267,63 @@ class _Run:
         resolved = self.resolved.steps[step.id]
         return [dict(_value_row(resolved, name, value), units=units)
                 for name, (value, units) in sorted(param_id.derived_values().items())]
+
+    def _cellml_derived(self, step, generated, qnames, values, python_rows=(),
+                        calibrated_model=None):
+        '''Rank 0: the rows (as a calibrated one's) of the values the step model's own CellML
+        derivations give at the best fit (each parameter of ``qnames`` at its ``values``, each
+        Python derivation's output at its row of ``python_rows``, what the parameters file
+        leaves to the modules at the generated model's value, and an input the generated
+        parameters file does not hold, such as one a library derivation gives, at its value in
+        ``calibrated_model``, the step's model at the best fit), of the parameters the step does
+        not calibrate and the parameters file does not keep (``derivations.core.is_kept``):
+        the target, generated without them, takes these.'''
+        from libcuflynx.derivations.core import (derivations_file_for, evaluate_derivations,
+                                                 is_kept, load_derivations, parameter_path,
+                                                 read_parameters)
+        from libcuflynx.utilities.parameters_file import get_leaf, set_leaf
+        inp = generated['inp_data_dict']
+        parameters_path = inp.get('parameters_csv_abs_path')
+        if not parameters_path:
+            # a model with no parameters file (a CellML file, an external Python model)
+            return []
+        path = derivations_file_for(parameters_path)
+        derivations = [d for d in load_derivations(path) if d.method == 'cellml'] \
+            if os.path.isfile(path) else []
+        if not derivations:
+            return []
+        doc = read_parameters(parameters_path)
+        _fill_missing_leaves(doc, read_parameters(generated['parameters_path']))
+        for row in python_rows:
+            name = row['param'] if row['module'] in ('', 'global') else \
+                f"{row['module']}/{row['param']}"
+            leaf = get_leaf(doc, list(parameter_path(doc, name)))
+            if leaf is not None:
+                leaf['value'] = row['value']
+        # not rows of the target: the calibrated parameters, and each output only another
+        # derivation reads (no row, no module parameter), evaluated for that derivation
+        not_rows = set()
+        for d in derivations:
+            for name in d.outputs.values():
+                if get_leaf(doc, list(parameter_path(doc, name))) is None:
+                    set_leaf(doc, list(parameter_path(doc, name)), {'value': None, 'units': ''})
+                    not_rows.add(parameter_path(doc, name))
+        for names, entry_values in zip(qnames, values):
+            names = names if isinstance(names, (list, tuple)) else [names]
+            for name, value in zip(names, np.atleast_1d(entry_values)):
+                where = parameter_path(doc, name)
+                not_rows.add(where)
+                leaf = get_leaf(doc, list(where))
+                if leaf is not None:
+                    leaf['value'] = float(value)
+        resolved = self.resolved.steps[step.id]
+        if calibrated_model:
+            _fill_from_model(doc, derivations, calibrated_model, resolved)
+        return [dict(_value_row(resolved, out['parameter'], out['value']),
+                     units=out['units'] or '')
+                for result in evaluate_derivations(derivations, doc, inp.get('param_id_obs_path'))
+                for out in result.outputs.values()
+                if out['path'] not in not_rows and not is_kept(get_leaf(doc, list(out['path'])))]
 
     def _calibration_outputs(self, step, outcome, generated):
         '''Rank 0: what a calibration step leaves after its fit, with CA's own writers -- the
@@ -2183,10 +2286,14 @@ class _Run:
                 library_inputs=self.resolved.library_inputs,
                 model_type=self.workflow.settings.get('model_type', STEP_DEFAULTS['model_type']),
                 solver=self.workflow.settings.get('solver'))
-            names = {r['variable_name'] for r in read_parameter_rows(generated['parameters_path'])}
-            # a step model's derived value of a parameter the target does not have is not its
+            names = {r['variable_name']: r['value']
+                     for r in read_parameter_rows(generated['parameters_path'])}
+            # a step model's derived value of a parameter the target does not have is not its,
+            # and one it has follows every step's values, not that step's alone
             workflow_result['merged_parameters'] = [
-                r for r in workflow_result['merged_parameters']
+                r if r.get('origin') != DERIVED_ORIGIN
+                else dict(r, value=float(names[r['model_name']]))
+                for r in workflow_result['merged_parameters']
                 if r['model_name'] in names or r.get('origin') != DERIVED_ORIGIN]
             missing = sorted(r['model_name'] for r in workflow_result['merged_parameters']
                              if r['model_name'] not in names)
@@ -2235,17 +2342,20 @@ def write_calibrated_cellml(target, calibrated_parameters, path=None):
     calibrated parameters file of it) that differs from its own written in. Returns ``path``.'''
     from libcuflynx.calibration_workflow.cellml_files import (read_cellml_constants,
                                                               write_cellml_with_values)
+    from libcuflynx.derivations.core import is_kept
     from libcuflynx.param_id.calibrated_model import calibrated_model_name
     from libcuflynx.utilities import parameters_file as pf
     own = read_cellml_constants(target.model.path, target.model.label())
-    values = {}
+    values, keep = {}, set()
     for place, leaf in pf.leaves(pf.read_parameters_file(calibrated_parameters, kind=pf.MODEL)):
         name = '/'.join(place)
+        if is_kept(leaf):
+            keep.add(name)
         if name in own and float(leaf['value']) != own[name]['value']:
             values[name] = float(leaf['value'])
     path = path or os.path.join(os.path.dirname(target.model.path),
                                 calibrated_model_name(target.model.prefix))
-    return write_cellml_with_values(target.model.path, values, path, target.model.label())
+    return write_cellml_with_values(target.model.path, values, path, target.model.label(), keep)
 
 
 def laplace_samples(mean, covariance, parameters, n, seed=0):
