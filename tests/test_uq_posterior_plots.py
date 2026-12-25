@@ -101,20 +101,21 @@ class _MixedEngine(_StubEngine):
 
     def get_cost_and_obs_from_params(self, param_vals, reset=True):
         return 0.0, [{'const': [1.25, 1.47], 'series': [np.array([0.0, 2.0]), np.array([7.0, 5.0])],
-                      'amp': [0.3]}]
+                      'amp': [np.array([0.3, 0.1])]}]
 
 
 @pytest.mark.unit
 def test_each_item_is_simulated_from_its_own_entry_whatever_the_order(tmp_path):
     """Series, two constants, a frequency item and a second series: each feature's simulated
-    value is its own, not the entry at its position among all items (#1086)."""
+    value is its own, not the entry at its position among all items, and the frequency item is
+    left out (#1086)."""
     names = ('s1', 'a', 'b', 'f', 's2')
     plotter = _plotter(tmp_path, _MixedEngine([0.0]), names=names,
                        data_types=('series', 'constant', 'constant', 'frequency', 'series'),
                        units=('dimensionless',) * 5)
     values = plotter._posterior_predictive_values(np.zeros((1, 1)), n_sims=1)
-    assert {n: values[n][0] for n in names} == {'s1': [2.0], 'a': [1.25], 'b': [1.47],
-                                                'f': [0.3], 's2': [7.0]}
+    assert {n: v[0] for n, v in values.items()} == {'s1': [2.0], 'a': [1.25], 'b': [1.47],
+                                                    's2': [7.0]}
 
 
 @pytest.mark.unit
@@ -288,25 +289,11 @@ def test_the_prior_pdf_comes_from_the_engines_own_prior(tmp_path):
     assert len(seen) == 11, 'the engine prior must be evaluated at every plotted point'
 
 
-@pytest.mark.integration
-def test_a_real_engine_gives_each_item_its_own_simulated_value(tmp_path):
-    """The real get_obs_output_dict, with items in the order series, mean, max, min, series:
-    each feature's simulated value is its own (#1086). dx/dt = u - 2 k x, x(0) = 2, u = 1,
-    k = 0.5, so x = 1 + exp(-t) over 1 s: max 2, min 1 + exp(-1), mean about 1.632."""
+def _decay_engine(folder, items):
+    """CVS0DParamID on the decay model of test_params_to_change_null, over 1 s, with these
+    data items."""
     import json
     from test_params_to_change_null import _model
-    folder = str(tmp_path)
-    t = np.arange(0, 1.0001, 0.01)
-
-    def item(name, op, data_type='constant', value=1.0, std=0.1, **extra):
-        return {'data_item_name': name, 'data_type': data_type, 'operation': op,
-                'operands': ['tank/x'], 'unit': 'dimensionless', 'weight': 1.0, 'value': value,
-                'std': std, 'experiment_idx': 0, 'subexperiment_idx': 0,
-                'plot_type': 'series' if data_type == 'series' else 'horizontal', **extra}
-
-    series = dict(value=list(1.5 + 0 * t), std=[0.5] * len(t), obs_dt=0.01)
-    items = [item('S1', None, 'series', **series), item('mean', 'mean'), item('max', 'max'),
-             item('min', 'min'), item('S2', None, 'series', **series)]
     obs = os.path.join(folder, 'obs.json')
     with open(obs, 'w') as f:
         json.dump({'protocol_info': {'pre_times': [0.0], 'sim_times': [[1.0]],
@@ -315,10 +302,29 @@ def test_a_real_engine_gives_each_item_its_own_simulated_value(tmp_path):
     with open(params, 'w') as f:
         json.dump({'version': 1, 'params': [{'targets': ['tank/k'], 'min': 0.1, 'max': 2.0,
                                              'name_for_plotting': 'k'}]}, f)
-    engine = CVS0DParamID(_model(folder, 'cellml'), 'cellml', 'CMA-ES', False, 'decay',
-                          params_for_id_path=params, param_id_obs_path=obs, dt=0.01,
-                          solver_info={'solver': 'CVODE_myokit', 'MaximumStep': 0.01},
-                          param_id_output_dir=os.path.join(folder, 'out'), resources_dir=folder)
+    return CVS0DParamID(_model(folder, 'cellml'), 'cellml', 'CMA-ES', False, 'decay',
+                        params_for_id_path=params, param_id_obs_path=obs, dt=0.01,
+                        solver_info={'solver': 'CVODE_myokit', 'MaximumStep': 0.01},
+                        param_id_output_dir=os.path.join(folder, 'out'), resources_dir=folder)
+
+
+def _item(name, op, data_type='constant', value=1.0, std=0.1, **extra):
+    return {'data_item_name': name, 'data_type': data_type, 'operation': op,
+            'operands': ['tank/x'], 'unit': 'dimensionless', 'weight': 1.0, 'value': value,
+            'std': std, 'experiment_idx': 0, 'subexperiment_idx': 0,
+            'plot_type': 'series' if data_type == 'series' else 'horizontal', **extra}
+
+
+@pytest.mark.integration
+def test_a_real_engine_gives_each_item_its_own_simulated_value(tmp_path):
+    """The real get_obs_output_dict, with items in the order series, mean, max, min, series:
+    each feature's simulated value is its own (#1086). dx/dt = u - 2 k x, x(0) = 2, u = 1,
+    k = 0.5, so x = 1 + exp(-t) over 1 s: max 2, min 1 + exp(-1), mean about 1.632."""
+    t = np.arange(0, 1.0001, 0.01)
+    series = dict(value=list(1.5 + 0 * t), std=[0.5] * len(t), obs_dt=0.01)
+    items = [_item('S1', None, 'series', **series), _item('mean', 'mean'), _item('max', 'max'),
+             _item('min', 'min'), _item('S2', None, 'series', **series)]
+    engine = _decay_engine(str(tmp_path), items)
 
     values = engine._posterior_predictive_values(np.array([[0.5]]), n_sims=1)
     # Both series are labelled tank/x, so both their maxima land under it.
@@ -326,3 +332,21 @@ def test_a_real_engine_gives_each_item_its_own_simulated_value(tmp_path):
     assert values['tank/x (mean)'][0] == pytest.approx([np.mean(1 + np.exp(-t))], rel=1e-4)
     assert values['tank/x (max)'][0] == pytest.approx([2.0], rel=1e-6)
     assert values['tank/x (min)'][0] == pytest.approx([1 + np.exp(-1.0)], rel=1e-4)
+
+
+@pytest.mark.integration
+def test_a_frequency_item_is_left_out_of_the_predictive_plots_and_csv(tmp_path):
+    """A frequency item's simulated amp is one value per frequency, which one box cannot show:
+    the boxplots and posterior_predictions.csv leave it out, and the items around it are still
+    drawn, with a number in every csv row (#1086)."""
+    import pandas as pd
+    pytest.importorskip('seaborn')
+    freq = _item('F', None, 'frequency', value=[1.0, 0.1, 0.01], std=[0.1] * 3,
+                 weight=[1.0] * 3, frequencies=[0.0, 1.0, 2.0], phase=[0.0] * 3)
+    engine = _decay_engine(str(tmp_path), [_item('mean', 'mean'), freq, _item('max', 'max')])
+
+    engine.plot_boxplots_for_predictions(np.array([[0.5], [0.6]]), n_sims=2)
+
+    df = pd.read_csv(os.path.join(engine.output_dir, 'posterior_predictions.csv'))
+    assert set(df['feature']) == {'tank/x (mean)', 'tank/x (max)'}
+    assert pd.to_numeric(df['value'], errors='coerce').notna().all()

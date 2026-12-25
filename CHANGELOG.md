@@ -15,6 +15,8 @@ next release; add to that section as you land a change.
   simulated and measured values** (#1086). When the obs_data mixed constant, series and frequency
   items, an item could show another item's simulated value, a constant another constant's mean
   and std, or nothing at all, with no warning; or the plot stopped with an `IndexError`.
+  Frequency items are left out of these plots and the csv, with a printed message: their
+  simulated value is one amplitude per frequency, which one box cannot show.
 
 ## 0.9.3 — 2026-12-26
 

@@ -1470,11 +1470,16 @@ class CVS0DParamID():
 
         Returns ``{name_for_plotting: {experiment_idx: [values], 'exp_data': [values]}}`` -- the
         model's predictive distribution per feature, alongside the measurements it is answerable
-        to.
+        to. Frequency items are left out: their simulated value is a spectrum, one amplitude per
+        frequency, which one box cannot show.
         """
         sim_obj = mcmc_object if self.mcmc_instead else self.param_id
         names = obs_item_labels(self.obs_info)
-        values = {name: {} for name in names}
+        data_types = self.obs_info['data_types']
+        values = {name: {} for name, kind in zip(names, data_types) if kind != 'frequency'}
+        left_out = sorted({name for name, kind in zip(names, data_types) if kind == 'frequency'})
+        if left_out:
+            print(f'Frequency items are not drawn in the posterior predictive plots: {left_out}')
 
         flat_samples = np.asarray(flat_samples, dtype=float)
         n_actual = int(min(n_sims, len(flat_samples)))
@@ -1495,7 +1500,8 @@ class CVS0DParamID():
                     subexp_count += 1
 
                     for obs_idx, name in enumerate(names):
-                        if (self.obs_info['experiment_idxs'][obs_idx] != exp_idx
+                        if (data_types[obs_idx] == 'frequency'
+                                or self.obs_info['experiment_idxs'][obs_idx] != exp_idx
                                 or self.obs_info['subexperiment_idxs'][obs_idx] != sub_idx):
                             continue
                         value = self._predictive_value(obs_proc, obs_idx)
@@ -1509,8 +1515,8 @@ class CVS0DParamID():
         return values
 
     def _predictive_value(self, obs_proc, obs_idx):
-        """One observable's scalar out of a simulated obs dict, by its data_type, in the item's
-        own unit (``unit_factors``)."""
+        """One constant or series observable's scalar out of a simulated obs dict, in the item's
+        own unit (``unit_factors``): a series gives its maximum."""
         data_type = self.obs_info['data_types'][obs_idx]
         f = self._unit_factor(obs_idx)
         try:
@@ -1518,8 +1524,6 @@ class CVS0DParamID():
                 return obs_proc['const'][self._index_in_type(obs_idx)] / f
             if data_type == 'series':
                 return np.max(obs_proc['series'][self._index_in_type(obs_idx)]) / f
-            if data_type == 'frequency':
-                return obs_proc['amp'][self._index_in_type(obs_idx)] / f
         except (IndexError, KeyError, TypeError):
             return None
         return None
@@ -1541,6 +1545,8 @@ class CVS0DParamID():
         """Add the measured data each feature is answerable to, under 'exp_data'."""
         for obs_idx, name in enumerate(obs_item_labels(self.obs_info)):
             data_type = self.obs_info['data_types'][obs_idx]
+            if data_type == 'frequency':        # not drawn: _posterior_predictive_values
+                continue
             measured = values[name].setdefault('exp_data', [])
             if data_type == 'constant':
                 # A constant scored against a distribution already *is* samples -- use them as
@@ -1577,7 +1583,9 @@ class CVS0DParamID():
     @paper_style()
     def plot_boxplots_for_predictions(self, flat_samples, n_sims=50, show_points=True):
         """Violin + box + jittered points per feature: the model's predictive spread against
-        the measurements, one figure per feature, plus a summary grid.
+        the measurements, one figure per feature, plus a summary grid. Constant and series items
+        are drawn (a series by its maximum); frequency items are left out, of the figures and of
+        posterior_predictions.csv.
 
         This is the plot that answers "does the calibrated model reproduce the data, and with
         what spread" -- which a best-fit line cannot show.
