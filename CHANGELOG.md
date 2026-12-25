@@ -17,6 +17,10 @@ next release; add to that section as you land a change.
   warning (and a derived series read the calibrated tau). A `CAInputError` now names both: keep
   the input, with the output derived from it, or the output alone. A modifier of the input
   counts as the input.
+- **MCMC runs when a `frequency` item's `weight` or `phase_weight` is a list**, one per
+  frequency (#1021). It stopped at its first likelihood evaluation with `ValueError: setting an
+  array element with a sequence`. Each entry is now set to 1, and a 0 still leaves its frequency
+  out of the likelihood.
 
 ## 0.9.3 — 2026-12-26
 
