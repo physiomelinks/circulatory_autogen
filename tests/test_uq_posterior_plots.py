@@ -280,6 +280,24 @@ def test_a_posterior_figure_shows_the_unit_of_the_item_it_draws(tmp_path, monkey
 
 
 @pytest.mark.unit
+def test_a_posterior_figure_shows_a_feature_s_unit_once(tmp_path, monkeypatch):
+    """A feature already named ``label (unit)`` (#1110) is not given its unit again on the
+    posterior figure's axis."""
+    pytest.importorskip('seaborn')
+    import matplotlib.axes
+    plotter = _plotter(tmp_path, _MixedEngine([0.0]), names=('x', 'x'),
+                       data_types=('series', 'constant'), units=('m', 'mm'))
+    monkeypatch.setattr(type(plotter), 'plot_distribution_grid', lambda self, values: None)
+    ylabels = []
+    set_ylabel = matplotlib.axes.Axes.set_ylabel
+    monkeypatch.setattr(matplotlib.axes.Axes, 'set_ylabel',
+                        lambda ax, label, *a, **k: (ylabels.append(label),
+                                                    set_ylabel(ax, label, *a, **k))[1])
+    plotter.plot_boxplots_for_predictions(np.zeros((1, 1)), n_sims=1)
+    assert sorted(label for label in ylabels if label) == ['x (m)', 'x (mm)']
+
+
+@pytest.mark.unit
 def test_a_latex_feature_name_still_produces_a_usable_filename(tmp_path):
     """names_for_plotting are LaTeX-ish (u_{A_{R}}); braces and slashes do not survive as a
     filename, which is the same defect #167 fixed for the sensitivity plots."""

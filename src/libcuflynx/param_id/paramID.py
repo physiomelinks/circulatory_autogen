@@ -1639,7 +1639,8 @@ class CVS0DParamID():
 
             ax.set_xticks(range(len(labels)))
             ax.set_xticklabels(labels, rotation=15)
-            ax.set_ylabel(f"{feature} ({units[feature]})")
+            unit = f' ({units[feature]})'
+            ax.set_ylabel(feature if feature.endswith(unit) else feature + unit)  # #1110 names hold it
             ax.set_title(feature)
             sns.despine(ax=ax)
             fig.tight_layout()
