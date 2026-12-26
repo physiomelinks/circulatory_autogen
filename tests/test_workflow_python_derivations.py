@@ -248,3 +248,49 @@ def test_a_calibration_of_a_derivations_input_and_its_output_is_refused(workflow
         assert engine.param_id_info['param_names']
         cost = engine.param_id.get_cost_from_params(np.ones(len(entries)))
         assert np.isfinite(np.ravel(cost)[0])
+
+
+def sobol_step(workflow, entries):
+    """The workflow's step made a Sobol sensitivity analysis of ``entries``."""
+    folder = os.path.dirname(workflow)
+    write(os.path.join(folder, 'sampled.json'), {'version': 1, 'params': entries})
+    with open(workflow) as f:
+        raw = json.load(f)
+    raw['steps'][0].update(kind='sensitivity', params_for_id='sampled.json', settings={
+        'sa_options': {'method': 'sobol', 'sample_type': 'saltelli', 'num_samples': 8}})
+    return write(workflow, raw)
+
+
+def test_a_sobol_step_of_a_derivations_input_and_its_output_is_refused(workflow, tmp_path):
+    """tau = k q: a Sobol step sampling k and tau together is refused before its design is
+    written, as a calibration is, since tau's indices would read 0 (#1088)."""
+    from libcuflynx.calibration_workflow.runner import WorkflowStepError
+    out = tmp_path / 'out'
+    with pytest.raises(WorkflowStepError, match=r'step "fit": the sensitivity analysis '
+                       r'configuration was refused: .*cell/tau \(set by a python derivation '
+                       r'from drv/k\)'):
+        run_calibration_workflow(sobol_step(workflow, K_AND_TAU), output_dir=str(out))
+    assert not list(out.rglob('progress.json'))
+
+
+@pytest.mark.parametrize('entries', [K_AND_TAU[:1], K_AND_TAU[1:]], ids=['k', 'tau'])
+def test_a_sobol_step_of_a_derivations_input_or_its_output_runs(workflow, tmp_path, entries):
+    result = run_calibration_workflow(sobol_step(workflow, entries),
+                                      output_dir=str(tmp_path / 'out'))
+    assert result['complete']
+
+
+def test_params_for_id_given_to_a_built_sobol_analysis_is_refused(workflow, tmp_path):
+    """The API route: params_for_id given once the helper is built is refused the same way."""
+    from libcuflynx.errors import CAInputError
+    from libcuflynx.sensitivity_analysis.sobolSA import sobol_SA
+    folder = os.path.dirname(workflow)
+    sa = sobol_SA(os.path.join(folder, 'toy.cellml'), ['cell/x'],
+                  {'solver': 'CVODE_myokit', 'MaximumStep': 0.01},
+                  {'method': 'sobol', 'sample_type': 'saltelli', 'num_samples': 8}, 0.01,
+                  str(tmp_path / 'sa'), param_id_path=os.path.join(folder, 'obs.json'),
+                  params_for_id_path=os.path.join(folder, 'params.json'),
+                  sim_time=1.0, pre_time=0.0, model_type='cellml')
+    assert sa.sim_helper is not None
+    with pytest.raises(CAInputError, match=r'cell/tau \(set by a python derivation from drv/k\)'):
+        sa.set_params_for_id({'version': 1, 'params': K_AND_TAU})

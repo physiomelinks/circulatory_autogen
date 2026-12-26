@@ -17,6 +17,9 @@ next release; add to that section as you land a change.
   warning (and a derived series read the calibrated tau). A `CAInputError` now names both: keep
   the input, with the output derived from it, or the output alone. A modifier of the input
   counts as the input.
+- **A Sobol sensitivity step refuses the same setup** (#1088). It sampled tau and k together
+  and reported tau's indices as 0, with no warning, since the derivation set tau from k on
+  every run. It now stops with the same error before it writes its design.
 - **MCMC runs when a `frequency` item's `weight` or `phase_weight` is a list**, one per
   frequency (#1021). It stopped at its first likelihood evaluation with `ValueError: setting an
   array element with a sequence`. Each entry is now set to 1, and a 0 still leaves its frequency

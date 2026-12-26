@@ -324,6 +324,7 @@ class sobol_SA():
         self.obs_and_param_parser.save_param_names(self.param_id_info, self.output_dir)
         self._create_SA_info(self.sample_type, self.SA_info["num_samples"])
         if self._sim_helper is not None:
+            self._refuse_input_and_output(self._sim_helper)
             self._apply_offline_pre_time(self._sim_helper, warm_up=False)
         if self.rank == 0:
             print(f'Params for id set: {self.param_id_info["param_names"]}')
@@ -425,6 +426,7 @@ class sobol_SA():
         """
         if self._sim_helper is None:
             self._sim_helper = self.initialise_sim_helper()
+            self._refuse_input_and_output(self._sim_helper)
             # The helper needs the protocol to run one: a params_to_change entry may name a
             # protocol trace by string, and resolving that name is the helper's job. Without
             # this, an obs_data whose protocol drives a variable from a measured waveform --
@@ -440,6 +442,14 @@ class sobol_SA():
             if getattr(self._sim_helper, 'emulates_features', False):
                 self._configure_emulator(self._sim_helper)
         return self._sim_helper
+
+    def _refuse_input_and_output(self, helper):
+        """CAInputError when params_for_id samples a python derivation's output together with
+        an input it is derived from: the derivation sets the output again on every run, so its
+        indices would read 0 (as a calibration refuses it, #1088)."""
+        from libcuflynx.derivations.runtime import refuse_input_and_output
+        refuse_input_and_output(getattr(self, 'param_id_info', None),
+                                getattr(helper, 'python_derivations', None))
 
     def _apply_offline_pre_time(self, helper, warm_up=True):
         """The protocol's offline_pre_time and its guard, applied as param_id applies them."""
@@ -1381,6 +1391,9 @@ class sobol_SA():
         state is ``done`` when this returns; a caller that writes the results afterwards
         passes ``finish_progress=False`` and calls ``self.progress.finish()`` once they are
         written (``finish('failed')`` if that fails), so ``done`` means the files are there."""
+        # Every rank builds its helper to run its samples: build it first, so a refused setup
+        # (#1088) stops before the design or the progress file is written.
+        self.sim_helper
         samples = self.generate_samples()
         self.samples = samples
         self.progress = progress = ProgressFile(getattr(self, 'output_dir', None), 'sobol',
