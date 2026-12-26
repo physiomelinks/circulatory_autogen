@@ -245,6 +245,23 @@ def test_a_panel_shows_the_unit_of_the_item_it_draws(tmp_path, monkeypatch):
 
 
 @pytest.mark.unit
+def test_items_sharing_a_label_but_not_a_unit_get_a_panel_each(tmp_path, monkeypatch):
+    """A series and a constant with one label in different units are two features, each drawn
+    in its own unit, not one panel showing the first item's unit (#1110)."""
+    pytest.importorskip('seaborn')
+    plotter = _plotter(tmp_path, _MixedEngine([0.0]), names=('x', 'x'),
+                       data_types=('series', 'constant'), units=('m', 'mm'))
+    values = plotter._posterior_predictive_values(np.zeros((1, 1)), 1)
+    assert sorted(values) == ['x (m)', 'x (mm)']
+    axes = []
+    monkeypatch.setattr(type(plotter), '_draw_density',
+                        staticmethod(lambda ax, data, label, color: axes.append(ax)))
+    plotter.plot_distribution_grid(values)
+    assert {(ax.get_title(), ax.get_xlabel()) for ax in axes} == {('x (m)', 'Value (m)'),
+                                                                  ('x (mm)', 'Value (mm)')}
+
+
+@pytest.mark.unit
 def test_a_posterior_figure_shows_the_unit_of_the_item_it_draws(tmp_path, monkeypatch):
     """posterior_<label>.png, like the grid, takes its unit from the drawn item, not from a
     frequency item listed first with the same label (#1106)."""
@@ -260,6 +277,24 @@ def test_a_posterior_figure_shows_the_unit_of_the_item_it_draws(tmp_path, monkey
                                                     set_ylabel(ax, label, *a, **k))[1])
     plotter.plot_boxplots_for_predictions(np.zeros((1, 1)), n_sims=1)
     assert [label for label in ylabels if label] == ['x (m)']
+
+
+@pytest.mark.unit
+def test_a_posterior_figure_shows_a_feature_s_unit_once(tmp_path, monkeypatch):
+    """A feature already named ``label (unit)`` (#1110) is not given its unit again on the
+    posterior figure's axis."""
+    pytest.importorskip('seaborn')
+    import matplotlib.axes
+    plotter = _plotter(tmp_path, _MixedEngine([0.0]), names=('x', 'x'),
+                       data_types=('series', 'constant'), units=('m', 'mm'))
+    monkeypatch.setattr(type(plotter), 'plot_distribution_grid', lambda self, values: None)
+    ylabels = []
+    set_ylabel = matplotlib.axes.Axes.set_ylabel
+    monkeypatch.setattr(matplotlib.axes.Axes, 'set_ylabel',
+                        lambda ax, label, *a, **k: (ylabels.append(label),
+                                                    set_ylabel(ax, label, *a, **k))[1])
+    plotter.plot_boxplots_for_predictions(np.zeros((1, 1)), n_sims=1)
+    assert sorted(label for label in ylabels if label) == ['x (m)', 'x (mm)']
 
 
 @pytest.mark.unit
