@@ -175,6 +175,32 @@ def test_a_second_offline_warm_up_starts_from_the_initial_values_and_clearing_re
     np.testing.assert_array_equal(run(helper), cold)
 
 
+def test_reset_and_clear_puts_back_the_values_a_run_set():
+    """As test_offline_warm_up_reset.py's test of the same name, for libOpenCOR (#1096)."""
+    names = ['Lotka_Volterra_module/x', 'Lotka_Volterra_module/y']
+    alpha = 'Lotka_Volterra_module/alpha'
+
+    def run(helper):
+        helper.reset_states()
+        assert helper.run()
+        return np.array(helper.get_results(names, flatten=True), dtype=float)
+
+    helper = _helper('CVODE_libopencor', _LOTKA, 2.0)
+    helper.run_offline_pre_and_set_default_state(1.5)
+    fresh = run(helper)
+
+    def run_with_another_alpha():
+        helper.set_param_vals([alpha], [1.7 * helper.get_default_param_vals([alpha])[0]])
+        assert np.max(np.abs(run(helper) - fresh)) > 1e-6
+        helper.reset_and_clear()
+
+    run_with_another_alpha()
+    np.testing.assert_array_equal(run(helper), fresh)
+    run_with_another_alpha()
+    helper.run_offline_pre_and_set_default_state(1.5)
+    np.testing.assert_array_equal(run(helper), fresh)
+
+
 def test_offline_warm_up_is_the_start_of_every_run():
     """run_offline_pre_and_set_default_state(T) then a run of S equals one run of T + S."""
     names = ['Lotka_Volterra_module/x', 'Lotka_Volterra_module/y']
