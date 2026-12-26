@@ -68,6 +68,43 @@ def test_a_library_the_user_edits_is_read_every_time(counted, tmp_path):
     assert counts == {'walks': 2, 'parses': 2}
 
 
+@pytest.mark.skipif(not hasattr(os, 'symlink') or os.name == 'nt', reason='needs symlinks')
+def test_a_library_link_moved_from_a_release_to_your_own_copy_is_read_again(counted, tmp_path):
+    """A module_library_dirs entry that links to a release, then (same process) to your own
+    library, lists your own library's files, as without the cache."""
+    releases, _ = counted
+    release, released = _library(releases / ('0' * 64))
+    own, mine = _library(tmp_path / 'own')
+    link = tmp_path / 'lib'
+    link.symlink_to(release, target_is_directory=True)
+    linked = str(link / released.relative_to(release))
+    assert ml._list_library(str(link), ml._is_library_config_json) == [linked]
+    extra = own / 'valve'
+    extra.mkdir()
+    (extra / 'valve_modules_config.json').write_text('[]')
+    link.unlink()
+    link.symlink_to(own, target_is_directory=True)
+    assert len(ml._list_library(str(link), ml._is_library_config_json)) == 2
+    assert ml._realpath(linked) == str(mine.resolve())
+
+
+@pytest.mark.skipif(not hasattr(os, 'symlink') or os.name == 'nt', reason='needs symlinks')
+def test_a_library_link_moved_from_one_release_to_another_is_read_again(counted, tmp_path):
+    """A module_library_dirs entry that links to one release, then (same process) to another,
+    lists the other release's files."""
+    releases, _ = counted
+    first, _ = _library(releases / ('1' * 64))
+    second, _ = _library(releases / ('2' * 64))
+    (second / 'valve').mkdir()
+    (second / 'valve' / 'valve_modules_config.json').write_text('[]')
+    link = tmp_path / 'lib'
+    link.symlink_to(first, target_is_directory=True)
+    assert len(ml._list_library(str(link), ml._is_library_config_json)) == 1
+    link.unlink()
+    link.symlink_to(second, target_is_directory=True)
+    assert len(ml._list_library(str(link), ml._is_library_config_json)) == 2
+
+
 def test_only_the_download_cache_counts_as_a_release(counted, tmp_path):
     releases, _ = counted
     assert ml._in_download_cache(str(releases / ('0' * 64) / 'modules'))

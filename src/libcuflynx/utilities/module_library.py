@@ -88,34 +88,44 @@ def _realpath(path):
     return real if real is not None else os.path.realpath(path)
 
 
-def _in_download_cache(path):
-    '''Whether ``path`` is in the folder downloaded releases are unpacked into, each in a
-    folder named by its archive's sha256, so never changed once unpacked.'''
-    if path in _RELEASE_REALPATHS:
-        return True
+def _release_realpath(path):
+    '''The realpath of ``path`` when it is in the folder downloaded releases are unpacked into,
+    each in a folder named by its archive's sha256, so never changed once unpacked; else None.'''
+    real = _RELEASE_REALPATHS.get(path)
+    if real is not None:
+        return real
     from libcuflynx.utilities.library_download import cache_dir
     folder = cache_dir()
     if folder not in _CACHE_ROOTS:
         _CACHE_ROOTS[folder] = os.path.realpath(folder)
     root, real = _CACHE_ROOTS[folder], os.path.realpath(path)
     try:
-        inside = os.path.commonpath([real, root]) == root
+        if os.path.commonpath([real, root]) != root:
+            return None
     except ValueError:  # on another drive
-        return False
-    if inside:
+        return None
+    # a path reached through a link is resolved again each time: the link can be moved
+    if str(path).startswith(folder + os.sep):
         _RELEASE_REALPATHS[path] = real
-    return inside
+    return real
+
+
+def _in_download_cache(path):
+    '''Whether ``path`` is in a downloaded release (``_release_realpath``).'''
+    return _release_realpath(path) is not None
 
 
 def _list_library(directory, predicate):
     '''``_list_recursive`` of a module library, read once per process for a downloaded
-    release.'''
-    if not _in_download_cache(directory):
+    release, keyed by the release it resolves to (a link can be moved to another).'''
+    real = _release_realpath(directory)
+    if real is None:
         return _list_recursive(directory, predicate)
-    key = (directory, predicate)
+    key = (directory, real, predicate)
     if key not in _RELEASE_READS:
         _RELEASE_READS[key] = tuple(_list_recursive(directory, predicate))
-        _RELEASE_REALPATHS.update((p, os.path.realpath(p)) for p in _RELEASE_READS[key])
+        if directory in _RELEASE_REALPATHS:
+            _RELEASE_REALPATHS.update((p, os.path.realpath(p)) for p in _RELEASE_READS[key])
     return list(_RELEASE_READS[key])
 
 
