@@ -5,6 +5,18 @@ next release; add to that section as you land a change.
 
 ## Unreleased
 
+### Results that change
+
+- **Figures spread a recorded series over the whole sub-experiment**, not at its own sample
+  times, when the data covered less or more than the run. A shorter recording was stretched: a
+  280 ms recording in a 305 ms run ended 9 % late, so a good fit looked mistimed. A longer one was
+  squeezed: a 3 s recording in a 2 s sub-experiment starting at 1 s ended at 3 s, not 4 s. When
+  `obs_dt` differed from `dt`, the saved percent and std errors also compared the data with the
+  model at shifted times (5 % for an exact fit in the test). Sample k is now at k * `obs_dt`, and
+  the errors use the cost's alignment. The cost was right. Redraw the figures of runs whose data
+  were shorter or longer than the run, and rewrite the error vectors of runs with `obs_dt` != `dt`
+  (#1070).
+
 ### Fixed
 
 - **Models with Python derivations load on `CVODE_libopencor`** (#1043). Loading one stopped

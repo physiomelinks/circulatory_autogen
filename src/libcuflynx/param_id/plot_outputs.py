@@ -417,13 +417,6 @@ class ParamIDPlotOutputs:
                 best_fit_obs_amp = list_of_obs_dicts[subexp_count]["amp"]
                 best_fit_obs_phase = list_of_obs_dicts[subexp_count]["phase"]
 
-                if len(obs_info["ground_truth_series"]) > 0:
-                    if obs_info["obs_dt"][series_idx] == self.client.dt:
-                        min(
-                            obs_info["ground_truth_series"][series_idx].shape[0],
-                            len(best_fit_obs_series[0]),
-                        )
-
                 # The same resolved name the page was grouped by, so the y-axis label and the
                 # grouping cannot disagree -- an item whose trace name is empty would
                 # otherwise be grouped under its item name and labelled '$$'.
@@ -525,8 +518,6 @@ class ParamIDPlotOutputs:
                         axs.set_xlim(0.0, obs_info["freqs"][II][-1])
                         axs.set_xlabel("frequency [$Hz$]", fontsize=18)
                     subexps_drawn.add(subexp_count)
-
-                dt = self.client.dt
 
                 if obs_info["data_types"][II] == "constant":
                     # NaN for an item with no data (weight 0, value null): model line only
@@ -634,11 +625,9 @@ class ParamIDPlotOutputs:
                     start_time = np.sum(
                         protocol_info["sim_times"][exp_idx][:this_sub_idx]
                     )
-                    t_obs = np.linspace(
-                        start_time,
-                        start_time + protocol_info["sim_times"][exp_idx][this_sub_idx],
-                        len(obs_info["ground_truth_series"][series_idx]),
-                    )
+                    # sample k was recorded at k * obs_dt, as the cost places it
+                    t_obs = start_time + (np.arange(len(obs_info["ground_truth_series"][series_idx]))
+                                          * float(obs_info["obs_dt"][series_idx]))
                     axs.plot(
                         t_obs,
                         conversion * obs_info["ground_truth_series"][series_idx],
@@ -691,37 +680,12 @@ class ParamIDPlotOutputs:
                         percent_error_vec[II] = np.nan
                         std_error_vec[II] = np.nan
                     elif obs_info["data_types"][II] == "series":
-                        if obs_info["obs_dt"][series_idx] != dt:
-                            time_series = np.linspace(
-                                0,
-                                best_fit_obs_series[series_idx].shape[0] * dt,
-                                best_fit_obs_series[series_idx].shape[0],
-                            )
-                            gs = obs_info["ground_truth_series"][series_idx]
-                            obs_time_series = np.linspace(
-                                0,
-                                gs.shape[0] * obs_info["obs_dt"][series_idx],
-                                gs.shape[0],
-                            )
-                            series_entry = np.interp(
-                                obs_time_series,
-                                time_series,
-                                best_fit_obs_series[series_idx],
-                            )
-                            obs_entry = gs
-                            std_entry = obs_info["std_series_vec"][series_idx]
-                        else:
-                            min_len_series = min(
-                                obs_info["ground_truth_series"][series_idx].shape[0],
-                                len(best_fit_obs_series[series_idx]),
-                            )
-                            series_entry = best_fit_obs_series[series_idx][:min_len_series]
-                            obs_entry = obs_info["ground_truth_series"][series_idx][
-                                :min_len_series
-                            ]
-                            std_entry = obs_info["std_series_vec"][series_idx][
-                                :min_len_series
-                            ]
+                        # the cost's alignment (it reads only obs_info and dt, which the
+                        # client holds): the samples the data and the run share in time
+                        from libcuflynx.param_id.paramID import ParamID
+                        series_entry, obs_entry, std_entry = ParamID._align_series_to_ground_truth(
+                            self.client, np.asarray(best_fit_obs_series[series_idx], dtype=float),
+                            series_idx)
                         percent_error_vec[II] = (
                             100
                             * np.sum(
