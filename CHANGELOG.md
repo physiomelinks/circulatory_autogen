@@ -22,8 +22,9 @@ next release; add to that section as you land a change.
 - **Building a `ModuleSources` on a downloaded module release no longer resolves every file
   again** (#1112). A release is unpacked once and never changes, so the realpaths of its folder
   and files, and of the download cache folder, are now resolved once per process, as its listing
-  already was (#854). CUFLynx's Workflow view, which builds one on every describe, spent about
-  2.3 s of each in those calls. A library you edit yourself is still resolved every time.
+  already was (#854). CUFLynx's Workflow view builds one on every describe: with the enterocyte
+  study a describe now makes about 140 `realpath` calls instead of about 6100. A library you edit
+  yourself is still resolved every time.
 
 - **The posterior predictive figures show the unit of the item they draw** (#1106). When a
   frequency item came first in obs_data with a series' or constant's label and another unit,
