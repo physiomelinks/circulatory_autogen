@@ -559,6 +559,18 @@ Any operation can be used. These built-ins are made for it:
   that leg is left out. A leg with a lag and no spread shifts `x` by a whole number of time
   steps.
 - `weighted_sum(*xs, weights)`: `sum_k weights[k] * xs[k]`.
+- `spike_missing(trigger, t, slope, threshold=0, delay=0, window=0)`: true when `trigger` first
+  exceeds `threshold` more than `delay + window` before the end of the run and `slope` (an
+  `arrival_slope` entry downstream) is NaN: a spike should have arrived but none did. Give it
+  `reject_if_true`.
+
+For data items, `max_between`, `t_at_max_between` and `prominence_between` (operands `["time",
+<trace>]`, kwargs `t_start`, `t_end` in the units of time, both ends included) give a peak's
+height, time and prominence in a time window. The prominence is how far the maximum stands above
+the higher of the minima on either side of it in the window: 0 when the maximum is at an end. A
+NaN in the window makes all three NaN. `t_start` and `t_end` count from the end of `pre_times` and
+on through an experiment's sub-experiments: with `sim_times` `[4, 3]` the second one runs from 4
+to 7.
 
 `gaussian_delay_convolution` takes `x` as 0 before the run starts. A signal with a resting value,
 such as a membrane potential at -65 mV, therefore starts with a false step (here at -32.5 mV, half

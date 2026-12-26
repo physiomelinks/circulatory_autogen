@@ -296,6 +296,29 @@ def test_a_rejected_run_has_an_infinite_cost(temp_output_dir):
     assert pid.get_cost_from_params(mid) == np.inf
 
 
+@pytest.mark.integration
+@pytest.mark.solver
+def test_a_calibration_does_not_choose_a_run_with_no_spike(temp_output_dir):
+    """The trace is all NaN for gamma > 5, as a derived action potential is when no spike
+    arrives. The data puts the peak at the window's start, which is where the first NaN is."""
+    derived = [{'name': 'arrives', 'operation': 'expression', 'operands': [],
+                'operation_kwargs': {'expr': '(5 - g) ** 0.5', 'g': _LV + 'gamma'}},
+               {'name': 'spike', 'operation': 'weighted_sum', 'operands': [_LV + 'x'],
+                'operation_kwargs': {'weights': ['arrives']}}]
+    item = {'data_item_name': 'peak time', 'data_type': 'constant',
+            'operation': 't_at_max_between', 'operands': ['time', 'spike'],
+            'operation_kwargs': {'t_start': 0.1}, 'unit': 'second', 'weight': 1.0,
+            'value': 0.1, 'std': 0.01, 'experiment_idx': 0, 'subexperiment_idx': 0,
+            'plot_type': 'horizontal'}
+    pid, mid = _lv_param_id(temp_output_dir, derived, [item], keep_items=[])
+    pid.optimiser_options = {'num_calls_to_function': 744, 'cost_convergence': 0.001,
+                             'max_patience': 10}
+    assert not np.isfinite(pid.get_cost_from_params(np.array([3.0, 0.2, 0.2, 6.0])))
+    assert np.isfinite(pid.get_cost_from_params(np.array([3.0, 0.2, 0.2, 4.0])))
+    pid.run()
+    assert np.isfinite(pid.best_cost) and pid.best_param_vals[3] <= 5.0
+
+
 # ---------------------------------------------------------------------------
 # Names across solvers (Lotka-Volterra): every spelling of a model name means the same thing
 # ---------------------------------------------------------------------------
