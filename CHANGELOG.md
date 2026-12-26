@@ -21,11 +21,13 @@ next release; add to that section as you land a change.
 
 - **A unit that is not a CellML name is refused as such** (#1117). A unit in obs_data or a
   parameters file is read only as a CellML unit name (letters, digits and underscores; a ratio
-  written with `_per_`). Before, a slash, `*`, a space, `.` or a non-ASCII letter was dropped
-  and the rest read as a product: `m/s` was refused as `meter * second`, and some conversions
-  gave a wrong factor (`m/s` to `m_s` gave 1, `um` written with `µ` to `m` gave 1). These are now
-  refused with an error that says to write `m_per_s`. Spaces around a name, `''` and `1`
-  (dimensionless), and two identical unit strings still convert.
+  written with `_per_`). Before, a slash, `*`, a space, `.`, `-`, `%` or a non-ASCII letter was
+  dropped and the rest read as a product: `m/s` was refused as `meter * second`, `-` was read as
+  dimensionless, and some conversions gave a wrong factor (`m/s` to `m_s` gave 1, `um` written
+  with `µ` to `m` gave 1, and `%` to `dimensionless` gave 1, so 45 % was scored as 45). These are
+  now refused with an error that says to write `m_per_s`, or `dimensionless` for a quantity with
+  no unit. Spaces around a name, `''` and `1` (dimensionless), and two identical unit strings
+  still convert.
 - **Items sharing a label but not a unit get a posterior predictive panel each** (#1110). A
   series and a constant with one label in different units were drawn in one panel, with the
   first item's unit on the axis. Each is now its own feature, `<label> (<unit>)`, in the

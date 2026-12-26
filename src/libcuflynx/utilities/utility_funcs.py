@@ -190,7 +190,8 @@ class UnitConverter:
         if not re.fullmatch(r'[A-Za-z_]\w*', unit_str, re.ASCII):
             raise ValueError(
                 f"'{unit_str}' is not a CellML unit name (letters, digits and underscores, not "
-                f"starting with a digit); write a ratio with '_per_', e.g. 'm_per_s' for m/s")
+                f"starting with a digit); write a ratio with '_per_', e.g. 'm_per_s' for m/s, and "
+                f"'dimensionless' for a quantity with no unit")
         parts = unit_str.split('_per_')
         if len(parts) == 2:
             numerator = self.expand_compound_unit(parts[0])
