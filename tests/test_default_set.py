@@ -207,7 +207,8 @@ def test_a_record_that_fails_to_move_puts_the_parameters_back(model, monkeypatch
 
 def test_a_set_not_written_by_the_workflow_is_stale(model):
     assert default_set_stale(model) == [
-        'default has no default_calibration.json: it was not written by the workflow']
+        'the parameter set default has no default_calibration.json: it was not written by the '
+        'workflow']
     _write(default_set_paths(model)[1], json.dumps({'date': '2026-12-27', 'passed': True}))
     assert default_set_stale(model) == [
         'default_calibration.json records no inputs: it was not written by the workflow']

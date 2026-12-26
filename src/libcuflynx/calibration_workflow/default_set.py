@@ -148,7 +148,8 @@ def default_set_stale(workflow_path, parameterisation=DEFAULT, extra_input_dirs=
     record_path = default_set_paths(workflow_path, parameterisation)[1]
     name = os.path.basename(record_path)
     if not os.path.isfile(record_path):
-        return [f'{parameterisation} has no {name}: it was not written by the workflow']
+        return [f'the parameter set {parameterisation} has no {name}: it was not written by '
+                'the workflow']
     then = read_calibration_record(record_path).get('inputs')
     if then is None:
         return [f'{name} records no inputs: it was not written by the workflow']
