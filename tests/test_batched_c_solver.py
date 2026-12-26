@@ -172,6 +172,20 @@ def test_algebraic_model_declaring_an_unused_time_is_refused_naming_cvode_myokit
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize('name, message', [
+    # an input the equation uses but nothing sets: CVODE_myokit would take it as time
+    ('algebraic_undefined_input', "type of variable 'Q' in component 'c' is unknown"),
+    # units the model does not define: flattening gives no model
+    ('state_with_undeclared_units', 'The model is null'),
+])
+def test_other_analyser_faults_keep_libcellmls_errors(name, message):
+    path = os.path.join(os.path.dirname(__file__), 'test_inputs', 'derivations', 'derivations',
+                        f'{name}.cellml')
+    with pytest.raises(kernel_ir.KernelIRError, match=f'(?s)libCellML analyser errors:.*{message}'):
+        kernel_ir.analyse_cellml(path)
+
+
+@pytest.mark.unit
 def test_derivative_rules_of_the_intermediate_form():
     tangent = lambda name, j: None                                # noqa: E731
     x = ('y', 0)

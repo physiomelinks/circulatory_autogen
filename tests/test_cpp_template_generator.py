@@ -847,3 +847,7 @@ def test_cpp_generator_names_the_missing_variable_of_integration_of_a_model_with
             '<ci>MAP</ci></apply></math>'))
     with pytest.raises(CppGenerationError, match='libCellML analyser errors'):
         report(unused_time_with_a_state)
+    with pytest.raises(CppGenerationError, match="(?s)libCellML analyser errors:.*type of variable 'Q'"):
+        report(os.path.join(resources, 'algebraic_undefined_input.cellml'))
+    with pytest.raises(CppGenerationError, match='(?s)libCellML analyser errors:.*The model is null'):
+        report(os.path.join(resources, 'state_with_undeclared_units.cellml'))

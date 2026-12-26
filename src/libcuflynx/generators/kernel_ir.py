@@ -52,11 +52,26 @@ def _takes_a_derivative(component):
 
 
 def has_no_variable_of_integration(flat, analyser):
-    """Whether ``analyser`` failed on a flat model whose maths takes no derivative. libCellML then
-    reports an unused variable of integration as a variable of unknown type, where the cause is that
-    the model is algebraic: raise NO_VARIABLE_OF_INTEGRATION instead of its errors."""
-    return analyser.errorCount() > 0 and not any(
-        _takes_a_derivative(flat.component(i)) for i in range(flat.componentCount()))
+    """Whether ``analyser`` failed on a flat model whose maths takes no derivative only because a
+    variable no equation uses, such as a declared ``time``, has no type. The cause is then that the
+    model is algebraic: raise NO_VARIABLE_OF_INTEGRATION instead of libCellML's errors. Any other
+    error (an input with no value, a model that did not flatten) is libCellML's to report."""
+    errors = [analyser.error(i) for i in range(analyser.errorCount())]
+    return (flat is not None and bool(errors) and all(_names_a_variable_no_equation_uses(e) for e in errors)
+            and not any(_takes_a_derivative(flat.component(i)) for i in range(flat.componentCount())))
+
+
+def _names_a_variable_no_equation_uses(issue):
+    """Whether ``issue`` is libCellML's "type of variable ... is unknown" for a variable that is
+    neither in its component's maths nor connected. libCellML gives the same rule to an input that
+    an equation uses but nothing sets, which is a real fault."""
+    if issue.referenceRule() != lc.Issue.ReferenceRule.ANALYSER_VARIABLE_UNUSED:
+        return False
+    variable = issue.item().variable()
+    if variable is None or variable.equivalentVariableCount():
+        return False
+    name = re.escape(variable.name())
+    return re.search(rf'<(\w+:)?ci>\s*{name}\s*</(\w+:)?ci>', variable.parent().math()) is None
 VT = lc.AnalyserVariable.Type
 ET = lc.AnalyserEquation.Type
 

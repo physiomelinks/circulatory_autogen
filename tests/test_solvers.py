@@ -2328,6 +2328,16 @@ def test_python_generator_names_the_missing_variable_of_integration(tmp_path, na
                         module_name="systemic_resistance").generate()
 
 
+@pytest.mark.parametrize("name", ["algebraic_undefined_input", "state_with_undeclared_units"])
+def test_python_generator_keeps_other_analyser_faults(tmp_path, name):
+    """An input with no value, or a model that does not flatten, is not reported as a missing
+    variable of integration."""
+    cellml_path = os.path.join(os.path.dirname(__file__), "test_inputs", "derivations",
+                               "derivations", f"{name}.cellml")
+    with pytest.raises(ValueError, match="not a valid ODE model"):
+        PythonGenerator(cellml_path, output_dir=str(tmp_path), module_name=name).generate()
+
+
 @pytest.mark.integration
 @pytest.mark.solver
 def test_casadi_jit_default_falls_back_in_a_read_only_working_directory(
