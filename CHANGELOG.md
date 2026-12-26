@@ -26,6 +26,12 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- **A local sensitivity analysis keeps a row for every data_item** (#1121). Two items with the
+  same `item_name_for_plotting`, experiment and sub-experiment shared one row, and the second's
+  sensitivities replaced the first's in all three `local_sensitivity_*.csv` files. Such labels
+  now also name the operation (`x [exp 0, sub 0] [min]`), then, if that repeats too, the
+  `data_item_name`. Labels that were unique are unchanged.
+
 - **A unit that is not a CellML name is refused as such** (#1117). A unit in obs_data or a
   parameters file is read only as a CellML unit name (letters, digits and underscores; a ratio
   written with `_per_`). Before, a slash, `*`, a space, `.`, `-`, `%` or a non-ASCII letter was
