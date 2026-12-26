@@ -14,6 +14,7 @@ Output layout (``output_dir``)::
     provenance.svg                 that graph as a diagram
     <step_id>/
         step_result.json           calibrated values, fixed values and priors used, input hashes
+                                   and the libcuflynx version that ran the step
         model/                     the generated step model (resources/, generated_models/)
         param_id/                  the normal param_id outputs (best_param_vals.npy, ...)
         <step_id>_params_for_id.json  a reduction's choice, or a step's own with the
@@ -940,6 +941,7 @@ class _Run:
                            'kind': step.kind, 'status': 'done',
                            **self.model_record(step), 'started': started, 'finished': _now(),
                            'duration_s': round(time.time() - t0, 3),
+                           'libcuflynx_version': _libcuflynx_version(),
                            'calibrated': [], 'fixed': [], 'inputs': self.inputs(step.id)},
                           **record)
             factors = self._factors.pop(step.id, None)
