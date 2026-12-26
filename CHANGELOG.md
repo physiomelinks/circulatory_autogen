@@ -5,12 +5,37 @@ next release; add to that section as you land a change.
 
 ## Unreleased
 
+### Results that change
+
+- **Figures spread a recorded series over the whole sub-experiment**, not at its own sample
+  times, when the data covered less or more than the run. A shorter recording was stretched: a
+  280 ms recording in a 305 ms run ended 9 % late, so a good fit looked mistimed. A longer one was
+  squeezed: a 3 s recording in a 2 s sub-experiment starting at 1 s ended at 3 s, not 4 s. When
+  `obs_dt` differed from `dt`, the saved percent and std errors also compared the data with the
+  model at shifted times (5 % for an exact fit in the test). Sample k is now at k * `obs_dt`, and
+  the errors use the cost's alignment. The cost was right. Redraw the figures of runs whose data
+  were shorter or longer than the run, and rewrite the error vectors of runs with `obs_dt` != `dt`
+  (#1070).
+
 ### Fixed
 
+- **On `CVODE_myokit` and `CVODE_libopencor`, a run no longer keeps the parameter values an
+  earlier run set** (#1096). A sensitivity analysis or calibration given fewer parameters with
+  `set_params_for_id` kept each dropped parameter at its last sampled value (outputs up to 33%
+  off, with no warning), and an `offline_pre_time` warm-up run again, after `set_ground_truth_data`
+  for example, ran with the last sample's values. `reset_and_clear` now puts every value
+  `set_param_vals` wrote back at the model's value, as the CasADi and Python solvers already did,
+  and a Sobol sample whose run fails calls it too.
 - **Models with Python derivations load on `CVODE_libopencor`** (#1043). Loading one stopped
   with `TypeError: float() argument must be a string or a real number, not 'list'`.
   `get_init_param_vals` of the libOpenCOR helper now gives a number for a name and a list for a
   list of names, as the other solvers do.
+- **A calibration of a python derivation's input together with its output is refused at
+  setup** (#1082). With `drv/k` and `cell/tau` both in params_for_id, where a derivation sets
+  tau = k q, the run used k q while the calibrated tau was searched as a flat dimension, with no
+  warning (and a derived series read the calibrated tau). A `CAInputError` now names both: keep
+  the input, with the output derived from it, or the output alone. A modifier of the input
+  counts as the input.
 - **MCMC runs when a `frequency` item's `weight` or `phase_weight` is a list**, one per
   frequency (#1021). It stopped at its first likelihood evaluation with `ValueError: setting an
   array element with a sequence`. Each entry is now set to 1, and a 0 still leaves its frequency
