@@ -161,3 +161,27 @@ def test_sampling_still_uses_flat_weights_by_default():
     engine._flatten_weights = True
     for vec in engine._cost_weight_vectors(0, 0):
         assert set(np.unique(vec)) <= {0.0, 1.0}
+
+
+@pytest.mark.unit
+def test_uq_flattens_a_frequency_rows_list_weight_entry_by_entry(capsys):
+    """A frequency item's weight may be a list, one per frequency (#1021): each entry is
+    flattened, a zero still excludes its frequency, and number rows beside it are unchanged."""
+    def rows(*r):
+        out = np.empty(len(r), dtype=object)
+        out[:] = list(r)
+        return out
+
+    engine = MCMC.__new__(MCMC)
+    engine.protocol_info = {
+        'scaled_weight_const_from_exp_sub': [[np.array([2.0, 0.0])]],
+        'scaled_weight_series_from_exp_sub': [[np.array([0.0, 0.0])]],
+        'scaled_weight_amp_from_exp_sub': [[rows(0.0, [1.0, 3.0, 0.0, 1.0])]],
+        'scaled_weight_phase_from_exp_sub': [[rows(0.0, [0.0, 0.5, 0.0, 2.0])]],
+    }
+    const, series, amp, phase = engine._cost_weight_vectors(0, 0)
+
+    assert list(const) == [1.0, 0.0]
+    assert amp[0] == 0.0 and list(amp[1]) == [1.0, 1.0, 0.0, 1.0]
+    assert phase[0] == 0.0 and list(phase[1]) == [0.0, 1.0, 0.0, 1.0]
+    assert 'weights are ignored for UQ' in capsys.readouterr().out

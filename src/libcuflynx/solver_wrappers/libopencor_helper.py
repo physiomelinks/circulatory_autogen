@@ -315,9 +315,16 @@ class SimulationHelper(ExperimentTimeMixin):
         self._has_run = False
 
     def reset_and_clear(self, only_one_exp=-1):
-        """As reset_states, and also drop states set with set_param_vals."""
+        """As reset_states, and also drop the constants and states set with set_param_vals, then
+        call ``after_restoring_model_values`` (python derivations set their first outputs
+        again)."""
         self.reset_states()
+        written = bool(self._constant_values)
+        self._constant_values = {}
         self._state_values = {}
+        after = getattr(self, 'after_restoring_model_values', None)
+        if written and after is not None:
+            after()
         self._initial_values = None
         self._task = self._instance = None
 
