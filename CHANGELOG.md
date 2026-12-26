@@ -19,6 +19,10 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- **The posterior predictive figures show the unit of the item they draw** (#1106). When a
+  frequency item came first in obs_data with a series' or constant's label and another unit,
+  that label's panel of `all_features_kde_grid.png` and its `posterior_<label>.png` showed the
+  frequency item's unit. The values were right.
 - **`libcuflynx.scripts.heart_paper_plots` is removed** (#1092). The 2021 heart-paper plot
   script called functions with signatures they no longer have and could not run.
 - **A Sobol analysis samples the parameters last given to `set_params_for_id`** (#1095).
