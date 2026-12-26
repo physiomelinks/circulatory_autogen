@@ -60,6 +60,19 @@ def test_fisher_information_matrix_matches_J_T_W_J(tmp_path):
     assert np.allclose(fim, expected), fim
 
 
+def test_fisher_information_matrix_keeps_items_sharing_a_label(tmp_path):
+    """Two items "x" in one experiment and sub-experiment, min and max (#1121): each keeps its
+    own sensitivity row, so the FIM is J^T W J over both, not one row counted twice."""
+    from libcuflynx.param_id.paramID import observable_labels
+    labels = observable_labels({'num_obs': 2, 'item_names_for_plotting': ['x', 'x'],
+                                'experiment_idxs': [0, 0], 'subexperiment_idxs': [0, 0],
+                                'operations': ['min', 'max']})
+    sens = dict(zip(labels, [{'p0': 2.0, 'p1': 1.0}, {'p0': 0.0, 'p1': 3.0}]))
+    ia = _make_ia(_MockParamId(sens, ['p0', 'p1'], labels, [1.0, 2.0]), [1.0, 1.0],
+                  str(tmp_path))
+    assert np.allclose(ia._fisher_information_matrix('AD'), [[4.0, 2.0], [2.0, 3.25]])
+
+
 def test_laplace_writes_inverse_fim_when_well_conditioned(tmp_path):
     ia = _make_ia(_well_conditioned_pid(), [1.0, 1.0], str(tmp_path))
     ia.run_laplace_approximation({'method': 'Laplace', 'gradient_source': 'AD'})

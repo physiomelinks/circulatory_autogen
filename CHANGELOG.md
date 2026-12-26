@@ -31,7 +31,20 @@ next release; add to that section as you land a change.
   from where the integration ended: 0 to 1.0 s, 1.0 to 1.1 s, 1.1 to 1.4 s at `dt` 0.25 gave
   `x' = -0.5 x` about 5 % high after the short segment, with no warning. The FSA sensitivities
   carried across it now match the state too.
-
+- **A local sensitivity analysis keeps a row for every data_item** (#1121). Two items with the
+  same `item_name_for_plotting`, experiment and sub-experiment shared one row, and the second's
+  sensitivities replaced the first's in all three `local_sensitivity_*.csv` files. Such labels
+  now also name the operation (`x [exp 0, sub 0] [min]`), then, if that repeats too, the
+  `data_item_name`. Labels that were unique are unchanged. In `local_sensitivity_signed.csv` an
+  item with weight 0 that shares its label with a weighted one gets its operation, then `#k`, so
+  the weighted item keeps the Sobol label. **Laplace uncertainties change for such studies:** the
+  Fisher information matrix looks its rows up by these labels, so every item sharing one used the
+  last item's sensitivities; it now uses each item's own.
+- **`reset_and_clear` on the batched C solvers puts back the model's constants** (#1115). It put
+  back the states only, so a value set before it (by `set_param_vals` or a protocol's
+  `params_to_change`) stayed for the next run that did not set it, as #1096 fixed on Myokit and
+  libOpenCOR. A calibration was not affected; a sensitivity analysis or a sequence of protocols
+  that leaves a parameter out was.
 - **A unit that is not a CellML name is refused as such** (#1117). A unit in obs_data or a
   parameters file is read only as a CellML unit name (letters, digits and underscores; a ratio
   written with `_per_`). Before, a slash, `*`, a space, `.`, `-`, `%` or a non-ASCII letter was
@@ -94,6 +107,9 @@ next release; add to that section as you land a change.
   warning (and a derived series read the calibrated tau). A `CAInputError` now names both: keep
   the input, with the output derived from it, or the output alone. A modifier of the input
   counts as the input.
+- **A Sobol sensitivity step refuses the same setup** (#1088). It sampled tau and k together
+  and reported tau's indices as 0, with no warning, since the derivation set tau from k on
+  every run. It now stops with the same error before it writes its design.
 - **MCMC runs when a `frequency` item's `weight` or `phase_weight` is a list**, one per
   frequency (#1021). It stopped at its first likelihood evaluation with `ValueError: setting an
   array element with a sequence`. Each entry is now set to 1, and a 0 still leaves its frequency
@@ -109,12 +125,23 @@ next release; add to that section as you land a change.
   the second `modify_params_and_run_and_get_results` after `offline_pre_time`, started cold with
   no warning. It now keeps the warm-up, as the other solvers do. Protocol runs were not affected:
   they call `reset_states` first, which restored the warm-up.
+- **On `CVODE_myokit`, a trace set or ended after an offline warm-up keeps the warm-up** (#1100).
+  Every run after the first started from the model's initial values, with no warning, and
+  `has_offline_default_state()` gave False. Only scripts calling the helper directly were
+  affected: calibrations, Sobol and `ProtocolRunner` run the warm-up after setting the protocol.
 - **A workflow packed on Windows opens on every system** (CUFLynx #765). `pack_workflow` (and
   CUFLynx's workflow export) wrote the names in the packed `calibration_workflow.json` with `\`
   on Windows, as in `inputs\_target\chain_parameters.json`, so macOS and Linux could not find
   the files. A pack now names its files with `/` on every system. A pack made on Windows by
   0.9.3 or earlier still opens: a relative name with `\` that is not a file as written is
   read with `/`.
+- **A study written on Windows opens on every system** (#1102). A study manifest
+  (`*_cuflynx_study.json`) and its working dir's `inputs/index.json` named their files with
+  `\` on Windows. They now use `/` on every system. A study written on Windows by 0.9.3 or
+  earlier still opens elsewhere, and on Windows its stored inputs are reused, not copied again.
+  On other systems, pruning such a study keeps the inputs it names, a rerun updates its
+  entries rather than adding a second one, and its runs are listed and exported in full. A zip
+  exported on Windows holds the hash of each yaml it rewrote.
 
 ## 0.9.3 — 2026-12-26
 

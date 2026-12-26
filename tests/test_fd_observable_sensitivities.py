@@ -452,3 +452,13 @@ def test_a_repeated_item_label_is_disambiguated_by_experiment_and_subexperiment(
     pid = _labeller(["V", "V"], ["max", "mean"], [["a/V"], ["a/V"]], [0, 1], [0, 0])
     assert pid._observable_label(0) == "V [exp 0, sub 0]"
     assert pid._observable_label(1) == "V [exp 1, sub 0]"
+
+
+def test_items_sharing_label_experiment_and_operation_are_told_apart_by_name():
+    """Same label, experiment, sub-experiment and operation (#1121): the data_item_name, which
+    is unique, keeps the two labels apart; a different operation is used first."""
+    pid = _labeller(["V", "V", "V"], ["max", "max", "mean"], [["a/V"], ["a/V"], ["a/V"]],
+                    [0, 0, 0], [0, 0, 0])
+    pid.obs_info["data_item_names"] = ["V_a", "V_b", "V_c"]
+    assert [pid._observable_label(i) for i in range(3)] == [
+        "V [exp 0, sub 0] [max] [V_a]", "V [exp 0, sub 0] [max] [V_b]", "V [exp 0, sub 0] [mean]"]
