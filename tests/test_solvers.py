@@ -2315,18 +2315,75 @@ def test_myokit_runs_a_model_with_no_variable_of_integration():
         assert "environment" not in f.read(), "the model file must not be changed"
 
 
-@pytest.mark.solver
-@pytest.mark.parametrize("name", ["algebraic_undefined_input", "state_undefined_input"])
-def test_myokit_refuses_a_used_variable_with_no_value(name):
-    """R = P/Q with Q given no initial_value and no equation: Myokit's importer only warns, and
-    runs Q as time in a model with no derivative (R = inf, 120, 60, ...) or as 0 in a model with
-    a state. CVODE_myokit refuses it and names Q and what uses it."""
-    from libcuflynx.errors import CAInputError
+def _derivation_model_helper(name, sim_time=0.4):
     cellml_path = os.path.join(os.path.dirname(__file__), "test_inputs", "derivations",
                                "derivations", f"{name}.cellml")
-    with pytest.raises(CAInputError, match=r"c\.Q, used by c\.R.*initial_value or an equation"):
-        get_simulation_helper(model_path=cellml_path, model_type="cellml",
-                              solver="CVODE_myokit", dt=0.1, sim_time=0.4)
+    return get_simulation_helper(model_path=cellml_path, model_type="cellml",
+                                 solver="CVODE_myokit", dt=0.1, sim_time=sim_time)
+
+
+@pytest.mark.solver
+@pytest.mark.parametrize("name, unset, user", [
+    ("algebraic_undefined_input", "c.Q", "c.R"),
+    ("state_undefined_input", "c.Q", "c.R"),
+    # no state: an unset input in seconds is not time unless it is named t or time
+    ("seconds_input_undefined", "c.T", "c.R"),
+    ("seconds_input_undefined_and_used_time", "c.T", "c.R"),
+    # a state's initial_value naming an unset variable is a use
+    ("state_initial_value_undefined", "c.x0", "c.x"),
+    # connected with a unit conversion: only the end with no value is named
+    ("connected_input_undefined_unit_conversion", "p.Q", "c.Q"),
+])
+def test_myokit_refuses_to_run_a_used_variable_with_no_value(name, unset, user):
+    """A variable with no initial_value and no equation that the model uses: Myokit's importer
+    only warns, and runs it as 0, or as time in a model with no state. CVODE_myokit refuses the
+    run, naming that variable (not the model's time) and what uses it."""
+    from libcuflynx.errors import CAInputError
+    sim = _derivation_model_helper(name)
+    with pytest.raises(CAInputError, match=rf"no value.*: {re.escape(unset)}, used by "
+                                           rf"{re.escape(user)}\. Give each") as err:
+        sim.run()
+    assert "c.time" not in str(err.value)
+
+
+@pytest.mark.solver
+@pytest.mark.parametrize("name", ["state_undefined_input", "algebraic_undefined_input"])
+def test_myokit_runs_a_variable_with_no_value_once_a_parameter_sets_it(name):
+    """Q with no value in the CellML, set by set_param_vals before the run: the run uses it
+    (R = P/Q = 4). Restoring the loaded constants unsets it again, and the next run is refused."""
+    from libcuflynx.errors import CAInputError
+    sim = _derivation_model_helper(name)
+    sim.set_param_vals(["c/Q"], [3.0])
+    assert sim.run()
+    assert np.asarray(sim.get_results(["c/R"], flatten=True)[0]) == pytest.approx(4.0)
+    sim.reset_and_clear()
+    with pytest.raises(CAInputError, match=r"c\.Q, used by c\.R"):
+        sim.run()
+
+
+@pytest.mark.solver
+def test_myokit_runs_a_variable_with_no_value_that_the_protocol_drives():
+    """Q with no value in the CellML, driven by a protocol trace: the run uses the trace."""
+    sim = _derivation_model_helper("state_undefined_input", sim_time=1.0)
+    sim.set_protocol_info({"pre_times": [0.0], "sim_times": [[1.0]],
+                           "params_to_change": {"c/Q": [["q"]]},
+                           "protocol_traces": {"q": {"t": [0.0, 1.0], "values": [3.0, 6.0]}}})
+    sim.set_param_vals(["c/Q"], ["q"])
+    assert sim.run()
+    t = np.asarray(sim.tSim)
+    r = np.asarray(sim.get_results(["c/R"], flatten=True)[0])
+    assert r == pytest.approx(12.0 / (3.0 + 3.0 * (t - t[0])))
+
+
+@pytest.mark.solver
+def test_myokit_runs_an_algebraic_model_with_an_unused_input_before_its_time():
+    """An unset variable in seconds that nothing uses, declared before the model's time: the
+    model runs against its time (y = sin(time))."""
+    sim = _derivation_model_helper("unused_seconds_then_used_time")
+    assert sim.run()
+    t = np.asarray(sim.tSim)
+    y = np.asarray(sim.get_results(["c/y"], flatten=True)[0])
+    assert len(t) > 1 and y == pytest.approx(np.sin(t))
 
 
 @pytest.mark.solver

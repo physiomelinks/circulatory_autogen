@@ -261,29 +261,37 @@ CA_DEFAULT_REL_TOL = 1e-6
 _NO_VALUE_SET = re.compile(r'No value set for Variable\[@name="([^"]+)"\] in Component\[@name="([^"]+)"\]')
 
 
-def refuse_used_variables_without_value(model, import_warnings):
-    """Raise CAInputError for a CellML variable that an equation uses but that has no
-    ``initial_value`` and no equation. Myokit's importer only warns ("No value set for ...")
-    and runs such a variable as 0, or, in a model with no derivative, binds it as time.
-    *import_warnings* are the warnings the import raised. Left to run: a variable with no value
-    that nothing uses (a declared but unused ``time``), and the one bound as time in a model with
-    no derivative when its units are time (outputs that are functions of time)."""
+def variables_without_value(model, import_warnings):
+    """Return ``{qname: users}`` for each CellML variable that an equation or a state's initial
+    value uses but that has no ``initial_value`` and no equation. Myokit's importer only warns
+    ("No value set for ...") and runs such a variable as 0, or, in a model with no state, binds
+    the first one as time; this unbinds it, so a parameter can set it. *import_warnings* are the
+    warnings the import raised. Left out: a variable that nothing uses, and, in a model with no state, a variable named ``t``
+    or ``time`` in units of time, which this binds as time (outputs that are functions of time).
+    """
     undefined = {}
     for w in import_warnings:
         match = _NO_VALUE_SET.search(str(w.message))
-        if match and model.has_variable(f'{match[2]}.{match[1]}'):
-            var = model.get(f'{match[2]}.{match[1]}')
-            if var.binding() == 'time' and myokit.Unit.can_convert(var.unit(), myokit.units.s):
-                continue
-            users = sorted(v.qname() for v in var.refs_by())
-            if users:
-                undefined[var.qname()] = users
-    if undefined:
-        raise CAInputError(
-            'the CellML model uses variables that have no value (no initial_value and no '
-            'equation): ' + '; '.join(f'{q}, used by {", ".join(u)}' for q, u in undefined.items())
-            + '. Give each an initial_value or an equation; Myokit would run it as 0, or as time '
-            'in a model with no derivative.')
+        if not (match and model.has_variable(f'{match[2]}.{match[1]}')):
+            continue
+        var = model.get(f'{match[2]}.{match[1]}')
+        if var.rhs() is not None and any(True for _ in var.rhs().references()):
+            continue  # connected to a variable with a value, through a unit conversion
+        if (not model.count_states() and var.name() in ('t', 'time')
+                and myokit.Unit.can_convert(var.unit(), myokit.units.s)):
+            if var.binding() != 'time':
+                if model.time() is not None:
+                    model.time().set_binding(None)
+                var.set_binding('time')
+            continue
+        if var.binding() == 'time':
+            var.set_binding(None)  # an input, so set_param_vals can set it; see add_time_if_missing
+        users = {v.qname() for v in var.refs_by()} | {
+            s.qname() for s in model.states()
+            if any(n.var() is var for n in s.initial_value().references())}
+        if users:
+            undefined[var.qname()] = sorted(users)
+    return undefined
 
 
 def add_time_if_missing(model):
@@ -540,7 +548,8 @@ class SimulationHelper(ExperimentTimeMixin):
             # Keep temp file for debugging
             print(f"Myokit import failed, temp file kept at: {prepared_path}")
             raise e
-        refuse_used_variables_without_value(model, import_warnings)
+        # checked when a run starts: a parameter or the protocol can still set them
+        self._unset_inputs = variables_without_value(model, import_warnings)
         scale_derivatives_to_free_time(model, self._last_flat_model)
         del self._last_flat_model
         add_time_if_missing(model)
@@ -886,7 +895,22 @@ class SimulationHelper(ExperimentTimeMixin):
             raise RuntimeError("\n".join(parts))
 
     # --------- core API ----------
+    def _refuse_unset_inputs(self):
+        """Raise CAInputError when a variable with no value in the CellML (see
+        variables_without_value) is used and neither set_param_vals nor a protocol trace has
+        given it one; Myokit would run it as 0."""
+        unset = {q: users for q, users in self._unset_inputs.items()
+                 if q not in self._written_constants
+                 and self.trace_labels.get(q) not in self._trace_protocols}
+        if unset:
+            raise CAInputError(
+                'the CellML model uses variables that have no value (no initial_value and no '
+                'equation): ' + '; '.join(f'{q}, used by {", ".join(u)}' for q, u in unset.items())
+                + '. Give each an initial_value or an equation in the CellML, or set it as a '
+                'parameter or protocol input before the run; Myokit would run it as 0.')
+
     def run(self):
+        self._refuse_unset_inputs()
         try:
             if self.pre_time > 0:
                 # Unlogged warm-up. Deliberately run(log=LOG_NONE) and NOT simulation.pre():
@@ -997,6 +1021,7 @@ class SimulationHelper(ExperimentTimeMixin):
                 value = self.get_default_param_vals([name])[0]
             self._set_trace_protocol(self._resolve_name(name)[1], myokit.TimeSeriesProtocol(
                 [0.0, offline_pre_time], [value, value]))
+        self._refuse_unset_inputs()
         # From the model's initial values, not an earlier warm-up's end state, so a second
         # call (a protocol set again) gives the state the first one did.
         self.clear_offline_default_state()
