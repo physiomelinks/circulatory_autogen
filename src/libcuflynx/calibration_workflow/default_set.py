@@ -9,11 +9,12 @@ A model whose values come from a calibration workflow keeps the workflow beside 
 
 The inputs are every file in the workflow's folder and in the input folders beside it
 (``../uncalibrated/`` by default, the values the workflow starts from), except the two files
-above, notes (``*.md``), dotfiles, dot-folders (``.ipynb_checkpoints``) and the folders in
-NOT_INPUT_DIRS. default_set_stale says
-which of them changed since the set was written.
+above, the workflow's chart layout (``<workflow>.layout.json``, which CUFLynx writes when a box
+is moved), notes (``*.md``), dotfiles, dot-folders (``.ipynb_checkpoints``) and the folders in
+NOT_INPUT_DIRS. default_set_stale says which of them changed since the set was written.
 """
 import datetime
+import errno
 import json
 import os
 
@@ -29,6 +30,7 @@ UNCALIBRATED = 'uncalibrated'
 NOT_INPUT_DIRS = ('__pycache__', 'output', 'workflow_output')
 PARAMETERS_SUFFIX = '_parameters.json'
 RECORD_SUFFIX = '_calibration.json'
+LAYOUT_SUFFIX = '.layout.json'
 
 
 def default_set_paths(workflow_path, parameterisation=DEFAULT):
@@ -50,7 +52,8 @@ def workflow_inputs(workflow_path, parameterisation=DEFAULT, extra_input_dirs=No
     separators. ``extra_input_dirs`` (relative to the workflow's folder, or absolute) default to
     ``../uncalibrated``; one that does not exist adds nothing."""
     root, tops = _input_dirs(workflow_path, extra_input_dirs)
-    outputs = set(default_set_paths(workflow_path, parameterisation))
+    layout = os.path.splitext(os.path.abspath(workflow_path))[0] + LAYOUT_SUFFIX
+    outputs = set(default_set_paths(workflow_path, parameterisation)) | {layout}
     out = {}
     for top in tops:
         for d, dirs, files in os.walk(top):
@@ -74,19 +77,61 @@ def write_default_set(workflow_path, run_dir, parameterisation=DEFAULT, module_l
                       extra_input_dirs=None):
     """Write the workflow run in ``run_dir`` (every step done and current) as the parameter set
     ``<p>_parameters.json`` beside the workflow, and its record ``<p>_calibration.json``; return
-    the parameters path. WorkflowError when the run is not complete and current. The record
-    replaces any earlier one: its inputs are those the set was calibrated from."""
+    the parameters path. The record replaces any earlier one: its inputs are those the set was
+    calibrated from.
+
+    Both files are replaced, or neither is. WorkflowError when the run is not complete and
+    current; an OSError naming the file when an input cannot be read or a file of the set (or
+    its folder) cannot be written, all found before either file changes."""
     params_path, record_path = default_set_paths(workflow_path, parameterisation)
-    write_calibrated_parameters_to(workflow_path, run_dir, params_path,
-                                   module_library_dirs=module_library_dirs)
     record = {'date': datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%d'),
               'libcuflynx_version': _libcuflynx_version(),
               'inputs': workflow_inputs(workflow_path, parameterisation, extra_input_dirs)}
     validate(CALIBRATION_RECORD_SCHEMA, record, source=record_path, what='calibration record')
-    with open(record_path, 'w') as f:
-        json.dump(record, f, indent=1)
-        f.write('\n')
+    folder = os.path.dirname(params_path)
+    for path in (params_path, record_path, folder):
+        if os.path.exists(path) and not os.access(path, os.W_OK):
+            raise PermissionError(errno.EACCES, 'cannot be written, so the parameter set was '
+                                  'not saved (neither file changed)', path)
+    tmp = []
+    try:
+        for path in (params_path, record_path):
+            # a dotfile, so not an input; made as open() makes files, so the set keeps its mode
+            t = os.path.join(folder, f'.saving-{os.getpid()}-{os.path.basename(path)}')
+            open(t, 'w').close()
+            tmp.append(t)
+        write_calibrated_parameters_to(workflow_path, run_dir, tmp[0],
+                                       module_library_dirs=module_library_dirs)
+        with open(tmp[1], 'w') as f:
+            json.dump(record, f, indent=1)
+            f.write('\n')
+        _replace_both(tmp, (params_path, record_path))
+        tmp = []
+    finally:
+        for t in tmp:
+            if os.path.exists(t):
+                os.remove(t)
     return params_path
+
+
+def _replace_both(sources, targets):
+    """Move each of ``sources`` onto its target; if the second move fails, put the first target
+    back as it was."""
+    first = targets[0]
+    old = None
+    if os.path.exists(first):
+        with open(first, 'rb') as f:
+            old = f.read()
+    os.replace(sources[0], first)
+    try:
+        os.replace(sources[1], targets[1])
+    except OSError:
+        if old is None:
+            os.remove(first)
+        else:
+            with open(first, 'wb') as f:
+                f.write(old)
+        raise
 
 
 def default_set_stale(workflow_path, parameterisation=DEFAULT, extra_input_dirs=None):

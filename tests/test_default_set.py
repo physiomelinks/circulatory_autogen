@@ -33,8 +33,10 @@ def model(tmp_path, monkeypatch):
     _write(str(default / 'output' / 'step' / 'result.json'))
     _write(str(tmp_path / 'parameterisations' / 'uncalibrated' /
                'uncalibrated_parameters.json'), '[]')
+    # the stubbed parameters file holds the run's name, so a test can tell which run wrote it
     monkeypatch.setattr(default_set, 'write_calibrated_parameters_to',
-                        lambda wf, run_dir, path, module_library_dirs=None: _write(path, '[]'))
+                        lambda wf, run_dir, path, module_library_dirs=None:
+                        _write(path, json.dumps(run_dir)))
     return workflow
 
 
@@ -64,6 +66,83 @@ def test_a_written_set_is_current_until_an_input_changes(model):
                                         'm_calibration_workflow.json removed']
     write_default_set(model, 'run')
     assert default_set_stale(model) == []
+
+
+def test_moving_a_box_on_the_chart_does_not_make_the_set_stale(model):
+    """CUFLynx keeps the chart's layout in <workflow>.layout.json beside the workflow: drawing,
+    not an input."""
+    write_default_set(model, 'run')
+    layout = model.replace('.json', '.layout.json')
+    _write(layout, '{"step": [0, 0]}')
+    assert default_set_stale(model) == []
+    _write(layout, '{"step": [10, 20]}')
+    assert default_set_stale(model) == []
+    assert 'm_calibration_workflow.layout.json' not in workflow_inputs(model)
+
+
+def _unwritable(model, what):
+    """Make ``what`` fail; return the path the error must name."""
+    params, record = default_set_paths(model)
+    root = os.path.dirname(model)
+    if what == 'record read-only':
+        os.chmod(record, 0o444)
+        return record
+    if what == 'parameters read-only':
+        os.chmod(params, 0o444)
+        return params
+    if what == 'folder read-only':
+        os.chmod(root, 0o555)
+        return root
+    if what == 'input unreadable':
+        path = os.path.join(root, 'data', 'm_obs_data.json')
+        os.chmod(path, 0)
+        return path
+    path = os.path.join(root, 'data', 'gone.json')                     # a dangling link
+    os.symlink(os.path.join(root, 'data', 'missing.json'), path)
+    return path
+
+
+@pytest.mark.skipif(os.name == 'nt' or (hasattr(os, 'geteuid') and os.geteuid() == 0),
+                    reason='POSIX permissions, not root')
+@pytest.mark.parametrize('what', ['record read-only', 'parameters read-only', 'folder read-only',
+                                  'input unreadable', 'dangling link'])
+def test_a_set_that_cannot_be_saved_leaves_both_files_as_they_were(model, what):
+    """Both files are replaced or neither is, and the error names the file: after a failed save
+    the old parameters keep their own record, so the set cannot count as current with values
+    its record does not belong to."""
+    params, record = default_set_paths(model)
+    write_default_set(model, 'run 1')
+    before = {p: open(p).read() for p in (params, record)}
+    _write(os.path.join(os.path.dirname(model), 'data', 'm_obs_data.json'), '{"a": 2}')
+    path = _unwritable(model, what)
+    try:
+        with pytest.raises(OSError) as err:
+            write_default_set(model, 'run 2')
+    finally:
+        os.chmod(os.path.dirname(model), 0o755)
+    assert path in str(err.value)
+    assert {p: open(p).read() for p in (params, record)} == before
+    assert not [f for f in os.listdir(os.path.dirname(model)) if f.startswith('.saving-')]
+
+
+def test_a_record_that_fails_to_move_puts_the_parameters_back(model, monkeypatch):
+    """The parameters are moved into place first; if the record's move then fails, the old
+    parameters are put back."""
+    params, record = default_set_paths(model)
+    write_default_set(model, 'run 1')
+    before = {p: open(p).read() for p in (params, record)}
+    real_replace = os.replace
+
+    def replace(src, dst):
+        if dst == record:
+            raise OSError(f'cannot move onto {dst}')
+        real_replace(src, dst)
+
+    monkeypatch.setattr(os, 'replace', replace)
+    with pytest.raises(OSError, match='default_calibration.json'):
+        write_default_set(model, 'run 2')
+    assert {p: open(p).read() for p in (params, record)} == before
+    assert not [f for f in os.listdir(os.path.dirname(model)) if f.startswith('.saving-')]
 
 
 def test_a_set_not_written_by_the_workflow_is_stale(model):
