@@ -954,6 +954,59 @@ def weighted_sum(*xs, weights):
     return sum(float(w) * np.asarray(x, dtype=float) for w, x in zip(weights, xs))
 
 
+def _time_window(t, x, t_start, t_end):
+    """The samples of x with t_start <= t <= t_end, to a thousandth of a time step (a sample's
+    time is seldom exactly the number a user writes)."""
+    t, x = np.asarray(t, dtype=float), np.asarray(x, dtype=float)
+    tol = 1e-3 * (t[-1] - t[0]) / max(t.size - 1, 1)
+    w = (t >= t_start - tol) & (t <= t_end + tol)
+    if not w.any():
+        raise CAInputError(f"No sample of the trace lies between t_start={t_start} and "
+                           f"t_end={t_end} (it runs from {t[0]} to {t[-1]}).")
+    return t[w], x[w]
+
+
+@series_to_constant
+def max_between(t, x, t_start=0.0, t_end=np.inf, series_output=False):
+    """The maximum of x for t_start <= t <= t_end (in the units of t)."""
+    if series_output:
+        return x
+    return float(np.max(_time_window(t, x, t_start, t_end)[1]))
+
+
+@series_to_constant
+def t_at_max_between(t, x, t_start=0.0, t_end=np.inf, series_output=False):
+    """The time of the maximum of x for t_start <= t <= t_end; NaN if x has a NaN there."""
+    if series_output:
+        return x
+    tw, xw = _time_window(t, x, t_start, t_end)
+    return np.nan if np.isnan(xw).any() else float(tw[np.argmax(xw)])
+
+
+@series_to_constant
+def prominence_between(t, x, t_start=0.0, t_end=np.inf, series_output=False):
+    """How far the maximum of x for t_start <= t <= t_end stands above the higher of the minima
+    on either side of it in that window: 0 when the maximum is at an end of the window, so no
+    peak lies inside."""
+    if series_output:
+        return x
+    xw = _time_window(t, x, t_start, t_end)[1]
+    i = int(np.argmax(xw))
+    return float(xw[i] - max(np.min(xw[:i + 1]), np.min(xw[i:])))
+
+
+def spike_missing(trigger, t, slope=None, threshold=0.0, delay=0.0, window=0.0):
+    """True when ``trigger`` first exceeds ``threshold`` more than ``delay + window`` before the
+    end of ``t`` and ``slope`` is NaN: a spike should have arrived downstream but none did (use
+    with ``reject_if_true``, ``slope`` from ``arrival_slope``)."""
+    if slope is None:
+        raise CAInputError("spike_missing needs operation_kwargs 'slope': the arrival_slope "
+                           "entry downstream of the trigger.")
+    t = np.asarray(t, dtype=float)
+    up = t[np.asarray(trigger, dtype=float) > threshold]
+    return bool(up.size and up[0] + delay < t[-1] - window and np.isnan(slope))
+
+
 ##
 ## Below here are the organisational functions for building the operation functions dictionary
 ## They are not part of the public API
