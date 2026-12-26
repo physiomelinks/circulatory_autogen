@@ -52,8 +52,7 @@ _SOLVERS = [
 ]
 
 
-def _run(tmp_path, solver, model_type, info, protocol, results=("m/x",)):
-    """One array per (sub-experiment, result)."""
+def _helper(tmp_path, solver, model_type, info):
     path = str(tmp_path / "clock.cellml")
     (tmp_path / "clock.cellml").write_text(_CELLML)
     if solver.endswith("batched_c"):
@@ -72,6 +71,12 @@ def _run(tmp_path, solver, model_type, info, protocol, results=("m/x",)):
         if solver == "CVODES_batched_c" and "SUNDIALS" in str(exc):
             pytest.skip(f"needs SUNDIALS 6 or later: {str(exc).splitlines()[-1]}")
         raise
+    return helper
+
+
+def _run(tmp_path, solver, model_type, info, protocol, results=("m/x",)):
+    """One array per (sub-experiment, result)."""
+    helper = _helper(tmp_path, solver, model_type, info)
     helper.set_protocol_info(protocol)
     ok, by_sub, _, _ = ProtocolExecutor(helper).run_protocol(
         protocol, result_variables=[[name] for name in results])
@@ -133,6 +138,34 @@ def test_a_trace_starts_at_its_sub_experiment(tmp_path, solver, model_type, info
         x, start = x_of[-1], start + length
         if i:
             assert subs[i - 1][0] == pytest.approx(x_of, abs=1e-4), f"sub-experiment {i - 1}"
+
+
+@pytest.mark.integration
+@pytest.mark.solver
+@pytest.mark.parametrize("solver, model_type, info", [
+    p for p in _SOLVERS if p.id in ("myokit", "batched_c", "cvodes_batched_c")])
+def test_a_trace_set_before_reset_states_starts_with_the_run(tmp_path, solver, model_type, info):
+    """After a run, a trace set and then reset_states() starts at the reset clock, as one set
+    after reset_states() does: not at the clock the earlier run left."""
+    helper = _helper(tmp_path, solver, model_type, info)
+    helper.set_protocol_info({"sim_times": [[1.0]], "pre_times": [0.0],
+                              "params_to_change": {"m/u": [["ramp"]]},
+                              "protocol_traces": {"ramp": {"t": [0.0, 1.0],
+                                                           "values": [1.0, 3.0]}}})
+
+    def end_of_x(trace_first):
+        assert helper.run()
+        if trace_first:
+            helper.set_param_vals(["m/u"], ["ramp"])
+        helper.reset_states()
+        if not trace_first:
+            helper.set_param_vals(["m/u"], ["ramp"])
+        assert helper.run()
+        x = float(np.ravel(helper.get_results([["m/x"]])[0][0])[-1])
+        helper.reset_and_clear()
+        return x
+
+    assert end_of_x(True) == pytest.approx(end_of_x(False), abs=1e-9)
 
 
 @pytest.mark.integration

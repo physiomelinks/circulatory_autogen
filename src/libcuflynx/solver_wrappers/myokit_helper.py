@@ -406,6 +406,8 @@ class SimulationHelper(ExperimentTimeMixin):
         # on each label (re-applied when the Simulation is rebuilt).
         self.trace_labels = {}
         self._trace_protocols = {}
+        # Traces set since the last run, {qname: trace}: run() places them on the clock.
+        self._pending_traces = {}
         self.solver_info = solver_info or {}
 
         # Forward sensitivity analysis (FSA / CVODES) config. Populated by enable_fsa();
@@ -854,6 +856,7 @@ class SimulationHelper(ExperimentTimeMixin):
     # --------- core API ----------
     def run(self):
         try:
+            self._place_pending_traces()
             if self.pre_time > 0:
                 # Unlogged warm-up. Deliberately run(log=LOG_NONE) and NOT simulation.pre():
                 # pre() resets every initial-value sensitivity row of _s_state to the identity
@@ -1339,12 +1342,7 @@ class SimulationHelper(ExperimentTimeMixin):
                             raise ValueError(
                                 f"Protocol trace '{trace_name}' is missing 'values' key."
                             )
-                        # The trace's own time starts at the sub-experiment, after any
-                        # warm-up; its end values hold outside it.
-                        start = self.simulation.time() + float(self.pre_time or 0.0)
-                        protocol = myokit.TimeSeriesProtocol(
-                            [float(t) + start for t in trace['t']], list(trace['values']))
-                        self._set_trace_protocol(qname, protocol)
+                        self._pending_traces[qname] = trace
 
                     elif not isinstance(val, (float, np.float64, int)):
                         raise ValueError(
@@ -1357,6 +1355,7 @@ class SimulationHelper(ExperimentTimeMixin):
                             # TimeSeriesProtocol so the value is applied rather than
                             # calling set_constant.
                             pace_val = float(val)
+                            self._pending_traces.pop(qname, None)
                             protocol = myokit.TimeSeriesProtocol(
                                 [0.0, 1.0], [pace_val, pace_val])
                             self._set_trace_protocol(qname, protocol)
@@ -1438,6 +1437,18 @@ class SimulationHelper(ExperimentTimeMixin):
         self._recreate_simulation()
         self.simulation.set_state(current_state)
         self.simulation.set_time(current_time)
+
+    def _place_pending_traces(self):
+        """Drive each input given a trace since the last run by it, its own time starting at
+        this sub-experiment, after any warm-up; its end values hold outside it. Placed here, not
+        in set_param_vals, so a trace set before reset_states or update_times starts on the
+        clock they leave."""
+        start = self.simulation.time() + float(self.pre_time or 0.0)
+        for qname, trace in self._pending_traces.items():
+            if qname in self.trace_labels:      # not unbound by set_protocol_info since
+                self._set_trace_protocol(qname, myokit.TimeSeriesProtocol(
+                    [float(t) + start for t in trace['t']], list(trace['values'])))
+        self._pending_traces = {}
 
     def _set_trace_protocol(self, qname, protocol):
         """Drive traced input *qname* with *protocol*, through its own label."""
