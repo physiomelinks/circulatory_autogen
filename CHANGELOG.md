@@ -19,6 +19,8 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- **`libcuflynx.scripts.heart_paper_plots` is removed** (#1092). The 2021 heart-paper plot
+  script called functions with signatures they no longer have and could not run.
 - **A Sobol analysis samples the parameters last given to `set_params_for_id`** (#1095).
   Called after `set_sa_options`, it kept sampling the earlier parameters' bounds, with no
   warning, or stopped with a broadcast error when the number of parameters changed.
