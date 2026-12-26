@@ -9,7 +9,8 @@ A model whose values come from a calibration workflow keeps the workflow beside 
 
 The inputs are every file in the workflow's folder and in the input folders beside it
 (``../uncalibrated/`` by default, the values the workflow starts from), except the two files
-above, notes (``*.md``), dotfiles and the folders in NOT_INPUT_DIRS. default_set_stale says
+above, notes (``*.md``), dotfiles, dot-folders (``.ipynb_checkpoints``) and the folders in
+NOT_INPUT_DIRS. default_set_stale says
 which of them changed since the set was written.
 """
 import datetime
@@ -53,7 +54,7 @@ def workflow_inputs(workflow_path, parameterisation=DEFAULT, extra_input_dirs=No
     out = {}
     for top in tops:
         for d, dirs, files in os.walk(top):
-            dirs[:] = sorted(x for x in dirs if x not in NOT_INPUT_DIRS)
+            dirs[:] = sorted(x for x in dirs if x not in NOT_INPUT_DIRS and not x.startswith('.'))
             for f in sorted(files):
                 path = os.path.join(d, f)
                 if not f.endswith('.md') and not f.startswith('.') and path not in outputs:

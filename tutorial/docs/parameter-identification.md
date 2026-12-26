@@ -1884,7 +1884,7 @@ folder (`parameterisations/default/`), and `write_default_set(workflow, output_d
 run there as `default_parameters.json` with its calibration record `default_calibration.json`:
 the date, the libcuflynx version and the sha256 of every workflow input. The inputs are every
 file in the workflow's folder and in `../uncalibrated/` (`extra_input_dirs` names others), except
-those two files, notes (`*.md`), dotfiles and run results (`output/`, `workflow_output/`).
+those two files, notes (`*.md`), dotfiles and dot-folders, and run results (`output/`, `workflow_output/`).
 `default_set_stale(workflow)` lists each input changed, added or removed since (`[]` when the set
 is current), so a test or front end can say the set needs the workflow run again.
 `parameterisation=` writes and checks `<p>_parameters.json` instead. The record's format is

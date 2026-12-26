@@ -29,6 +29,7 @@ def model(tmp_path, monkeypatch):
     _write(str(default / 'data' / 'm_obs_data.json'), '{"a": 1}')
     _write(str(default / 'notes.md'))
     _write(str(default / '.hidden'))
+    _write(str(default / '.ipynb_checkpoints' / 'notes-checkpoint.ipynb'))
     _write(str(default / 'output' / 'step' / 'result.json'))
     _write(str(tmp_path / 'parameterisations' / 'uncalibrated' /
                'uncalibrated_parameters.json'), '[]')
@@ -52,6 +53,7 @@ def test_a_written_set_is_current_until_an_input_changes(model):
     root = os.path.dirname(model)
     _write(os.path.join(root, 'output', 'other.json'))              # a run's result: no input
     _write(os.path.join(root, 'notes.md'), 'more notes')
+    _write(os.path.join(root, '.ipynb_checkpoints', 'other.ipynb'))      # an editor's copy
     assert default_set_stale(model) == []
     _write(os.path.join(root, 'data', 'm_obs_data.json'), '{"a": 2}')
     _write(os.path.join(root, '..', 'uncalibrated', 'uncalibrated_parameters.json'), '[1]')
