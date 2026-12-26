@@ -11,7 +11,8 @@ next release; add to that section as you land a change.
   (`default_parameters.json`) with a calibration record (`default_calibration.json`, schema
   `calibration_record.schema.json`) holding the sha256 of every workflow input, and
   `default_set_stale` says which inputs changed since, in `libcuflynx.calibration_workflow`.
-  Both files are replaced or neither is; CUFLynx's chart layout file is not an input.
+  Both files are replaced or neither is, through a symbolic link to its target, keeping the
+  file's permissions; CUFLynx's chart layout files (`*.layout.json`) are not inputs.
   These replace physiome-modules' own copies in its test package.
 - `model_type: cpp` models can be calibrated and analysed: CA runs the generated model through its
   C interface (`solver_wrappers/cpp_helper.py`, built with CMake on first use), reading its states

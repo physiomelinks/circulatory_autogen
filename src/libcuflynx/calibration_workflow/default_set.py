@@ -9,14 +9,15 @@ A model whose values come from a calibration workflow keeps the workflow beside 
 
 The inputs are every file in the workflow's folder and in the input folders beside it
 (``../uncalibrated/`` by default, the values the workflow starts from), except the two files
-above, the workflow's chart layout (``<workflow>.layout.json``, which CUFLynx writes when a box
-is moved), notes (``*.md``), dotfiles, dot-folders (``.ipynb_checkpoints``) and the folders in
+above, chart layouts (``*.layout.json``, which CUFLynx writes beside each workflow when a box
+is moved: a folder may hold several workflows), notes (``*.md``), dotfiles, dot-folders (``.ipynb_checkpoints``) and the folders in
 NOT_INPUT_DIRS. default_set_stale says which of them changed since the set was written.
 """
 import datetime
 import errno
 import json
 import os
+import stat
 
 from libcuflynx.calibration_workflow.runner import _libcuflynx_version, sha256, \
     write_calibrated_parameters_to
@@ -52,15 +53,15 @@ def workflow_inputs(workflow_path, parameterisation=DEFAULT, extra_input_dirs=No
     separators. ``extra_input_dirs`` (relative to the workflow's folder, or absolute) default to
     ``../uncalibrated``; one that does not exist adds nothing."""
     root, tops = _input_dirs(workflow_path, extra_input_dirs)
-    layout = os.path.splitext(os.path.abspath(workflow_path))[0] + LAYOUT_SUFFIX
-    outputs = set(default_set_paths(workflow_path, parameterisation)) | {layout}
+    outputs = set(default_set_paths(workflow_path, parameterisation))
     out = {}
     for top in tops:
         for d, dirs, files in os.walk(top):
             dirs[:] = sorted(x for x in dirs if x not in NOT_INPUT_DIRS and not x.startswith('.'))
             for f in sorted(files):
                 path = os.path.join(d, f)
-                if not f.endswith('.md') and not f.startswith('.') and path not in outputs:
+                if not f.endswith(('.md', LAYOUT_SUFFIX)) and not f.startswith('.') \
+                        and path not in outputs:
                     out[os.path.relpath(path, root).replace(os.sep, '/')] = sha256(path)
     return out
 
@@ -82,22 +83,25 @@ def write_default_set(workflow_path, run_dir, parameterisation=DEFAULT, module_l
 
     Both files are replaced, or neither is. WorkflowError when the run is not complete and
     current; an OSError naming the file when an input cannot be read or a file of the set (or
-    its folder) cannot be written, all found before either file changes."""
+    its folder) cannot be written, all found before either file changes. A file of the set that
+    is a symbolic link is written through: its target gets the new values, in the target's
+    folder. An existing file keeps its permissions."""
     params_path, record_path = default_set_paths(workflow_path, parameterisation)
+    targets = [os.path.realpath(p) for p in (params_path, record_path)]
     record = {'date': datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%d'),
               'libcuflynx_version': _libcuflynx_version(),
               'inputs': workflow_inputs(workflow_path, parameterisation, extra_input_dirs)}
     validate(CALIBRATION_RECORD_SCHEMA, record, source=record_path, what='calibration record')
-    folder = os.path.dirname(params_path)
-    for path in (params_path, record_path, folder):
+    for path in targets + [os.path.dirname(t) for t in targets]:
         if os.path.exists(path) and not os.access(path, os.W_OK):
             raise PermissionError(errno.EACCES, 'cannot be written, so the parameter set was '
                                   'not saved (neither file changed)', path)
     tmp = []
     try:
-        for path in (params_path, record_path):
-            # a dotfile, so not an input; made as open() makes files, so the set keeps its mode
-            t = os.path.join(folder, f'.saving-{os.getpid()}-{os.path.basename(path)}')
+        for path in targets:
+            # a dotfile beside its target, so not an input and moved onto it in one step
+            t = os.path.join(os.path.dirname(path),
+                             f'.saving-{os.getpid()}-{os.path.basename(path)}')
             open(t, 'w').close()
             tmp.append(t)
         write_calibrated_parameters_to(workflow_path, run_dir, tmp[0],
@@ -105,7 +109,10 @@ def write_default_set(workflow_path, run_dir, parameterisation=DEFAULT, module_l
         with open(tmp[1], 'w') as f:
             json.dump(record, f, indent=1)
             f.write('\n')
-        _replace_both(tmp, (params_path, record_path))
+        for t, path in zip(tmp, targets):     # made as open() makes files, or as the old one was
+            if os.path.exists(path):
+                os.chmod(t, stat.S_IMODE(os.stat(path).st_mode))
+        _replace_both(tmp, targets)
         tmp = []
     finally:
         for t in tmp:

@@ -80,6 +80,66 @@ def test_moving_a_box_on_the_chart_does_not_make_the_set_stale(model):
     assert 'm_calibration_workflow.layout.json' not in workflow_inputs(model)
 
 
+def test_moving_a_box_in_another_workflow_in_the_folder_does_not_make_the_set_stale(model):
+    """A folder may hold several workflows, each with its own <workflow>.layout.json: none of
+    them is an input of any workflow there."""
+    root = os.path.dirname(model)
+    _write(os.path.join(root, 'other_workflow.json'), '{}')
+    write_default_set(model, 'run')
+    other_layout = os.path.join(root, 'other_workflow.layout.json')
+    _write(other_layout, '{"step": [0, 0]}')
+    assert default_set_stale(model) == []
+    _write(other_layout, '{"step": [10, 20]}')
+    assert default_set_stale(model) == []
+    assert sorted(workflow_inputs(model)) == [
+        '../uncalibrated/uncalibrated_parameters.json', 'data/m_obs_data.json',
+        'm_calibration_workflow.json', 'other_workflow.json']
+
+
+@pytest.mark.skipif(os.name == 'nt', reason='POSIX symbolic links and permissions')
+def test_a_set_that_is_a_link_is_written_through_to_its_target_keeping_its_mode(model, tmp_path):
+    """A file of the set that is a symbolic link stays a link and its target gets the new
+    values, written from the target's folder; an existing file keeps its permissions."""
+    params, record = default_set_paths(model)
+    write_default_set(model, 'run 1')
+    elsewhere = tmp_path / 'shared'
+    elsewhere.mkdir()
+    target = str(elsewhere / 'default_parameters.json')
+    os.replace(params, target)
+    os.symlink(target, params)
+    os.chmod(target, 0o600)
+    os.chmod(record, 0o640)
+    write_default_set(model, 'run 2')
+    assert os.path.islink(params) and os.readlink(params) == target
+    assert json.load(open(target)) == 'run 2'
+    assert os.stat(target).st_mode & 0o777 == 0o600
+    assert os.stat(record).st_mode & 0o777 == 0o640
+    assert not [f for d in (str(elsewhere), os.path.dirname(model)) for f in os.listdir(d)
+                if f.startswith('.saving-')]
+
+
+@pytest.mark.skipif(os.name == 'nt' or (hasattr(os, 'geteuid') and os.geteuid() == 0),
+                    reason='POSIX permissions, not root')
+def test_a_linked_set_whose_target_folder_is_read_only_is_not_saved(model, tmp_path):
+    """The folder checked for writing is the target's, not the link's."""
+    params, record = default_set_paths(model)
+    write_default_set(model, 'run 1')
+    elsewhere = tmp_path / 'shared'
+    elsewhere.mkdir()
+    target = str(elsewhere / 'default_parameters.json')
+    os.replace(params, target)
+    os.symlink(target, params)
+    before = {p: open(p).read() for p in (params, record)}
+    os.chmod(elsewhere, 0o555)
+    try:
+        with pytest.raises(PermissionError) as err:
+            write_default_set(model, 'run 2')
+    finally:
+        os.chmod(elsewhere, 0o755)
+    assert str(elsewhere) in str(err.value)
+    assert {p: open(p).read() for p in (params, record)} == before
+
+
 def _unwritable(model, what):
     """Make ``what`` fail; return the path the error must name."""
     params, record = default_set_paths(model)
