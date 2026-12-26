@@ -984,10 +984,12 @@ class SimulationHelper(ExperimentTimeMixin):
         self.reset_states()
 
     def reset_and_clear(self, only_one_exp=-1):
-        # Fully reset to baseline default state (before any pre-simulation).
+        # Reset to the baseline state: an offline warm-up's end state when there is one (as every
+        # other helper keeps it), else the model's initial values.
         if self.last_log is not None:
             self._last_results_dict = self._collect_all_results_dict_from_log()
-        self.simulation.set_default_state(self.original_state)
+        warm = self._offline_default_state
+        self.simulation.set_default_state(list(warm) if warm is not None else self.original_state)
         self.simulation.reset()
         self._state_overrides = {}
         self.last_log = None

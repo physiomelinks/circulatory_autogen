@@ -347,6 +347,27 @@ def test_null_on_a_state_after_an_offline_warm_up_is_its_loaded_value(backend, t
     assert _run_mean(engine, None, 'tank/x') == pytest.approx(loaded, rel=1e-6)
 
 
+@pytest.mark.parametrize('backend', ['CVODE_myokit', 'CVODE_libopencor'])
+def test_every_run_after_an_offline_warm_up_starts_from_its_end_state(backend, tmp_path):
+    """modify_params_and_run_and_get_results ends with reset_and_clear, which keeps the warm-up:
+    the next run starts from its end state too, not the model's initial values (#1091)."""
+    _skip_unless_available(backend)
+    engine = _engine(tmp_path, backend, ptc={}, sim_times=[[1.0]], values={(0, 0): 1.0})
+    helper = engine.sim_helper
+
+    def run_mean():
+        with contextlib.redirect_stdout(io.StringIO()):
+            y = helper.modify_params_and_run_and_get_results(['tank/u'], [0.5], ['tank/y'],
+                                                             absolute=True)
+        return float(np.mean(y[0]))
+
+    cold = run_mean()
+    helper.run_offline_pre_and_set_default_state(3.0)
+    first, second = run_mean(), run_mean()
+    assert first != pytest.approx(cold, rel=1e-3)
+    assert second == pytest.approx(first, rel=1e-6)
+    assert _run_mean(engine, 0.5) == pytest.approx(first, rel=1e-6)
+
 def test_the_myokit_loaded_values_survive_a_rebuilt_simulation(tmp_path):
     """A gradient or a new traced input rebuilds the simulation from a model that
     set_param_vals has written to."""
