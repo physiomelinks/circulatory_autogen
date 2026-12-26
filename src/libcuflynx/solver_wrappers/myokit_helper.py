@@ -438,6 +438,7 @@ class SimulationHelper(ExperimentTimeMixin):
         # set_param_vals has written to; these stay.
         self.loaded_states = list(self.default_states)
         self.loaded_values = dict(self.default_values)
+        self._written_constants = set()  # constants set_param_vals wrote; reset_and_clear undoes
 
         self.last_log = None
         self._last_results_dict = None
@@ -984,13 +985,29 @@ class SimulationHelper(ExperimentTimeMixin):
         self.reset_states()
 
     def reset_and_clear(self, only_one_exp=-1):
-        # Fully reset to baseline default state (before any pre-simulation).
+        """Fully reset to the baseline: the constants as loaded, and the initial state before
+        any pre-simulation. The next set_param_vals or offline warm-up starts from the model's
+        own values, not from the last run's."""
         if self.last_log is not None:
             self._last_results_dict = self._collect_all_results_dict_from_log()
+        self._restore_loaded_constants()
         self.simulation.set_default_state(self.original_state)
         self.simulation.reset()
         self._state_overrides = {}
         self.last_log = None
+
+    def _restore_loaded_constants(self):
+        """Put every constant set_param_vals wrote back at its value as loaded."""
+        written, self._written_constants = self._written_constants, set()
+        for qname in written:
+            if qname not in self.loaded_values:
+                continue
+            val = float(self.loaded_values[qname])
+            self.simulation.set_constant(qname, val)
+            # the model too, which a rebuild (_recreate_simulation) clones
+            self.qname_to_var[qname].set_rhs(myokit.Number(val))
+        if written:
+            self.original_state = self._get_simulation_model().initial_values(as_floats=True)
 
     def reset_states(self):
         # Reset to offline pre-time state when configured, otherwise model ICs.
@@ -1334,6 +1351,7 @@ class SimulationHelper(ExperimentTimeMixin):
                         else:
                             self.simulation.set_constant(qname, float(val))
                             changed_var_qnames.add(qname)
+                            self._written_constants.add(qname)
                             # Keep self.model in sync with every set_constant call.
                             # _bind_trace_inputs calls _recreate_simulation(), which clones
                             # self.model fresh (Myokit docs: "changes to the original model

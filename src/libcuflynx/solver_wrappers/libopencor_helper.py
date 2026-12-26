@@ -315,8 +315,9 @@ class SimulationHelper(ExperimentTimeMixin):
         self._has_run = False
 
     def reset_and_clear(self, only_one_exp=-1):
-        """As reset_states, and also drop states set with set_param_vals."""
+        """As reset_states, and also drop the constants and states set with set_param_vals."""
         self.reset_states()
+        self._constant_values = {}
         self._state_values = {}
         self._initial_values = None
         self._task = self._instance = None
