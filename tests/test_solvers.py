@@ -2342,6 +2342,20 @@ def test_myokit_runs_an_algebraic_model_declaring_a_time_it_does_not_use():
         (12000.0 - 600.0) / 1e-4)
 
 
+@pytest.mark.solver
+def test_myokit_runs_an_algebraic_model_whose_outputs_are_functions_of_time():
+    """y = sin(time) with no derivative: Myokit binds the unset time (in seconds) as time, which
+    is what the model means, so it runs (CA's generated library models are like this)."""
+    cellml_path = os.path.join(os.path.dirname(__file__), "test_inputs", "derivations",
+                               "derivations", "algebraic_uses_time.cellml")
+    sim = get_simulation_helper(model_path=cellml_path, model_type="cellml",
+                                solver="CVODE_myokit", dt=0.1, sim_time=0.4)
+    assert sim.run()
+    t = np.asarray(sim.tSim)
+    y = np.asarray(sim.get_results(["c/y"], flatten=True)[0])
+    assert len(t) > 1 and y == pytest.approx(np.sin(t))
+
+
 def test_python_generator_names_the_missing_variable_of_integration(tmp_path):
     """The Python/CasADi generators cannot integrate an algebraic model: they say so and name
     the solver that runs one, rather than a generic "not a valid ODE model"."""

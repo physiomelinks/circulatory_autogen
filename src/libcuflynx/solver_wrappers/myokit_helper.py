@@ -265,13 +265,16 @@ def refuse_used_variables_without_value(model, import_warnings):
     """Raise CAInputError for a CellML variable that an equation uses but that has no
     ``initial_value`` and no equation. Myokit's importer only warns ("No value set for ...")
     and runs such a variable as 0, or, in a model with no derivative, binds it as time.
-    *import_warnings* are the warnings the import raised. A variable with no value that nothing
-    uses (a declared but unused ``time``) is left to run."""
+    *import_warnings* are the warnings the import raised. Left to run: a variable with no value
+    that nothing uses (a declared but unused ``time``), and the one bound as time in a model with
+    no derivative when its units are time (outputs that are functions of time)."""
     undefined = {}
     for w in import_warnings:
         match = _NO_VALUE_SET.search(str(w.message))
         if match and model.has_variable(f'{match[2]}.{match[1]}'):
             var = model.get(f'{match[2]}.{match[1]}')
+            if var.binding() == 'time' and myokit.Unit.can_convert(var.unit(), myokit.units.s):
+                continue
             users = sorted(v.qname() for v in var.refs_by())
             if users:
                 undefined[var.qname()] = users
