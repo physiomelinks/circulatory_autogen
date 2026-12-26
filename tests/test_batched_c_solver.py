@@ -118,6 +118,13 @@ def _kernel_model(tmp_path, name, text):
     return am, kernel_ir.build_kernel_model(am)
 
 
+def _skip_without_sundials(exc, solver='CVODES_batched_c'):
+    """Skip on the build error of a machine without SUNDIALS (CVODES_batched_c); raise any other."""
+    if 'SUNDIALS' in str(exc):
+        pytest.skip(f'{solver} needs SUNDIALS 6 or later: {str(exc).splitlines()[-1]}')
+    raise exc
+
+
 # cl is MSVC's compiler (Windows, with the Visual Studio environment loaded).
 needs_c = pytest.mark.skipif(shutil.which('cmake') is None
                              or not (shutil.which('cc') or shutil.which('gcc') or shutil.which('cl')),
@@ -274,6 +281,35 @@ def test_a_state_initialised_by_a_parameter_follows_it(tmp_path):
     assert abs(x[-1] - 5.0 * math.exp(-0.5)) < 5e-3 * 5.0
     with pytest.raises(ValueError, match='cannot set states'):
         helper.set_param_vals(['cell_a/x'], [1.0], change_states=False)
+
+
+@needs_c
+@pytest.mark.solver
+@pytest.mark.parametrize('solver', ['BE_batched_c', 'CVODES_batched_c'])
+def test_reset_and_clear_puts_back_the_values_a_run_set(tmp_path, solver):
+    """After reset_and_clear, a run that sets nothing uses the model's constants and initial
+    states, as a fresh helper does, not the values set before (as Myokit, #1096)."""
+    from libcuflynx.generators.cpp.batched import BatchedBuildError
+    from libcuflynx.solver_wrappers import get_simulation_helper
+
+    def helper(name):
+        try:
+            return get_simulation_helper(_write(tmp_path, name, CELLS), solver, 'cellml', dt=0.1,
+                                         sim_time=1.0, pre_time=0.0,
+                                         solver_info={'build_dir': str(tmp_path / name)})
+        except BatchedBuildError as exc:
+            _skip_without_sundials(exc, solver)
+
+    def run(h):
+        assert h.run()
+        return np.array(h.get_results([['cell_a/x', 'cell_b/x']])[0])
+
+    fresh = run(helper('fresh'))
+    h = helper('again')
+    h.set_param_vals(['cell_a/k', 'cell_b/x0'], [2.0, 3.0])
+    assert np.max(np.abs(run(h) - fresh)) > 0.1
+    h.reset_and_clear()
+    np.testing.assert_allclose(run(h), fresh, rtol=1e-12)
 
 
 @needs_c

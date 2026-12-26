@@ -19,6 +19,11 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- **`reset_and_clear` on the batched C solvers puts back the model's constants** (#1115). It put
+  back the states only, so a value set before it (by `set_param_vals` or a protocol's
+  `params_to_change`) stayed for the next run that did not set it, as #1096 fixed on Myokit and
+  libOpenCOR. A calibration was not affected; a sensitivity analysis or a sequence of protocols
+  that leaves a parameter out was.
 - **A unit that is not a CellML name is refused as such** (#1117). A unit in obs_data or a
   parameters file is read only as a CellML unit name (letters, digits and underscores; a ratio
   written with `_per_`). Before, a slash, `*`, a space, `.`, `-`, `%` or a non-ASCII letter was

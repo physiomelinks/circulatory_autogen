@@ -45,8 +45,9 @@ def _connection(one, two, *pairs):
     return f'<connection component_1="{one}" component_2="{two}">{maps}</connection>'
 
 
-def toy_model(folder, backend, coupled, hoisted=False):
-    '''Write the toy model for ``backend`` in ``folder``; its path. ``hoisted`` (not coupled):
+def toy_model(folder, backend, coupled, hoisted=False, stored_tau=2.0):
+    '''Write the toy model for ``backend`` in ``folder``; its path. ``stored_tau``: the cell's
+    stored ``tau`` when a python derivation sets it. ``hoisted`` (not coupled):
     the parameters' values are in one component, as ``parameters/k_drv``, ``parameters/q_drv``
     and ``parameters/tau_cell``, connected to ``drv`` and ``cell``, as a generated model has
     them.'''
@@ -55,7 +56,7 @@ def toy_model(folder, backend, coupled, hoisted=False):
     product = '<apply><times/><ci>k</ci><ci>q</ci></apply>'
     cell = (_variable('t', public=True) + _variable('u', 1) + _variable('x_init', 1)
             + _variable('x', 'x_init')
-            + _variable('tau', None if coupled or hoisted else 2.0, public=True)
+            + _variable('tau', None if coupled or hoisted else stored_tau, public=True)
             + _equation(rate('x'), '<apply><minus/><ci>u</ci><apply><divide/><ci>x</ci>'
                                    '<ci>tau</ci></apply></apply>'))
     # without the coupling a state of its own keeps k and q constants of the model
@@ -70,7 +71,8 @@ def toy_model(folder, backend, coupled, hoisted=False):
     if hoisted:
         parameters = '<component name="parameters">' + ''.join(
             _variable(name, value, public=True)
-            for name, value in (('k_drv', 1), ('q_drv', 2), ('tau_cell', 2.0))) + '</component>'
+            for name, value in (('k_drv', 1), ('q_drv', 2), ('tau_cell', stored_tau))
+        ) + '</component>'
         connections += _connection('parameters', 'cell', ('tau_cell', 'tau')) + _connection(
             'parameters', 'drv', ('k_drv', 'k'), ('q_drv', 'q'))
     path = os.path.join(str(folder), 'toy.cellml')
@@ -97,10 +99,10 @@ def toy_model(folder, backend, coupled, hoisted=False):
 
 
 def toy_param_id(folder, backend, coupled, calibrated, sim_times=((1.0,),), do_ad=False,
-                 hoisted=False, **protocol):
+                 hoisted=False, stored_tau=2.0, **protocol):
     '''The calibration engine (``CVS0DParamID.param_id``) of the toy model: ``calibrated`` names
     its parameters, the mean of ``x`` over each sub-experiment is compared with 3 (std 0.5), and
-    ``protocol`` adds to protocol_info.'''
+    ``protocol`` adds to protocol_info; ``stored_tau`` as in :func:`toy_model`.'''
     from libcuflynx.param_id.paramID import CVS0DParamID
     folder = os.path.join(str(folder), 'coupled' if coupled else 'python')
     os.makedirs(folder)
@@ -122,7 +124,8 @@ def toy_param_id(folder, backend, coupled, calibrated, sim_times=((1.0,),), do_a
         with open(os.path.join(folder, name), 'w') as f:
             json.dump(document, f)
     return CVS0DParamID(
-        toy_model(folder, backend, coupled, hoisted), model_type, 'genetic_algorithm', False, 'toy',
+        toy_model(folder, backend, coupled, hoisted, stored_tau), model_type, 'genetic_algorithm',
+        False, 'toy',
         params_for_id_path=os.path.join(folder, 'params.json'),
         param_id_obs_path=os.path.join(folder, 'obs.json'), sim_time=2.0, pre_time=0.0,
         solver_info={'solver': solver, **solver_info}, dt=0.01, do_ad=do_ad, DEBUG=False,

@@ -11,15 +11,10 @@ import re
 import numpy as np
 import pytest
 
-from test_batched_c_solver import (CELLS, OPS, TRACED, _cell, _cellml, _cn, _ramp_protocol, _write, needs_c)
+from test_batched_c_solver import (CELLS, OPS, TRACED, _cell, _cellml, _cn, _ramp_protocol,
+                                   _skip_without_sundials, _write, needs_c)
 
 SOLVER = 'CVODES_batched_c'
-
-
-def _skip_without_sundials(exc):
-    if 'SUNDIALS' in str(exc):
-        pytest.skip(f'{SOLVER} needs SUNDIALS 6 or later: {str(exc).splitlines()[-1]}')
-    raise exc
 
 
 def _helper(tmp_path, text, sim_time=1.0, dt=0.1, solver=SOLVER, name='model', **solver_info):
