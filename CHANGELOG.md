@@ -24,6 +24,26 @@ next release; add to that section as you land a change.
   `params_to_change`) stayed for the next run that did not set it, as #1096 fixed on Myokit and
   libOpenCOR. A calibration was not affected; a sensitivity analysis or a sequence of protocols
   that leaves a parameter out was.
+- **A unit that is not a CellML name is refused as such** (#1117). A unit in obs_data or a
+  parameters file is read only as a CellML unit name (letters, digits and underscores; a ratio
+  written with `_per_`). Before, a slash, `*`, a space, `.`, `-`, `%` or a non-ASCII letter was
+  dropped and the rest read as a product: `m/s` was refused as `meter * second`, `-` was read as
+  dimensionless, and some conversions gave a wrong factor (`m/s` to `m_s` gave 1, `um` written
+  with `µ` to `m` gave 1, and `%` to `dimensionless` gave 1, so 45 % was scored as 45). These are
+  now refused with an error that says to write `m_per_s`, or `dimensionless` for a quantity with
+  no unit. Spaces around a name, `''` and `1` (dimensionless), and two identical unit strings
+  still convert.
+- **Items sharing a label but not a unit get a posterior predictive panel each** (#1110). A
+  series and a constant with one label in different units were drawn in one panel, with the
+  first item's unit on the axis. Each is now its own feature, `<label> (<unit>)`, in the
+  figures and in `posterior_predictions.csv`.
+- **Building a `ModuleSources` on a downloaded module release no longer resolves every file
+  again** (#1112). A release is unpacked once and never changes, so the realpaths of its folder
+  and files, and of the download cache folder, are now resolved once per process, as its listing
+  already was (#854). CUFLynx's Workflow view builds one on every describe: with the enterocyte
+  study a describe now makes about 140 `realpath` calls instead of about 6100, and a second
+  describe takes 0.46 s instead of 0.69 s. A library you edit yourself, and a library folder that
+  is a link (which can be moved), are still resolved every time.
 - **The posterior predictive figures show the unit of the item they draw** (#1106). When a
   frequency item came first in obs_data with a series' or constant's label and another unit,
   that label's panel of `all_features_kde_grid.png` and its `posterior_<label>.png` showed the
