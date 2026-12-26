@@ -26,6 +26,10 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- **A module library release downloads when the home folder is read-only** (#1125). The cache
+  folder could not be made, and the run stopped with `PermissionError`. The download now goes to a
+  folder private to the process (mode 0700, removed when it ends), with a warning that
+  `CUFLYNX_CACHE_DIR` keeps downloads between runs.
 - **A unit that is not a CellML name is refused as such** (#1117). A unit in obs_data or a
   parameters file is read only as a CellML unit name (letters, digits and underscores; a ratio
   written with `_per_`). Before, a slash, `*`, a space, `.`, `-`, `%` or a non-ASCII letter was
