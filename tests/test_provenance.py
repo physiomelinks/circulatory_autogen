@@ -339,6 +339,72 @@ def test_changed_settings_stop_a_later_step_reusing_a_result(library, tmp_path):
         run_calibration_workflow(library['chain_rest'], output_dir=out, from_step='rest')
 
 
+def _copy_study_and_change_its_obs_data(library, tmp_path):
+    """Run chain_rest, copy the library and run to tmp_path/copy, and change fit_a's obs_data
+    in the copy only. Returns (copy's run directory, copy's obs_data path)."""
+    run_calibration_workflow(library['chain_rest'], output_dir=str(tmp_path / 'run'))
+    copy = tmp_path / 'copy'
+    shutil.copytree(tmp_path, copy, ignore=shutil.ignore_patterns('copy'))
+    obs_path = str(copy / os.path.relpath(library['lin_a/fit_a'], tmp_path) / 'fit_a_obs_data.json')
+    obs = _read_json(obs_path)
+    obs['data_items'][0]['value'] = 4.5
+    _write_json(obs_path, obs)
+    return str(copy / 'run'), obs_path
+
+
+@pytest.mark.integration
+def test_a_copied_study_s_graph_checks_the_copy_s_inputs(library, tmp_path):
+    """The graph of a run in a copied (or moved) study compares the inputs in the copy, not
+    the original's: an obs_data changed in the copy only is stale there and current in the
+    original (#1001)."""
+    out, obs_path = _copy_study_and_change_its_obs_data(library, tmp_path)
+    inputs = {e['key']: e for e in _nodes(provenance_graph(out))['fit_a']['inputs']}
+    assert inputs['obs_data']['status'] == 'stale' and inputs['obs_data']['path'] == obs_path
+    assert inputs['params_for_id']['status'] == 'current'
+    assert inputs['params_for_id']['path'].startswith(str(tmp_path / 'copy'))
+    original = _nodes(provenance_graph(str(tmp_path / 'run')))['fit_a']['inputs']
+    assert {e['key']: e['status'] for e in original}['obs_data'] == 'current'
+
+
+@pytest.mark.integration
+def test_a_copied_study_s_refusal_names_the_copy_s_changed_file(library, tmp_path):
+    """A later step refusing an earlier step's result because an input changed names the file
+    where the workflow has it now (#1001)."""
+    out, obs_path = _copy_study_and_change_its_obs_data(library, tmp_path)
+    workflow = str(tmp_path / 'copy' / os.path.relpath(library['chain_rest'], tmp_path))
+    with pytest.raises(WorkflowError, match=re.escape(f'but {obs_path} has changed')):
+        run_calibration_workflow(workflow, output_dir=out, from_step='rest')
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize('how', ['copy', 'move'])
+def test_a_step_run_in_a_copied_or_moved_study_keeps_the_graph_on_its_inputs(
+        library, tmp_path, how):
+    """Running a step in a copied or moved study rewrites workflow_result.json with the new
+    folder; the earlier steps' inputs are still read where the study has them now, so an
+    obs_data changed there afterwards is stale (#1001)."""
+    run_calibration_workflow(library['chain_rest'], output_dir=str(tmp_path / 'run'))
+    study = tmp_path / 'study'
+    if how == 'copy':
+        shutil.copytree(tmp_path, study, ignore=shutil.ignore_patterns('study'))
+    else:
+        study.mkdir()
+        for entry in os.listdir(tmp_path):
+            if entry != 'study':
+                shutil.move(str(tmp_path / entry), str(study / entry))
+    out = str(study / 'run')
+    workflow = str(study / os.path.relpath(library['chain_rest'], tmp_path))
+    run_calibration_workflow(workflow, output_dir=out, from_step='rest')
+    obs_path = str(study / os.path.relpath(library['lin_a/fit_a'], tmp_path) / 'fit_a_obs_data.json')
+    obs = _read_json(obs_path)
+    obs['data_items'][0]['value'] = 4.5
+    _write_json(obs_path, obs)
+    inputs = {e['key']: e for e in _nodes(provenance_graph(out))['fit_a']['inputs']}
+    assert inputs['obs_data']['status'] == 'stale' and inputs['obs_data']['path'] == obs_path
+    assert inputs['params_for_id']['status'] == 'current'
+    assert inputs['params_for_id']['path'].startswith(str(study))
+
+
 @pytest.mark.integration
 def test_a_run_copied_elsewhere_is_current_and_its_funcs_file_is_read(library, tmp_path):
     """A path setting counts by what it names: copying the workflow and its run leaves every
