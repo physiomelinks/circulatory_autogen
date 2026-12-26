@@ -1474,10 +1474,11 @@ class CVS0DParamID():
         frequency, which one box cannot show.
         """
         sim_obj = mcmc_object if self.mcmc_instead else self.param_id
-        names = obs_item_labels(self.obs_info)
-        data_types = self.obs_info['data_types']
-        values = {name: {} for name, kind in zip(names, data_types) if kind != 'frequency'}
-        left_out = sorted({name for name, kind in zip(names, data_types) if kind == 'frequency'})
+        features = self._drawn_features()
+        values = {feature: {} for feature in features if feature is not None}
+        left_out = sorted({name for name, kind in zip(obs_item_labels(self.obs_info),
+                                                      self.obs_info['data_types'])
+                           if kind == 'frequency'})
         if left_out:
             print(f'Frequency items are not drawn in the posterior predictive plots: {left_out}')
 
@@ -1499,14 +1500,14 @@ class CVS0DParamID():
                     obs_proc = sim_obj.get_obs_output_dict(obs_list[subexp_count])
                     subexp_count += 1
 
-                    for obs_idx, name in enumerate(names):
-                        if (data_types[obs_idx] == 'frequency'
+                    for obs_idx, feature in enumerate(features):
+                        if (feature is None
                                 or self.obs_info['experiment_idxs'][obs_idx] != exp_idx
                                 or self.obs_info['subexperiment_idxs'][obs_idx] != sub_idx):
                             continue
                         value = self._predictive_value(obs_proc, obs_idx)
                         if value is not None:
-                            values[name].setdefault(exp_idx, []).append(value)
+                            values[feature].setdefault(exp_idx, []).append(value)
 
             sim_obj.sim_helper.reset_and_clear()
             print(f'Processed {count}/{n_actual} posterior samples for the predictive plots.')
@@ -1543,11 +1544,11 @@ class CVS0DParamID():
 
     def _add_measured_values(self, values):
         """Add the measured data each feature is answerable to, under 'exp_data'."""
-        for obs_idx, name in enumerate(obs_item_labels(self.obs_info)):
-            data_type = self.obs_info['data_types'][obs_idx]
-            if data_type == 'frequency':        # not drawn: _posterior_predictive_values
+        for obs_idx, feature in enumerate(self._drawn_features()):
+            if feature is None:                 # not drawn: _posterior_predictive_values
                 continue
-            measured = values[name].setdefault('exp_data', [])
+            data_type = self.obs_info['data_types'][obs_idx]
+            measured = values[feature].setdefault('exp_data', [])
             if data_type == 'constant':
                 # A constant scored against a distribution already *is* samples -- use them as
                 # given. Otherwise the observation is a mean and a std, so draw from it and the
@@ -1658,15 +1659,25 @@ class CVS0DParamID():
         self.plot_distribution_grid(values)
         return written
 
+    def _drawn_features(self):
+        """Each obs_data item's feature in the predictive plots, None for a frequency item (not
+        drawn, #1106). A feature is the item's label, or ``label (unit)`` when the drawn items
+        sharing that label have different units, so each unit gets its own panel (#1110)."""
+        labels = obs_item_labels(self.obs_info)
+        drawn = [kind != 'frequency' for kind in self.obs_info['data_types']]
+        units_of = {}
+        for label, unit, is_drawn in zip(labels, self.obs_info['units'], drawn):
+            if is_drawn:
+                units_of.setdefault(label, set()).add(unit)
+        return [None if not is_drawn
+                else label if len(units_of[label]) == 1 else f'{label} ({unit})'
+                for label, unit, is_drawn in zip(labels, self.obs_info['units'], drawn)]
+
     def _drawn_units(self):
-        """Each obs_data label's unit, from its first item that the predictive plots draw:
-        frequency items are not drawn, so their unit is never a figure's (#1106)."""
-        units = {}
-        for name, unit, kind in zip(obs_item_labels(self.obs_info), self.obs_info['units'],
-                                    self.obs_info['data_types']):
-            if kind != 'frequency':
-                units.setdefault(name, unit)
-        return units
+        """Each predictive-plot feature's unit (_drawn_features)."""
+        return {feature: unit for feature, unit in zip(self._drawn_features(),
+                                                       self.obs_info['units'])
+                if feature is not None}
 
     @paper_style()
     def plot_distribution_grid(self, values):

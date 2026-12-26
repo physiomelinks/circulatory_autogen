@@ -19,6 +19,10 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- **Items sharing a label but not a unit get a posterior predictive panel each** (#1110). A
+  series and a constant with one label in different units were drawn in one panel, with the
+  first item's unit on the axis. Each is now its own feature, `<label> (<unit>)`, in the
+  figures and in `posterior_predictions.csv`.
 - **The posterior predictive figures show the unit of the item they draw** (#1106). When a
   frequency item came first in obs_data with a series' or constant's label and another unit,
   that label's panel of `all_features_kde_grid.png` and its `posterior_<label>.png` showed the
