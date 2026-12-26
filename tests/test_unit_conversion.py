@@ -253,3 +253,13 @@ def test_scale_factor_rejects_affine_units():
     for from_units, to_units in [('kelvin', 'celsius'), ('celsius', 'kelvin')]:
         with pytest.raises(AffineUnitsError, match='needs an offset'):
             converter.get_scale_factor(from_units, to_units)
+
+@pytest.mark.unit
+def test_scale_factor_names_a_unit_that_is_not_a_cellml_name():
+    """'m/s' is not read as meter*second: the error says to write 'm_per_s' (#1117)."""
+    from libcuflynx.utilities.utility_funcs import UnitConverter
+    converter = UnitConverter()
+    assert np.isclose(converter.get_scale_factor('m_per_s', 'mm_per_s'), 1.0e3)
+    for bad in ['m/s', 'mm per s', '1_per_s']:
+        with pytest.raises(ValueError, match=f"'{bad}' is not a CellML unit name.*m_per_s"):
+            converter.get_scale_factor(bad, 'm_per_s')

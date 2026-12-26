@@ -184,6 +184,10 @@ class UnitConverter:
         return "*".join(expanded_parts)
 
     def parse_unit_string(self, unit_str):
+        if not re.fullmatch(r'[A-Za-z_]\w*', unit_str):
+            raise ValueError(
+                f"'{unit_str}' is not a CellML unit name (letters, digits and underscores, not "
+                f"starting with a digit); write a ratio with '_per_', e.g. 'm_per_s' for m/s")
         parts = unit_str.split('_per_')
         if len(parts) == 2:
             numerator = self.expand_compound_unit(parts[0])

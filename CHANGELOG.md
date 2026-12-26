@@ -19,6 +19,9 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- **A unit that is not a CellML name is refused as such** (#1117). A unit written `m/s` in
+  obs_data or a parameters file was read as `meter * second` and refused as the wrong dimension;
+  the error now says it is not a CellML unit name and to write `m_per_s`.
 - **The posterior predictive figures show the unit of the item they draw** (#1106). When a
   frequency item came first in obs_data with a series' or constant's label and another unit,
   that label's panel of `all_features_kde_grid.png` and its `posterior_<label>.png` showed the
