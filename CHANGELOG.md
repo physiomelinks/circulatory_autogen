@@ -40,6 +40,11 @@ next release; add to that section as you land a change.
   frequency (#1021). It stopped at its first likelihood evaluation with `ValueError: setting an
   array element with a sequence`. Each entry is now set to 1, and a 0 still leaves its frequency
   out of the likelihood.
+- **On `CVODE_myokit`, every run after an offline warm-up starts from its end state** (#1091).
+  `reset_and_clear` went back to the model's initial values, so a run right after it, such as
+  the second `modify_params_and_run_and_get_results` after `offline_pre_time`, started cold with
+  no warning. It now keeps the warm-up, as the other solvers do. Protocol runs were not affected:
+  they call `reset_states` first, which restored the warm-up.
 - **A workflow packed on Windows opens on every system** (CUFLynx #765). `pack_workflow` (and
   CUFLynx's workflow export) wrote the names in the packed `calibration_workflow.json` with `\`
   on Windows, as in `inputs\_target\chain_parameters.json`, so macOS and Linux could not find

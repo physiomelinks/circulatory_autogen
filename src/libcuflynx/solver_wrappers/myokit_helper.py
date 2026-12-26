@@ -988,14 +988,17 @@ class SimulationHelper(ExperimentTimeMixin):
         self.reset_states()
 
     def reset_and_clear(self, only_one_exp=-1):
-        """Fully reset to the baseline: the constants as loaded, and the initial state before
-        any pre-simulation. The next set_param_vals or offline warm-up starts from the model's
-        own values, not from the last run's."""
+        """Fully reset to the baseline: the constants as loaded, and the initial state an offline
+        warm-up left (the model's initial values without one, as every other helper does). The
+        next set_param_vals starts from the model's own values, not from the last run's."""
         if self.last_log is not None:
             self._last_results_dict = self._collect_all_results_dict_from_log()
         self._restore_loaded_constants()
-        self.simulation.set_default_state(self.original_state)
+        warm = self._offline_default_state
+        self.simulation.set_default_state(list(warm) if warm is not None else self.original_state)
         self.simulation.reset()
+        # what get_init_param_vals reports for a state: the start the next run uses
+        self.default_states = list(self.simulation.state())
         self._state_overrides = {}
         self.last_log = None
 
