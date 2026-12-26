@@ -446,6 +446,29 @@ def test_a_trace_bound_after_a_myokit_warm_up_keeps_it_run_after_run(ended, tmp_
     first = plain_mean()
     assert [plain_mean(), plain_mean()] == pytest.approx([first, first], rel=1e-6)
 
+
+def test_enable_fsa_after_a_myokit_warm_up_keeps_it_run_after_run(tmp_path):
+    """enable_fsa rebuilds Myokit's simulation with sensitivities; called by a script after an
+    offline warm-up, every run after it still starts from the warm-up's end state (#1108)."""
+    engine = _engine(tmp_path, 'CVODE_myokit', ptc={}, sim_times=[[1.0]], values={(0, 0): 1.0})
+    helper = engine.sim_helper
+    helper.run_offline_pre_and_set_default_state(3.0)
+    warm_x = helper.get_init_param_vals(['tank/x'])[0]
+
+    def mean_y():
+        with contextlib.redirect_stdout(io.StringIO()):
+            assert helper.run()
+        y = helper.get_results(['tank/y'])
+        helper.reset_and_clear()
+        return float(np.mean(y[0]))
+
+    warm = mean_y()
+    helper.enable_fsa(['tank/y'], ['tank/k'])
+    assert helper.has_offline_default_state()
+    assert helper.get_init_param_vals(['tank/x'])[0] == pytest.approx(warm_x, rel=1e-9)
+    assert [mean_y(), mean_y()] == pytest.approx([warm, warm], rel=1e-6)
+
+
 def test_the_myokit_loaded_values_survive_a_rebuilt_simulation(tmp_path):
     """A gradient or a new traced input rebuilds the simulation from a model that
     set_param_vals has written to."""

@@ -26,6 +26,11 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- **On `CVODE_myokit`, `enable_fsa` after an offline warm-up keeps the warm-up** (#1108). A
+  script calling `SimulationHelper.enable_fsa` itself after `run_offline_pre_and_set_default_state`
+  started every run from the model's initial values, with no warning, and
+  `has_offline_default_state()` gave False. Calibrations with FSA gradients were not affected:
+  they restored the warm-up themselves, which `enable_fsa` now does.
 - **`reset_and_clear` on the batched C solvers puts back the model's constants** (#1115). It put
   back the states only, so a value set before it (by `set_param_vals` or a protocol's
   `params_to_change`) stayed for the next run that did not set it, as #1096 fixed on Myokit and

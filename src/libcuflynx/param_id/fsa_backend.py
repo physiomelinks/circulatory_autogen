@@ -291,12 +291,8 @@ def ensure_setup(pid):
                 dep_names.append(v)
     pid._fsa_dependent_names = dep_names
 
-    # enable_fsa rebuilds the Simulation; preserve any offline warmup default state.
-    offline_state = getattr(pid.sim_helper, '_offline_default_state', None)
+    # enable_fsa rebuilds the Simulation and keeps an offline warm-up as its start.
     ineligible = pid.sim_helper.enable_fsa(dep_names, pid._fsa_param_names_flat)
-    if offline_state is not None:
-        pid.sim_helper._offline_default_state = offline_state
-        pid.sim_helper.default_states = list(offline_state)
 
     pid._fsa_ineligible_names = list(ineligible or [])
     if pid._fsa_ineligible_names:
