@@ -1597,6 +1597,7 @@ class CVS0DParamID():
 
         values = self._posterior_predictive_values(flat_samples, n_sims=n_sims)
         self.save_posterior_predictions(values)
+        units = self._drawn_units()
 
         written = []
         for feature, by_experiment in values.items():
@@ -1635,10 +1636,9 @@ class CVS0DParamID():
                     ax.scatter(np.random.normal(idx, 0.04, size=len(vals)), vals,
                                color='black', s=5, alpha=0.2, zorder=2)
 
-            obs_idx = obs_item_labels(self.obs_info).index(feature)
             ax.set_xticks(range(len(labels)))
             ax.set_xticklabels(labels, rotation=15)
-            ax.set_ylabel(f"{feature} ({self.obs_info['units'][obs_idx]})")
+            ax.set_ylabel(f"{feature} ({units[feature]})")
             ax.set_title(feature)
             sns.despine(ax=ax)
             fig.tight_layout()
@@ -1658,6 +1658,16 @@ class CVS0DParamID():
         self.plot_distribution_grid(values)
         return written
 
+    def _drawn_units(self):
+        """Each obs_data label's unit, from its first item that the predictive plots draw:
+        frequency items are not drawn, so their unit is never a figure's (#1106)."""
+        units = {}
+        for name, unit, kind in zip(obs_item_labels(self.obs_info), self.obs_info['units'],
+                                    self.obs_info['data_types']):
+            if kind != 'frequency':
+                units.setdefault(name, unit)
+        return units
+
     @paper_style()
     def plot_distribution_grid(self, values):
         """One figure of KDE panels, model posterior against measurement, one per feature of
@@ -1667,11 +1677,7 @@ class CVS0DParamID():
         import seaborn as sns
 
         features = list(values)
-        units = {}
-        for name, unit, kind in zip(obs_item_labels(self.obs_info), self.obs_info['units'],
-                                    self.obs_info['data_types']):
-            if kind != 'frequency':             # not drawn: its unit is not the panel's
-                units.setdefault(name, unit)
+        units = self._drawn_units()
         if not features:
             return None
         cols = min(3, len(features))
