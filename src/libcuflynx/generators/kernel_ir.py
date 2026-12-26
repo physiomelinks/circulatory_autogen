@@ -62,16 +62,38 @@ def has_no_variable_of_integration(flat, analyser):
 
 
 def _names_a_variable_no_equation_uses(issue):
-    """Whether ``issue`` is libCellML's "type of variable ... is unknown" for a variable that is
-    neither in its component's maths nor connected. libCellML gives the same rule to an input that
-    an equation uses but nothing sets, which is a real fault."""
+    """Whether ``issue`` is libCellML's "type of variable ... is unknown" for a variable that no
+    equation or initial value uses, in its own component or in any component it connects to.
+    libCellML gives the same rule to an input that an equation uses but nothing sets, which is a
+    real fault."""
     if issue.referenceRule() != lc.Issue.ReferenceRule.ANALYSER_VARIABLE_UNUSED:
         return False
     variable = issue.item().variable()
-    if variable is None or variable.equivalentVariableCount():
-        return False
+    return variable is not None and not any(map(_is_used_in_its_component, _connected_set(variable)))
+
+
+def _connected_set(variable):
+    """``variable`` and every variable connected to it, directly or through others."""
+    found = {(variable.parent().name(), variable.name()): variable}
+    pending = [variable]
+    while pending:
+        current = pending.pop()
+        for i in range(current.equivalentVariableCount()):
+            other = current.equivalentVariable(i)
+            key = (other.parent().name(), other.name())
+            if key not in found:
+                found[key] = other
+                pending.append(other)
+    return found.values()
+
+
+def _is_used_in_its_component(variable):
+    """Whether ``variable`` is a ``<ci>`` in its component's maths or another variable's initial value."""
+    component = variable.parent()
     name = re.escape(variable.name())
-    return re.search(rf'<(\w+:)?ci>\s*{name}\s*</(\w+:)?ci>', variable.parent().math()) is None
+    return (re.search(rf'<(\w+:)?ci>\s*{name}\s*</(\w+:)?ci>', component.math()) is not None
+            or any(component.variable(i).initialValue() == variable.name()
+                   for i in range(component.variableCount())))
 VT = lc.AnalyserVariable.Type
 ET = lc.AnalyserEquation.Type
 
