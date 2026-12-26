@@ -583,12 +583,9 @@ def parse_figure(value, base_dir, label):
         (kind, step_id), = source.items()
         inputs[name] = {'kind': kind, 'step': step_id.strip()}
 
-    def path(text):
-        text = os.path.expanduser(text.strip())
-        return text if os.path.isabs(text) else os.path.normpath(os.path.join(base_dir, text))
-
-    return {'script': path(script), 'function': function, 'inputs': inputs,
-            'files': [path(name) for name in value.get('files', [])]}
+    from libcuflynx.utilities.paths import input_path
+    return {'script': input_path(script, base_dir), 'function': function, 'inputs': inputs,
+            'files': [input_path(name, base_dir) for name in value.get('files', [])]}
 
 
 def check_figure_step(workflow, step):

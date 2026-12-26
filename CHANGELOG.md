@@ -15,6 +15,12 @@ next release; add to that section as you land a change.
   frequency (#1021). It stopped at its first likelihood evaluation with `ValueError: setting an
   array element with a sequence`. Each entry is now set to 1, and a 0 still leaves its frequency
   out of the likelihood.
+- **A workflow packed on Windows opens on every system** (CUFLynx #765). `pack_workflow` (and
+  CUFLynx's workflow export) wrote the names in the packed `calibration_workflow.json` with `\`
+  on Windows, as in `inputs\_target\chain_parameters.json`, so macOS and Linux could not find
+  the files. A pack now names its files with `/` on every system. A pack made on Windows by
+  0.9.3 or earlier still opens: a relative name with `\` that is not a file as written is
+  read with `/`.
 
 ## 0.9.3 — 2026-12-26
 
