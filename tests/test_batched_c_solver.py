@@ -118,7 +118,6 @@ def _kernel_model(tmp_path, name, text):
     return am, kernel_ir.build_kernel_model(am)
 
 
-# cl is MSVC's compiler (Windows, with the Visual Studio environment loaded).
 def _skip_without_sundials(exc, solver='CVODES_batched_c'):
     """Skip on the build error of a machine without SUNDIALS (CVODES_batched_c); raise any other."""
     if 'SUNDIALS' in str(exc):
@@ -126,6 +125,7 @@ def _skip_without_sundials(exc, solver='CVODES_batched_c'):
     raise exc
 
 
+# cl is MSVC's compiler (Windows, with the Visual Studio environment loaded).
 needs_c = pytest.mark.skipif(shutil.which('cmake') is None
                              or not (shutil.which('cc') or shutil.which('gcc') or shutil.which('cl')),
                              reason='needs CMake and a C compiler')

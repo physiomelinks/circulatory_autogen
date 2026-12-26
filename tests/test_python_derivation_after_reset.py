@@ -68,6 +68,8 @@ def test_a_reset_helper_has_the_derived_value_not_the_stored_one(tmp_path, reque
     _skip_unless_built(backend)
     from libcuflynx.solver_wrappers import get_simulation_helper
     solver, model_type, solver_info = {**BACKENDS, **BATCHED}[backend]
+    if backend == 'be_batched':
+        solver_info = {'rtol': 1e-6}   # its default 1e-4 is 1e-3 off the exact x(1) here
     path = toy_model(tmp_path, backend, coupled=False)
     (tmp_path / 'f.py').write_text(
         'def f(inputs, units):\n    return {"tau": 5 * inputs["k"] * inputs["q"]}\n')
@@ -82,6 +84,4 @@ def test_a_reset_helper_has_the_derived_value_not_the_stored_one(tmp_path, reque
     for _ in range(2):
         helper.reset_and_clear()
         assert x() == pytest.approx(first, rel=1e-7)
-    # backward Euler is first order: 0.1 % off at dt 0.01
-    rel = 3e-3 if backend == 'be_batched' else 1e-3
-    assert first[-1] == pytest.approx(10 - 9 * np.exp(-0.1), rel=rel)
+    assert first[-1] == pytest.approx(10 - 9 * np.exp(-0.1), rel=1e-3)
