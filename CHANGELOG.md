@@ -17,6 +17,13 @@ next release; add to that section as you land a change.
   were shorter or longer than the run, and rewrite the error vectors of runs with `obs_dt` != `dt`
   (#1070).
 
+### Added
+
+- **Each step's `step_result.json` records `libcuflynx_version`**, the version that ran the
+  step, and a step reused by a later run keeps it. Until now only the run's
+  `workflow_result.json` named a version, rewritten by every run, so nothing said which version
+  computed an older step (#1119).
+
 ### Fixed
 
 - **A unit that is not a CellML name is refused as such** (#1117). A unit in obs_data or a

@@ -2158,6 +2158,8 @@ generated model), and moves through the target's names:
 
 Each value a step calibrates or sets is recorded in its `step_result.json` with its `module`,
 `param` and `model_name`.
+Each `step_result.json` also records the `libcuflynx_version` that ran the step; a step reused
+by a later run keeps the version it ran with.
 
 `--dry-run` checks that every calibrated parameter lands on a module the target has, and prints
 where each one lands and what each step is given. After the run, a value with no parameter of

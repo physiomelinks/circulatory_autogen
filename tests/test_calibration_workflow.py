@@ -942,6 +942,24 @@ def test_fixed_values_flow_into_the_supermodule_and_editing_obs_data_redoes_it(l
 
 
 @pytest.mark.integration
+def test_each_step_result_keeps_the_libcuflynx_version_that_ran_it(library, tmp_path,
+                                                                   monkeypatch):
+    from libcuflynx.calibration_workflow import runner
+    out = str(tmp_path / 'chain')
+    monkeypatch.setattr(runner, '_libcuflynx_version', lambda: '0.9.2')
+    run_calibration_workflow(library['chain_rest'], output_dir=out)
+    monkeypatch.setattr(runner, '_libcuflynx_version', lambda: '0.9.3')
+    events = []
+    run_calibration_workflow(library['chain_rest'], output_dir=out, only='rest',
+                             progress=events.append)
+    assert ('step_skipped', 'fit_a') in [(e['event'], e.get('step')) for e in events]
+    versions = {s: _read_json(os.path.join(out, s, 'step_result.json'))['libcuflynx_version']
+                for s in ('fit_a', 'rest')}
+    assert versions == {'fit_a': '0.9.2', 'rest': '0.9.3'}
+    assert _read_json(os.path.join(out, 'workflow_result.json'))['libcuflynx_version'] == '0.9.3'
+
+
+@pytest.mark.integration
 def test_a_result_from_a_model_the_step_no_longer_runs_never_reaches_the_target(library, tmp_path):
     """#852: after a step's model changes, its old result's parameters stayed in the target."""
     from libcuflynx.calibration_workflow import workflow_status
