@@ -63,8 +63,12 @@ def _plotter(tmp_path, engine, names=('x',), data_types=('constant',), units=('d
         'units': list(units),
         'experiment_idxs': [0] * len(names),
         'subexperiment_idxs': [0] * len(names),
-        'ground_truth_const': [1.0] * len(names),
-        'std_const_vec': [0.1] * len(names),
+        # Like the parser: the const arrays hold only the constant items.
+        'const_idx_to_obs_idx': [i for i, t in enumerate(data_types) if t == 'constant'],
+        'series_idx_to_obs_idx': [i for i, t in enumerate(data_types) if t == 'series'],
+        'freq_idx_to_obs_idx': [i for i, t in enumerate(data_types) if t == 'frequency'],
+        'ground_truth_const': [1.0] * list(data_types).count('constant'),
+        'std_const_vec': [0.1] * list(data_types).count('constant'),
         'ground_truth_prob_dist_params': [None] * len(names),
     }
     obj.protocol_info = {
@@ -89,6 +93,29 @@ def test_each_posterior_draw_is_simulated_and_collected(tmp_path):
 
     assert sorted(values['x'][0]) == [1.0, 2.0, 3.0]
     assert engine.resets == 3, 'the simulation must be reset between posterior draws'
+
+
+class _MixedEngine(_StubEngine):
+    """Returns observables shaped as get_obs_output_dict shapes them: one array per data_type,
+    indexed among the items of that type."""
+
+    def get_cost_and_obs_from_params(self, param_vals, reset=True):
+        return 0.0, [{'const': [1.25, 1.47], 'series': [np.array([0.0, 2.0]), np.array([7.0, 5.0])],
+                      'amp': [np.array([0.3, 0.1])]}]
+
+
+@pytest.mark.unit
+def test_each_item_is_simulated_from_its_own_entry_whatever_the_order(tmp_path):
+    """Series, two constants, a frequency item and a second series: each feature's simulated
+    value is its own, not the entry at its position among all items, and the frequency item is
+    left out (#1086)."""
+    names = ('s1', 'a', 'b', 'f', 's2')
+    plotter = _plotter(tmp_path, _MixedEngine([0.0]), names=names,
+                       data_types=('series', 'constant', 'constant', 'frequency', 'series'),
+                       units=('dimensionless',) * 5)
+    values = plotter._posterior_predictive_values(np.zeros((1, 1)), n_sims=1)
+    assert {n: v[0] for n, v in values.items()} == {'s1': [2.0], 'a': [1.25], 'b': [1.47],
+                                                    's2': [7.0]}
 
 
 @pytest.mark.unit
@@ -124,6 +151,21 @@ def test_distribution_measurements_are_used_as_given(tmp_path):
     assert list(values['x']['exp_data']) == [1.0, 2.0, 3.0]
 
 
+@pytest.mark.unit
+def test_each_constant_is_measured_against_its_own_value_after_a_series(tmp_path):
+    """The const arrays hold only the constant items: a series before two constants must not
+    shift which value and std each constant is drawn from (#1086)."""
+    plotter = _plotter(tmp_path, _StubEngine([1.0]), names=('s', 'a', 'b'),
+                       data_types=('series', 'constant', 'constant'), units=('dimensionless',) * 3)
+    plotter.obs_info['ground_truth_const'] = [10.0, 1000.0]
+    plotter.obs_info['std_const_vec'] = [1e-6, 1e-3]
+    values = {'s': {}, 'a': {}, 'b': {}}
+    plotter._add_measured_values(values)
+    assert np.mean(values['a']['exp_data']) == pytest.approx(10.0)
+    assert np.mean(values['b']['exp_data']) == pytest.approx(1000.0)
+    assert np.std(values['b']['exp_data']) < 1e-2
+
+
 # ---------------------------------------------------------------------------
 # csv + figures
 # ---------------------------------------------------------------------------
@@ -143,6 +185,19 @@ def test_the_predictions_are_saved_long_format(tmp_path):
 
 
 @pytest.mark.unit
+def test_with_only_frequency_items_the_csv_still_has_its_header(tmp_path):
+    """Every item left out gives no rows, and the csv must still read back (#1086)."""
+    import pandas as pd
+
+    plotter = _plotter(tmp_path, _StubEngine([1.0]), names=('f',), data_types=('frequency',))
+    plotter.save_posterior_predictions(plotter._posterior_predictive_values(np.zeros((1, 1)), 1))
+
+    df = pd.read_csv(os.path.join(tmp_path, 'posterior_predictions.csv'))
+    assert list(df.columns) == ['feature', 'experiment_idx', 'value', 'data_type']
+    assert df.empty
+
+
+@pytest.mark.unit
 def test_the_grid_is_drawn_once_not_once_per_feature(tmp_path, monkeypatch):
     """#367 called plot_distribution_grid inside the per-feature loop, redrawing the whole grid
     once per feature and keeping only the last."""
@@ -157,6 +212,22 @@ def test_the_grid_is_drawn_once_not_once_per_feature(tmp_path, monkeypatch):
 
     plotter.plot_boxplots_for_predictions(np.zeros((4, 1)), n_sims=2)
     assert len(calls) == 1
+
+
+@pytest.mark.unit
+def test_the_grid_draws_one_panel_per_feature_and_none_for_a_frequency_item(tmp_path,
+                                                                            monkeypatch):
+    """A frequency item gets no panel, and a series and a frequency item sharing a label get one
+    panel, not two (#1086)."""
+    pytest.importorskip('seaborn')
+    plotter = _plotter(tmp_path, _MixedEngine([0.0]), names=('x', 'x', 'c'),
+                       data_types=('series', 'frequency', 'constant'),
+                       units=('dimensionless',) * 3)
+    drawn = []
+    monkeypatch.setattr(type(plotter), '_draw_density',
+                        staticmethod(lambda ax, data, label, color: drawn.append(ax.get_title())))
+    plotter.plot_distribution_grid(plotter._posterior_predictive_values(np.zeros((1, 1)), 1))
+    assert len(drawn) == 4, 'two curves for each of the two features x and c'
 
 
 @pytest.mark.unit
@@ -245,3 +316,66 @@ def test_the_prior_pdf_comes_from_the_engines_own_prior(tmp_path):
 
     plotter.get_prior_pdf(0, np.linspace(0.0, 2.0, 11))
     assert len(seen) == 11, 'the engine prior must be evaluated at every plotted point'
+
+
+def _decay_engine(folder, items):
+    """CVS0DParamID on the decay model of test_params_to_change_null, over 1 s, with these
+    data items."""
+    import json
+    from test_params_to_change_null import _model
+    obs = os.path.join(folder, 'obs.json')
+    with open(obs, 'w') as f:
+        json.dump({'protocol_info': {'pre_times': [0.0], 'sim_times': [[1.0]],
+                                     'params_to_change': {}}, 'data_items': items}, f)
+    params = os.path.join(folder, 'params.json')
+    with open(params, 'w') as f:
+        json.dump({'version': 1, 'params': [{'targets': ['tank/k'], 'min': 0.1, 'max': 2.0,
+                                             'name_for_plotting': 'k'}]}, f)
+    return CVS0DParamID(_model(folder, 'cellml'), 'cellml', 'CMA-ES', False, 'decay',
+                        params_for_id_path=params, param_id_obs_path=obs, dt=0.01,
+                        solver_info={'solver': 'CVODE_myokit', 'MaximumStep': 0.01},
+                        param_id_output_dir=os.path.join(folder, 'out'), resources_dir=folder)
+
+
+def _item(name, op, data_type='constant', value=1.0, std=0.1, **extra):
+    return {'data_item_name': name, 'data_type': data_type, 'operation': op,
+            'operands': ['tank/x'], 'unit': 'dimensionless', 'weight': 1.0, 'value': value,
+            'std': std, 'experiment_idx': 0, 'subexperiment_idx': 0,
+            'plot_type': 'series' if data_type == 'series' else 'horizontal', **extra}
+
+
+@pytest.mark.integration
+def test_a_real_engine_gives_each_item_its_own_simulated_value(tmp_path):
+    """The real get_obs_output_dict, with items in the order series, mean, max, min, series:
+    each feature's simulated value is its own (#1086). dx/dt = u - 2 k x, x(0) = 2, u = 1,
+    k = 0.5, so x = 1 + exp(-t) over 1 s: max 2, min 1 + exp(-1), mean about 1.632."""
+    t = np.arange(0, 1.0001, 0.01)
+    series = dict(value=list(1.5 + 0 * t), std=[0.5] * len(t), obs_dt=0.01)
+    items = [_item('S1', None, 'series', **series), _item('mean', 'mean'), _item('max', 'max'),
+             _item('min', 'min'), _item('S2', None, 'series', **series)]
+    engine = _decay_engine(str(tmp_path), items)
+
+    values = engine._posterior_predictive_values(np.array([[0.5]]), n_sims=1)
+    # Both series are labelled tank/x, so both their maxima land under it.
+    assert values['tank/x'][0] == pytest.approx([2.0, 2.0], rel=1e-6)
+    assert values['tank/x (mean)'][0] == pytest.approx([np.mean(1 + np.exp(-t))], rel=1e-4)
+    assert values['tank/x (max)'][0] == pytest.approx([2.0], rel=1e-6)
+    assert values['tank/x (min)'][0] == pytest.approx([1 + np.exp(-1.0)], rel=1e-4)
+
+
+@pytest.mark.integration
+def test_a_frequency_item_is_left_out_of_the_predictive_plots_and_csv(tmp_path):
+    """A frequency item's simulated amp is one value per frequency, which one box cannot show:
+    the boxplots and posterior_predictions.csv leave it out, and the items around it are still
+    drawn, with a number in every csv row (#1086)."""
+    import pandas as pd
+    pytest.importorskip('seaborn')
+    freq = _item('F', None, 'frequency', value=[1.0, 0.1, 0.01], std=[0.1] * 3,
+                 weight=[1.0] * 3, frequencies=[0.0, 1.0, 2.0], phase=[0.0] * 3)
+    engine = _decay_engine(str(tmp_path), [_item('mean', 'mean'), freq, _item('max', 'max')])
+
+    engine.plot_boxplots_for_predictions(np.array([[0.5], [0.6]]), n_sims=2)
+
+    df = pd.read_csv(os.path.join(engine.output_dir, 'posterior_predictions.csv'))
+    assert set(df['feature']) == {'tank/x (mean)', 'tank/x (max)'}
+    assert pd.to_numeric(df['value'], errors='coerce').notna().all()

@@ -36,6 +36,12 @@ next release; add to that section as you land a change.
   with `TypeError: float() argument must be a string or a real number, not 'list'`.
   `get_init_param_vals` of the libOpenCOR helper now gives a number for a name and a list for a
   list of names, as the other solvers do.
+- **MCMC posterior predictive boxplots and `posterior_predictions.csv` show each item's own
+  simulated and measured values** (#1086). When the obs_data mixed constant, series and frequency
+  items, an item could show another item's simulated value, a constant another constant's mean
+  and std, or nothing at all, with no warning; or the plot stopped with an `IndexError`.
+  Frequency items are left out of these plots and the csv, with a printed message: their
+  simulated value is one amplitude per frequency, which one box cannot show.
 - **`modify_params_and_run_and_get_results` with relative factors scales the value as loaded**
   on `CVODE_myokit`, `CVODE_libopencor` and the batched C solvers (#1084). On `CVODE_libopencor`,
   and on the batched C solvers for an initial state, it scaled the value the previous call or
