@@ -199,9 +199,14 @@ class SimulationHelper:
         self.sim.set_time_origin(0.0)
 
     def reset_and_clear(self, only_one_exp=-1):
+        """Back to the model as loaded: its constants and initial states, with no traces. The next
+        set_param_vals or protocol starts from the model's own values, not the last run's."""
         self._state_overrides = {}
+        self._var_overrides = {}
         self._clear_traces()
+        self.variables[:] = self.default_variables
         self.states[:] = self.original_states
+        self.default_states = list(self.original_states)
         self._restart_clock()
         self.last_states = None
         self.sim.invalidate()

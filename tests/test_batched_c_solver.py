@@ -278,6 +278,31 @@ def test_a_state_initialised_by_a_parameter_follows_it(tmp_path):
 
 @needs_c
 @pytest.mark.solver
+@pytest.mark.parametrize('solver', ['BE_batched_c', 'CVODES_batched_c'])
+def test_reset_and_clear_puts_back_the_values_a_run_set(tmp_path, solver):
+    """After reset_and_clear, a run that sets nothing uses the model's constants and initial
+    states, as a fresh helper does, not the values set before (as Myokit, #1096)."""
+    from libcuflynx.solver_wrappers import get_simulation_helper
+
+    def helper(name):
+        return get_simulation_helper(_write(tmp_path, name, CELLS), solver, 'cellml', dt=0.1,
+                                     sim_time=1.0, pre_time=0.0,
+                                     solver_info={'build_dir': str(tmp_path / name)})
+
+    def run(h):
+        assert h.run()
+        return np.array(h.get_results([['cell_a/x', 'cell_b/x']])[0])
+
+    fresh = run(helper('fresh'))
+    h = helper('again')
+    h.set_param_vals(['cell_a/k', 'cell_b/x0'], [2.0, 3.0])
+    assert np.max(np.abs(run(h) - fresh)) > 0.1
+    h.reset_and_clear()
+    np.testing.assert_allclose(run(h), fresh, rtol=1e-12)
+
+
+@needs_c
+@pytest.mark.solver
 def test_agrees_with_cvode_myokit(tmp_path):
     from libcuflynx.solver_wrappers import get_simulation_helper
     path = _write(tmp_path, 'ops_model', OPS)

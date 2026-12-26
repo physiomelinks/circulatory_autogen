@@ -19,6 +19,12 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- **`reset_and_clear` on the batched C solvers puts back the model's constants** (#1115). It put
+  back the states only, so a value set before it (by `set_param_vals` or a protocol's
+  `params_to_change`) stayed for the next run that did not set it, as #1096 fixed on Myokit and
+  libOpenCOR. A calibration was not affected; a sensitivity analysis or a sequence of protocols
+  that leaves a parameter out was.
+
 - **The posterior predictive figures show the unit of the item they draw** (#1106). When a
   frequency item came first in obs_data with a series' or constant's label and another unit,
   that label's panel of `all_features_kde_grid.png` and its `posterior_<label>.png` showed the
