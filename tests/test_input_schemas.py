@@ -22,7 +22,7 @@ from libcuflynx.parsers.PrimitiveParsers import (PARAM_PRIOR_TYPES, PARAMS_FOR_I
                                                  PARAMS_FOR_ID_JSON_VERSION, ObsAndParamDataParser)
 from libcuflynx.generators.multi_port import normalise_port_multi_port, validate_list_multi_port
 from libcuflynx.reporting.variable_mapping import KINDS, variable_mapping_document
-from libcuflynx.schemas import (DERIVATIONS_SCHEMA, MODULE_ARRAY_SCHEMA, MODULE_CONFIG_SCHEMA,
+from libcuflynx.schemas import (CALIBRATION_RECORD_SCHEMA, DERIVATIONS_SCHEMA, MODULE_ARRAY_SCHEMA, MODULE_CONFIG_SCHEMA,
                                 OBS_DATA_SCHEMA, PARAMS_FOR_ID_SCHEMA, PARAMETERS_SCHEMA,
                                 PDE_DEFINITION_SCHEMA, VARIABLE_MAPPING_SCHEMA, load_schema)
 from libcuflynx.utilities.config_schemas import (COMPONENT_KEYS, MODULE_ARRAY_COLUMN_ORDER,
@@ -39,7 +39,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXAMPLES = os.path.join(ROOT, 'tests', 'test_inputs', 'schema_examples')
 ALL_SCHEMAS = (MODULE_ARRAY_SCHEMA, MODULE_CONFIG_SCHEMA, OBS_DATA_SCHEMA, PARAMS_FOR_ID_SCHEMA,
                PARAMETERS_SCHEMA, VARIABLE_MAPPING_SCHEMA, DERIVATIONS_SCHEMA,
-               PDE_DEFINITION_SCHEMA)
+               PDE_DEFINITION_SCHEMA, CALIBRATION_RECORD_SCHEMA)
 
 
 def _validator(name):
@@ -95,7 +95,8 @@ def test_the_examples_validate():
              '_parameters.json': PARAMETERS_SCHEMA,
              '_variable_mapping.json': VARIABLE_MAPPING_SCHEMA,
              '_derivations.json': DERIVATIONS_SCHEMA,
-             '_pde.json': PDE_DEFINITION_SCHEMA}
+             '_pde.json': PDE_DEFINITION_SCHEMA,
+             '_calibration.json': CALIBRATION_RECORD_SCHEMA}
     seen = set()
     for path in sorted(glob.glob(os.path.join(EXAMPLES, '*.json'))):
         name = next(n for suffix, n in kinds.items() if path.endswith(suffix))

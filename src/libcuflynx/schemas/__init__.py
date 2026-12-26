@@ -81,6 +81,7 @@ PYTHON_DERIVATIONS_SCHEMA = 'python_derivations.schema.json'
 PROVENANCE_GRAPH_SCHEMA = 'provenance_graph.schema.json'
 PROGRESS_SCHEMA = 'progress.schema.json'
 PDE_DEFINITION_SCHEMA = 'pde_definition.schema.json'
+CALIBRATION_RECORD_SCHEMA = 'calibration_record.schema.json'
 
 
 #: The directory of the pinned physiome_schemas copies, and the pin file in it.

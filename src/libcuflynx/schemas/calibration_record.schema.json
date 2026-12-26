@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/physiomelinks/circulatory_autogen/schemas/calibration_record.schema.json",
+  "title": "Calibration record of a parameter set",
+  "description": "<p>_calibration.json beside a parameter set <p>_parameters.json. Written by libcuflynx.calibration_workflow.default_set.write_default_set for a set that is a calibration workflow's result (date, libcuflynx_version, inputs), or by physiome-modules' calibrate keep as a calibration summary (method, cost, fitted values, scores). default_set_stale compares inputs with the files as they are now.",
+  "type": "object",
+  "required": ["date"],
+  "additionalProperties": false,
+  "properties": {
+    "date": {"type": "string", "description": "When the set was written: YYYY-MM-DD, UTC."},
+    "libcuflynx_version": {"type": ["string", "null"], "description": "The libcuflynx that wrote the set."},
+    "inputs": {
+      "type": "object",
+      "description": "The sha256 of each workflow input, by path relative to the workflow's folder ('/' separators).",
+      "additionalProperties": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+    },
+    "parameterisation": {"type": "string", "description": "Summary: the parameterisation calibrated."},
+    "version": {"type": "string", "description": "Summary: the module version calibrated."},
+    "passed": {"type": "boolean", "description": "Summary: whether the calibration met its threshold."},
+    "summary": {"type": "string", "description": "Summary: one line on the result."},
+    "method": {"type": ["string", "null"], "description": "Summary: the calibration method."},
+    "files": {"description": "Summary: the files the calibration read."},
+    "cost": {"type": ["number", "null"], "description": "Summary: the best run's cost."},
+    "calibrated_parameters": {"type": "object", "description": "Summary: the fitted values, by variable name."},
+    "runs": {"type": ["array", "null"], "description": "Summary: each calibration run."},
+    "metric": {"type": ["string", "null"], "description": "Summary: the score's metric."},
+    "threshold": {"type": ["number", "null"], "description": "Summary: the score a pass needs."}
+  }
+}

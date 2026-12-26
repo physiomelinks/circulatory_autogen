@@ -7,6 +7,11 @@ next release; add to that section as you land a change.
 
 ### Added
 
+- `write_default_set` writes a calibration workflow's run as the parameter set beside it
+  (`default_parameters.json`) with a calibration record (`default_calibration.json`, schema
+  `calibration_record.schema.json`) holding the sha256 of every workflow input, and
+  `default_set_stale` says which inputs changed since, in `libcuflynx.calibration_workflow`.
+  These replace physiome-modules' own copies in its test package.
 - `model_type: cpp` models can be calibrated and analysed: CA runs the generated model through its
   C interface (`solver_wrappers/cpp_helper.py`, built with CMake on first use), reading its states
   and Python derivations of them. Gradients are by finite differences (`do_ad: false`); no

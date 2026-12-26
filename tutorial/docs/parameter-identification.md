@@ -1879,6 +1879,17 @@ not reach the result; only a run without a target model has the target generated
 the library as it is then. A run whose target model has a generated parameters CSV (an older
 libcuflynx wrote one) is refused: run the workflow again.
 
+A model whose default values come from a workflow keeps the workflow in its parameterisation's
+folder (`parameterisations/default/`), and `write_default_set(workflow, output_dir)` writes the
+run there as `default_parameters.json` with its calibration record `default_calibration.json`:
+the date, the libcuflynx version and the sha256 of every workflow input. The inputs are every
+file in the workflow's folder and in `../uncalibrated/` (`extra_input_dirs` names others), except
+those two files, notes (`*.md`), dotfiles and run results (`output/`, `workflow_output/`).
+`default_set_stale(workflow)` lists each input changed, added or removed since (`[]` when the set
+is current), so a test or front end can say the set needs the workflow run again.
+`parameterisation=` writes and checks `<p>_parameters.json` instead. The record's format is
+`calibration_record.schema.json`; `read_calibration_record` reads it.
+
 ### Step kinds
 
 A step's `kind` is `calibration` unless it says otherwise. `sensitivity`, `emulation` and
