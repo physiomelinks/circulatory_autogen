@@ -997,8 +997,11 @@ class SimulationHelper(ExperimentTimeMixin):
         self.last_log = None
 
     def _restore_loaded_constants(self):
-        """Put every constant set_param_vals wrote back at its value as loaded."""
+        """Put every constant set_param_vals wrote back at its value as loaded, then call
+        ``after_restoring_model_values`` (python derivations set their first outputs again)."""
         written, self._written_constants = self._written_constants, set()
+        if not written:
+            return
         for qname in written:
             if qname not in self.loaded_values:
                 continue
@@ -1006,8 +1009,10 @@ class SimulationHelper(ExperimentTimeMixin):
             self.simulation.set_constant(qname, val)
             # the model too, which a rebuild (_recreate_simulation) clones
             self.qname_to_var[qname].set_rhs(myokit.Number(val))
-        if written:
-            self.original_state = self._get_simulation_model().initial_values(as_floats=True)
+        after = getattr(self, 'after_restoring_model_values', None)
+        if after is not None:
+            after()
+        self.original_state = self._get_simulation_model().initial_values(as_floats=True)
 
     def reset_states(self):
         # Reset to offline pre-time state when configured, otherwise model ICs.
