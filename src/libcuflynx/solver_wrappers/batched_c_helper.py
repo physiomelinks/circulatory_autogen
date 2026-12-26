@@ -40,7 +40,7 @@ import numpy as np
 from libcuflynx.errors import CAInputError
 from libcuflynx.generators.cpp import batched
 from libcuflynx.solver_wrappers.name_resolver import VariableNameResolver
-from libcuflynx.solver_wrappers.param_grouping import pair_names_with_values
+from libcuflynx.solver_wrappers.param_grouping import pair_names_with_values, scaled_param_vals
 from libcuflynx.utilities.protocol_shapes import materialise_shapes, validate_trace_references
 
 DEFAULT_RTOL = 1e-4
@@ -387,8 +387,7 @@ class SimulationHelper:
         if absolute:
             new_param_vals = mod_factors
         else:
-            init_param_vals = self.get_init_param_vals(param_names)
-            new_param_vals = [a * b for a, b in zip(init_param_vals, mod_factors)]
+            new_param_vals = scaled_param_vals(self, param_names, mod_factors)
         self.set_param_vals(param_names, new_param_vals)
         if not self.run():
             raise RuntimeError('simulation failed')

@@ -4,7 +4,8 @@ directory, so the workflow can be run again anywhere (CUFLynx zips it into an OM
 
 Layout of the packed directory::
 
-    calibration_workflow.json     the workflow, its paths rewritten to the files below
+    calibration_workflow.json     the workflow, its paths rewritten to the files below (with
+                                  ``/`` on every system, so a pack opens anywhere)
     inputs/<step_id>/             each step's obs_data, params_for_id, and module array with
                                   its parameters file (a file several steps share is packed
                                   once, under the first), and the parameters file's
@@ -32,9 +33,11 @@ Built-in modules are not packed: they come with libcuflynx.
 import copy
 import json
 import os
+import posixpath
 import shutil
 
 from libcuflynx.calibration_workflow.resolve import resolve_workflow
+from libcuflynx.utilities.paths import forward_slashes
 from libcuflynx.calibration_workflow.spec import (PATH_SETTINGS, WORKFLOW_FILE_NAME,
                                                   load_workflow)
 
@@ -55,6 +58,11 @@ def _ignore_hidden(directory, names):
     return [n for n in names if n.startswith('.')]
 
 
+def _slashes(relative):
+    '''A name in the pack: with ``/`` on every system.'''
+    return forward_slashes(relative, os.sep)
+
+
 class _Packer:
     def __init__(self, dest_dir):
         self.dest_dir = os.path.abspath(dest_dir)
@@ -68,10 +76,10 @@ class _Packer:
         if real in self.packed:
             return self.packed[real]
         stem, ext = os.path.splitext(os.path.basename(source))
-        relative, n = os.path.join(INPUTS_DIR, owner, stem + ext), 1
+        relative, n = posixpath.join(INPUTS_DIR, owner, stem + ext), 1
         while relative in self.files:
             n += 1
-            relative = os.path.join(INPUTS_DIR, owner, f'{stem}_{n}{ext}')
+            relative = posixpath.join(INPUTS_DIR, owner, f'{stem}_{n}{ext}')
         self._copy(source, relative)
         self.packed[real] = relative
         return relative
@@ -81,11 +89,11 @@ class _Packer:
         real = os.path.realpath(source)
         if real in self.packed:
             return self.packed[real]
-        relative = os.path.join(SETTINGS_DIR, key, os.path.basename(os.path.normpath(source)))
+        relative = posixpath.join(SETTINGS_DIR, key, os.path.basename(os.path.normpath(source)))
         if os.path.isdir(source):
             shutil.copytree(source, os.path.join(self.dest_dir, relative),
                             ignore=_ignore_hidden, dirs_exist_ok=True)
-            self.files |= {os.path.relpath(os.path.join(root, f), self.dest_dir)
+            self.files |= {_slashes(os.path.relpath(os.path.join(root, f), self.dest_dir))
                            for root, _, names in os.walk(os.path.join(self.dest_dir, relative))
                            for f in names}
         else:
@@ -102,12 +110,12 @@ class _Packer:
         if real in self.packed:
             return self.packed[real]
         directory = os.path.dirname(real)
-        home = os.path.join(INPUTS_DIR, TARGET_OWNER, os.path.basename(directory))
+        home = posixpath.join(INPUTS_DIR, TARGET_OWNER, os.path.basename(directory))
         for name in sorted(os.listdir(directory)):
             path = os.path.join(directory, name)
             if name.startswith('.') or not os.path.isfile(path):
                 continue
-            relative = os.path.join(home, name)
+            relative = posixpath.join(home, name)
             self._copy(path, relative)
             self.packed.setdefault(os.path.realpath(path), relative)
         return self.packed[real]
@@ -123,14 +131,15 @@ class _Packer:
         if real in self.packed:
             return self.packed[real]
         directory = os.path.dirname(real)
-        home = os.path.join(INPUTS_DIR, TARGET_OWNER)
+        home = posixpath.join(INPUTS_DIR, TARGET_OWNER)
         for path in [real] + cellml_imports(real) + python_derivation_files(real):
             relative = os.path.relpath(path, directory)
             if relative.startswith(os.pardir):
                 raise ValueError(f'{source} imports {path}, outside its directory; keep the '
                                  f'files a CellML model imports in its directory or below.')
-            self._copy(path, os.path.join(home, relative))
-            self.packed.setdefault(path, os.path.join(home, relative))
+            relative = posixpath.join(home, _slashes(relative))
+            self._copy(path, relative)
+            self.packed.setdefault(path, relative)
         return self.packed[real]
 
     def directory(self, source, owner):
@@ -139,9 +148,9 @@ class _Packer:
         real = os.path.realpath(source)
         if real in self.packed:
             return self.packed[real]
-        relative = os.path.join(INPUTS_DIR, owner, os.path.basename(os.path.normpath(source)))
+        relative = posixpath.join(INPUTS_DIR, owner, os.path.basename(os.path.normpath(source)))
         for path in _visible_files(source):
-            self._copy(path, os.path.join(relative, os.path.relpath(path, source)))
+            self._copy(path, posixpath.join(relative, _slashes(os.path.relpath(path, source))))
         self.packed[real] = relative
         return relative
     def figure(self, step):
@@ -151,8 +160,8 @@ class _Packer:
         base = os.path.commonpath([os.path.dirname(os.path.abspath(p)) for p in sources])
         packed = []
         for source in sources:
-            relative = os.path.join(FIGURES_DIR, step.id,
-                                    os.path.relpath(os.path.abspath(source), base))
+            relative = posixpath.join(FIGURES_DIR, step.id, _slashes(
+                os.path.relpath(os.path.abspath(source), base)))
             self._copy(source, relative)
             self.packed.setdefault(os.path.realpath(source), relative)
             packed.append(relative)
@@ -165,6 +174,7 @@ class _Packer:
         copy_derivations(parameters_source, packed_parameters, self._copy)
 
     def _copy(self, source, relative):
+        relative = _slashes(relative)
         real = os.path.realpath(source)
         if self.origins.get(relative, real) != real:
             raise ValueError(f'{source} and {self.origins[relative]} would both be packed as '
@@ -223,7 +233,7 @@ def module_version_files(config_paths, library_dirs):
     '''
     libraries = list(library_dirs or [])
     homes = ([MODULES_DIR] if len(libraries) == 1 else
-             [os.path.join(MODULES_DIR, str(i)) for i in range(len(libraries))])
+             [posixpath.join(MODULES_DIR, str(i)) for i in range(len(libraries))])
     versions = set()
     for config in config_paths:
         i = _library_of(config, libraries)
@@ -231,15 +241,15 @@ def module_version_files(config_paths, library_dirs):
             versions.add((i, os.path.dirname(os.path.realpath(config))))
     files, packed_versions = {}, []
     for i, version_dir in sorted(versions):
-        relative = os.path.join(homes[i], os.path.relpath(
-            version_dir, os.path.realpath(libraries[i])))
+        relative = posixpath.join(homes[i], _slashes(os.path.relpath(
+            version_dir, os.path.realpath(libraries[i]))))
         packed_versions.append(relative)
         for path in _version_files(version_dir):
-            files[os.path.join(relative, os.path.relpath(path, version_dir))] = path
+            files[posixpath.join(relative, _slashes(os.path.relpath(path, version_dir)))] = path
     for i, library in enumerate(libraries):
         for path in _visible_files(library):
             if path.endswith('units.cellml'):
-                files[os.path.join(homes[i], os.path.relpath(path, library))] = path
+                files[posixpath.join(homes[i], _slashes(os.path.relpath(path, library)))] = path
     return homes, packed_versions, files
 
 

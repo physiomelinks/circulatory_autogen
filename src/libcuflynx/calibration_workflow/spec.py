@@ -594,8 +594,8 @@ def _place_target_sweeps(workflow):
 
 
 def _path(value, base_dir):
-    value = os.path.expanduser(value.strip())
-    return value if os.path.isabs(value) else os.path.normpath(os.path.join(base_dir, value))
+    from libcuflynx.utilities.paths import input_path
+    return input_path(value, base_dir)
 
 
 def _model(value, base_dir):
