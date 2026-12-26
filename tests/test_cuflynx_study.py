@@ -340,6 +340,79 @@ def _assert_resolves_inside(read, root):
         assert os.path.exists(path), path
 
 
+
+def _windows_names(value):
+    """``value`` with each relative path in it written with ``\\``, as 0.9.3 wrote a manifest or
+    an index on Windows."""
+    if isinstance(value, dict):
+        return {_windows_names(k): _windows_names(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_windows_names(v) for v in value]
+    if isinstance(value, str) and '/' in value and not os.path.isabs(value):
+        return value.replace('/', '\\')
+    return value
+
+
+def _stored_names(root):
+    """The manifest and the index of the working dir ``root``, as stored."""
+    names = [os.path.join(root, n) for n in os.listdir(root) if n.endswith('_cuflynx_study.json')]
+    return names + [os.path.join(root, 'inputs', 'index.json')]
+
+
+def test_a_study_written_on_windows_names_its_paths_with_forward_slashes(study, monkeypatch):
+    """The manifest and inputs/index.json written on Windows name every file with ``/``, so the
+    working dir opens on every system (CA #1102)."""
+    from _windows_os import WindowsOs
+    out = study['param_id_output_dir']
+    nested = os.path.join(os.path.dirname(study['model_path']), 'system', 'sub')
+    os.makedirs(nested)
+    with open(os.path.join(nested, 'a.json'), 'w') as f:
+        f.write('{}')
+    monkeypatch.setattr(cuflynx_study, 'os', WindowsOs())
+    cuflynx_study.update_study(study)
+    stored = cuflynx_study.store_input(out, 'workflows/wf', os.path.dirname(nested))
+    monkeypatch.undo()
+
+    assert '\\' not in stored
+    for path in _stored_names(out):
+        with open(path) as f:
+            assert '\\\\' not in f.read(), path
+    assert any('sub/a.json' in v['files'] for v in cuflynx_study.read_index(out))
+    _assert_resolves_inside(cuflynx_study.read_study(out), out)
+
+
+def test_a_study_written_on_windows_by_0_9_3_opens_on_every_system(study, clock):
+    """A manifest and an index 0.9.3 wrote on Windows, with ``\\`` names, resolve elsewhere, and
+    their inputs are reused rather than stored again; a name that is a file as written is read
+    as written."""
+    out = study['param_id_output_dir']
+    clock(datetime(2026, 10, 31, 9, 0, 0))
+    cuflynx_study.update_study(study)
+    before = cuflynx_study.read_index(out)
+    for path in _stored_names(out):
+        with open(path) as f:
+            raw = json.load(f)
+        with open(path, 'w') as f:
+            json.dump(_windows_names(raw), f)
+
+    _assert_resolves_inside(cuflynx_study.read_study(out), out)
+    assert cuflynx_study.read_index(out) == before
+    clock(datetime(2026, 10, 31, 9, 5, 0))
+    cuflynx_study.update_study(study)
+    assert [v['folder'] for v in cuflynx_study.read_index(out)] == [v['folder'] for v in before]
+
+    if os.sep == '/':
+        model = _raw(cuflynx_study.manifest_path(study))['model']
+        literal = model.replace('/', '\\')
+        shutil.copyfile(os.path.join(out, model), os.path.join(out, literal))
+        with open(cuflynx_study.manifest_path(study)) as f:
+            raw = json.load(f)
+        raw['model'] = literal
+        with open(cuflynx_study.manifest_path(study), 'w') as f:
+            json.dump(raw, f)
+        assert cuflynx_study.read_study(out)['model'] == os.path.join(out, literal)
+
+
 # -- export_working_dir ---------------------------------------------------------------------
 
 def _snapshot(directory):

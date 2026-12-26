@@ -21,6 +21,10 @@ next release; add to that section as you land a change.
   the files. A pack now names its files with `/` on every system. A pack made on Windows by
   0.9.3 or earlier still opens: a relative name with `\` that is not a file as written is
   read with `/`.
+- **A study written on Windows opens on every system** (#1102). A study manifest
+  (`*_cuflynx_study.json`) and its working dir's `inputs/index.json` named their files with
+  `\` on Windows. They now use `/` on every system. A study written on Windows by 0.9.3 or
+  earlier still opens elsewhere, and on Windows its stored inputs are reused, not copied again.
 
 ## 0.9.3 — 2026-12-26
 

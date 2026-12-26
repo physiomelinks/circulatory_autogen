@@ -133,6 +133,7 @@ contract between the two, and a study should be describable without the viewer i
 import hashlib
 import json
 import os
+import posixpath
 import re
 import shutil
 import subprocess
@@ -143,6 +144,8 @@ import zipfile
 from datetime import date, datetime
 
 import yaml
+
+from libcuflynx.utilities.paths import forward_slashes, input_path, portable_name
 
 __all__ = [
     'SCHEMA',
@@ -290,6 +293,11 @@ def dated_user_inputs_name():
     return f"user_inputs_{date.today().strftime('%y%m%d')}.yaml"
 
 
+def _slashes(relative):
+    """A name the manifest or the index records: with ``/`` on every system."""
+    return forward_slashes(relative, os.sep)
+
+
 def _inside(path, base):
     try:
         relative = os.path.relpath(path, base)
@@ -306,7 +314,7 @@ def _study_path(study_dir, value):
     is -- so anything outside is recorded absolute.
     """
     full = os.path.abspath(str(value))
-    return os.path.relpath(full, study_dir) if _inside(full, study_dir) else full
+    return _slashes(os.path.relpath(full, study_dir)) if _inside(full, study_dir) else full
 
 
 # -- copying inputs into the working dir ------------------------------------------------------
@@ -389,7 +397,29 @@ def read_index(root):
             versions = json.load(handle).get('versions')
     except (OSError, ValueError, AttributeError):
         return []
-    return [v for v in versions if isinstance(v, dict)] if isinstance(versions, list) else []
+    if not isinstance(versions, list):
+        return []
+    return [_portable_version(root, v) for v in versions if isinstance(v, dict)]
+
+
+def _portable_version(root, version):
+    '''``version`` with its relative names (``folder``, ``file``, ``files``, ``runs``) written
+    with ``/`` (:func:`portable_name`), its ``hash`` following its ``files``.'''
+    folder = version.get('folder')
+    if not isinstance(folder, str) or not folder:
+        return version
+    out = dict(version, folder=portable_name(folder, root))
+    inside = os.path.join(root, out['folder'])
+    if isinstance(version.get('file'), str):
+        out['file'] = portable_name(version['file'], inside)
+    if isinstance(version.get('files'), dict):
+        out['files'] = {portable_name(k, inside): v for k, v in version['files'].items()}
+        if out['files'] != version['files']:
+            out['hash'] = _content_hash(out['files'])
+    if isinstance(version.get('runs'), list):
+        out['runs'] = [r if not isinstance(r, str) or os.path.isabs(r) else
+                       portable_name(r, root) for r in version['runs']]
+    return out
 
 
 def _read_index_raw(root):
@@ -545,12 +575,12 @@ def _place_one_copy(root, kind, sources, main, files, digest, origin, slot=None)
     if origin and _inside(origin, os.path.realpath(tempfile.gettempdir())):
         origin = None  # an upload's temporary copy names a new folder each time: no identity
     versions = read_index(root)
-    parent = os.path.join(INPUTS_DIR, kind)
+    parent = posixpath.join(INPUTS_DIR, kind)
     base = slot or _slot(kind, sources, main)
     extension = os.path.splitext(main)[1].lstrip('.') if main else ''
 
     def held(name):
-        folder = os.path.join(parent, name)
+        folder = posixpath.join(parent, name)
         return folder, next((v for v in versions if v.get('folder') == folder), None)
 
     def ours(version):
@@ -592,6 +622,8 @@ def _place(root, kind, sources, main=None, origin=None, slot=None):
     one-copy working dir (:func:`keep_one_copy`) it is the input's one folder instead
     (:func:`_place_one_copy`), told apart from another input's by ``origin``, the path it was
     copied from (None for content saved from memory), and named ``slot`` when given."""
+    sources = {_slashes(relative): source for relative, source in sources.items()}
+    main = _slashes(main) if main else main
     files = {relative: _sha256(source) for relative, source in sources.items()}
     digest = _content_hash(files)
     if one_copy_root(root):
@@ -611,7 +643,8 @@ def _place(root, kind, sources, main=None, origin=None, slot=None):
         destination = os.path.join(target, relative)
         os.makedirs(os.path.dirname(destination), exist_ok=True)
         shutil.copyfile(source, destination)
-    versions.append({'kind': kind, 'file': main, 'folder': os.path.relpath(target, root),
+    folder = _slashes(os.path.relpath(target, root))
+    versions.append({'kind': kind, 'file': main, 'folder': folder,
                      'hash': digest, 'first_used': first_used.isoformat(), 'runs': [],
                      'files': files})
     _write_index(root, versions)
@@ -695,7 +728,7 @@ def store_input(working_dir, kind, source, name=None):
     finally:
         if staging:
             shutil.rmtree(staging, ignore_errors=True)
-    return os.path.relpath(stored, given)
+    return _slashes(os.path.relpath(stored, given))
 
 
 def latest_input(working_dir, kind, name=None):
@@ -777,7 +810,7 @@ def _record_run(root, used, run):
     if not versions:
         return
     run = os.path.abspath(run)
-    run = os.path.relpath(run, root) if _inside(run, root) else run
+    run = _slashes(os.path.relpath(run, root)) if _inside(run, root) else run
     changed = False
     for version in versions:
         folder = os.path.join(root, version.get('folder') or '')
@@ -1009,7 +1042,7 @@ class _Paths:
         if not self.copy:
             return _study_path(self.here, value)
         full = os.path.abspath(str(value))
-        return os.path.relpath(full, self.here) if _inside(full, self.root) else full
+        return _slashes(os.path.relpath(full, self.here)) if _inside(full, self.root) else full
 
     def outside(self, value):
         """Whether an output is outside the working dir, so a zip of it does not hold it."""
@@ -1027,7 +1060,7 @@ class _Paths:
                 return full
             full = bring_in(self.in_place, kind, full)
         self.used.append(full)
-        return os.path.relpath(full, self.here)
+        return _slashes(os.path.relpath(full, self.here))
 
 
 #: The outside output directories warned about in this process, so each is warned about once
@@ -1201,7 +1234,8 @@ def _upsert(entries, entry):
     """
     kept, merged = [], dict(entry)
     for existing in entries or []:
-        if isinstance(existing, dict) and existing.get('dir') == entry['dir']:
+        if (isinstance(existing, dict)
+                and _slashes(existing.get('dir') or '') == _slashes(entry['dir'])):
             analyses = list(existing.get('analyses') or [existing.get('method')])
             merged = {**existing, **entry}
             analyses += [a for a in entry.get('analyses') or [] if a not in analyses]
@@ -1244,7 +1278,7 @@ def _note_yaml_inputs(record, current, inp, paths):
     archive = os.path.join(user_inputs_archive_dir(inp), dated_user_inputs_name())
     names = [current.get('user_inputs')]
     if os.path.isfile(archive):
-        names.append(os.path.relpath(archive, paths.here))
+        names.append(_slashes(os.path.relpath(archive, paths.here)))
     noted = record.setdefault('yaml_inputs', {})
     for name in names:
         if name and not os.path.isabs(name):
@@ -1357,7 +1391,7 @@ def read_study(path):
         base = here
 
     def resolve(value):
-        return value if os.path.isabs(value) else os.path.normpath(os.path.join(base, value))
+        return input_path(value, base)
 
     out = dict(raw)
     for key in PATH_KEYS:
