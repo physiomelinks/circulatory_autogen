@@ -294,3 +294,61 @@ def test_params_for_id_given_to_a_built_sobol_analysis_is_refused(workflow, tmp_
     assert sa.sim_helper is not None
     with pytest.raises(CAInputError, match=r'cell/tau \(set by a python derivation from drv/k\)'):
         sa.set_params_for_id({'version': 1, 'params': K_AND_TAU})
+
+
+def _sobol_of(workflow, tmp_path, entries, tag, offline_pre_time=None):
+    """A sobol_SA of the toy model sampling ``entries``, its helper not built yet."""
+    from libcuflynx.sensitivity_analysis.sobolSA import sobol_SA
+    folder = os.path.dirname(workflow)
+    with open(os.path.join(folder, 'obs.json')) as f:
+        obs = json.load(f)
+    if offline_pre_time is not None:
+        obs['protocol_info']['offline_pre_time'] = offline_pre_time
+    obs_path = write(os.path.join(folder, f'obs_{tag}.json'), obs)
+    params_path = write(os.path.join(folder, f'params_{tag}.json'),
+                        {'version': 1, 'params': entries})
+    return sobol_SA(os.path.join(folder, 'toy.cellml'), ['cell/x'],
+                    {'solver': 'CVODE_myokit', 'MaximumStep': 0.01},
+                    {'method': 'sobol', 'sample_type': 'saltelli', 'num_samples': 8}, 0.01,
+                    str(tmp_path / f'sa_{tag}'), param_id_path=obs_path,
+                    params_for_id_path=params_path, sim_time=1.0, pre_time=0.0,
+                    model_type='cellml')
+
+
+REFUSED = r'cell/tau \(set by a python derivation from drv/k\)'
+
+
+def test_a_refused_sobol_run_is_refused_again(workflow, tmp_path):
+    """A second run() after a refused first one is refused too, rather than running on the
+    helper the first one left unchecked (tau's indices would read 0)."""
+    from libcuflynx.errors import CAInputError
+    sa = _sobol_of(workflow, tmp_path, K_AND_TAU, 'twice')
+    for _ in range(2):
+        with pytest.raises(CAInputError, match=REFUSED):
+            sa.run()
+
+
+def test_a_run_after_a_refused_params_for_id_is_refused(workflow, tmp_path):
+    """An analysis that has run, given k and tau, refuses them; a run() after that is refused
+    too, rather than sampling them."""
+    from libcuflynx.errors import CAInputError
+    sa = _sobol_of(workflow, tmp_path, K_AND_TAU[:1], 'again')
+    sa.run()
+    with pytest.raises(CAInputError, match=REFUSED):
+        sa.set_params_for_id({'version': 1, 'params': K_AND_TAU})
+    with pytest.raises(CAInputError, match=REFUSED):
+        sa.run()
+
+
+def test_valid_parameters_after_a_refused_run_warm_up_as_a_fresh_analysis(workflow, tmp_path):
+    """After a refused first run(), parameters that are allowed give the indices a fresh
+    analysis gives: the helper is built again, with its offline warm-up."""
+    from libcuflynx.errors import CAInputError
+    sa = _sobol_of(workflow, tmp_path, K_AND_TAU, 'refused', offline_pre_time=2.0)
+    with pytest.raises(CAInputError, match=REFUSED):
+        sa.run()
+    sa.set_params_for_id({'version': 1, 'params': K_AND_TAU[:1]})
+    got = sa.run()
+    fresh = _sobol_of(workflow, tmp_path, K_AND_TAU[:1], 'fresh', offline_pre_time=2.0).run()
+    for g, f in zip(got[:2], fresh[:2]):
+        np.testing.assert_allclose(np.asarray(g, float), np.asarray(f, float), rtol=1e-9)
