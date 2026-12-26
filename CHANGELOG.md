@@ -26,6 +26,12 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- **CVODE_myokit carries a segment shorter than `dt` into the next one** (#1128). Such a segment
+  logs only its start, and the next sub-experiment or experiment started from that start, not
+  from where the integration ended: 0 to 1.0 s, 1.0 to 1.1 s, 1.1 to 1.4 s at `dt` 0.25 gave
+  `x' = -0.5 x` about 5 % high after the short segment, with no warning. The FSA sensitivities
+  carried across it now match the state too.
+
 - **A unit that is not a CellML name is refused as such** (#1117). A unit in obs_data or a
   parameters file is read only as a CellML unit name (letters, digits and underscores; a ratio
   written with `_per_`). Before, a slash, `*`, a space, `.`, `-`, `%` or a non-ASCII letter was
