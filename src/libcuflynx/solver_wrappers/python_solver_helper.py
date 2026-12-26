@@ -9,6 +9,7 @@ import sys
 from .name_resolver import VariableNameResolver
 from libcuflynx.solver_wrappers.computed_states import computed_initial_states
 from libcuflynx.solver_wrappers.experiment_time import ExperimentTimeMixin
+from libcuflynx.utilities.step_count import step_count
 DEBUG = False
 
 
@@ -132,11 +133,11 @@ class SimulationHelper(ExperimentTimeMixin):
         self.start_time = start_time
         self._track_experiment_start(start_time, pre_time)
         self.stop_time = start_time + pre_time + sim_time
-        # Myokit's grid, as the CasADi helper builds it: int(sim_time/dt) steps spanning exactly
-        # sim_time, after pre_time in int(pre_time/dt) steps (at least one). A sim_time shorter
+        # The CasADi helper's grid: step_count(sim_time, dt) steps spanning exactly sim_time,
+        # after pre_time in step_count(pre_time, dt) steps (at least one). A sim_time shorter
         # than dt has one output, at its start; run() still integrates to stop_time.
-        self.pre_steps = max(int(pre_time/dt), 1) if pre_time > 0 else 0
-        self.n_steps = int(sim_time/dt)
+        self.pre_steps = max(step_count(pre_time, dt), 1) if pre_time > 0 else 0
+        self.n_steps = step_count(sim_time, dt)
         self.t_eval = np.concatenate([
             np.linspace(start_time, start_time + pre_time, self.pre_steps + 1),
             np.linspace(start_time + pre_time, self.stop_time, self.n_steps + 1)[1:]])

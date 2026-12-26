@@ -28,8 +28,10 @@ next release; add to that section as you land a change.
 
 - **solve_ivp runs a sub-experiment shorter than `dt`, and ends every segment at its stop time**
   (#1122). A segment shorter than `dt` failed with an indexing error. One that `dt` does not divide
-  stopped at its last whole step, so the next segment started early. The output times are now
-  CVODE_myokit's and the CasADi helper's: `int(sim_time/dt)` steps spanning exactly `sim_time`.
+  stopped at its last whole step, so the next segment started early. The output times are now the
+  CasADi helper's grid, steps of `dt` spanning exactly `sim_time`, counted so that a whole number of
+  steps is not lost to rounding (0.3 s at `dt` 0.1 is 3 steps). That is CVODE_myokit's grid except
+  where Myokit still loses that step (#982). A warm-up no longer leaves a sample in the results.
 - **A unit that is not a CellML name is refused as such** (#1117). A unit in obs_data or a
   parameters file is read only as a CellML unit name (letters, digits and underscores; a ratio
   written with `_per_`). Before, a slash, `*`, a space, `.`, `-`, `%` or a non-ASCII letter was

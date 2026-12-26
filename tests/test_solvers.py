@@ -2415,3 +2415,24 @@ def test_solve_ivp_runs_segments_shorter_than_dt_or_not_divided_by_it_on_myokits
     assert times["solve_ivp"][1] == pytest.approx([1.0])
     assert times["solve_ivp"][2] == pytest.approx([1.1, 1.4])
     assert helpers["solve_ivp"].states[0] == pytest.approx(np.exp(-0.5 * 1.4), rel=1e-6)
+
+
+@pytest.mark.solver
+@pytest.mark.parametrize("dt, sim_time, pre_time", [(0.1, 0.3, 0.0), (0.01, 0.5, 0.29)])
+def test_solve_ivp_counts_a_whole_number_of_steps_that_rounding_puts_just_under(tmp_path, dt,
+                                                                                sim_time, pre_time):
+    """0.3 / 0.1 and 0.29 / 0.01 fall just under 3 and 29: each is still that many steps, so the
+    outputs are spaced dt and no warm-up sample is left among them (#982's lost step)."""
+    cellml_path = os.path.join(os.path.dirname(__file__), "test_inputs", "resources",
+                               "initial_value_chain.cellml")
+    python_path = PythonGenerator(cellml_path, output_dir=str(tmp_path),
+                                  module_name="initial_value_chain_py").generate()
+    helper = get_simulation_helper(model_path=python_path, model_type="python", solver="solve_ivp",
+                                   dt=dt, sim_time=sim_time, pre_time=pre_time,
+                                   solver_info={"method": "RK45", "rtol": 1e-10, "atol": 1e-12})
+    helper.update_times(dt, 0.0, sim_time, pre_time)
+    assert helper.run()
+    t = np.asarray(helper.get_time())
+    x = np.asarray(helper.get_results(["main/x"], flatten=True)[0])
+    assert t == pytest.approx(np.arange(round(sim_time / dt) + 1) * dt)
+    assert x == pytest.approx(np.exp(-0.5 * (t + pre_time)), rel=1e-6)
