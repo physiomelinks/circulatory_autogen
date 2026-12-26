@@ -1470,11 +1470,16 @@ class CVS0DParamID():
 
         Returns ``{name_for_plotting: {experiment_idx: [values], 'exp_data': [values]}}`` -- the
         model's predictive distribution per feature, alongside the measurements it is answerable
-        to.
+        to. Frequency items are left out: their simulated value is a spectrum, one amplitude per
+        frequency, which one box cannot show.
         """
         sim_obj = mcmc_object if self.mcmc_instead else self.param_id
         names = obs_item_labels(self.obs_info)
-        values = {name: {} for name in names}
+        data_types = self.obs_info['data_types']
+        values = {name: {} for name, kind in zip(names, data_types) if kind != 'frequency'}
+        left_out = sorted({name for name, kind in zip(names, data_types) if kind == 'frequency'})
+        if left_out:
+            print(f'Frequency items are not drawn in the posterior predictive plots: {left_out}')
 
         flat_samples = np.asarray(flat_samples, dtype=float)
         n_actual = int(min(n_sims, len(flat_samples)))
@@ -1495,7 +1500,8 @@ class CVS0DParamID():
                     subexp_count += 1
 
                     for obs_idx, name in enumerate(names):
-                        if (self.obs_info['experiment_idxs'][obs_idx] != exp_idx
+                        if (data_types[obs_idx] == 'frequency'
+                                or self.obs_info['experiment_idxs'][obs_idx] != exp_idx
                                 or self.obs_info['subexperiment_idxs'][obs_idx] != sub_idx):
                             continue
                         value = self._predictive_value(obs_proc, obs_idx)
@@ -1509,20 +1515,26 @@ class CVS0DParamID():
         return values
 
     def _predictive_value(self, obs_proc, obs_idx):
-        """One observable's scalar out of a simulated obs dict, by its data_type, in the item's
-        own unit (``unit_factors``)."""
+        """One constant or series observable's scalar out of a simulated obs dict, in the item's
+        own unit (``unit_factors``): a series gives its maximum."""
         data_type = self.obs_info['data_types'][obs_idx]
         f = self._unit_factor(obs_idx)
         try:
             if data_type == 'constant':
-                return obs_proc['const'][obs_idx] / f
+                return obs_proc['const'][self._index_in_type(obs_idx)] / f
             if data_type == 'series':
-                return np.max(obs_proc['series'][obs_idx]) / f
-            if data_type == 'frequency':
-                return obs_proc['amp'][obs_idx] / f
+                return np.max(obs_proc['series'][self._index_in_type(obs_idx)]) / f
         except (IndexError, KeyError, TypeError):
             return None
         return None
+
+    def _index_in_type(self, obs_idx):
+        """A data_item's index among the items of its data_type: the index into the
+        per-type arrays (``ground_truth_const``, ``get_obs_output_dict``'s ``const``,
+        ``series`` and ``amp``)."""
+        kind = {'constant': 'const', 'series': 'series',
+                'frequency': 'freq'}[self.obs_info['data_types'][obs_idx]]
+        return self.obs_info[f'{kind}_idx_to_obs_idx'].index(obs_idx)
 
     def _unit_factor(self, obs_idx):
         """Value in the model's units / value in the item's unit (utilities.obs_units)."""
@@ -1533,6 +1545,8 @@ class CVS0DParamID():
         """Add the measured data each feature is answerable to, under 'exp_data'."""
         for obs_idx, name in enumerate(obs_item_labels(self.obs_info)):
             data_type = self.obs_info['data_types'][obs_idx]
+            if data_type == 'frequency':        # not drawn: _posterior_predictive_values
+                continue
             measured = values[name].setdefault('exp_data', [])
             if data_type == 'constant':
                 # A constant scored against a distribution already *is* samples -- use them as
@@ -1543,8 +1557,8 @@ class CVS0DParamID():
                     measured.extend(np.asarray(params['data_points'], dtype=float))
                 else:
                     f = self._unit_factor(obs_idx)
-                    mean = self.obs_info['ground_truth_const'][obs_idx] / f
-                    std = self.obs_info['std_const_vec'][obs_idx] / f
+                    mean = self.obs_info['ground_truth_const'][self._index_in_type(obs_idx)] / f
+                    std = self.obs_info['std_const_vec'][self._index_in_type(obs_idx)] / f
                     if np.isfinite(mean):           # NaN: an item with no data
                         measured.extend(np.random.normal(mean, std, 20))
 
@@ -1562,14 +1576,17 @@ class CVS0DParamID():
                     rows.append({'feature': feature, 'experiment_idx': key,
                                  'value': value, 'data_type': kind})
         path = os.path.join(self.output_dir, 'posterior_predictions.csv')
-        pd.DataFrame(rows).to_csv(path, index=False)
+        pd.DataFrame(rows, columns=['feature', 'experiment_idx', 'value', 'data_type']).to_csv(
+            path, index=False)
         print(f'Saved posterior predictions to {path}')
         return path
 
     @paper_style()
     def plot_boxplots_for_predictions(self, flat_samples, n_sims=50, show_points=True):
         """Violin + box + jittered points per feature: the model's predictive spread against
-        the measurements, one figure per feature, plus a summary grid.
+        the measurements, one figure per feature, plus a summary grid. Constant and series items
+        are drawn (a series by its maximum); frequency items are left out, of the figures and of
+        posterior_predictions.csv.
 
         This is the plot that answers "does the calibrated model reproduce the data, and with
         what spread" -- which a best-fit line cannot show.
@@ -1643,12 +1660,16 @@ class CVS0DParamID():
 
     @paper_style()
     def plot_distribution_grid(self, values):
-        """One figure of KDE panels, model posterior against measurement, for every feature."""
+        """One figure of KDE panels, model posterior against measurement, one per feature of
+        ``values`` (as _posterior_predictive_values gives them: no frequency items)."""
         if self.rank != 0:
             return None
         import seaborn as sns
 
-        features = list(obs_item_labels(self.obs_info))
+        features = list(values)
+        units = {}
+        for name, unit in zip(obs_item_labels(self.obs_info), self.obs_info['units']):
+            units.setdefault(name, unit)
         if not features:
             return None
         cols = min(3, len(features))
@@ -1658,14 +1679,14 @@ class CVS0DParamID():
 
         for idx, feature in enumerate(features):
             ax = flat_axes[idx]
-            by_experiment = values.get(feature, {})
+            by_experiment = values[feature]
             model_vals = [v for key, vals in by_experiment.items() if key != 'exp_data'
                           for v in vals]
             self._draw_density(ax, model_vals, 'Model posterior', '#1f77b4')
             self._draw_density(ax, by_experiment.get('exp_data', []), 'Experimental', '#d62728')
 
             ax.set_title(feature, fontweight='bold')
-            ax.set_xlabel(f"Value ({self.obs_info['units'][idx]})")
+            ax.set_xlabel(f"Value ({units[feature]})")
             ax.set_ylabel('Density')
             ax.legend(fontsize=8, frameon=False)
             sns.despine(ax=ax)

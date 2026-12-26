@@ -31,7 +31,8 @@ from SALib.analyze import sobol
 import numpy as np
 import matplotlib.pyplot as plt
 import seaborn as sns
-from libcuflynx.parsers.PrimitiveParsers import expand_modifier_param_vals
+from libcuflynx.parsers.PrimitiveParsers import (expand_modifier_param_vals,
+                                                 resolve_modifier_baselines)
 from libcuflynx.parsers.PrimitiveParsers import scriptFunctionParser
 from libcuflynx.param_id.operation_funcs import resolve_operation_kwargs, validate_operation_kwargs
 # Not `from mpi4py import MPI`: that import initialises MPI and registers an
@@ -310,7 +311,7 @@ class sobol_SA():
         )
         if self._sim_helper is not None:
             self._sim_helper.set_protocol_info(self.protocol_info)
-            self._apply_offline_pre_time(self._sim_helper)
+            self._prepare_helper(self._sim_helper)
         if self.rank == 0:
             print(f'Ground truth data set: {self.obs_info}')
     
@@ -322,10 +323,10 @@ class sobol_SA():
                 modifier_funcs_external_path=getattr(self, 'modifier_funcs_external_path', None))
         self.param_id_info = self.obs_and_param_parser.get_param_id_info_from_entries(params_for_id_dict)
         self.obs_and_param_parser.save_param_names(self.param_id_info, self.output_dir)
-        self._create_SA_info(self.sample_type, self.SA_info["num_samples"])
+        self.SA_info = self._create_SA_info(self.sample_type, self.SA_info["num_samples"])
         if self._sim_helper is not None:
             self._refuse_input_and_output(self._sim_helper)
-            self._apply_offline_pre_time(self._sim_helper, warm_up=False)
+            self._prepare_helper(self._sim_helper, warm_up=False)
         if self.rank == 0:
             print(f'Params for id set: {self.param_id_info["param_names"]}')
 
@@ -436,7 +437,7 @@ class sobol_SA():
             # ProtocolRunner have always set it; sensitivity analysis was the one path that
             # did not.
             self._sim_helper.set_protocol_info(self.protocol_info)
-            self._apply_offline_pre_time(self._sim_helper)
+            self._prepare_helper(self._sim_helper)
             if self.sim_time is not None and self.pre_time is not None:
                 self._sim_helper.update_times(self.dt, 0.0, self.sim_time, self.pre_time)
             if getattr(self._sim_helper, 'emulates_features', False):
@@ -451,11 +452,14 @@ class sobol_SA():
         refuse_input_and_output(getattr(self, 'param_id_info', None),
                                 getattr(helper, 'python_derivations', None))
 
-    def _apply_offline_pre_time(self, helper, warm_up=True):
-        """The protocol's offline_pre_time and its guard, applied as param_id applies them."""
+    def _prepare_helper(self, helper, warm_up=True):
+        """Resolve the modifiers' baselines, then apply the protocol's offline_pre_time and its
+        guard, as param_id does. The baselines come from the model's defaults, so a modifier
+        scales the model's own value even after samples have written parameters."""
         from libcuflynx.protocol_runners.offline_warm_up import apply_offline_pre_time
-        apply_offline_pre_time(helper, self.protocol_info, getattr(self, 'param_id_info', None),
-                               warm_up=warm_up)
+        param_id_info = getattr(self, 'param_id_info', None)
+        resolve_modifier_baselines(param_id_info, helper)
+        apply_offline_pre_time(helper, self.protocol_info, param_id_info, warm_up=warm_up)
 
     def _configure_emulator(self, helper):
         """Validate the emulator against this analysis, and map its outputs to the data_items.
