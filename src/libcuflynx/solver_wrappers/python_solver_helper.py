@@ -133,9 +133,11 @@ class SimulationHelper(ExperimentTimeMixin):
         self.start_time = start_time
         self._track_experiment_start(start_time, pre_time)
         self.stop_time = start_time + pre_time + sim_time
-        # The CasADi helper's grid: step_count(sim_time, dt) steps spanning exactly sim_time,
-        # after pre_time in step_count(pre_time, dt) steps (at least one). A sim_time shorter
-        # than dt has one output, at its start; run() still integrates to stop_time.
+        # step_count(sim_time, dt) steps spanning exactly sim_time, after pre_time in
+        # step_count(pre_time, dt) steps (at least one): the grid of CVODE_myokit and the CasADi
+        # helper, except that those two still lose a step to rounding in some segments (#982).
+        # A sim_time shorter than dt has one output, at its start; run() still integrates to
+        # stop_time.
         self.pre_steps = max(step_count(pre_time, dt), 1) if pre_time > 0 else 0
         self.n_steps = step_count(sim_time, dt)
         self.t_eval = np.concatenate([
