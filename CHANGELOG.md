@@ -5,6 +5,18 @@ next release; add to that section as you land a change.
 
 ## Unreleased
 
+### Results that change
+
+- **Figures spread a recorded series over the whole sub-experiment**, not at its own sample
+  times, when the data covered less or more than the run. A shorter recording was stretched: a
+  280 ms recording in a 305 ms run ended 9 % late, so a good fit looked mistimed. A longer one was
+  squeezed: a 3 s recording in a 2 s sub-experiment starting at 1 s ended at 3 s, not 4 s. When
+  `obs_dt` differed from `dt`, the saved percent and std errors also compared the data with the
+  model at shifted times (5 % for an exact fit in the test). Sample k is now at k * `obs_dt`, and
+  the errors use the cost's alignment. The cost was right. Redraw the figures of runs whose data
+  were shorter or longer than the run, and rewrite the error vectors of runs with `obs_dt` != `dt`
+  (#1070).
+
 ### Fixed
 
 - **On `CVODE_myokit` and `CVODE_libopencor`, a run no longer keeps the parameter values an
@@ -18,6 +30,12 @@ next release; add to that section as you land a change.
   with `TypeError: float() argument must be a string or a real number, not 'list'`.
   `get_init_param_vals` of the libOpenCOR helper now gives a number for a name and a list for a
   list of names, as the other solvers do.
+- **A calibration of a python derivation's input together with its output is refused at
+  setup** (#1082). With `drv/k` and `cell/tau` both in params_for_id, where a derivation sets
+  tau = k q, the run used k q while the calibrated tau was searched as a flat dimension, with no
+  warning (and a derived series read the calibrated tau). A `CAInputError` now names both: keep
+  the input, with the output derived from it, or the output alone. A modifier of the input
+  counts as the input.
 - **MCMC runs when a `frequency` item's `weight` or `phase_weight` is a list**, one per
   frequency (#1021). It stopped at its first likelihood evaluation with `ValueError: setting an
   array element with a sequence`. Each entry is now set to 1, and a 0 still leaves its frequency
@@ -27,6 +45,12 @@ next release; add to that section as you land a change.
   the second `modify_params_and_run_and_get_results` after `offline_pre_time`, started cold with
   no warning. It now keeps the warm-up, as the other solvers do. Protocol runs were not affected:
   they call `reset_states` first, which restored the warm-up.
+- **A workflow packed on Windows opens on every system** (CUFLynx #765). `pack_workflow` (and
+  CUFLynx's workflow export) wrote the names in the packed `calibration_workflow.json` with `\`
+  on Windows, as in `inputs\_target\chain_parameters.json`, so macOS and Linux could not find
+  the files. A pack now names its files with `/` on every system. A pack made on Windows by
+  0.9.3 or earlier still opens: a relative name with `\` that is not a file as written is
+  read with `/`.
 
 ## 0.9.3 — 2026-12-26
 
