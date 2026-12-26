@@ -1,10 +1,12 @@
 '''A python derivation's output after the reset that follows every experiment: the costs of the
 same equation written as a coupled CellML component (#1028).'''
 
+import shutil
+
 import numpy as np
 import pytest
 
-from derivation_toy import BACKENDS, costs, toy_model, toy_param_id
+from derivation_toy import BACKENDS, BATCHED, costs, toy_model, toy_param_id
 
 CASES = {
     'one experiment, twice': (((1.0, 1.0),), {}, [(3.0,), (3.0,)]),
@@ -40,13 +42,32 @@ def test_after_an_offline_warm_up(tmp_path, backend):
     assert python == pytest.approx(coupled, rel=1e-5)
 
 
+def _skip_unless_built(backend):
+    if backend in BATCHED and shutil.which('cmake') is None:
+        pytest.skip('cmake not found, which the batched C solvers need')
+
+
 @pytest.mark.integration
-@pytest.mark.parametrize('backend', BACKENDS)
+@pytest.mark.parametrize('calibrated', ['drv/k', 'cell/u'])
+@pytest.mark.parametrize('backend', ['myokit', *BATCHED])
+def test_one_point_costs_the_same_after_each_reset(tmp_path, backend, calibrated):
+    """The cell stores tau = 5, the derivation gives k q = 2: each evaluation's reset sets the
+    derived value again, so the same point costs the same each time, as the coupled component."""
+    _skip_unless_built(backend)
+    coupled, python = (costs(toy_param_id(tmp_path, backend, kind, [calibrated], stored_tau=5.0),
+                             (1.5,), (1.5,), (1.5,)) for kind in (True, False))
+    assert python == pytest.approx(coupled, rel=1e-5)
+    assert python == pytest.approx([python[0]] * 3, rel=1e-9)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize('backend', [*BACKENDS, *BATCHED])
 def test_a_reset_helper_has_the_derived_value_not_the_stored_one(tmp_path, request, backend):
     if backend == 'aadc':
         request.getfixturevalue('aadc_licensed')
+    _skip_unless_built(backend)
     from libcuflynx.solver_wrappers import get_simulation_helper
-    solver, model_type, solver_info = BACKENDS[backend]
+    solver, model_type, solver_info = {**BACKENDS, **BATCHED}[backend]
     path = toy_model(tmp_path, backend, coupled=False)
     (tmp_path / 'f.py').write_text(
         'def f(inputs, units):\n    return {"tau": 5 * inputs["k"] * inputs["q"]}\n')
@@ -61,4 +82,6 @@ def test_a_reset_helper_has_the_derived_value_not_the_stored_one(tmp_path, reque
     for _ in range(2):
         helper.reset_and_clear()
         assert x() == pytest.approx(first, rel=1e-7)
-    assert first[-1] == pytest.approx(10 - 9 * np.exp(-0.1), rel=1e-3)
+    # backward Euler is first order: 0.1 % off at dt 0.01
+    rel = 3e-3 if backend == 'be_batched' else 1e-3
+    assert first[-1] == pytest.approx(10 - 9 * np.exp(-0.1), rel=rel)

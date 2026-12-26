@@ -119,6 +119,13 @@ def _kernel_model(tmp_path, name, text):
 
 
 # cl is MSVC's compiler (Windows, with the Visual Studio environment loaded).
+def _skip_without_sundials(exc, solver='CVODES_batched_c'):
+    """Skip on the build error of a machine without SUNDIALS (CVODES_batched_c); raise any other."""
+    if 'SUNDIALS' in str(exc):
+        pytest.skip(f'{solver} needs SUNDIALS 6 or later: {str(exc).splitlines()[-1]}')
+    raise exc
+
+
 needs_c = pytest.mark.skipif(shutil.which('cmake') is None
                              or not (shutil.which('cc') or shutil.which('gcc') or shutil.which('cl')),
                              reason='needs CMake and a C compiler')
@@ -282,12 +289,16 @@ def test_a_state_initialised_by_a_parameter_follows_it(tmp_path):
 def test_reset_and_clear_puts_back_the_values_a_run_set(tmp_path, solver):
     """After reset_and_clear, a run that sets nothing uses the model's constants and initial
     states, as a fresh helper does, not the values set before (as Myokit, #1096)."""
+    from libcuflynx.generators.cpp.batched import BatchedBuildError
     from libcuflynx.solver_wrappers import get_simulation_helper
 
     def helper(name):
-        return get_simulation_helper(_write(tmp_path, name, CELLS), solver, 'cellml', dt=0.1,
-                                     sim_time=1.0, pre_time=0.0,
-                                     solver_info={'build_dir': str(tmp_path / name)})
+        try:
+            return get_simulation_helper(_write(tmp_path, name, CELLS), solver, 'cellml', dt=0.1,
+                                         sim_time=1.0, pre_time=0.0,
+                                         solver_info={'build_dir': str(tmp_path / name)})
+        except BatchedBuildError as exc:
+            _skip_without_sundials(exc, solver)
 
     def run(h):
         assert h.run()
