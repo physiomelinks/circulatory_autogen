@@ -48,6 +48,7 @@ myokit = _import_myokit_tolerating_first_run_race()
 from myokit.formats import cellml as cellml_format
 import libcellml
 import libcuflynx.utilities.libcellml_helper_funcs as cellml
+from libcuflynx.errors import CAInputError
 from libcuflynx.solver_wrappers.name_resolver import VariableNameResolver
 from libcuflynx.solver_wrappers.experiment_time import ExperimentTimeMixin
 from libcuflynx.utilities.protocol_shapes import (first_traced_values, materialise_shapes,
@@ -255,6 +256,31 @@ def scale_derivatives_to_free_time(model, flat_model):
 # used to fill in the partner when only one is set (set_tolerance takes both).
 CA_DEFAULT_ABS_TOL = 1e-8
 CA_DEFAULT_REL_TOL = 1e-6
+
+
+_NO_VALUE_SET = re.compile(r'No value set for Variable\[@name="([^"]+)"\] in Component\[@name="([^"]+)"\]')
+
+
+def refuse_used_variables_without_value(model, import_warnings):
+    """Raise CAInputError for a CellML variable that an equation uses but that has no
+    ``initial_value`` and no equation. Myokit's importer only warns ("No value set for ...")
+    and runs such a variable as 0, or, in a model with no derivative, binds it as time.
+    *import_warnings* are the warnings the import raised. A variable with no value that nothing
+    uses (a declared but unused ``time``) is left to run."""
+    undefined = {}
+    for w in import_warnings:
+        match = _NO_VALUE_SET.search(str(w.message))
+        if match and model.has_variable(f'{match[2]}.{match[1]}'):
+            var = model.get(f'{match[2]}.{match[1]}')
+            users = sorted(v.qname() for v in var.refs_by())
+            if users:
+                undefined[var.qname()] = users
+    if undefined:
+        raise CAInputError(
+            'the CellML model uses variables that have no value (no initial_value and no '
+            'equation): ' + '; '.join(f'{q}, used by {", ".join(u)}' for q, u in undefined.items())
+            + '. Give each an initial_value or an equation; Myokit would run it as 0, or as time '
+            'in a model with no derivative.')
 
 
 def add_time_if_missing(model):
@@ -500,13 +526,18 @@ class SimulationHelper(ExperimentTimeMixin):
         prepared_path = self._prepare_cellml_for_myokit_libcellml(path)
         self._last_processed_path = prepared_path  # Store for later analysis
         try:
-            model = importer.model(prepared_path)
+            with warnings.catch_warnings(record=True) as import_warnings:
+                warnings.simplefilter('always')
+                model = importer.model(prepared_path)
+            for w in import_warnings:
+                warnings.warn_explicit(w.message, w.category, w.filename, w.lineno)
             # Keep temp file for debugging
             print(f"Myokit import succeeded, temp file kept at: {prepared_path}")
         except Exception as e:
             # Keep temp file for debugging
             print(f"Myokit import failed, temp file kept at: {prepared_path}")
             raise e
+        refuse_used_variables_without_value(model, import_warnings)
         scale_derivatives_to_free_time(model, self._last_flat_model)
         del self._last_flat_model
         add_time_if_missing(model)

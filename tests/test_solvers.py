@@ -2315,6 +2315,33 @@ def test_myokit_runs_a_model_with_no_variable_of_integration():
         assert "environment" not in f.read(), "the model file must not be changed"
 
 
+@pytest.mark.solver
+@pytest.mark.parametrize("name", ["algebraic_undefined_input", "state_undefined_input"])
+def test_myokit_refuses_a_used_variable_with_no_value(name):
+    """R = P/Q with Q given no initial_value and no equation: Myokit's importer only warns, and
+    runs Q as time in a model with no derivative (R = inf, 120, 60, ...) or as 0 in a model with
+    a state. CVODE_myokit refuses it and names Q and what uses it."""
+    from libcuflynx.errors import CAInputError
+    cellml_path = os.path.join(os.path.dirname(__file__), "test_inputs", "derivations",
+                               "derivations", f"{name}.cellml")
+    with pytest.raises(CAInputError, match=r"c\.Q, used by c\.R.*initial_value or an equation"):
+        get_simulation_helper(model_path=cellml_path, model_type="cellml",
+                              solver="CVODE_myokit", dt=0.1, sim_time=0.4)
+
+
+@pytest.mark.solver
+def test_myokit_runs_an_algebraic_model_declaring_a_time_it_does_not_use():
+    """A variable with no value that nothing uses is harmless: the model runs."""
+    cellml_path = os.path.join(os.path.dirname(__file__), "test_inputs", "derivations",
+                               "derivations", "systemic_resistance_unused_time.cellml")
+    sim = get_simulation_helper(model_path=cellml_path, model_type="cellml",
+                                solver="CVODE_myokit", dt=0.1, sim_time=1.0)
+    sim.set_param_vals(["derivation/MAP", "derivation/CVP", "derivation/Q"], [12000.0, 600.0, 1e-4])
+    assert sim.run()
+    assert np.asarray(sim.get_results(["derivation/R"], flatten=True)[0]) == pytest.approx(
+        (12000.0 - 600.0) / 1e-4)
+
+
 def test_python_generator_names_the_missing_variable_of_integration(tmp_path):
     """The Python/CasADi generators cannot integrate an algebraic model: they say so and name
     the solver that runs one, rather than a generic "not a valid ODE model"."""
