@@ -997,6 +997,8 @@ class SimulationHelper(ExperimentTimeMixin):
         warm = self._offline_default_state
         self.simulation.set_default_state(list(warm) if warm is not None else self.original_state)
         self.simulation.reset()
+        # what get_init_param_vals reports for a state: the start the next run uses
+        self.default_states = list(self.simulation.state())
         self._state_overrides = {}
         self.last_log = None
 
