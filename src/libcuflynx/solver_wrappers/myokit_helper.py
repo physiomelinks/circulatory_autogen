@@ -1438,9 +1438,14 @@ class SimulationHelper(ExperimentTimeMixin):
 
         current_state = self.simulation.state()
         current_time = self.simulation.time()
+        warm = self._offline_default_state
         # Myokit Simulation clones the model at construction time, so recreate it to
         # pick up the new bindings.
         self._recreate_simulation()
+        if warm is not None:  # an offline warm-up stays the start of every run (#1100)
+            self._offline_default_state = list(warm)
+            self.simulation.set_default_state(list(warm))
+            self.default_states = list(warm)
         self.simulation.set_state(current_state)
         self.simulation.set_time(current_time)
 
