@@ -19,6 +19,9 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- **A Sobol analysis samples the parameters last given to `set_params_for_id`** (#1095).
+  Called after `set_sa_options`, it kept sampling the earlier parameters' bounds, with no
+  warning, or stopped with a broadcast error when the number of parameters changed.
 - **A Sobol sensitivity analysis runs with a modifier parameter** (#1037), e.g. a `scale`
   modifier of a model parameter. It stopped on the first sample with `ValueError: modifier ...
   has no resolved baselines`; theta now multiplies the model value, as in calibrations.
