@@ -76,17 +76,35 @@ def _list_recursive(directory, predicate):
 #: What has been read from downloaded releases, which never change (#854): listings by
 #: ``(directory, predicate)`` and config entries by path.
 _RELEASE_READS = {}
+#: The realpaths of downloaded releases' folders and files, by the path they were reached by,
+#: and of the download cache folder, by ``cache_dir()`` (#1112).
+_RELEASE_REALPATHS = {}
+_CACHE_ROOTS = {}
+
+
+def _realpath(path):
+    '''``os.path.realpath``, resolved once per process for a path in a downloaded release.'''
+    real = _RELEASE_REALPATHS.get(path)
+    return real if real is not None else os.path.realpath(path)
 
 
 def _in_download_cache(path):
     '''Whether ``path`` is in the folder downloaded releases are unpacked into, each in a
     folder named by its archive's sha256, so never changed once unpacked.'''
+    if path in _RELEASE_REALPATHS:
+        return True
     from libcuflynx.utilities.library_download import cache_dir
-    root = os.path.realpath(cache_dir())
+    folder = cache_dir()
+    if folder not in _CACHE_ROOTS:
+        _CACHE_ROOTS[folder] = os.path.realpath(folder)
+    root, real = _CACHE_ROOTS[folder], os.path.realpath(path)
     try:
-        return os.path.commonpath([os.path.realpath(path), root]) == root
+        inside = os.path.commonpath([real, root]) == root
     except ValueError:  # on another drive
         return False
+    if inside:
+        _RELEASE_REALPATHS[path] = real
+    return inside
 
 
 def _list_library(directory, predicate):
@@ -97,6 +115,7 @@ def _list_library(directory, predicate):
     key = (directory, predicate)
     if key not in _RELEASE_READS:
         _RELEASE_READS[key] = tuple(_list_recursive(directory, predicate))
+        _RELEASE_REALPATHS.update((p, os.path.realpath(p)) for p in _RELEASE_READS[key])
     return list(_RELEASE_READS[key])
 
 
@@ -133,7 +152,7 @@ def _config_entries(path):
     a JSON file that is not a list of entries. Read once per process for a downloaded
     release's file: the entries are shared, so they are read, never changed.'''
     if _in_download_cache(path):
-        key = ('entries', os.path.realpath(path))
+        key = ('entries', _realpath(path))
         if key not in _RELEASE_READS:
             _RELEASE_READS[key] = tuple(_read_config_entries(path))
         return _RELEASE_READS[key]
@@ -351,7 +370,7 @@ class ModuleSources(object):
         seen = set()
 
         def first_time(path):
-            real = os.path.realpath(path)
+            real = _realpath(path)
             new = real not in seen
             seen.add(real)
             return new
