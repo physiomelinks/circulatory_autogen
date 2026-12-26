@@ -31,6 +31,11 @@ next release; add to that section as you land a change.
   generators. They gave libCellML's analyser error instead ("The type of variable 'time' ... is
   unknown"), which did not say the model has nothing to integrate.
 
+- **`reset_and_clear` on the batched C solvers puts back the model's constants** (#1115). It put
+  back the states only, so a value set before it (by `set_param_vals` or a protocol's
+  `params_to_change`) stayed for the next run that did not set it, as #1096 fixed on Myokit and
+  libOpenCOR. A calibration was not affected; a sensitivity analysis or a sequence of protocols
+  that leaves a parameter out was.
 - **A unit that is not a CellML name is refused as such** (#1117). A unit in obs_data or a
   parameters file is read only as a CellML unit name (letters, digits and underscores; a ratio
   written with `_per_`). Before, a slash, `*`, a space, `.`, `-`, `%` or a non-ASCII letter was
@@ -114,6 +119,13 @@ next release; add to that section as you land a change.
   the files. A pack now names its files with `/` on every system. A pack made on Windows by
   0.9.3 or earlier still opens: a relative name with `\` that is not a file as written is
   read with `/`.
+- **A study written on Windows opens on every system** (#1102). A study manifest
+  (`*_cuflynx_study.json`) and its working dir's `inputs/index.json` named their files with
+  `\` on Windows. They now use `/` on every system. A study written on Windows by 0.9.3 or
+  earlier still opens elsewhere, and on Windows its stored inputs are reused, not copied again.
+  On other systems, pruning such a study keeps the inputs it names, a rerun updates its
+  entries rather than adding a second one, and its runs are listed and exported in full. A zip
+  exported on Windows holds the hash of each yaml it rewrote.
 
 ## 0.9.3 — 2026-12-26
 
