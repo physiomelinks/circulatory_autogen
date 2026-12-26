@@ -96,6 +96,15 @@ next release; add to that section as you land a change.
 
 ### Results that change
 
+- On a CasADi model (`casadi_python`), a derived series whose `operation_kwargs` read a python
+  derivation's output gave a wrong cost, with no warning, when a calibrated parameter is an input
+  of that derivation (#1080): the output kept the value it had when the cost was first built.
+  Calibrations with `sp_minimize` and `multi_start_sp_minimize` minimised that wrong cost, with
+  or without `do_ad` (toy model: ended at k 2.11, reported cost 2.88, true cost 43.9), and the
+  `do_ad` gradient was wrong too (1.62, right 14.94). The cost is now rebuilt at each new value
+  of those parameters, as it already was when `params_to_change` sets the output or its inputs,
+  so it and its gradient match the numeric run (`get_cost_from_params`): the toy calibration
+  now ends at k 1.036, cost 3.17, its optimum. CMA-ES without `do_ad` was not affected.
 - On `CVODE_myokit`, `BE_batched_c` and `CVODES_batched_c`, a model whose equations read time
   gave a wrong result from the second sub-experiment on, with no warning: its clock went back
   to 0 at the start of each one (#987). Its time now continues from the start of the
