@@ -31,6 +31,7 @@ import pandas as pd
 import pytest
 
 from _supermodules import write_supermodule
+from _windows_os import WindowsOs
 from _parameters import MODULE, read_parameters, write_parameters
 from _params_for_id import params_for_id_entries, write_params_for_id
 from libcuflynx.calibration_workflow import (StoredDistribution, WorkflowError,
@@ -2150,42 +2151,6 @@ def test_a_packed_workflow_runs_without_the_files_it_was_packed_from(tmp_path, w
 
 
 
-class _WindowsPath:
-    """``os.path`` as Windows behaves for the names a pack builds: relative paths come back with
-    ``\\``. Absolute paths stay native, so the files are still written and read on this
-    system."""
-    sep = '\\'
-
-    @staticmethod
-    def _native(value):
-        return value.replace('\\', '/') if isinstance(value, str) else value
-
-    @classmethod
-    def _windows(cls, value):
-        return value if os.path.isabs(value) else value.replace('/', '\\')
-
-    def __getattr__(self, name):
-        found = getattr(os.path, name)
-        return (lambda *a, **k: found(*map(self._native, a), **k)) if callable(found) else found
-
-    def join(self, *parts):
-        return self._windows(os.path.join(*map(self._native, parts)))
-
-    def relpath(self, *paths):
-        return self._windows(os.path.relpath(*map(self._native, paths)))
-
-    def normpath(self, value):
-        return self._windows(os.path.normpath(self._native(value)))
-
-
-class _WindowsOs:
-    """``os`` with ``_WindowsPath`` as its ``path`` and ``\\`` as its ``sep``."""
-    path, sep = _WindowsPath(), '\\'
-
-    def __getattr__(self, name):
-        return getattr(os, name)
-
-
 @pytest.mark.unit
 @pytest.mark.parametrize('which', ['chain_analysed', 'chain_array'])
 def test_a_workflow_packed_on_windows_names_its_files_with_forward_slashes(
@@ -2203,7 +2168,7 @@ def test_a_workflow_packed_on_windows_names_its_files_with_forward_slashes(
     raw['settings']['operation_funcs_external_path'] = 'funcs/my_operations.py'
     path = os.path.join(os.path.dirname(library[which]), 'with_funcs.json')
     _write_json(path, raw)
-    monkeypatch.setattr(pack, 'os', _WindowsOs())
+    monkeypatch.setattr(pack, 'os', WindowsOs())
     packed = pack.pack_workflow(path, str(tmp_path / 'pack'))
     monkeypatch.undo()
 
