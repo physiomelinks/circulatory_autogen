@@ -488,7 +488,7 @@ class SimulationHelper(ExperimentTimeMixin):
         self._bind_trace_inputs(qnames, rebuild=bool(unbound))
         # an unbound constant set_param_vals wrote before its trace goes back to the model's value
         if unbound & self._written_constants:
-            self._restore_loaded_constants()
+            self._restore_loaded_constants(unbound)
 
     def _load_model(self, path):
         """
@@ -999,14 +999,16 @@ class SimulationHelper(ExperimentTimeMixin):
         self._state_overrides = {}
         self.last_log = None
 
-    def _restore_loaded_constants(self):
-        """Put every constant set_param_vals wrote back at its value as loaded, then call
-        ``after_restoring_model_values`` (python derivations set their first outputs again).
-        A constant bound to a trace label since is driven by its protocol: it stays on the list,
-        and set_protocol_info calls this again when it unbinds it."""
-        bound = {q for q in self._written_constants if q in self.trace_labels}
-        written = self._written_constants - bound
-        self._written_constants = bound
+    def _restore_loaded_constants(self, only=None):
+        """Put every constant set_param_vals wrote (or only those in ``only``) back at its value
+        as loaded, then call ``after_restoring_model_values`` (python derivations set their first
+        outputs again). A constant bound to a trace label since is driven by its protocol: it
+        stays on the list, and set_protocol_info calls this again, with ``only`` the constants it
+        unbinds, when it unbinds it."""
+        written = {q for q in self._written_constants if q not in self.trace_labels}
+        if only is not None:
+            written &= only
+        self._written_constants -= written
         if not written:
             return
         for qname in written:

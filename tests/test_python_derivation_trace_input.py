@@ -130,3 +130,37 @@ def test_a_constant_traced_then_untraced_is_back_at_the_models_value(tmp_path):
                          'params_to_change': {'cell/u': [['ramp']]}})
     h.set_protocol_info({'pre_times': [0.0], 'sim_times': [[1.0]], 'params_to_change': {}})
     assert end_of_x(h) == pytest.approx(end_of_x(helper('fresh')), rel=1e-12)
+
+
+@pytest.mark.integration
+def test_values_set_before_a_protocol_that_ends_a_trace_are_kept(tmp_path):
+    """Myokit: ending a trace sets back only the traced constant. A value and a start state set
+    just before that protocol stay, as on a fresh helper (#1098)."""
+    from libcuflynx.solver_wrappers import get_simulation_helper
+    solver, model_type, solver_info = BACKENDS['myokit']
+    sets = {'cell/u': 2.0, 'cell/x_init': 2.5}
+    untraced = {'pre_times': [0.0], 'sim_times': [[1.0]], 'params_to_change': {}}
+
+    def helper(folder):
+        (tmp_path / folder).mkdir()
+        return get_simulation_helper(toy_model(tmp_path / folder, 'myokit', coupled=False),
+                                     solver, model_type=model_type, dt=0.01, sim_time=1.0,
+                                     solver_info={'solver': solver, **solver_info})
+
+    def end_of_x(h):
+        h.reset_states()
+        assert h.run()
+        return float(np.ravel(h.get_results([['cell/x']])[0][0])[-1])
+
+    h = helper('again')
+    h.set_protocol_info({**RAMP, 'pre_times': [0.0], 'sim_times': [[1.0]],
+                         'params_to_change': {'cell/tau': [['ramp']]}})
+    h.set_param_vals(['cell/tau'], ['ramp'])
+    end_of_x(h)
+    h.reset_and_clear()
+    h.set_param_vals(list(sets), list(sets.values()))
+    h.set_protocol_info(untraced)
+    fresh = helper('fresh')
+    fresh.set_protocol_info(untraced)
+    fresh.set_param_vals(list(sets), list(sets.values()))
+    assert end_of_x(h) == pytest.approx(end_of_x(fresh), rel=1e-12)
