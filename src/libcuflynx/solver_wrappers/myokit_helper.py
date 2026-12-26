@@ -262,8 +262,9 @@ _NO_VALUE_SET = re.compile(r'No value set for Variable\[@name="([^"]+)"\] in Com
 
 
 def variables_without_value(model, import_warnings):
-    """Return ``{qname: users}`` for each CellML variable that an equation or a state's initial
-    value uses but that has no ``initial_value`` and no equation. Myokit's importer only warns
+    """Return ``{qname: (equation_users, initial_value_users)}`` for each CellML variable that an
+    equation or a state's initial value uses but that has no ``initial_value`` and no equation;
+    ``initial_value_users`` are the states that use it only in their initial value. Myokit's importer only warns
     ("No value set for ...") and runs such a variable as 0, or, in a model with no state, binds
     the first one as time; this unbinds it, so a parameter can set it. *import_warnings* are the
     warnings the import raised. Left out: a variable that nothing uses, and, in a model with no state, a variable named ``t``
@@ -286,11 +287,11 @@ def variables_without_value(model, import_warnings):
             continue
         if var.binding() == 'time':
             var.set_binding(None)  # an input, so set_param_vals can set it; see add_time_if_missing
-        users = {v.qname() for v in var.refs_by()} | {
-            s.qname() for s in model.states()
-            if any(n.var() is var for n in s.initial_value().references())}
-        if users:
-            undefined[var.qname()] = sorted(users)
+        eq_users = {v.qname() for v in var.refs_by()}
+        init_users = {s.qname() for s in model.states()
+                      if any(n.var() is var for n in s.initial_value().references())} - eq_users
+        if eq_users or init_users:
+            undefined[var.qname()] = (sorted(eq_users), sorted(init_users))
     return undefined
 
 
@@ -895,19 +896,31 @@ class SimulationHelper(ExperimentTimeMixin):
             raise RuntimeError("\n".join(parts))
 
     # --------- core API ----------
-    def _refuse_unset_inputs(self):
+    def _refuse_unset_inputs(self, offline_warm_up=False):
         """Raise CAInputError when a variable with no value in the CellML (see
         variables_without_value) is used and neither set_param_vals nor a protocol trace has
-        given it one; Myokit would run it as 0."""
-        unset = {q: users for q, users in self._unset_inputs.items()
-                 if q not in self._written_constants
-                 and self.trace_labels.get(q) not in self._trace_protocols}
-        if unset:
-            raise CAInputError(
-                'the CellML model uses variables that have no value (no initial_value and no '
-                'equation): ' + '; '.join(f'{q}, used by {", ".join(u)}' for q, u in unset.items())
-                + '. Give each an initial_value or an equation in the CellML, or set it as a '
-                'parameter or protocol input before the run; Myokit would run it as 0.')
+        given it one; Myokit would run it as 0. A state set by set_param_vals does not start from
+        its initial value, so it does not use it, except in an offline warm-up, which starts from
+        the model's initial values."""
+        unset = {}
+        for q, (eq_users, init_users) in self._unset_inputs.items():
+            if q in self._written_constants or self.trace_labels.get(q) in self._trace_protocols:
+                continue
+            users = eq_users + [u for u in init_users
+                                if offline_warm_up or u not in self._state_overrides]
+            if users:
+                unset[q] = users
+        if not unset:
+            return
+        remedy = ('drive it with a protocol trace, or use pre_time instead of offline_pre_time '
+                  '(the offline warm-up runs at the values in the CellML, before the calibration '
+                  'or the protocol sets any parameter)' if offline_warm_up
+                  else 'set it as a parameter or protocol input before the run')
+        raise CAInputError(
+            'the CellML model uses variables that have no value (no initial_value and no '
+            'equation): ' + '; '.join(f'{q}, used by {", ".join(u)}' for q, u in unset.items())
+            + f'. Give each an initial_value or an equation in the CellML, or {remedy}; Myokit '
+            'would run it as 0.')
 
     def run(self):
         self._refuse_unset_inputs()
@@ -1021,7 +1034,7 @@ class SimulationHelper(ExperimentTimeMixin):
                 value = self.get_default_param_vals([name])[0]
             self._set_trace_protocol(self._resolve_name(name)[1], myokit.TimeSeriesProtocol(
                 [0.0, offline_pre_time], [value, value]))
-        self._refuse_unset_inputs()
+        self._refuse_unset_inputs(offline_warm_up=True)
         # From the model's initial values, not an earlier warm-up's end state, so a second
         # call (a protocol set again) gives the state the first one did.
         self.clear_offline_default_state()

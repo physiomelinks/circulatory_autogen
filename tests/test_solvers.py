@@ -2362,6 +2362,44 @@ def test_myokit_runs_a_variable_with_no_value_once_a_parameter_sets_it(name):
 
 
 @pytest.mark.solver
+def test_myokit_runs_a_state_set_directly_whose_initial_value_has_no_value():
+    """x starts at x0, which has no value; set_param_vals sets x itself, so x0 is not used and
+    the run goes ahead (x = 5 exp(-t)). If x's own equation also uses x0 (x' = k (x - x0)), the
+    run is still refused, naming x0."""
+    from libcuflynx.errors import CAInputError
+    sim = _derivation_model_helper("state_initial_value_undefined", sim_time=1.0)
+    sim.set_param_vals(["c/x"], [5.0])
+    assert sim.run()
+    t = np.asarray(sim.tSim)
+    x = np.asarray(sim.get_results(["c/x"], flatten=True)[0])
+    assert x == pytest.approx(5.0 * np.exp(-(t - t[0])), rel=1e-5)
+    sim = _derivation_model_helper("state_initial_value_undefined_in_rate", sim_time=1.0)
+    sim.set_param_vals(["c/x"], [5.0])
+    with pytest.raises(CAInputError, match=r"c\.x0, used by c\.x\. Give each"):
+        sim.run()
+
+
+@pytest.mark.solver
+@pytest.mark.parametrize("name, unset, set_state", [
+    ("state_undefined_input", r"c\.Q, used by c\.R", False),
+    # the warm-up starts from the model's initial values, so x0 is used though x is set
+    ("state_initial_value_undefined", r"c\.x0, used by c\.x", True),
+])
+def test_myokit_offline_warm_up_refuses_a_variable_with_no_value(name, unset, set_state):
+    """An offline warm-up runs before the calibration or the protocol sets parameters: its
+    refusal says to drive the variable with a trace or use pre_time, not to set a parameter."""
+    from libcuflynx.errors import CAInputError
+    sim = _derivation_model_helper(name, sim_time=1.0)
+    if set_state:
+        sim.set_param_vals(["c/x"], [5.0])
+    with pytest.raises(CAInputError, match=unset + r"\. Give each an initial_value or an "
+                       r"equation in the CellML, or drive it with a protocol trace, or use "
+                       r"pre_time instead of offline_pre_time") as err:
+        sim.run_offline_pre_and_set_default_state(0.5)
+    assert "set it as a parameter" not in str(err.value)
+
+
+@pytest.mark.solver
 def test_myokit_runs_a_variable_with_no_value_that_the_protocol_drives():
     """Q with no value in the CellML, driven by a protocol trace: the run uses the trace."""
     sim = _derivation_model_helper("state_undefined_input", sim_time=1.0)
