@@ -133,6 +133,7 @@ contract between the two, and a study should be describable without the viewer i
 import hashlib
 import json
 import os
+import posixpath
 import re
 import shutil
 import subprocess
@@ -143,6 +144,8 @@ import zipfile
 from datetime import date, datetime
 
 import yaml
+
+from libcuflynx.utilities.paths import forward_slashes, input_path, portable_name
 
 __all__ = [
     'SCHEMA',
@@ -290,6 +293,11 @@ def dated_user_inputs_name():
     return f"user_inputs_{date.today().strftime('%y%m%d')}.yaml"
 
 
+def _slashes(relative):
+    """A name the manifest or the index records: with ``/`` on every system."""
+    return forward_slashes(relative, os.sep)
+
+
 def _inside(path, base):
     try:
         relative = os.path.relpath(path, base)
@@ -306,7 +314,7 @@ def _study_path(study_dir, value):
     is -- so anything outside is recorded absolute.
     """
     full = os.path.abspath(str(value))
-    return os.path.relpath(full, study_dir) if _inside(full, study_dir) else full
+    return _slashes(os.path.relpath(full, study_dir)) if _inside(full, study_dir) else full
 
 
 # -- copying inputs into the working dir ------------------------------------------------------
@@ -389,7 +397,29 @@ def read_index(root):
             versions = json.load(handle).get('versions')
     except (OSError, ValueError, AttributeError):
         return []
-    return [v for v in versions if isinstance(v, dict)] if isinstance(versions, list) else []
+    if not isinstance(versions, list):
+        return []
+    return [_portable_version(root, v) for v in versions if isinstance(v, dict)]
+
+
+def _portable_version(root, version):
+    '''``version`` with its relative names (``folder``, ``file``, ``files``, ``runs``) written
+    with ``/`` (:func:`portable_name`), its ``hash`` following its ``files``.'''
+    folder = version.get('folder')
+    if not isinstance(folder, str) or not folder:
+        return version
+    out = dict(version, folder=portable_name(folder, root))
+    inside = os.path.join(root, out['folder'])
+    if isinstance(version.get('file'), str):
+        out['file'] = portable_name(version['file'], inside)
+    if isinstance(version.get('files'), dict):
+        out['files'] = {portable_name(k, inside): v for k, v in version['files'].items()}
+        if out['files'] != version['files']:
+            out['hash'] = _content_hash(out['files'])
+    if isinstance(version.get('runs'), list):
+        out['runs'] = [r if not isinstance(r, str) or os.path.isabs(r) else
+                       portable_name(r, root) for r in version['runs']]
+    return out
 
 
 def _read_index_raw(root):
@@ -545,12 +575,12 @@ def _place_one_copy(root, kind, sources, main, files, digest, origin, slot=None)
     if origin and _inside(origin, os.path.realpath(tempfile.gettempdir())):
         origin = None  # an upload's temporary copy names a new folder each time: no identity
     versions = read_index(root)
-    parent = os.path.join(INPUTS_DIR, kind)
+    parent = posixpath.join(INPUTS_DIR, kind)
     base = slot or _slot(kind, sources, main)
     extension = os.path.splitext(main)[1].lstrip('.') if main else ''
 
     def held(name):
-        folder = os.path.join(parent, name)
+        folder = posixpath.join(parent, name)
         return folder, next((v for v in versions if v.get('folder') == folder), None)
 
     def ours(version):
@@ -592,6 +622,8 @@ def _place(root, kind, sources, main=None, origin=None, slot=None):
     one-copy working dir (:func:`keep_one_copy`) it is the input's one folder instead
     (:func:`_place_one_copy`), told apart from another input's by ``origin``, the path it was
     copied from (None for content saved from memory), and named ``slot`` when given."""
+    sources = {_slashes(relative): source for relative, source in sources.items()}
+    main = _slashes(main) if main else main
     files = {relative: _sha256(source) for relative, source in sources.items()}
     digest = _content_hash(files)
     if one_copy_root(root):
@@ -611,7 +643,8 @@ def _place(root, kind, sources, main=None, origin=None, slot=None):
         destination = os.path.join(target, relative)
         os.makedirs(os.path.dirname(destination), exist_ok=True)
         shutil.copyfile(source, destination)
-    versions.append({'kind': kind, 'file': main, 'folder': os.path.relpath(target, root),
+    folder = _slashes(os.path.relpath(target, root))
+    versions.append({'kind': kind, 'file': main, 'folder': folder,
                      'hash': digest, 'first_used': first_used.isoformat(), 'runs': [],
                      'files': files})
     _write_index(root, versions)
@@ -695,7 +728,7 @@ def store_input(working_dir, kind, source, name=None):
     finally:
         if staging:
             shutil.rmtree(staging, ignore_errors=True)
-    return os.path.relpath(stored, given)
+    return _slashes(os.path.relpath(stored, given))
 
 
 def latest_input(working_dir, kind, name=None):
@@ -777,7 +810,7 @@ def _record_run(root, used, run):
     if not versions:
         return
     run = os.path.abspath(run)
-    run = os.path.relpath(run, root) if _inside(run, root) else run
+    run = _slashes(os.path.relpath(run, root)) if _inside(run, root) else run
     changed = False
     for version in versions:
         folder = os.path.join(root, version.get('folder') or '')
@@ -1009,7 +1042,7 @@ class _Paths:
         if not self.copy:
             return _study_path(self.here, value)
         full = os.path.abspath(str(value))
-        return os.path.relpath(full, self.here) if _inside(full, self.root) else full
+        return _slashes(os.path.relpath(full, self.here)) if _inside(full, self.root) else full
 
     def outside(self, value):
         """Whether an output is outside the working dir, so a zip of it does not hold it."""
@@ -1027,7 +1060,7 @@ class _Paths:
                 return full
             full = bring_in(self.in_place, kind, full)
         self.used.append(full)
-        return os.path.relpath(full, self.here)
+        return _slashes(os.path.relpath(full, self.here))
 
 
 #: The outside output directories warned about in this process, so each is warned about once
@@ -1185,7 +1218,7 @@ def _read_raw(location):
         with open(location, encoding='utf-8') as handle:
             raw = json.load(handle)
         if isinstance(raw, dict):
-            return raw
+            return _portable_manifest_names(raw, location)
         print(f'[cuflynx_study] WARNING: {location} is not a JSON object; rewriting it')
     except (OSError, ValueError) as error:
         print(f'[cuflynx_study] WARNING: could not read {location} ({error}); rewriting it')
@@ -1244,7 +1277,7 @@ def _note_yaml_inputs(record, current, inp, paths):
     archive = os.path.join(user_inputs_archive_dir(inp), dated_user_inputs_name())
     names = [current.get('user_inputs')]
     if os.path.isfile(archive):
-        names.append(os.path.relpath(archive, paths.here))
+        names.append(_slashes(os.path.relpath(archive, paths.here)))
     noted = record.setdefault('yaml_inputs', {})
     for name in names:
         if name and not os.path.isabs(name):
@@ -1356,35 +1389,66 @@ def read_study(path):
     if not os.path.isdir(base):
         base = here
 
-    def resolve(value):
-        return value if os.path.isabs(value) else os.path.normpath(os.path.join(base, value))
+    out = _map_paths(raw, lambda value: input_path(value, base))
+    if isinstance(out.get('user_funcs'), dict):
+        out['user_funcs'] = {name: p for name, p in out['user_funcs'].items() if p}
+    if isinstance(out.get('system'), dict):
+        out['system'] = {name: p for name, p in out['system'].items()
+                         if p is not None and name != 'use_builtin_modules'}
+    for section in ENTRY_SECTIONS:
+        out[section] = [e for e in out.get(section) or [] if isinstance(e, dict) and e.get('dir')]
+    return out
+
+
+def _map_paths(raw, change):
+    """A copy of manifest ``raw`` with ``change`` applied to every path it records (each
+    non-empty string at a path key): the study keys, ``user_funcs``, ``system``, each entry's
+    ``dir`` and ``obs_data``, and the workflow's path keys. Everything else stays as it is."""
+    def path(value):
+        if isinstance(value, list):
+            return [path(v) for v in value]
+        return change(value) if isinstance(value, str) and value else value
 
     out = dict(raw)
     for key in PATH_KEYS:
-        if out.get(key):
-            out[key] = resolve(out[key])
-    if isinstance(out.get('user_funcs'), dict):
-        out['user_funcs'] = {name: resolve(p) for name, p in out['user_funcs'].items() if p}
-    if isinstance(out.get('system'), dict):
-        out['system'] = {name: [resolve(v) for v in p] if isinstance(p, list) else resolve(p)
-                         for name, p in out['system'].items()
-                         if p is not None and name != 'use_builtin_modules'}
+        if key in out:
+            out[key] = path(out[key])
+    for key in ('user_funcs', 'system'):
+        if isinstance(out.get(key), dict):
+            out[key] = {name: path(p) for name, p in out[key].items()}
     for section in ENTRY_SECTIONS:
-        out[section] = [{**e, 'dir': resolve(e['dir']),
-                         **({'obs_data': resolve(e['obs_data'])} if e.get('obs_data') else {})}
-                        for e in out.get(section) or [] if isinstance(e, dict) and e.get('dir')]
+        if isinstance(out.get(section), list):
+            out[section] = [{**e, **{k: path(e[k]) for k in ('dir', 'obs_data') if k in e}}
+                            if isinstance(e, dict) else e for e in out[section]]
 
-    def resolve_workflow(value, key=None):
+    def in_workflow(value, key=None):
         if isinstance(value, dict):
-            return {k: resolve_workflow(v, k) for k, v in value.items()}
+            return {k: in_workflow(v, k) for k, v in value.items()}
         if isinstance(value, list):
-            return [resolve_workflow(v, key) for v in value]
-        if key in WORKFLOW_PATH_KEYS and isinstance(value, str) and value:
-            return resolve(value)
-        return value
+            return [in_workflow(v, key) for v in value]
+        return path(value) if key in WORKFLOW_PATH_KEYS else value
 
     if isinstance(out.get('workflow'), dict):
-        out['workflow'] = resolve_workflow(out['workflow'])
+        out['workflow'] = in_workflow(out['workflow'])
+    return out
+
+
+def _portable_manifest_names(raw, location):
+    """Manifest ``raw`` (at ``location``) with its relative names written with ``/``
+    (:func:`portable_name`), its ``yaml_inputs`` too: a manifest libcuflynx 0.9.3 or earlier
+    wrote on Windows names them with ``\\``."""
+    here = os.path.dirname(os.path.abspath(location))
+    base = raw.get('study_dir') or here
+    base = base if os.path.isdir(base) else here
+
+    def portable(value, under=base):
+        return value if os.path.isabs(value) else portable_name(value, under)
+
+    out = _map_paths(raw, portable)
+    if isinstance(raw.get('yaml_inputs'), dict):
+        out['yaml_inputs'] = {portable(name, here): _map_paths(used, portable)
+                              if isinstance(used, dict) else used
+                              for name, used in raw['yaml_inputs'].items()}
     return out
 
 
@@ -1659,7 +1723,7 @@ def _portable_index(raw, changed):
             continue
         version['runs'] = [run for run in version.get('runs') or [] if not _is_absolute(run)]
         files = version.get('files') or {}
-        stored = {relative: os.path.join(version.get('folder') or '', relative)
+        stored = {relative: os.path.normpath(os.path.join(version.get('folder') or '', relative))
                   for relative in files}
         rewritten = {r: p for r, p in stored.items() if p in changed}
         for relative, path in rewritten.items():
@@ -1755,7 +1819,8 @@ def export_working_dir(working_dir, zip_path, leave_out='nothing'):
     records = {}
     for relative in manifests:
         with open(os.path.join(root, relative), encoding='utf-8') as handle:
-            records[relative] = json.load(handle)
+            records[relative] = _portable_manifest_names(json.load(handle),
+                                                         os.path.join(root, relative))
     used = {}
     for relative in sorted(manifests, key=lambda name: str(records[name].get('updated'))):
         used.update(_held_inputs(records[relative], os.path.join(root, relative), root))
@@ -1774,8 +1839,7 @@ def export_working_dir(working_dir, zip_path, leave_out='nothing'):
         changed[relative] = (json.dumps(record, indent=2) + '\n').encode('utf-8')
     index = os.path.relpath(_index_path(root), root)
     if index in files:
-        with open(_index_path(root), encoding='utf-8') as handle:
-            record = _portable_index(json.load(handle), changed)
+        record = _portable_index({**_read_index_raw(root), 'versions': read_index(root)}, changed)
         for version in record.get('versions') or []:
             if isinstance(version, dict):
                 version['runs'] = [r for r in version.get('runs') or [] if not _within(

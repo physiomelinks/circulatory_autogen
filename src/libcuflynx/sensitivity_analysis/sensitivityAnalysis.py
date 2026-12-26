@@ -633,15 +633,24 @@ class SensitivityAnalysis():
                                                    zip(labels, sources)
                                                    if kind == 'prediction_item']))
         by_local = {engine._observable_label(i): i for i in obs_info['const_idx_to_obs_idx']}
-        out = []
+        out, taken = [], set(labels)
         for name in output_names:
             if name in by_prediction:
                 out.append(by_prediction[name])
             elif name in by_local and by_local[name] in by_obs:
                 out.append(by_obs[by_local[name]])
             elif name in by_local:
-                # an item the Sobol analysis does not report (zero weight): the same form
-                out.append(output_labels(obs_info, [by_local[name]])[0][0])
+                # an item the Sobol analysis does not report (zero weight): the same form,
+                # made unique against the other rows
+                base = label = output_labels(obs_info, [by_local[name]])[0][0]
+                ops = obs_info.get('operations') or []
+                if label in taken and by_local[name] < len(ops) and ops[by_local[name]]:
+                    base = label = f'{base} [{ops[by_local[name]]}]'
+                k = 2
+                while label in taken:
+                    label, k = f'{base} #{k}', k + 1
+                taken.add(label)
+                out.append(label)
             else:
                 out.append(name)
         return out

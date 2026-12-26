@@ -987,8 +987,14 @@ class SimulationHelper(ExperimentTimeMixin):
             else:
                 self.last_log = run_out
             self._validate_myokit_state_logs()
-            # Restore exact endpoint (without epsilon overshoot) for continued runs.
-            end_state = [float(np.asarray(self.last_log[qname])[-1]) for qname in self.state_qnames]
+            # Restore exact endpoint (without epsilon overshoot) for continued runs. A segment
+            # shorter than dt logs only its start: its end state is the simulation's own, after
+            # the integration to sim_time + eps, which also carries the FSA sensitivities to.
+            if log_times[-1] < run_t0 + float(self.sim_time) - eps:
+                end_state = list(self.simulation.state())
+            else:
+                end_state = [float(np.asarray(self.last_log[qname])[-1])
+                             for qname in self.state_qnames]
             self.simulation.set_state(end_state)
             self.simulation.set_time(start_time + self.sim_time)
         except Exception as e:
@@ -1510,9 +1516,14 @@ class SimulationHelper(ExperimentTimeMixin):
 
         current_state = self.simulation.state()
         current_time = self.simulation.time()
+        warm = self._offline_default_state
         # Myokit Simulation clones the model at construction time, so recreate it to
         # pick up the new bindings.
         self._recreate_simulation()
+        if warm is not None:  # an offline warm-up stays the start of every run (#1100)
+            self._offline_default_state = list(warm)
+            self.simulation.set_default_state(list(warm))
+            self.default_states = list(warm)
         self.simulation.set_state(current_state)
         self.simulation.set_time(current_time)
 
