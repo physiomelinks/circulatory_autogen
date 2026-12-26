@@ -136,6 +136,21 @@ def test_a_kwarg_naming_a_parameter_reads_its_value_in_each_experiment(setup):
     np.testing.assert_allclose(weighted, 3.0 * far)
 
 
+@pytest.mark.parametrize('calibrated, expected', [(False, 3.0), (True, 6.0)])
+def test_a_null_params_to_change_kwarg_reads_the_model_or_calibrated_value(setup, calibrated,
+                                                                          expected):
+    # null is the model's value (cab/w = 3), or the calibrated one when cab/w is calibrated
+    sim, funcs, _ = setup
+    protocol = _protocol(copy.deepcopy(_DERIVED), {'cab/w': [[5.0], [None]]}, n_exp=2)
+    ids = {'id_param_names': ['cab/w'], 'id_param_vals': [6.0]} if calibrated else {}
+    ok, by_sub, _, _ = ProtocolExecutor(sim, funcs).run_protocol(
+        protocol, result_variables=[['weighted', 'cab/far']], **ids)
+    assert ok
+    for exp_idx, w in enumerate((5.0, expected)):
+        weighted, far = by_sub[(exp_idx, 0)][0]
+        np.testing.assert_allclose(weighted, w * far)
+
+
 def test_computed_once_per_sub_experiment_and_saved_with_the_outputs(setup):
     sim, funcs, calls = setup
     ex = ProtocolExecutor(sim, funcs)
@@ -462,7 +477,7 @@ def test_the_casadi_graph_is_rebuilt_when_the_derived_series_change():
     entry = {'name': 'd', 'operation': 'scaled', 'operands': ['a/x'],
              'operation_kwargs': {'w': 2.0}}
     pid = SimpleNamespace(protocol_info={'derived_series': [entry]}, obs_info={}, cost_type='mse',
-                          dt=0.01, solver_info={})
+                          dt=0.01, solver_info={}, sim_helper=None)
     before = functions_cache_key(pid, ['a/b'], False)
     entry['operation_kwargs']['w'] = 3.0
     assert functions_cache_key(pid, ['a/b'], False) != before

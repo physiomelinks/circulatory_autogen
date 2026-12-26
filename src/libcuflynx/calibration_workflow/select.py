@@ -284,7 +284,7 @@ def protocol_values(obs_data_path):
     '''``{qname: value}``: the value each ``params_to_change`` entry of the obs_data starts
     at (its first experiment's first sub-experiment; a trace's first value). A step model is
     generated with these for parameters nothing else sets, and the protocol drives them
-    while it runs.'''
+    while it runs. A ``null`` start is the model's own value, so its key is left out.'''
     from libcuflynx.utilities.protocol_shapes import materialise_shapes
     with open(obs_data_path, encoding='utf-8-sig') as f:
         info = copy.deepcopy((json.load(f) or {}).get('protocol_info') or {})
@@ -301,5 +301,6 @@ def protocol_values(obs_data_path):
             if not trace_values:
                 continue
             first = trace_values[0]
-        values[qname] = float(first)
+        if first is not None:
+            values[qname] = float(first)
     return values

@@ -12,7 +12,11 @@ import re
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 from libcuflynx.errors import CAInputError
+from libcuflynx.param_id.calibrated_model import calibrated_parameter_values
 from libcuflynx.protocol_runners.derived_series import rejecting_entries
+from libcuflynx.protocol_runners.protocol_executor import (model_values, null_keys,
+                                                           protocol_values, values_by_variable,
+                                                           variable_of)
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -822,18 +826,29 @@ class ParamIDPlotOutputs:
 
         return percent_error_vec, std_error_vec, phase_error_vec
 
-    def _model_param_value(self, key, exp_idx=None):
+    def _model_param_value(self, key, exp_idx, sub_idx):
         """The model's value of parameter ``key`` at the best fit: its calibrated value when
-        it is calibrated, else the model's own; None when neither can be read."""
+        it is calibrated, else the one its python derivation gives in that sub-experiment, else
+        the model's own; None when none can be read."""
         param_id = self.client.param_id
-        names = (getattr(param_id, "param_id_info", None) or {}).get("param_names") or []
         best = getattr(param_id, "best_param_vals", None)
-        if best is not None:
-            for name, val in zip(names, best):
-                if key == name or (isinstance(name, (list, tuple)) and key in name):
-                    return float(val)
         try:
-            return float(param_id.sim_helper.get_default_param_vals([key])[0])
+            helper = param_id.sim_helper
+            runtime = getattr(helper, "python_derivations", None)
+            if best is not None:
+                calibrated = calibrated_parameter_values(param_id.param_id_info, best)
+                value = values_by_variable(helper, *calibrated).get(variable_of(helper, key))
+                if value is not None:
+                    return value
+                if runtime is not None and runtime.key(key) in runtime.outputs:
+                    changes = self.client.protocol_info["params_to_change"]
+                    nulls = model_values(helper, null_keys(changes), *calibrated)
+                    # as the run sets them: the calibrated values, then each sub-experiment's own
+                    derived = runtime.evaluate(*calibrated, then=[
+                        (list(changes), protocol_values(changes, exp_idx, sub, nulls))
+                        for sub in range(sub_idx + 1)])
+                    return derived[runtime.helper_names[runtime.key(key)]]
+            return float(helper.get_default_param_vals([key])[0])
         except Exception:  # noqa: BLE001 - any backend failure leaves the point out
             return None
 

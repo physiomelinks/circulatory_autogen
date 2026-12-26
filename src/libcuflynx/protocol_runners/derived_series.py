@@ -251,8 +251,11 @@ class DerivedSeries:
                 f"derived series {entry['name']!r}: kwarg {val!r} is a state or a computed "
                 f"variable, which has no single value; pass it as an operand instead.")
         by_key = {self._key(name): value for name, value in param_values.items()}
+        runtime = getattr(self._sim_helper, 'python_derivations', None)
         if key in by_key:
             value = by_key[key]
+        elif runtime is not None and runtime.key(val) in runtime.outputs & runtime.values.keys():
+            value = runtime.values[runtime.key(val)]   # what the derivation gave, on every backend
         else:
             try:
                 value = self._sim_helper.get_init_param_vals([val])[0]
@@ -273,12 +276,15 @@ class DerivedSeries:
 
 
 def current_param_values(protocol_info, exp_idx, sub_idx, id_param_names=None,
-                         id_param_vals=None, symbol_of=None):
+                         id_param_vals=None, symbol_of=None, null_values=None):
     """``{name: value}`` of the parameters a sub-experiment sets: the calibrated ones, then its
     ``params_to_change`` (which win, as they are set after).
 
     ``symbol_of(name)``, when given, is a calibrated parameter's symbol (CasADi ``do_ad``) or
-    None; a symbol stands in for the number so the gradient includes it.
+    None; a symbol stands in for the number so the gradient includes it. A ``null``
+    params_to_change value takes ``null_values[key]`` (``protocol_executor.derived_null_values``:
+    the model's value) when it has the key, else the name is left out: a calibrated name keeps its
+    value (or symbol), and a python derivation's output is read as the derived value.
     """
     values = {}
     for names, val in zip(id_param_names or [], id_param_vals if id_param_vals is not None
@@ -287,8 +293,12 @@ def current_param_values(protocol_info, exp_idx, sub_idx, id_param_names=None,
             symbol = symbol_of(name) if symbol_of is not None else None
             values[name] = number if symbol is None else symbol
     for name, per_exp in (protocol_info.get('params_to_change') or {}).items():
+        value = per_exp[exp_idx][sub_idx]
         for each in as_name_list(name):
-            values[each] = per_exp[exp_idx][sub_idx]
+            if value is not None:
+                values[each] = value
+            elif each not in values and name in (null_values or {}):
+                values[each] = null_values[name]
     return values
 
 

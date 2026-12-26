@@ -229,7 +229,8 @@ def _skips_all_outputs(result):
             'experiment_t and experiment_model (its first operand over the whole experiment; '
             'None as model); "experiment_labels"; "params_to_change" (protocol_info\'s, which '
             'pooled figures read); "model_params", per experiment fitted, each '
-            'params_to_change key\'s value in its best-fit outputs (pooled figures place a null '
+            'params_to_change key\'s values in its best-fit outputs, a list with one per '
+            'subexperiment, None where the outputs do not give it (pooled figures place a null '
             'entry there); "protocol_info" (the obs_data\'s, for phases and their labels); '
             '"cost_funcs_path" (the step\'s cost_funcs_external_path, or None); '
             '"input_units" (each params_to_change entry\'s unit in the model)')
@@ -333,13 +334,32 @@ def _load_best_fit(run_dir, step_id, result):
         for name in params_to_change:
             key = output_key(name, arrays)
             if key is not None and arrays[key].size:
-                model_params[e][name] = float(arrays[key].ravel()[0])
+                model_params[e][name] = _value_per_sub(
+                    arrays[key].ravel(), arrays.get('environment.time'), sim_times[e])
     return {'items': items, 'experiment_labels': list(protocol.get('experiment_labels') or []),
             'params_to_change': params_to_change, 'model_params': model_params,
             'protocol_info': protocol,
             'cost_funcs_path': (result.get('inputs', {}).get('cost_funcs') or {}).get('path'),
             'input_units': _input_units(protocol.get('params_to_change'),
                                         result.get('model_path'))}
+
+
+def _value_per_sub(values, times, durations):
+    '''A parameter's value in each sub-experiment of an experiment, from its best-fit output
+    ``values`` at ``times``: the first value in the first one, and in a later one the value it
+    holds there. None where the file does not give it: ``values`` does not cover the whole
+    experiment (CasADi logs a constant in the first sub-experiment only), or it varies there.'''
+    ends = np.cumsum([float(d) for d in durations])
+    per_sub = [float(values[0])] + [None] * (len(ends) - 1)
+    if times is None or np.size(times) != values.size:
+        return per_sub
+    tolerance = 1e-9 * (ends[-1] or 1.0)
+    for sub in range(1, len(ends)):
+        # the point at a join is the earlier sub-experiment's
+        held = values[(times > ends[sub - 1] + tolerance) & (times <= ends[sub] + tolerance)]
+        if held.size and np.all(held == held[0]):
+            per_sub[sub] = float(held[0])
+    return per_sub
 
 
 def _input_units(params_to_change, model_path):

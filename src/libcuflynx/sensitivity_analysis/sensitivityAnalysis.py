@@ -594,16 +594,19 @@ class SensitivityAnalysis():
                 for i in view.obs_info['const_idx_to_obs_idx']}
 
     def _nominal_feature_values(self, engine, nominal):
-        """Each feature at the nominal params, keyed by observable label, for the relative
-        coefficients; empty when the nominal run fails (the coefficients are then 0.0 in the
-        unsigned file and NaN in the signed one)."""
+        """Each feature at the nominal params, from its own experiment and sub-experiment,
+        keyed by observable label, for the relative coefficients; empty when the nominal run
+        fails (the coefficients are then 0.0 in the unsigned file and NaN in the signed one)."""
         try:
-            _, operands_list, _ = engine.get_cost_obs_and_pred_from_params(
-                nominal, reset=True, only_one_exp=0)
-            const = np.asarray(engine.get_obs_output_dict(operands_list[0])['const'], dtype=float)
-            c2o = engine.obs_info["const_idx_to_obs_idx"]
-            return {engine._observable_label(obs_i): float(const[k])
-                    for k, obs_i in enumerate(c2o)}
+            _, operands_list, _ = engine.get_cost_obs_and_pred_from_params(nominal)
+            obs_info, num_sub = engine.obs_info, engine.protocol_info['num_sub_per_exp']
+            segments = engine.obs_output_dicts_per_segment(operands_list)
+            values = {}
+            for k, obs_i in enumerate(obs_info['const_idx_to_obs_idx']):
+                exp = int(obs_info['experiment_idxs'][obs_i])
+                flat = sum(num_sub[:exp]) + int(obs_info['subexperiment_idxs'][obs_i])
+                values[engine._observable_label(obs_i)] = float(segments[flat]['const'][k])
+            return values
         except Exception:
             return {}
 

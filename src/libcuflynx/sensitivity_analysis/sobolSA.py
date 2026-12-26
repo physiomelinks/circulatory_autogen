@@ -443,7 +443,7 @@ class sobol_SA():
 
     def _apply_offline_pre_time(self, helper, warm_up=True):
         """The protocol's offline_pre_time and its guard, applied as param_id applies them."""
-        from libcuflynx.param_id.paramID import apply_offline_pre_time
+        from libcuflynx.protocol_runners.offline_warm_up import apply_offline_pre_time
         apply_offline_pre_time(helper, self.protocol_info, getattr(self, 'param_id_info', None),
                                warm_up=warm_up)
 
