@@ -19,6 +19,13 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- **On `CVODE_myokit` and `CVODE_libopencor`, a run no longer keeps the parameter values an
+  earlier run set** (#1096). A sensitivity analysis or calibration given fewer parameters with
+  `set_params_for_id` kept each dropped parameter at its last sampled value (outputs up to 33%
+  off, with no warning), and an `offline_pre_time` warm-up run again, after `set_ground_truth_data`
+  for example, ran with the last sample's values. `reset_and_clear` now puts every value
+  `set_param_vals` wrote back at the model's value, as the CasADi and Python solvers already did,
+  and a Sobol sample whose run fails calls it too.
 - **Models with Python derivations load on `CVODE_libopencor`** (#1043). Loading one stopped
   with `TypeError: float() argument must be a string or a real number, not 'list'`.
   `get_init_param_vals` of the libOpenCOR helper now gives a number for a name and a list for a
