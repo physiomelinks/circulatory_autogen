@@ -45,6 +45,10 @@ next release; add to that section as you land a change.
   the second `modify_params_and_run_and_get_results` after `offline_pre_time`, started cold with
   no warning. It now keeps the warm-up, as the other solvers do. Protocol runs were not affected:
   they call `reset_states` first, which restored the warm-up.
+- **On `CVODE_myokit`, a trace set or ended after an offline warm-up keeps the warm-up** (#1100).
+  Every run after the first started from the model's initial values, with no warning, and
+  `has_offline_default_state()` gave False. Only scripts calling the helper directly were
+  affected: calibrations, Sobol and `ProtocolRunner` run the warm-up after setting the protocol.
 - **A workflow packed on Windows opens on every system** (CUFLynx #765). `pack_workflow` (and
   CUFLynx's workflow export) wrote the names in the packed `calibration_workflow.json` with `\`
   on Windows, as in `inputs\_target\chain_parameters.json`, so macOS and Linux could not find
