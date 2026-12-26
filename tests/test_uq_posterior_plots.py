@@ -231,6 +231,20 @@ def test_the_grid_draws_one_panel_per_feature_and_none_for_a_frequency_item(tmp_
 
 
 @pytest.mark.unit
+def test_a_panel_shows_the_unit_of_the_item_it_draws(tmp_path, monkeypatch):
+    """A frequency item listed first with the series' label and another unit does not lend the
+    series' panel its unit (#1106)."""
+    pytest.importorskip('seaborn')
+    plotter = _plotter(tmp_path, _MixedEngine([0.0]), names=('x', 'x'),
+                       data_types=('frequency', 'series'), units=('Hz', 'm'))
+    axes = []
+    monkeypatch.setattr(type(plotter), '_draw_density',
+                        staticmethod(lambda ax, data, label, color: axes.append(ax)))
+    plotter.plot_distribution_grid(plotter._posterior_predictive_values(np.zeros((1, 1)), 1))
+    assert [ax.get_xlabel() for ax in axes] == ['Value (m)'] * 2
+
+
+@pytest.mark.unit
 def test_a_latex_feature_name_still_produces_a_usable_filename(tmp_path):
     """names_for_plotting are LaTeX-ish (u_{A_{R}}); braces and slashes do not survive as a
     filename, which is the same defect #167 fixed for the sensitivity plots."""

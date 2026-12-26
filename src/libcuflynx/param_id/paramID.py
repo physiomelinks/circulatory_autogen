@@ -1668,8 +1668,10 @@ class CVS0DParamID():
 
         features = list(values)
         units = {}
-        for name, unit in zip(obs_item_labels(self.obs_info), self.obs_info['units']):
-            units.setdefault(name, unit)
+        for name, unit, kind in zip(obs_item_labels(self.obs_info), self.obs_info['units'],
+                                    self.obs_info['data_types']):
+            if kind != 'frequency':             # not drawn: its unit is not the panel's
+                units.setdefault(name, unit)
         if not features:
             return None
         cols = min(3, len(features))

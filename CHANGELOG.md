@@ -19,6 +19,9 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- **Each KDE grid panel shows the unit of the item it draws** (#1106). When a frequency item
+  came first in obs_data with a series' or constant's label and another unit, that panel of
+  `all_features_kde_grid.png` showed the frequency item's unit. The values were right.
 - **A Sobol analysis samples the parameters last given to `set_params_for_id`** (#1095).
   Called after `set_sa_options`, it kept sampling the earlier parameters' bounds, with no
   warning, or stopped with a broadcast error when the number of parameters changed.
