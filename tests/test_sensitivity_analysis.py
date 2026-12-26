@@ -698,3 +698,58 @@ def test_a_sobol_run_writes_its_progress_design_and_sample_status(
     assert convergence['n'] == [2] and len(convergence['outputs']) > 0
     indices = pd.read_csv(os.path.join(out_dir, 'all_outputs_n2_Sobol_indices.csv'))
     assert len(indices) > 0, 'the indices were written before the state became done'
+
+
+@pytest.mark.integration
+@pytest.mark.mpi
+@pytest.mark.parametrize('helper_first', [False, True], ids=['params_first', 'helper_first'])
+def test_sobol_scales_a_modifier_parameter_from_its_model_value(
+        base_user_inputs, resources_dir, temp_output_dir, temp_generated_models_dir, mpi_comm,
+        helper_first):
+    """A modifier's theta multiplies the model value of what it modifies (#1037): theta 1
+    gives the same outputs as that value set directly, theta 2 as twice it. Both orders of
+    building the helper and setting params_for_id resolve the baselines, and setting it again
+    after samples have run reads the model value, not the last sample's."""
+    from libcuflynx.parsers.PrimitiveParsers import YamlFileParser
+    from libcuflynx.sensitivity_analysis.sensitivityAnalysis import SensitivityAnalysis
+    config = base_user_inputs.copy()
+    config.update({
+        'file_prefix': '3compartment', 'input_param_file': '3compartment_parameters.json',
+        'model_type': 'cellml', 'solver': 'CVODE_myokit', 'pre_time': 20, 'sim_time': 2,
+        'dt': 0.01, 'solver_info': {'MaximumStep': 0.001},
+        'param_id_obs_path': os.path.join(resources_dir, '3compartment_obs_data.json'),
+        'param_id_output_dir': temp_output_dir, 'generated_models_dir': temp_generated_models_dir,
+        'sa_options': {'method': 'sobol', 'num_samples': 2, 'sample_type': 'saltelli',
+                       'output_dir': os.path.join(temp_output_dir, 'modifier_sobol')}})
+    _ensure_cellml_model_generated(config, mpi_comm)
+    if mpi_comm.Get_size() > 1:
+        pytest.skip('compares the outputs of one rank')
+    config = YamlFileParser().parse_user_inputs_file(config, obs_path_needed=True,
+                                                     do_generation_with_fit_parameters=False)
+
+    def manager_with(entries, build_helper_first=False):
+        manager = SensitivityAnalysis.init_from_dict(config).SA_manager
+        manager.set_sa_options(config['sa_options'])
+        if build_helper_first:
+            _ = manager.sim_helper
+        manager.set_params_for_id(entries)
+        return manager
+
+    modifier = [{'name': 'C_scale', 'modifies': ['aortic_root/C'], 'modifier': 'scale',
+                 'min': 0.5, 'max': 2.0}]
+    modified = manager_with(modifier, helper_first)
+    scaled = np.array(modified.generate_outputs_mpi(np.array([[1.0], [2.0]])), dtype=float)
+    # set again on the same helper after samples have written C: the baseline is still the
+    # model's own value, not the last sample's
+    modified.set_params_for_id(modifier)
+    again = np.array(modified.generate_outputs_mpi(np.array([[1.0], [2.0]])), dtype=float)
+
+    c0 = float(np.ravel(modified.sim_helper.get_default_param_vals(['aortic_root/C']))[0])
+    direct = manager_with([{'vessel_name': 'aortic_root', 'param_name': 'C',
+                            'min': 0.1 * c0, 'max': 10 * c0}])
+    expected = np.array(direct.generate_outputs_mpi(np.array([[c0], [2 * c0]])), dtype=float)
+
+    assert np.all(np.isfinite(scaled))
+    assert not np.allclose(scaled[0], scaled[1])
+    np.testing.assert_allclose(scaled, expected, rtol=1e-8)
+    np.testing.assert_allclose(again, expected, rtol=1e-8)

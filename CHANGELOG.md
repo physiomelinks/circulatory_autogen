@@ -19,6 +19,9 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- **A Sobol sensitivity analysis runs with a modifier parameter** (#1037), e.g. a `scale`
+  modifier of a model parameter. It stopped on the first sample with `ValueError: modifier ...
+  has no resolved baselines`; theta now multiplies the model value, as in calibrations.
 - **On `CVODE_myokit` and `CVODE_libopencor`, a run no longer keeps the parameter values an
   earlier run set** (#1096). A sensitivity analysis or calibration given fewer parameters with
   `set_params_for_id` kept each dropped parameter at its last sampled value (outputs up to 33%
