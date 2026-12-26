@@ -33,6 +33,7 @@ where ``c`` holds, else ``b``) and by logic.
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass, field
 
 import libcellml as lc
@@ -43,6 +44,19 @@ T = lc.AnalyserEquationAst.Type
 NO_VARIABLE_OF_INTEGRATION = (
     'the model has no variable of integration (it is algebraic: no state has a derivative), so there '
     'is nothing to integrate; simulate it with the CVODE_myokit solver, which evaluates its outputs')
+
+
+def _takes_a_derivative(component):
+    return re.search(r'<(\w+:)?diff\b', component.math()) is not None or any(
+        _takes_a_derivative(component.component(i)) for i in range(component.componentCount()))
+
+
+def has_no_variable_of_integration(flat, analyser):
+    """Whether ``analyser`` failed on a flat model whose maths takes no derivative. libCellML then
+    reports an unused variable of integration as a variable of unknown type, where the cause is that
+    the model is algebraic: raise NO_VARIABLE_OF_INTEGRATION instead of its errors."""
+    return analyser.errorCount() > 0 and not any(
+        _takes_a_derivative(flat.component(i)) for i in range(flat.componentCount()))
 VT = lc.AnalyserVariable.Type
 ET = lc.AnalyserEquation.Type
 
@@ -730,6 +744,8 @@ def analyse_cellml(path, external_variables=()):
             raise KernelIRError(f'no variable {component}.{name} to make external')
         analyser.addExternalVariable(lc.AnalyserExternalVariable(c.variable(name)))
     analyser.analyseModel(flat)
+    if has_no_variable_of_integration(flat, analyser):
+        raise KernelIRError(NO_VARIABLE_OF_INTEGRATION)
     if analyser.errorCount():
         raise KernelIRError('libCellML analyser errors:\n  ' + '\n  '.join(
             analyser.error(i).description() for i in range(analyser.errorCount())))

@@ -26,6 +26,11 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- **An algebraic model that declares a `time` it never uses is refused with the message that
+  names CVODE_myokit**, as one with no `time` is, on the batched C, C++ and Python/CasADi
+  generators. They gave libCellML's analyser error instead ("The type of variable 'time' ... is
+  unknown"), which did not say the model has nothing to integrate.
+
 - **A unit that is not a CellML name is refused as such** (#1117). A unit in obs_data or a
   parameters file is read only as a CellML unit name (letters, digits and underscores; a ratio
   written with `_per_`). Before, a slash, `*`, a space, `.`, `-`, `%` or a non-ASCII letter was

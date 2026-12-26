@@ -162,6 +162,16 @@ def test_model_with_no_variable_of_integration_is_refused_naming_cvode_myokit():
 
 
 @pytest.mark.unit
+def test_algebraic_model_declaring_an_unused_time_is_refused_naming_cvode_myokit():
+    # libCellML's analyser fails on the unused time ("type ... unknown"); the cause is that nothing
+    # is integrated, which the error says
+    path = os.path.join(os.path.dirname(__file__), 'test_inputs', 'derivations', 'derivations',
+                        'systemic_resistance_unused_time.cellml')
+    with pytest.raises(kernel_ir.KernelIRError, match='no variable of integration.*CVODE_myokit'):
+        kernel_ir.analyse_cellml(path)
+
+
+@pytest.mark.unit
 def test_derivative_rules_of_the_intermediate_form():
     tangent = lambda name, j: None                                # noqa: E731
     x = ('y', 0)

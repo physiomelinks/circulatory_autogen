@@ -2315,12 +2315,14 @@ def test_myokit_runs_a_model_with_no_variable_of_integration():
         assert "environment" not in f.read(), "the model file must not be changed"
 
 
-def test_python_generator_names_the_missing_variable_of_integration(tmp_path):
+@pytest.mark.parametrize("name", ["systemic_resistance", "systemic_resistance_unused_time"])
+def test_python_generator_names_the_missing_variable_of_integration(tmp_path, name):
     """The Python/CasADi generators cannot integrate an algebraic model: they say so and name
-    the solver that runs one, rather than a generic "not a valid ODE model"."""
+    the solver that runs one, rather than a generic "not a valid ODE model", also when the model
+    declares a time it does not use (libCellML's analyser then fails on that variable)."""
     tests_dir = os.path.dirname(__file__)
     cellml_path = os.path.join(tests_dir, "test_inputs", "derivations", "derivations",
-                               "systemic_resistance.cellml")
+                               f"{name}.cellml")
     with pytest.raises(ValueError, match="no variable of integration.*CVODE_myokit"):
         PythonGenerator(cellml_path, output_dir=str(tmp_path),
                         module_name="systemic_resistance").generate()
