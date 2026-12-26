@@ -76,7 +76,7 @@ def test_the_simulation_helper_runs_the_derivation_when_an_input_is_set(generate
                                False, None, None, None)
 
     def pressure(h):
-        h.reset_and_clear()
+        h.reset_states()  # reset_and_clear would put the values just set back (#1096)
         h.run()
         return np.asarray(h.get_results([['systemic_T/u']]), dtype=float).ravel()
 

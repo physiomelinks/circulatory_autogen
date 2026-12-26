@@ -473,6 +473,36 @@ def test_sobolSA_generate_samples_supports_both_sample_types():
 
 
 @pytest.mark.unit
+def test_a_failed_sample_puts_back_the_values_it_set():
+    """A sample whose run fails still calls reset_and_clear, so the next sample, or a warm-up run
+    again, does not start from its parameter values (#1096)."""
+    from libcuflynx.sensitivity_analysis.sobolSA import sobol_SA
+
+    calls = []
+
+    class FailingHelper:
+        def set_param_vals(self, names, vals):
+            calls.append('set_param_vals')
+
+        def reset_states(self):
+            calls.append('reset_states')
+
+        def run(self):
+            return False
+
+        def reset_and_clear(self):
+            calls.append('reset_and_clear')
+
+    mgr = object.__new__(sobol_SA)
+    mgr.rank = 0
+    mgr.SA_info = {'param_names': ['a']}
+    mgr.param_id_info = {'param_names': ['a']}
+    mgr.sim_helper = FailingHelper()
+    assert mgr.run_model_and_get_results([1.0]) is None
+    assert calls == ['set_param_vals', 'reset_states', 'reset_and_clear']
+
+
+@pytest.mark.unit
 def test_init_from_all_dicts_is_a_classmethod(monkeypatch):
     """Regression for #369: the decorator was missing, so the method was an *instance* method
     and calling it on the class -- its only sensible use -- raised a TypeError before any of

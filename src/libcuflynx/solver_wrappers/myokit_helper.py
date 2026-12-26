@@ -438,6 +438,7 @@ class SimulationHelper(ExperimentTimeMixin):
         # set_param_vals has written to; these stay.
         self.loaded_states = list(self.default_states)
         self.loaded_values = dict(self.default_values)
+        self._written_constants = set()  # constants set_param_vals wrote; reset_and_clear undoes
 
         self.last_log = None
         self._last_results_dict = None
@@ -477,14 +478,17 @@ class SimulationHelper(ExperimentTimeMixin):
             return
 
         # Labels left on variables this protocol does not trace would pin them to 0.
-        unbound = False
+        unbound = set()
         for var in self.all_vars:
             if var.qname() not in qnames and _is_trace_label(var.binding()):
                 self._trace_protocols.pop(var.binding(), None)
                 var.set_binding(None)
                 self.trace_labels.pop(var.qname(), None)
-                unbound = True
-        self._bind_trace_inputs(qnames, rebuild=unbound)
+                unbound.add(var.qname())
+        self._bind_trace_inputs(qnames, rebuild=bool(unbound))
+        # an unbound constant set_param_vals wrote before its trace goes back to the model's value
+        if unbound & self._written_constants:
+            self._restore_loaded_constants(unbound)
 
     def _load_model(self, path):
         """
@@ -984,13 +988,40 @@ class SimulationHelper(ExperimentTimeMixin):
         self.reset_states()
 
     def reset_and_clear(self, only_one_exp=-1):
-        # Fully reset to baseline default state (before any pre-simulation).
+        """Fully reset to the baseline: the constants as loaded, and the initial state before
+        any pre-simulation. The next set_param_vals or offline warm-up starts from the model's
+        own values, not from the last run's."""
         if self.last_log is not None:
             self._last_results_dict = self._collect_all_results_dict_from_log()
+        self._restore_loaded_constants()
         self.simulation.set_default_state(self.original_state)
         self.simulation.reset()
         self._state_overrides = {}
         self.last_log = None
+
+    def _restore_loaded_constants(self, only=None):
+        """Put every constant set_param_vals wrote (or only those in ``only``) back at its value
+        as loaded, then call ``after_restoring_model_values`` (python derivations set their first
+        outputs again). A constant bound to a trace label since is driven by its protocol: it
+        stays on the list, and set_protocol_info calls this again, with ``only`` the constants it
+        unbinds, when it unbinds it."""
+        written = {q for q in self._written_constants if q not in self.trace_labels}
+        if only is not None:
+            written &= only
+        self._written_constants -= written
+        if not written:
+            return
+        for qname in written:
+            if qname not in self.loaded_values:
+                continue
+            val = float(self.loaded_values[qname])
+            self.simulation.set_constant(qname, val)
+            # the model too, which a rebuild (_recreate_simulation) clones
+            self.qname_to_var[qname].set_rhs(myokit.Number(val))
+        after = getattr(self, 'after_restoring_model_values', None)
+        if after is not None:
+            after()
+        self.original_state = self._get_simulation_model().initial_values(as_floats=True)
 
     def reset_states(self):
         # Reset to offline pre-time state when configured, otherwise model ICs.
@@ -1334,6 +1365,7 @@ class SimulationHelper(ExperimentTimeMixin):
                         else:
                             self.simulation.set_constant(qname, float(val))
                             changed_var_qnames.add(qname)
+                            self._written_constants.add(qname)
                             # Keep self.model in sync with every set_constant call.
                             # _bind_trace_inputs calls _recreate_simulation(), which clones
                             # self.model fresh (Myokit docs: "changes to the original model

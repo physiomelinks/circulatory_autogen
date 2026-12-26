@@ -572,6 +572,7 @@ class sobol_SA():
         success = self.sim_helper.run()
         if not success:
             print(f"[MPI Rank {self.rank}] Failed to converge for params: {param_vals}")
+            self.sim_helper.reset_and_clear()  # the next sample starts from the model's values
             return None
 
         operands = self.sim_helper.get_results(self.obs_info["operands"])
