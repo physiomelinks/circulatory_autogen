@@ -545,10 +545,10 @@ def test_the_genetic_algorithm_without_a_budget_says_so():
 
 @pytest.mark.unit
 def test_relative_paths_are_written_with_forward_slashes_on_every_platform():
-    from libcuflynx.calibration_workflow.builder import _forward_slashes
-    assert _forward_slashes('..\\lib\\arrays\\chain_module_array.json', sep='\\') == \
+    from libcuflynx.utilities.paths import forward_slashes
+    assert forward_slashes('..\\lib\\arrays\\chain_module_array.json', sep='\\') == \
         '../lib/arrays/chain_module_array.json'
-    assert _forward_slashes('../lib/a b.json') == '../lib/a b.json'
+    assert forward_slashes('../lib/a b.json') == '../lib/a b.json'
 
 
 @pytest.mark.unit
