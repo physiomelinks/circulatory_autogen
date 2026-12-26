@@ -1189,6 +1189,25 @@ def test_a_reduction_is_calibrated_on_the_emulator_of_all_the_parameters(lv, tmp
     assert sorted(r['host_name'] for r in result['merged_parameters']) == sorted(kept)
 
 
+@pytest.mark.integration
+def test_a_reduction_and_a_fit_of_what_it_kept_run_after_the_study_is_moved(tmp_path):
+    '''After the folder of a workflow and its results is moved, the reduction and the fit of
+    the kept parameters on the emulator of all four run from the earlier steps' results, on
+    the params_for_id in the new folder (#1001).'''
+    pytest.importorskip('autoemulate')
+    study, moved = tmp_path / 'study', tmp_path / 'moved'
+    shutil.copytree(_DATA, study / 'lv')
+    _surrogate_reduce_fit(str(study / 'lv'), study, 'surrogate')
+    os.rename(study, moved)
+    workflow, = (moved / 'workflow').glob('*workflow.json')
+    out = str(moved / 'run')
+    run_calibration_workflow(str(workflow), output_dir=out, from_step='reduce')
+    for step in ('reduce', 'fit'):
+        assert _step(out, step)['status'] == 'done'
+        assert str(study) not in json.dumps(_step(out, step))
+    assert _step(out, 'fit')['emulator_params_for_id'].startswith(str(moved))
+
+
 @pytest.mark.unit
 def test_what_a_calibration_holding_emulator_parameters_cannot_be_given_is_refused(lv):
     emulate = {'id': 'emulate', 'kind': 'emulation', 'model': _model(), 'obs_data': _OBS,
