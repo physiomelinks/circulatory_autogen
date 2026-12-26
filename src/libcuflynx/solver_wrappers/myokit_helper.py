@@ -7,7 +7,7 @@ import warnings
 
 import numpy as np
 
-from libcuflynx.solver_wrappers.param_grouping import pair_names_with_values
+from libcuflynx.solver_wrappers.param_grouping import pair_names_with_values, scaled_param_vals
 
 
 def _import_myokit_tolerating_first_run_race(attempts=5, delay=0.2):
@@ -406,6 +406,8 @@ class SimulationHelper(ExperimentTimeMixin):
         # on each label (re-applied when the Simulation is rebuilt).
         self.trace_labels = {}
         self._trace_protocols = {}
+        # Traces set since the last run, {qname: trace}: run() places them on the clock.
+        self._pending_traces = {}
         self.solver_info = solver_info or {}
 
         # Forward sensitivity analysis (FSA / CVODES) config. Populated by enable_fsa();
@@ -438,6 +440,7 @@ class SimulationHelper(ExperimentTimeMixin):
         # set_param_vals has written to; these stay.
         self.loaded_states = list(self.default_states)
         self.loaded_values = dict(self.default_values)
+        self._written_constants = set()  # constants set_param_vals wrote; reset_and_clear undoes
 
         self.last_log = None
         self._last_results_dict = None
@@ -477,14 +480,17 @@ class SimulationHelper(ExperimentTimeMixin):
             return
 
         # Labels left on variables this protocol does not trace would pin them to 0.
-        unbound = False
+        unbound = set()
         for var in self.all_vars:
             if var.qname() not in qnames and _is_trace_label(var.binding()):
                 self._trace_protocols.pop(var.binding(), None)
                 var.set_binding(None)
                 self.trace_labels.pop(var.qname(), None)
-                unbound = True
-        self._bind_trace_inputs(qnames, rebuild=unbound)
+                unbound.add(var.qname())
+        self._bind_trace_inputs(qnames, rebuild=bool(unbound))
+        # an unbound constant set_param_vals wrote before its trace goes back to the model's value
+        if unbound & self._written_constants:
+            self._restore_loaded_constants(unbound)
 
     def _load_model(self, path):
         """
@@ -850,6 +856,7 @@ class SimulationHelper(ExperimentTimeMixin):
     # --------- core API ----------
     def run(self):
         try:
+            self._place_pending_traces()
             if self.pre_time > 0:
                 # Unlogged warm-up. Deliberately run(log=LOG_NONE) and NOT simulation.pre():
                 # pre() resets every initial-value sensitivity row of _s_state to the identity
@@ -986,13 +993,43 @@ class SimulationHelper(ExperimentTimeMixin):
         self.reset_states()
 
     def reset_and_clear(self, only_one_exp=-1):
-        # Fully reset to baseline default state (before any pre-simulation).
+        """Fully reset to the baseline: the constants as loaded, and the initial state an offline
+        warm-up left (the model's initial values without one, as every other helper does). The
+        next set_param_vals starts from the model's own values, not from the last run's."""
         if self.last_log is not None:
             self._last_results_dict = self._collect_all_results_dict_from_log()
-        self.simulation.set_default_state(self.original_state)
+        self._restore_loaded_constants()
+        warm = self._offline_default_state
+        self.simulation.set_default_state(list(warm) if warm is not None else self.original_state)
         self.simulation.reset()
+        # what get_init_param_vals reports for a state: the start the next run uses
+        self.default_states = list(self.simulation.state())
         self._state_overrides = {}
         self.last_log = None
+
+    def _restore_loaded_constants(self, only=None):
+        """Put every constant set_param_vals wrote (or only those in ``only``) back at its value
+        as loaded, then call ``after_restoring_model_values`` (python derivations set their first
+        outputs again). A constant bound to a trace label since is driven by its protocol: it
+        stays on the list, and set_protocol_info calls this again, with ``only`` the constants it
+        unbinds, when it unbinds it."""
+        written = {q for q in self._written_constants if q not in self.trace_labels}
+        if only is not None:
+            written &= only
+        self._written_constants -= written
+        if not written:
+            return
+        for qname in written:
+            if qname not in self.loaded_values:
+                continue
+            val = float(self.loaded_values[qname])
+            self.simulation.set_constant(qname, val)
+            # the model too, which a rebuild (_recreate_simulation) clones
+            self.qname_to_var[qname].set_rhs(myokit.Number(val))
+        after = getattr(self, 'after_restoring_model_values', None)
+        if after is not None:
+            after()
+        self.original_state = self._get_simulation_model().initial_values(as_floats=True)
 
     def reset_states(self):
         # Reset to offline pre-time state when configured, otherwise model ICs.
@@ -1305,12 +1342,7 @@ class SimulationHelper(ExperimentTimeMixin):
                             raise ValueError(
                                 f"Protocol trace '{trace_name}' is missing 'values' key."
                             )
-                        # The trace's own time starts at the sub-experiment, after any
-                        # warm-up; its end values hold outside it.
-                        start = self.simulation.time() + float(self.pre_time or 0.0)
-                        protocol = myokit.TimeSeriesProtocol(
-                            [float(t) + start for t in trace['t']], list(trace['values']))
-                        self._set_trace_protocol(qname, protocol)
+                        self._pending_traces[qname] = trace
 
                     elif not isinstance(val, (float, np.float64, int)):
                         raise ValueError(
@@ -1323,12 +1355,14 @@ class SimulationHelper(ExperimentTimeMixin):
                             # TimeSeriesProtocol so the value is applied rather than
                             # calling set_constant.
                             pace_val = float(val)
+                            self._pending_traces.pop(qname, None)
                             protocol = myokit.TimeSeriesProtocol(
                                 [0.0, 1.0], [pace_val, pace_val])
                             self._set_trace_protocol(qname, protocol)
                         else:
                             self.simulation.set_constant(qname, float(val))
                             changed_var_qnames.add(qname)
+                            self._written_constants.add(qname)
                             # Keep self.model in sync with every set_constant call.
                             # _bind_trace_inputs calls _recreate_simulation(), which clones
                             # self.model fresh (Myokit docs: "changes to the original model
@@ -1404,6 +1438,18 @@ class SimulationHelper(ExperimentTimeMixin):
         self.simulation.set_state(current_state)
         self.simulation.set_time(current_time)
 
+    def _place_pending_traces(self):
+        """Drive each input given a trace since the last run by it, its own time starting at
+        this sub-experiment, after any warm-up; its end values hold outside it. Placed here, not
+        in set_param_vals, so a trace set before reset_states or update_times starts on the
+        clock they leave."""
+        start = self.simulation.time() + float(self.pre_time or 0.0)
+        for qname, trace in self._pending_traces.items():
+            if qname in self.trace_labels:      # not unbound by set_protocol_info since
+                self._set_trace_protocol(qname, myokit.TimeSeriesProtocol(
+                    [float(t) + start for t in trace['t']], list(trace['values'])))
+        self._pending_traces = {}
+
     def _set_trace_protocol(self, qname, protocol):
         """Drive traced input *qname* with *protocol*, through its own label."""
         label = self.trace_labels[qname]
@@ -1414,8 +1460,7 @@ class SimulationHelper(ExperimentTimeMixin):
         if absolute:
             new_param_vals = mod_factors
         else:
-            init_param_vals = self.get_init_param_vals(param_names)
-            new_param_vals = [a * b for a, b in zip(init_param_vals, mod_factors)]
+            new_param_vals = scaled_param_vals(self, param_names, mod_factors)
 
         self.set_param_vals(param_names, new_param_vals)
         success = self.run()

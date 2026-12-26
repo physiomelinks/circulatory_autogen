@@ -163,19 +163,8 @@ def _check_initial_states(myokit_helper, opencor_helper, model_name):
         if state_var_names:
             try:
                 init_vals = opencor_helper.get_init_param_vals(state_var_names)
-                for var_name, init_val_list in zip(state_var_names, init_vals):
-                    if init_val_list and len(init_val_list) > 0:
-                        val = init_val_list[0] if isinstance(init_val_list, list) else init_val_list
-                        try:
-                            # Handle numpy arrays and other types
-                            if hasattr(val, 'item'):
-                                results["opencor_initial_states"][var_name] = float(val.item())
-                            elif isinstance(val, (int, float, np.number)):
-                                results["opencor_initial_states"][var_name] = float(val)
-                            else:
-                                results["opencor_initial_states"][var_name] = float(val)
-                        except (TypeError, ValueError, AttributeError):
-                            pass
+                for var_name, init_val in zip(state_var_names, init_vals):
+                    results["opencor_initial_states"][var_name] = float(init_val)
             except Exception as e:
                 print(f"Warning: Could not get libOpenCOR initial states: {e}")
     
@@ -319,7 +308,7 @@ def _check_python_family_initial_states(helpers, model_name, tolerance=0.01):
     ref_label = None
     if "CVODE_libopencor" in helpers:
         lo = helpers["CVODE_libopencor"]
-        for name, (val,) in zip(lo._states, lo.get_init_param_vals(lo._states)):
+        for name, val in zip(lo._states, lo.get_init_param_vals(lo._states)):
             ref_state_map[name] = float(val)
         ref_label = "CVODE_libopencor"
     elif "CVODE_myokit" in helpers:

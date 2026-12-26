@@ -51,6 +51,7 @@ import inspect
 import json
 import os
 from libcuflynx.utilities import atomic_files
+from libcuflynx.utilities.paths import forward_slashes
 import re
 import shutil
 import subprocess
@@ -1534,7 +1535,7 @@ class WorkflowBuilder:
             os.makedirs(os.path.dirname(destination), exist_ok=True)
             shutil.move(os.path.join(self._dir, relative), destination)
             print(f'[workflow] moved {relative} to '
-                  f'{_forward_slashes(os.path.relpath(destination, self._dir))}')
+                  f'{forward_slashes(os.path.relpath(destination, self._dir))}')
             moved.append(Path(destination))
         for relative in unused + gone:
             del mine[relative]
@@ -1958,7 +1959,7 @@ class WorkflowBuilder:
 
     def _rel(self, path):
         try:
-            return _forward_slashes(os.path.relpath(path, self._dir))
+            return forward_slashes(os.path.relpath(path, self._dir))
         except ValueError:      # another drive
             return path
 
@@ -2030,12 +2031,6 @@ class WorkflowBuilder:
                          for part in value]
             out[key] = copy.deepcopy(value)
         return self._figure_paths(out, self._rel)
-
-
-def _forward_slashes(relative, sep=os.sep):
-    """A relative path as a workflow file holds it on every platform: with ``/``, which
-    Windows reads too."""
-    return relative.replace(sep, '/') if sep != '/' else relative
 
 
 def _ordered(step):
