@@ -30,7 +30,8 @@ next release; add to that section as you land a change.
   `initial_value`, no equation), naming it and what uses it (#1124). Myokit only warned, and ran
   it as 0, or as time in a model with no derivative: `R = P/Q` with `Q` unset gave R = inf, 120,
   60, ... A variable with no value that nothing uses, such as a declared but unused `time`, still
-  runs. A model with no derivative that uses `time` is refused too, as libCellML refuses it.
+  runs, and so does a model with no derivative whose outputs are functions of a `time` in units of
+  time.
 
 - **A unit that is not a CellML name is refused as such** (#1117). A unit in obs_data or a
   parameters file is read only as a CellML unit name (letters, digits and underscores; a ratio
