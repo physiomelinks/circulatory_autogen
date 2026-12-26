@@ -1,5 +1,5 @@
-'''A downloaded release is read once per process; a library the user edits is read every time
-(#854).'''
+'''A downloaded release is read, and its paths resolved, once per process; a library the user
+edits is read every time (#854, #1112).'''
 
 import json
 import os
@@ -28,6 +28,8 @@ def counted(monkeypatch, tmp_path):
     cache = tmp_path / 'cache'
     monkeypatch.setenv('CUFLYNX_CACHE_DIR', str(cache))
     monkeypatch.setattr(ml, '_RELEASE_READS', {})
+    monkeypatch.setattr(ml, '_RELEASE_REALPATHS', {})
+    monkeypatch.setattr(ml, '_CACHE_ROOTS', {})
     counts = {'walks': 0, 'parses': 0}
     walk, read = ml.os.walk, ml._read_config_entries
 
@@ -71,3 +73,31 @@ def test_only_the_download_cache_counts_as_a_release(counted, tmp_path):
     assert ml._in_download_cache(str(releases / ('0' * 64) / 'modules'))
     assert not ml._in_download_cache(str(tmp_path / 'mine'))
     assert not ml._in_download_cache(os.path.dirname(str(releases)))
+
+
+@pytest.mark.parametrize('n_modules', [2, 20])
+def test_a_second_module_sources_resolves_no_release_path_again(counted, monkeypatch, tmp_path,
+                                                                n_modules):
+    releases, _ = counted
+    release = releases / ('0' * 64) / 'modules'
+    for i in range(n_modules):
+        folder = release / f'pump{i}'
+        folder.mkdir(parents=True)
+        (folder / f'pump{i}_modules.cellml').write_text('<model/>')
+        (folder / f'pump{i}_modules_config.json').write_text(json.dumps(
+            [{'module_type': f'pump{i}', 'module_subtype': 'v1',
+              'component_file': f'pump{i}_modules.cellml', 'component_type': 'pump'}]))
+    monkeypatch.setenv('CUFLYNX_USER_DIR', str(tmp_path / 'user'))
+    monkeypatch.setattr(ld, 'pinned_library_dir', lambda optional=False: str(release))
+    first = ml.ModuleSources({})
+    calls = []
+    realpath = ml.os.path.realpath
+
+    def counting_realpath(path, *args, **kwargs):
+        calls.append(path)
+        return realpath(path, *args, **kwargs)
+
+    monkeypatch.setattr(ml.os.path, 'realpath', counting_realpath)
+    second = ml.ModuleSources({})
+    assert second.config_files == first.config_files and len(first.config_files) == n_modules
+    assert [c for c in calls if str(releases) in str(c)] == []
