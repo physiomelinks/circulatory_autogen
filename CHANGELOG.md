@@ -7,6 +7,8 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- **`libcuflynx.scripts.heart_paper_plots` is removed** (#1092). The 2021 heart-paper plot
+  script called functions with signatures they no longer have and could not run.
 - **Models with Python derivations load on `CVODE_libopencor`** (#1043). Loading one stopped
   with `TypeError: float() argument must be a string or a real number, not 'list'`.
   `get_init_param_vals` of the libOpenCOR helper now gives a number for a name and a list for a
