@@ -71,7 +71,7 @@ import csv
 import shutil
 from datetime import date, datetime
 # from skopt import gp_minimize, Optimizer
-from libcuflynx.derivations.runtime import fd_entries
+from libcuflynx.derivations.runtime import fd_entries, refuse_input_and_output
 from libcuflynx.parsers.PrimitiveParsers import (CSVFileParser, ObsAndParamDataParser, PARAM_ID_METHODS,
                                       PARAM_PRIOR_TYPES, prior_param_default,
                                       check_dt_solver_and_max_step)
@@ -2324,6 +2324,8 @@ class ParamID():
         # Resolve modifier baselines here and nowhere else: the helper exists and nothing has
         # written a parameter yet. Deriving them later would read values the optimiser had
         # already scaled, and theta would compound every iteration.
+        refuse_input_and_output(self.param_id_info,
+                                getattr(self.sim_helper, 'python_derivations', None))
         resolve_modifier_baselines(self.param_id_info, self.sim_helper)
 
         if self.sim_time is not None and self.pre_time is not None:
@@ -2567,6 +2569,8 @@ class ParamID():
         # that set it afterwards resolve here instead. Idempotent, and still before any
         # parameter has been written, which is the property that stops theta compounding.
         if getattr(self, 'sim_helper', None) is not None:
+            refuse_input_and_output(self.param_id_info,
+                                    getattr(self.sim_helper, 'python_derivations', None))
             resolve_modifier_baselines(self.param_id_info, self.sim_helper)
             apply_offline_pre_time(self.sim_helper, self.protocol_info, self.param_id_info,
                                    warm_up=False)
@@ -4633,6 +4637,19 @@ def sample_with_checkpoints(sampler, initial_state, num_steps, save_chain, save_
     return checkpoints
 
 
+def _flat_weights(vec):
+    """``vec`` (one weight per data_item row) with every non-zero weight 1 and every zero kept.
+    A row's weight is a number, or a list with one weight per frequency, flattened entry by
+    entry; a vector with any list row comes back as an object array of rows."""
+    rows = [(np.asarray(w, dtype=float) != 0).astype(float) if np.ndim(w) else float(w != 0)
+            for w in vec]
+    if all(np.ndim(r) == 0 for r in rows):
+        return np.asarray(rows, dtype=float)
+    out = np.empty(len(rows), dtype=object)
+    out[:] = rows
+    return out
+
+
 class MCMC(ParamID):
     """
     Class for doing mcmc on simulated models
@@ -4775,12 +4792,12 @@ class MCMC(ParamID):
         vectors = super()._cost_weight_vectors(exp_idx, sub_idx)
         if not getattr(self, '_flatten_weights', True):
             return vectors
-        flattened = tuple(np.asarray(vec != 0, dtype=float) for vec in vectors)
+        flattened = tuple(_flat_weights(vec) for vec in vectors)
 
         if not getattr(self, '_warned_about_flattened_weights', False):
             for original, flat in zip(vectors, flattened):
-                original = np.asarray(original, dtype=float)
-                if original.size and not np.allclose(original, flat):
+                if any(not np.allclose(np.asarray(w, dtype=float), f)
+                       for w, f in zip(original, flat)):
                     print(
                         'WARNING: obs_data weights are ignored for UQ -- every feature entering '
                         'the likelihood is weighted 1. A weighted likelihood is not a posterior: '

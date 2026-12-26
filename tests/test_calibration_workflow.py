@@ -2107,7 +2107,8 @@ def test_steps_on_an_emulator_run_the_emulation_steps_model(library, tmp_path):
 # --------------------------------------------------------------------------------------------
 
 def _files_under(directory):
-    return sorted(os.path.relpath(os.path.join(root, f), directory)
+    """The files under ``directory``, named as a pack names them (with ``/``)."""
+    return sorted(os.path.relpath(os.path.join(root, f), directory).replace(os.sep, '/')
                   for root, _, names in os.walk(directory) for f in names)
 
 
@@ -2132,7 +2133,7 @@ def test_a_packed_workflow_runs_without_the_files_it_was_packed_from(tmp_path, w
     assert raw['module_library_dirs'] == ['modules']
     if which == 'chain_analysed':
         # the module versions the workflow uses, not the whole library
-        assert packed['modules'] == [os.path.join('modules', t, 'versions', 'v1')
+        assert packed['modules'] == [f'modules/{t}/versions/v1'
                                      for t in ('chain', 'lin_a', 'lin_c')]
         steps = {s['id']: s for s in raw['steps']}
         assert steps['screen']['obs_data'] == 'inputs/screen/screened_obs_data.json'
@@ -2146,6 +2147,111 @@ def test_a_packed_workflow_runs_without_the_files_it_was_packed_from(tmp_path, w
     result = run_calibration_workflow(packed['workflow'], output_dir=str(tmp_path / 'run'))
     assert result['complete']
     assert _merged(result) == pytest.approx(expected, rel=1e-5)
+
+
+
+class _WindowsPath:
+    """``os.path`` as Windows behaves for the names a pack builds: relative paths come back with
+    ``\\``. Absolute paths stay native, so the files are still written and read on this
+    system."""
+    sep = '\\'
+
+    @staticmethod
+    def _native(value):
+        return value.replace('\\', '/') if isinstance(value, str) else value
+
+    @classmethod
+    def _windows(cls, value):
+        return value if os.path.isabs(value) else value.replace('/', '\\')
+
+    def __getattr__(self, name):
+        found = getattr(os.path, name)
+        return (lambda *a, **k: found(*map(self._native, a), **k)) if callable(found) else found
+
+    def join(self, *parts):
+        return self._windows(os.path.join(*map(self._native, parts)))
+
+    def relpath(self, *paths):
+        return self._windows(os.path.relpath(*map(self._native, paths)))
+
+    def normpath(self, value):
+        return self._windows(os.path.normpath(self._native(value)))
+
+
+class _WindowsOs:
+    """``os`` with ``_WindowsPath`` as its ``path`` and ``\\`` as its ``sep``."""
+    path, sep = _WindowsPath(), '\\'
+
+    def __getattr__(self, name):
+        return getattr(os, name)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize('which', ['chain_analysed', 'chain_array'])
+def test_a_workflow_packed_on_windows_names_its_files_with_forward_slashes(
+        tmp_path, monkeypatch, which):
+    """A pack made on Windows opens on every system: calibration_workflow.json and the files
+    list name every file (target, step inputs, obs_data, settings, modules) with ``/``, as the
+    zip members are (CUFLynx #765)."""
+    from libcuflynx.calibration_workflow import pack
+    library = build_workflow_library(str(tmp_path / 'library'))
+    raw = _raw(library, which)
+    funcs = os.path.join(os.path.dirname(library[which]), 'funcs', 'my_operations.py')
+    os.makedirs(os.path.dirname(funcs))
+    with open(funcs, 'w') as f:
+        f.write('# user operation funcs\n')
+    raw['settings']['operation_funcs_external_path'] = 'funcs/my_operations.py'
+    path = os.path.join(os.path.dirname(library[which]), 'with_funcs.json')
+    _write_json(path, raw)
+    monkeypatch.setattr(pack, 'os', _WindowsOs())
+    packed = pack.pack_workflow(path, str(tmp_path / 'pack'))
+    monkeypatch.undo()
+
+    names = [packed['files'], packed['modules'], list(packed['sources'].values())]
+    with open(packed['workflow']) as f:
+        written = f.read()
+    assert '\\\\' not in written and not any('\\' in n for group in names for n in group)
+    assert packed['files'] == _files_under(str(tmp_path / 'pack'))
+    raw = json.loads(written)
+    assert raw['settings']['operation_funcs_external_path'] == \
+        'settings/operation_funcs_external_path/my_operations.py'
+    if which == 'chain_array':
+        assert raw['target'] == {'module_array': 'inputs/_target/chain_module_array.json',
+                                 'parameters': 'inputs/_target/chain_parameters.json'}
+    else:
+        steps = {s['id']: s for s in raw['steps']}
+        assert steps['screen']['obs_data'] == 'inputs/screen/screened_obs_data.json'
+
+
+@pytest.mark.unit
+def test_a_workflow_packed_on_windows_by_0_9_3_opens_on_every_system(tmp_path):
+    """libcuflynx 0.9.3 wrote a pack's names with ``\\`` on Windows; read where the name as
+    written is not a file, each is read with ``/``. A name that is a file (``\\`` is a legal
+    file-name character on Linux and macOS) is read as written."""
+    from libcuflynx.calibration_workflow import pack_workflow
+    library = build_workflow_library(str(tmp_path / 'library'))
+    packed = pack_workflow(library['chain_array'], str(tmp_path / 'pack'))
+    raw = _read_json(packed['workflow'])
+    raw['target'] = {k: v.replace('/', '\\') for k, v in raw['target'].items()}
+    raw['module_library_dirs'] = ['.\\modules']
+    for step in raw['steps']:
+        for key in ('obs_data', 'params_for_id'):
+            if key in step:
+                step[key] = step[key].replace('/', '\\')
+    _write_json(packed['workflow'], raw)
+    pack = str(tmp_path / 'pack')
+    workflow = load_workflow(packed['workflow'])
+    assert workflow.target.parameters == os.path.join(pack, 'inputs', '_target',
+                                                      'chain_parameters.json')
+    assert workflow.module_library_dirs[0] == os.path.join(pack, 'modules')
+    assert all(os.path.isfile(s.obs_data) for s in workflow.steps if s.obs_data)
+    result = run_calibration_workflow(packed['workflow'], output_dir=str(tmp_path / 'run'))
+    assert result['complete']
+
+    if os.sep == '/':
+        literal = os.path.join(pack, 'inputs\\_target\\chain_parameters.json')
+        shutil.copyfile(workflow.target.parameters, literal)
+        assert load_workflow(packed['workflow']).target.parameters == literal
 
 
 @pytest.mark.unit
@@ -2169,10 +2275,11 @@ def test_a_module_version_s_test_output_is_not_packed(tmp_path):
             f.write('x')
 
     packed = pack_workflow(library['chain_analysed'], str(tmp_path / 'pack'))
-    in_pack = os.path.join('modules', 'lin_a', 'versions', 'v1')
-    assert os.path.join(in_pack, kept) in packed['files'], 'only the version\'s own output goes'
+    in_pack = 'modules/lin_a/versions/v1'
+    assert f'{in_pack}/{kept}'.replace(os.sep, '/') in packed['files'], \
+        'only the version\'s own output goes'
     for relative in output:
-        assert os.path.join(in_pack, relative) not in packed['files'], relative
+        assert f'{in_pack}/{relative}'.replace(os.sep, '/') not in packed['files'], relative
     assert packed['files'] == _files_under(str(tmp_path / 'pack'))
 
 

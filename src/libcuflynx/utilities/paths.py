@@ -181,3 +181,22 @@ def default_funcs_user_dir():
     """
     return os.path.join(user_data_root(), 'funcs_user')
 
+
+def forward_slashes(relative, sep=os.sep):
+    """A relative path as a file written for other systems holds it: with ``/``, which
+    Windows reads too."""
+    return relative.replace(sep, '/') if sep != '/' else relative
+
+
+def input_path(value, base_dir):
+    """A path an input file names, relative to ``base_dir`` unless absolute. A relative name
+    written on Windows with ``\\`` (a workflow packed by libcuflynx 0.9.3 or earlier) is read
+    with ``/`` when the name as written is not found, as ``\\`` is a legal character in a
+    file name elsewhere."""
+    path = os.path.expanduser(str(value).strip())
+    if os.path.isabs(path):
+        return path
+    found = os.path.normpath(os.path.join(base_dir, path))
+    if '\\' in path and not os.path.exists(found):
+        return os.path.normpath(os.path.join(base_dir, path.replace('\\', '/')))
+    return found
