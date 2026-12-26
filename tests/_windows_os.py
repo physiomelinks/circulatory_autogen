@@ -1,12 +1,13 @@
 """``os`` as Windows behaves for relative paths, for testing on any system what a module
 writes on Windows: swap a module's ``os`` for ``WindowsOs()`` with monkeypatch."""
+import ntpath
 import os
 
 
 class WindowsPath:
     """``os.path`` as Windows behaves for relative names: relative paths come back with
-    ``\\``. Absolute paths stay native, so the files are still written and read on this
-    system."""
+    ``\\``, and ``join`` keeps a ``/`` it is given, as Windows does. Absolute paths stay
+    native, so the files are still written and read on this system."""
     sep = '\\'
 
     @staticmethod
@@ -22,7 +23,9 @@ class WindowsPath:
         return (lambda *a, **k: found(*map(self._native, a), **k)) if callable(found) else found
 
     def join(self, *parts):
-        return self._windows(os.path.join(*map(self._native, parts)))
+        """As ``ntpath.join``: a ``/`` already in a relative part stays."""
+        joined = os.path.join(*map(self._native, parts))
+        return joined if os.path.isabs(joined) else ntpath.join(*parts)
 
     def relpath(self, *paths):
         return self._windows(os.path.relpath(*map(self._native, paths)))

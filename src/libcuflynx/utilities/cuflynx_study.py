@@ -1218,7 +1218,7 @@ def _read_raw(location):
         with open(location, encoding='utf-8') as handle:
             raw = json.load(handle)
         if isinstance(raw, dict):
-            return raw
+            return _portable_manifest_names(raw, location)
         print(f'[cuflynx_study] WARNING: {location} is not a JSON object; rewriting it')
     except (OSError, ValueError) as error:
         print(f'[cuflynx_study] WARNING: could not read {location} ({error}); rewriting it')
@@ -1234,8 +1234,7 @@ def _upsert(entries, entry):
     """
     kept, merged = [], dict(entry)
     for existing in entries or []:
-        if (isinstance(existing, dict)
-                and _slashes(existing.get('dir') or '') == _slashes(entry['dir'])):
+        if isinstance(existing, dict) and existing.get('dir') == entry['dir']:
             analyses = list(existing.get('analyses') or [existing.get('method')])
             merged = {**existing, **entry}
             analyses += [a for a in entry.get('analyses') or [] if a not in analyses]
@@ -1390,35 +1389,66 @@ def read_study(path):
     if not os.path.isdir(base):
         base = here
 
-    def resolve(value):
-        return input_path(value, base)
+    out = _map_paths(raw, lambda value: input_path(value, base))
+    if isinstance(out.get('user_funcs'), dict):
+        out['user_funcs'] = {name: p for name, p in out['user_funcs'].items() if p}
+    if isinstance(out.get('system'), dict):
+        out['system'] = {name: p for name, p in out['system'].items()
+                         if p is not None and name != 'use_builtin_modules'}
+    for section in ENTRY_SECTIONS:
+        out[section] = [e for e in out.get(section) or [] if isinstance(e, dict) and e.get('dir')]
+    return out
+
+
+def _map_paths(raw, change):
+    """A copy of manifest ``raw`` with ``change`` applied to every path it records (each
+    non-empty string at a path key): the study keys, ``user_funcs``, ``system``, each entry's
+    ``dir`` and ``obs_data``, and the workflow's path keys. Everything else stays as it is."""
+    def path(value):
+        if isinstance(value, list):
+            return [path(v) for v in value]
+        return change(value) if isinstance(value, str) and value else value
 
     out = dict(raw)
     for key in PATH_KEYS:
-        if out.get(key):
-            out[key] = resolve(out[key])
-    if isinstance(out.get('user_funcs'), dict):
-        out['user_funcs'] = {name: resolve(p) for name, p in out['user_funcs'].items() if p}
-    if isinstance(out.get('system'), dict):
-        out['system'] = {name: [resolve(v) for v in p] if isinstance(p, list) else resolve(p)
-                         for name, p in out['system'].items()
-                         if p is not None and name != 'use_builtin_modules'}
+        if key in out:
+            out[key] = path(out[key])
+    for key in ('user_funcs', 'system'):
+        if isinstance(out.get(key), dict):
+            out[key] = {name: path(p) for name, p in out[key].items()}
     for section in ENTRY_SECTIONS:
-        out[section] = [{**e, 'dir': resolve(e['dir']),
-                         **({'obs_data': resolve(e['obs_data'])} if e.get('obs_data') else {})}
-                        for e in out.get(section) or [] if isinstance(e, dict) and e.get('dir')]
+        if isinstance(out.get(section), list):
+            out[section] = [{**e, **{k: path(e[k]) for k in ('dir', 'obs_data') if k in e}}
+                            if isinstance(e, dict) else e for e in out[section]]
 
-    def resolve_workflow(value, key=None):
+    def in_workflow(value, key=None):
         if isinstance(value, dict):
-            return {k: resolve_workflow(v, k) for k, v in value.items()}
+            return {k: in_workflow(v, k) for k, v in value.items()}
         if isinstance(value, list):
-            return [resolve_workflow(v, key) for v in value]
-        if key in WORKFLOW_PATH_KEYS and isinstance(value, str) and value:
-            return resolve(value)
-        return value
+            return [in_workflow(v, key) for v in value]
+        return path(value) if key in WORKFLOW_PATH_KEYS else value
 
     if isinstance(out.get('workflow'), dict):
-        out['workflow'] = resolve_workflow(out['workflow'])
+        out['workflow'] = in_workflow(out['workflow'])
+    return out
+
+
+def _portable_manifest_names(raw, location):
+    """Manifest ``raw`` (at ``location``) with its relative names written with ``/``
+    (:func:`portable_name`), its ``yaml_inputs`` too: a manifest libcuflynx 0.9.3 or earlier
+    wrote on Windows names them with ``\\``."""
+    here = os.path.dirname(os.path.abspath(location))
+    base = raw.get('study_dir') or here
+    base = base if os.path.isdir(base) else here
+
+    def portable(value, under=base):
+        return value if os.path.isabs(value) else portable_name(value, under)
+
+    out = _map_paths(raw, portable)
+    if isinstance(raw.get('yaml_inputs'), dict):
+        out['yaml_inputs'] = {portable(name, here): _map_paths(used, portable)
+                              if isinstance(used, dict) else used
+                              for name, used in raw['yaml_inputs'].items()}
     return out
 
 
@@ -1693,7 +1723,7 @@ def _portable_index(raw, changed):
             continue
         version['runs'] = [run for run in version.get('runs') or [] if not _is_absolute(run)]
         files = version.get('files') or {}
-        stored = {relative: os.path.join(version.get('folder') or '', relative)
+        stored = {relative: os.path.normpath(os.path.join(version.get('folder') or '', relative))
                   for relative in files}
         rewritten = {r: p for r, p in stored.items() if p in changed}
         for relative, path in rewritten.items():
@@ -1789,7 +1819,8 @@ def export_working_dir(working_dir, zip_path, leave_out='nothing'):
     records = {}
     for relative in manifests:
         with open(os.path.join(root, relative), encoding='utf-8') as handle:
-            records[relative] = json.load(handle)
+            records[relative] = _portable_manifest_names(json.load(handle),
+                                                         os.path.join(root, relative))
     used = {}
     for relative in sorted(manifests, key=lambda name: str(records[name].get('updated'))):
         used.update(_held_inputs(records[relative], os.path.join(root, relative), root))
@@ -1808,8 +1839,7 @@ def export_working_dir(working_dir, zip_path, leave_out='nothing'):
         changed[relative] = (json.dumps(record, indent=2) + '\n').encode('utf-8')
     index = os.path.relpath(_index_path(root), root)
     if index in files:
-        with open(_index_path(root), encoding='utf-8') as handle:
-            record = _portable_index(json.load(handle), changed)
+        record = _portable_index({**_read_index_raw(root), 'versions': read_index(root)}, changed)
         for version in record.get('versions') or []:
             if isinstance(version, dict):
                 version['runs'] = [r for r in version.get('runs') or [] if not _within(
