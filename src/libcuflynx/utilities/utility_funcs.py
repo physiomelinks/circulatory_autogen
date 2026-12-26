@@ -184,7 +184,10 @@ class UnitConverter:
         return "*".join(expanded_parts)
 
     def parse_unit_string(self, unit_str):
-        if not re.fullmatch(r'[A-Za-z_]\w*', unit_str):
+        unit_str = unit_str.strip()
+        if unit_str in ('', '1'):
+            return 'dimensionless'
+        if not re.fullmatch(r'[A-Za-z_]\w*', unit_str, re.ASCII):
             raise ValueError(
                 f"'{unit_str}' is not a CellML unit name (letters, digits and underscores, not "
                 f"starting with a digit); write a ratio with '_per_', e.g. 'm_per_s' for m/s")
@@ -206,6 +209,8 @@ class UnitConverter:
             f"Converting {from_unit_str} to {to_unit_str} needs an offset as well as a scale "
             f"factor; couplings between affine units (such as kelvin and celsius) are not "
             f"supported. Use the same units on both sides.")
+        if from_unit_str.strip() == to_unit_str.strip():
+            return 1.0
         try:
             from_unit = self.ureg(self.parse_unit_string(from_unit_str))
             to_unit = self.ureg(self.parse_unit_string(to_unit_str))

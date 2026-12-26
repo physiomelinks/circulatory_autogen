@@ -19,72 +19,13 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
-- **A unit that is not a CellML name is refused as such** (#1117). A unit written `m/s` in
-  obs_data or a parameters file was read as `meter * second` and refused as the wrong dimension;
-  the error now says it is not a CellML unit name and to write `m_per_s`.
-- **The posterior predictive figures show the unit of the item they draw** (#1106). When a
-  frequency item came first in obs_data with a series' or constant's label and another unit,
-  that label's panel of `all_features_kde_grid.png` and its `posterior_<label>.png` showed the
-  frequency item's unit. The values were right.
-- **`libcuflynx.scripts.heart_paper_plots` is removed** (#1092). The 2021 heart-paper plot
-  script called functions with signatures they no longer have and could not run.
-- **A Sobol analysis samples the parameters last given to `set_params_for_id`** (#1095).
-  Called after `set_sa_options`, it kept sampling the earlier parameters' bounds, with no
-  warning, or stopped with a broadcast error when the number of parameters changed.
-- **A Sobol sensitivity analysis runs with a modifier parameter** (#1037), e.g. a `scale`
-  modifier of a model parameter. It stopped on the first sample with `ValueError: modifier ...
-  has no resolved baselines`; theta now multiplies the model value, as in calibrations.
-- **On `CVODE_myokit` and `CVODE_libopencor`, a run no longer keeps the parameter values an
-  earlier run set** (#1096). A sensitivity analysis or calibration given fewer parameters with
-  `set_params_for_id` kept each dropped parameter at its last sampled value (outputs up to 33%
-  off, with no warning), and an `offline_pre_time` warm-up run again, after `set_ground_truth_data`
-  for example, ran with the last sample's values. `reset_and_clear` now puts every value
-  `set_param_vals` wrote back at the model's value, as the CasADi and Python solvers already did,
-  and a Sobol sample whose run fails calls it too.
-- **Models with Python derivations load on `CVODE_libopencor`** (#1043). Loading one stopped
-  with `TypeError: float() argument must be a string or a real number, not 'list'`.
-  `get_init_param_vals` of the libOpenCOR helper now gives a number for a name and a list for a
-  list of names, as the other solvers do.
-- **MCMC posterior predictive boxplots and `posterior_predictions.csv` show each item's own
-  simulated and measured values** (#1086). When the obs_data mixed constant, series and frequency
-  items, an item could show another item's simulated value, a constant another constant's mean
-  and std, or nothing at all, with no warning; or the plot stopped with an `IndexError`.
-  Frequency items are left out of these plots and the csv, with a printed message: their
-  simulated value is one amplitude per frequency, which one box cannot show.
-- **`modify_params_and_run_and_get_results` with relative factors scales the value as loaded**
-  on `CVODE_myokit`, `CVODE_libopencor` and the batched C solvers (#1084). On `CVODE_libopencor`,
-  and on the batched C solvers for an initial state, it scaled the value the previous call or
-  `set_param_vals` had left, so repeated calls on one helper gave different results. After an
-  `offline_pre_time` warm-up, a factor on a state now scales its loaded initial value, not the
-  warmed-up one. A grouped row now scales each of its members; before, it stopped with a
-  `TypeError` on every solver.
-- **A calibration of a python derivation's input together with its output is refused at
-  setup** (#1082). With `drv/k` and `cell/tau` both in params_for_id, where a derivation sets
-  tau = k q, the run used k q while the calibrated tau was searched as a flat dimension, with no
-  warning (and a derived series read the calibrated tau). A `CAInputError` now names both: keep
-  the input, with the output derived from it, or the output alone. A modifier of the input
-  counts as the input.
-- **MCMC runs when a `frequency` item's `weight` or `phase_weight` is a list**, one per
-  frequency (#1021). It stopped at its first likelihood evaluation with `ValueError: setting an
-  array element with a sequence`. Each entry is now set to 1, and a 0 still leaves its frequency
-  out of the likelihood.
-- **A moved or copied study reads its own files** (#1001). After the folder holding a
-  workflow, its module library and its results was moved, a `uq` step on a shared fit (or a
-  fit after a reduction) run alone stopped with `FileNotFoundError` on the old folder's
-  params_for_id; in a copy it read the original's file. The provenance graph compared the
-  original's inputs, so a file changed in the copy showed as current, and a refusal to reuse a
-  result named the original's file. Each now reads the files where the study is now.
-- **On `CVODE_myokit`, every run after an offline warm-up starts from its end state** (#1091).
-  `reset_and_clear` went back to the model's initial values, so a run right after it, such as
-  the second `modify_params_and_run_and_get_results` after `offline_pre_time`, started cold with
-  no warning. It now keeps the warm-up, as the other solvers do. Protocol runs were not affected:
-  they call `reset_states` first, which restored the warm-up.
-- **A workflow packed on Windows opens on every system** (CUFLynx #765). `pack_workflow` (and
-  CUFLynx's workflow export) wrote the names in the packed `calibration_workflow.json` with `\`
-  on Windows, as in `inputs\_target\chain_parameters.json`, so macOS and Linux could not find
-  the files. A pack now names its files with `/` on every system. A pack made on Windows by
-  0.9.3 or earlier still opens: a relative name with `\` that is not a file as written is
-  read with `/`.
+- **A unit that is not a CellML name is refused as such** (#1117). A unit in obs_data or a
+  parameters file is read only as a CellML unit name (letters, digits and underscores; a ratio
+  written with `_per_`). Before, a slash, `*`, a space, `.` or a non-ASCII letter was dropped
+  and the rest read as a product: `m/s` was refused as `meter * second`, and some conversions
+  gave a wrong factor (`m/s` to `m_s` gave 1, `um` written with `µ` to `m` gave 1). These are now
+  refused with an error that says to write `m_per_s`. Spaces around a name, `''` and `1`
+  (dimensionless), and two identical unit strings still convert.
 
 ## 0.9.3 — 2026-12-26
 
