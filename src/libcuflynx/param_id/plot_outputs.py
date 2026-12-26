@@ -680,12 +680,12 @@ class ParamIDPlotOutputs:
                         percent_error_vec[II] = np.nan
                         std_error_vec[II] = np.nan
                     elif obs_info["data_types"][II] == "series":
-                        # the cost's alignment (it reads only obs_info and dt, which the
-                        # client holds): the samples the data and the run share in time
-                        from libcuflynx.param_id.paramID import ParamID
-                        series_entry, obs_entry, std_entry = ParamID._align_series_to_ground_truth(
-                            self.client, np.asarray(best_fit_obs_series[series_idx], dtype=float),
-                            series_idx)
+                        # the cost's alignment, on the param_id that ran the best fit (it
+                        # holds where the run put each segment's samples)
+                        series_entry, obs_entry, std_entry = (
+                            self.client.param_id._align_series_to_ground_truth(
+                                np.asarray(best_fit_obs_series[series_idx], dtype=float),
+                                series_idx))
                         percent_error_vec[II] = (
                             100
                             * np.sum(
