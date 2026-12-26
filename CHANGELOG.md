@@ -30,7 +30,11 @@ next release; add to that section as you land a change.
   same `item_name_for_plotting`, experiment and sub-experiment shared one row, and the second's
   sensitivities replaced the first's in all three `local_sensitivity_*.csv` files. Such labels
   now also name the operation (`x [exp 0, sub 0] [min]`), then, if that repeats too, the
-  `data_item_name`. Labels that were unique are unchanged.
+  `data_item_name`. Labels that were unique are unchanged. In `local_sensitivity_signed.csv` an
+  item with weight 0 that shares its label with a weighted one gets its operation, then `#k`, so
+  the weighted item keeps the Sobol label. **Laplace uncertainties change for such studies:** the
+  Fisher information matrix looks its rows up by these labels, so every item sharing one used the
+  last item's sensitivities; it now uses each item's own.
 
 - **A unit that is not a CellML name is refused as such** (#1117). A unit in obs_data or a
   parameters file is read only as a CellML unit name (letters, digits and underscores; a ratio
