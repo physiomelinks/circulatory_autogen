@@ -109,11 +109,13 @@ def functions_cache_key(pid, param_names, get_all_series):
     """
     pnames = tuple(n[0] if isinstance(n, (list, tuple)) else n for n in param_names)
     proto = pid.protocol_info or {}
-    # A python derivation's outputs that params_to_change sets or changes are numbers in the graph
-    # (``_frozen_variables_symb``), so there the values of its calibrated inputs are in the key.
+    # A python derivation's outputs that params_to_change sets or changes, or that a derived
+    # series' operation_kwargs read, are numbers in the graph (``_frozen_variables_symb``,
+    # ``DerivedSeries._kwarg``), so there the values of its calibrated inputs are in the key.
     derived_from = None
     runtime = getattr(pid.sim_helper, 'python_derivations', None)
-    if runtime is not None and runtime.changed_by(proto.get('params_to_change') or {}):
+    if runtime is not None and (runtime.changed_by(proto.get('params_to_change') or {})
+                                or _series_read_outputs(proto.get('derived_series'), runtime)):
         derived_from = tuple(
             float(value) for name, value in zip(flatten_entries(pid.param_id_info)[0],
                                                 pid.sim_helper.variables_subset)
@@ -132,6 +134,16 @@ def functions_cache_key(pid, param_names, get_all_series):
             repr(proto.get('sim_times')), repr(proto.get('pre_times')),
             repr(pid.solver_info.get('method') if pid.solver_info else None),
             data_sig, derived_from)
+
+
+def _series_read_outputs(derived_series, runtime):
+    """Whether an ``operation_kwargs`` value of ``derived_series`` names an output of a python
+    derivation of ``runtime``."""
+    def names(value):
+        return [n for v in value for n in names(v)] if isinstance(value, list) else (
+            [value] if isinstance(value, str) else [])
+    return any(runtime.key(name) in runtime.outputs for entry in derived_series or ()
+               for name in names(list((entry.get('operation_kwargs') or {}).values())))
 
 
 #: casadi_integrator methods differentiated by forward sensitivities (CVODES/IDAS FSA, one
