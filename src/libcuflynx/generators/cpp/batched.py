@@ -33,6 +33,7 @@ import numpy as np
 
 from libcuflynx.generators import kernel_ir
 from libcuflynx.generators.cpp.generator import core_code, template_environment
+from libcuflynx.solver_wrappers.computed_states import analyser_graph
 
 TARGET = 'batched_model'
 #: The runtime's integration methods, in the order its options number them.
@@ -219,7 +220,8 @@ def build(files, parent=None, verbose=False):
 
 def describe(flat_model, am, km):
     """What the solver needs of a model, as JSON-able data: names, kinds, the variable each state's initial value
-    names (its one-array index, or None for a literal) and the blocks. Every component/variable name of the flat
+    names (its one-array index, or None for a literal), each computed constant's ``[index, [indices it reads]]``
+    and the blocks. Every component/variable name of the flat
     model maps to the index of the variable libCellML keeps for it."""
     vt = kernel_ir.VT
     kinds = {vt.CONSTANT: 'constant', vt.COMPUTED_CONSTANT: 'computed_constant',
@@ -227,7 +229,9 @@ def describe(flat_model, am, km):
     offsets = {kind: next((v.index for v in km.variables if v.kind == kind), None) for kind in kinds.values()}
 
     def index_of(variable):
-        av = am.analyserVariable(variable)
+        return of_analyser_variable(am.analyserVariable(variable))
+
+    def of_analyser_variable(av):
         if av is None:
             return None, None
         if av.type() == vt.STATE:
@@ -263,11 +267,15 @@ def describe(flat_model, am, km):
                 kind, index = index_of(c.variable(st.initial))
                 ref = index if kind == 'var' else None
         init_ref.append(ref)
+    _, computed = analyser_graph(am, of_analyser_variable)
+    computed_reads = [[var[1], sorted(r[1] for r in reads if r[0] == 'var')]
+                      for var, reads in computed.items() if var[0] == 'var']
     return {
         'state_count': km.state_count, 'variable_count': km.variable_count,
         'state_names': state_names, 'variable_names': variable_names,
         'variable_kinds': [v.kind for v in km.variables],
         'state_index': state_index, 'var_index': var_index, 'state_init_ref': init_ref,
+        'computed_reads': computed_reads,
         'voi': f'{km.voi.component}/{km.voi.name}',
         'blocks': [{'kernel': b.kernel, 'states': b.states, 'inputs': b.inputs} for b in km.blocks],
         'kernels': [{'states': k.n_states, 'inputs': k.n_inputs, 'nonzeros': k.nonzeros} for k in km.kernels],

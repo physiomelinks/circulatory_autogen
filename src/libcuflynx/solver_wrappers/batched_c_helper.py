@@ -39,6 +39,7 @@ import numpy as np
 
 from libcuflynx.errors import CAInputError
 from libcuflynx.generators.cpp import batched
+from libcuflynx.solver_wrappers.computed_states import states_moved
 from libcuflynx.solver_wrappers.name_resolver import VariableNameResolver
 from libcuflynx.solver_wrappers.param_grouping import pair_names_with_values, scaled_param_vals
 from libcuflynx.utilities.protocol_shapes import materialise_shapes, validate_trace_references
@@ -198,6 +199,12 @@ class SimulationHelper:
         self.clock = 0.0
         self.sim.set_time_origin(0.0)
 
+    def clear_state_overrides(self):
+        """Forget the states set_param_vals set, keeping everything else: the next reset_states
+        starts them from the model, or the offline warm-up's end. The protocol executor calls it
+        between experiments it runs without reset_and_clear (do_ad)."""
+        self._state_overrides = {}
+
     def reset_and_clear(self, only_one_exp=-1):
         """Back to the model as loaded: its constants and initial states, with no traces, then
         ``after_restoring_model_values`` (python derivations set their first outputs again). The
@@ -244,6 +251,17 @@ class SimulationHelper:
         indices = {'state': self.state_index, 'var': self.var_index}
         kind, key = VariableNameResolver.resolve_key(name, indices.items())
         return kind, None if kind is None else indices[kind][key]
+
+    def states_initialised_by(self, names):
+        """The states (as ``_resolve_name`` gives them) that ``set_param_vals`` moves when it
+        sets any of the constants ``names``: those initialised to a variable that reads them,
+        directly or through computed constants not held at a value of their own, in the model's
+        equations (describe()'s ``state_init_ref`` and ``computed_reads``)."""
+        given = {idx for kind, idx in map(self._resolve_name, names) if kind == 'var'}
+        starts = {i: {ref} for i, ref in enumerate(self.state_init_ref) if ref is not None}
+        computed = {var: set(reads) for var, reads in self.info['computed_reads']}
+        return {('state', i) for i in states_moved((starts, computed), given,
+                                                   cut=set(self._var_overrides) - given)}
 
     def _index(self, name):
         kind, index = self._resolve_name(name)

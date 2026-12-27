@@ -1099,6 +1099,12 @@ class SimulationHelper(ExperimentTimeMixin):
         self._offline_default_state = None
         self.reset_states()
 
+    def clear_state_overrides(self):
+        """Forget the states set_param_vals set, keeping everything else: the next reset_states
+        starts them from the model, or the offline warm-up's end. The protocol executor calls it
+        between experiments it runs without reset_and_clear (do_ad)."""
+        self._state_overrides = {}
+
     def reset_and_clear(self, only_one_exp=-1):
         """Fully reset to the baseline: the constants as loaded, and the initial state an offline
         warm-up left (the model's initial values without one, as every other helper does). The
@@ -1327,6 +1333,12 @@ class SimulationHelper(ExperimentTimeMixin):
         state = list(self.simulation.state())
         self.simulation.set_default_state(state)
         self.default_states = state
+
+    def states_initialised_by(self, names):
+        """The states (as ``_resolve_name`` gives them) that ``set_param_vals`` moves when it
+        sets any of the constants ``names``."""
+        given = {qname for kind, qname in map(self._resolve_name, names) if kind == 'var'}
+        return {('state', s.qname()) for s in self._states_initialised_by(given)}
 
     def _states_initialised_by(self, changed_qnames):
         """States whose CellML initial value depends on any of ``changed_qnames``, directly or

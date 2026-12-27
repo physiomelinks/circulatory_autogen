@@ -199,7 +199,7 @@ EARLIER_RUNS = {
     'trace': (protocol(params_to_change={'drv/q': [['trace']]}, **TRACES), {}),
     # cell/x cannot be set in a later sub-experiment: the run stops there
     'stopped': ({'pre_times': [0.0], 'sim_times': [[0.5, 0.5]],
-                 'params_to_change': {'cell/x': [[4.0, None]]}},
+                 'params_to_change': {'cell/x': [[4.0, 5.0]]}},
                 {'id_param_names': [['cell/x_init']], 'id_param_vals': [3.0]}),
 }
 

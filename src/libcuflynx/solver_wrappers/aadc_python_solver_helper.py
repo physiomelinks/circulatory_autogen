@@ -157,6 +157,9 @@ class SimulationHelper(ExperimentTimeMixin):
         self.sim_time = sim_time
         self.solver_info = solver_info or {}
         self._load_model()
+        # states set directly (index -> value): every experiment starts them there, also after
+        # an offline warm-up or when a constant is set, until reset_and_clear (as on Myokit)
+        self._state_overrides = {}
         self.update_times(dt, 0.0, sim_time, pre_time)
         self._init_state()
         self._has_run = False
@@ -368,18 +371,21 @@ class SimulationHelper(ExperimentTimeMixin):
                     self.states[idx_res] = val
                     set_states.add(idx_res)
                     named_states.add(idx_res)
+                    self._state_overrides[idx_res] = val
                 elif kind == "var":
                     set_vars.add(idx_res)
                     self.variables[self._var_idx_to_const_pos(idx_res)] = val
                     state_idx = self.init_state_index(idx_res) if change_states else None
-                    if state_idx is not None and state_idx not in named_states:
+                    if (state_idx is not None and state_idx not in named_states
+                            and state_idx not in self._state_overrides):
                         self.states[state_idx] = val
                         self.default_state_inits[state_idx] = val
                         set_states.add(state_idx)
                 else:
                     raise ValueError(f"parameter name {name} not found")
         self._refresh_computed_constants(keep_vars=set_vars,
-                                         keep_states=set_states if change_states else None)
+                                         keep_states=(set_states | self._state_overrides.keys()
+                                                      if change_states else None))
 
     def init_state_index(self, var_idx):
         """The state a ``<state>_init`` constant initialises, or None.
@@ -2019,18 +2025,27 @@ class SimulationHelper(ExperimentTimeMixin):
         self._do_ad = False
         self.update_times(self.dt, 0.0, offline_pre_time, 0.0)
         self.run()
-        self.states = list(self.state_traj[:, -1])
-        self.default_state_inits = list(self.states)
+        self.default_state_inits = list(self.state_traj[:, -1])
         self._has_run = False
+        self.reset_states()
+
+    def clear_state_overrides(self):
+        """Forget the states set_param_vals set, keeping everything else: the next reset_states
+        starts them from the model, or the offline warm-up's end. The protocol executor calls it
+        between experiments it runs without reset_and_clear (do_ad)."""
+        self._state_overrides = {}
 
     def reset_and_clear(self, only_one_exp=-1):
         self._do_ad = False
         self._aad_funcs = None  # kernel recorded by _record_rhs_aad
         self._rk_data = None    # trajectory stored by _integrate
+        self._state_overrides = {}
         self._reset_keeping_offline_warm_state()
 
     def reset_states(self):
         self.states = list(self.default_state_inits)
+        for idx, val in self._state_overrides.items():
+            self.states[idx] = val
 
     def close_simulation(self):
         pass

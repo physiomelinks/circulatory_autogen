@@ -7,6 +7,37 @@ next release; add to that section as you land a change.
 
 ### Results that change
 
+- **python (solve_ivp) and aadc_python calibrate a state from the value it is given.** A state
+  in params_for_id started every experiment at its CellML initial value, so the cost did not
+  change with it and its finite-difference sensitivity and cost gradient read 0. It now starts
+  at its calibrated value, as on CVODE_myokit and casadi_python. The AADC gradient (`do_ad`)
+  still refuses a calibrated state (#1154).
+- **A state set by `set_param_vals` keeps its value when a constant is set later**, on every
+  backend, as on CVODE_myokit: every later experiment starts it there, also after an offline
+  warm-up, until `reset_and_clear`. On casadi_python, solve_ivp and aadc_python, setting any
+  constant (such as one params_to_change gives in a first sub-experiment) put back a state whose
+  start is a computed constant (`x0 = a*b`); on those and CVODE_libopencor, setting a constant
+  the start reads moved the state. Redo calibrations, sensitivity and identifiability analyses
+  that calibrate a state on these backends.
+- **null on a state starts it where the run starts it, as with no null line** (Q-0797). When a
+  state's initial value uses (directly or through a computed constant such as `x0 = a*b`) a
+  calibrated parameter, a constant params_to_change gives a value in
+  the experiment's first sub-experiment, or a python derivation's output, null on the state now
+  starts it from that value; it started at the value stored in the CellML, so the calibration
+  of that initial value had no effect in that experiment. These runs change: `x: [[null]]` with
+  `x_init` calibrated, given in params_to_change, or set by a python derivation. null in a later
+  sub-experiment on such a state carries it on from where the sub-experiment before ended (it
+  was refused), and a state whose initial value only a python derivation gives (no CellML value)
+  is no longer refused. null on any other state still starts it at its stored value, also after
+  an `offline_pre_time` warm-up or a `set_param_vals` call. This includes #1153's case: null on a
+  state beside a constant the protocol sets (`x_start`) now starts it at that constant's value.
+  Which starts a constant moves is read from the model's equations, not from its values: a start
+  that reads the constant directly or through computed constants moves with it (`x0 = a*b` moves
+  with `a` even while `b` is 0, and null then gives the same start as no line for x). On CVODE_libopencor, also without a null line, a constant moves the states whose
+  start uses it, whatever its name, as on the other backends; a constant named `x_init` that the
+  CellML does not use for x's start no longer moves x (CA-generated models always use it); after an
+  `offline_pre_time` warm-up a calibrated initial value keeps the warm-up's end state, and one
+  the protocol gives moves the state, as on the other backends (AADC: #1160).
 - **casadi_python calibrates a state from the value it is given.** A state in params_for_id
   started every experiment at its CellML initial value, so with `gradient_method: FD` its local
   sensitivity and cost gradient read 0, and `AD` refused the state. The state now starts at its
@@ -16,8 +47,8 @@ next release; add to that section as you land a change.
   state's start**, on any backend, also when the state is calibrated in a group or a modifier
   with constants. It did on every backend but CVODE_myokit (on CVODE_libopencor, for some
   states). On
-  casadi_python a state set by `set_param_vals` starts every later experiment there, until a
-  later call sets a constant it starts from, or `reset_and_clear` returns it to the model's
+  casadi_python a state set by `set_param_vals` starts every later experiment there, until
+  `reset_and_clear` returns it to the model's
   start or the offline warm-up's end. Redo calibrations, sensitivity and identifiability
   analyses that calibrate a state: on casadi_python any state, on other backends but
   CVODE_myokit a state whose start a params_to_change constant sets (#1151).

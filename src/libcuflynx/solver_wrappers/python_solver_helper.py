@@ -45,6 +45,9 @@ class SimulationHelper(ExperimentTimeMixin):
             if k in ["rtol", "atol", "max_step", "vectorized", "dense_output", "jac"]
         }
         self._load_model()
+        # states set directly (index -> value): every experiment starts them there, also after
+        # an offline warm-up or when a constant is set, until reset_and_clear (as on Myokit)
+        self._state_overrides = {}
         self._init_state()
         self.update_times(dt, 0.0, sim_time, pre_time)
         self._has_run = False
@@ -227,14 +230,17 @@ class SimulationHelper(ExperimentTimeMixin):
                 if kind == "state":
                     self.states[idx_res] = val
                     set_states.add(idx_res)
+                    self._state_overrides[idx_res] = val
                 elif kind == "var":
                     self.variables[idx_res] = val
                     if change_states:
-                        self._set_states_initialised_by(idx_res, val, keep_states=set_states)
+                        self._set_states_initialised_by(
+                            idx_res, val, keep_states=set_states | self._state_overrides.keys())
                 else:
                     raise ValueError(f"parameter name {name} not found in states or variables")
         if change_states:
-            self._compute_computed_constants_and_states(keep_states=set_states)
+            self._compute_computed_constants_and_states(
+                keep_states=set_states | self._state_overrides.keys())
         else:
             self.model.compute_computed_constants(self.variables)
 
@@ -435,19 +441,27 @@ class SimulationHelper(ExperimentTimeMixin):
             raise RuntimeError("Offline pre-time simulation failed")
         self.default_state_inits = copy.copy(self.states)
         self._has_run = False
-        self.states = copy.copy(self.default_state_inits)
-        self.model.compute_computed_constants(self.variables)
+        self.reset_states()
+
+    def clear_state_overrides(self):
+        """Forget the states set_param_vals set, keeping everything else: the next reset_states
+        starts them from the model, or the offline warm-up's end. The protocol executor calls it
+        between experiments it runs without reset_and_clear (do_ad)."""
+        self._state_overrides = {}
 
     def reset_and_clear(self, only_one_exp=-1):
         """Reset the model state to initial conditions, caching the last results."""
         if self._has_run:
             self._last_results_dict = self._collect_all_results_dict()
+        self._state_overrides = {}
         self._reset_keeping_offline_warm_state()
         self._has_run = False
 
     def reset_states(self):
         """Reset the state variables to their default initial values."""
         self.states = copy.copy(self.default_state_inits)
+        for idx, val in self._state_overrides.items():
+            self.states[idx] = val
         self.model.compute_computed_constants(self.variables)
 
     def close_simulation(self):

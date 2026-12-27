@@ -8,7 +8,7 @@ It compiles the model once per helper and runs it as a SED-ML uniform time cours
   the same ``component/variable`` names;
 - parameter values and state values are applied as SED-ML attribute changes on the model, which
   libOpenCOR applies when it instantiates a run, recomputing everything that depends on them
-  (a state whose initial value references a ``*_init`` constant follows that constant);
+  (a state whose initial value uses a constant, whatever its name, follows that constant);
 - ``pre_time`` is the gap between the time course's initial time and its output start time, so
   the warm-up is integrated without being stored;
 - a run continues from the state the previous run ended in, until ``reset_states`` or
@@ -22,6 +22,7 @@ import os
 import traceback
 import warnings
 
+import libcellml as lc
 import numpy as np
 
 try:
@@ -36,6 +37,7 @@ else:
 
 import libcuflynx.utilities.libcellml_helper_funcs as cellml
 from libcuflynx.solver_wrappers.name_resolver import VariableNameResolver
+from libcuflynx.solver_wrappers.computed_states import analyser_graph, states_moved
 from libcuflynx.solver_wrappers.experiment_time import ExperimentTimeMixin
 from libcuflynx.solver_wrappers.param_grouping import pair_names_with_values, scaled_param_vals
 
@@ -107,7 +109,8 @@ class SimulationHelper(ExperimentTimeMixin):
         # below, never read from that (virtual) path.
         self._file = oc.File(
             f'cuflynx-{os.getpid()}-{next(_file_counter)}-{os.path.basename(cellml_path)}', False)
-        self._file.contents = list(self._flattened_model(cellml_path).encode('utf-8'))
+        self._flat_model = self._flattened_model(cellml_path)
+        self._file.contents = list(cellml.print_model(self._flat_model).encode('utf-8'))
         if self._file.has_errors:
             raise ValueError(f'libOpenCOR cannot read {cellml_path}: {_issue_text(self._file)}')
         self._document = oc.SedDocument(self._file)
@@ -128,6 +131,9 @@ class SimulationHelper(ExperimentTimeMixin):
         self._carried_state = {}
         # The state an offline warm-up ended in, which reset_states() returns to.
         self._offline_state = {}
+        # States whose initial-value constants set_param_vals set since the last reset: the next
+        # run starts them where libOpenCOR computes them from the constants, not at the warm-up's.
+        self._restarted = set()
         self._task = None
         self._instance = None
         self._has_run = False
@@ -140,6 +146,8 @@ class SimulationHelper(ExperimentTimeMixin):
         self._state_set, self._constant_set, self._computed_set, self._algebraic_set = (
             set(group) for group in names)
         self._index = {name: i for group in names for i, name in enumerate(group)}
+        # The model's initial-value dependencies (_states_moved_by), read once when first needed.
+        self._graph = None
 
         self.dt = dt
         if sim_time is not None and pre_time is not None:
@@ -152,10 +160,10 @@ class SimulationHelper(ExperimentTimeMixin):
 
     @staticmethod
     def _flattened_model(path):
-        """The model at ``path`` with its imports resolved and flattened, as CellML text."""
+        """The libCellML model at ``path`` with its imports resolved and flattened."""
         model = cellml.parse_model(path, False)
         importer = cellml.resolve_imports(model, os.path.dirname(os.path.abspath(path)), False)
-        return cellml.print_model(cellml.flatten_model(model, importer))
+        return cellml.flatten_model(model, importer)
 
     def _apply_solver_info(self, solver_info):
         merged = dict(DEFAULT_SOLVER_INFO)
@@ -237,7 +245,7 @@ class SimulationHelper(ExperimentTimeMixin):
         """The states the next run starts from: the offline warm-up's, overridden by states set
         with set_param_vals, overridden by where the previous run ended (set_param_vals drops a
         state it sets from that)."""
-        state = dict(self._offline_state)
+        state = {k: v for k, v in self._offline_state.items() if k not in self._restarted}
         state.update(self._state_values)
         state.update(self._carried_state)
         return state
@@ -311,6 +319,7 @@ class SimulationHelper(ExperimentTimeMixin):
         if self._has_run:
             self._last_results_dict = self._collect_all_results_dict()
         self._carried_state = {}
+        self._restarted = set()
         self._initial_values = None
         self._has_run = False
 
@@ -438,9 +447,12 @@ class SimulationHelper(ExperimentTimeMixin):
     def set_param_vals(self, param_names, param_vals, change_states=True):
         """Set constants and state values for the next run.
 
-        A constant named ``<state>_init`` also sets that state (when ``change_states``), as the
-        other backends do. ``change_states=False`` is for mid-protocol updates that keep the
-        state the previous sub-experiment ended in; naming a state there is an error.
+        Setting a constant also restarts the states whose start uses it (when ``change_states``),
+        except a state set directly, which keeps its value until reset_and_clear, as the other
+        backends do: the next run starts them where libOpenCOR computes them, also
+        after an offline warm-up, until reset_states() returns to the warm-up's end state.
+        ``change_states=False`` is for mid-protocol updates that keep the state the previous
+        sub-experiment ended in; naming a state there is an error.
         """
         updates = []
         pairs = [pair for names, vals in zip(param_names, param_vals)
@@ -473,23 +485,32 @@ class SimulationHelper(ExperimentTimeMixin):
                 continue
             self._constant_values[resolved] = value
             if change_states:
-                state = self._state_for_init_constant(resolved)
-                if state is not None:
-                    self._state_values[state] = value
+                # a state set directly keeps its value until reset_and_clear, as on Myokit
+                for state in self._states_moved_by(resolved) - self._state_values.keys():
+                    self._restarted.add(state)
+                    self._state_values.pop(state, None)
                     self._carried_state.pop(state, None)
         self._initial_values = None
 
-    def _state_for_init_constant(self, name):
-        """The state ``<component>/<x>`` that a ``<component>/<x>_init`` constant initialises."""
-        component, variable = _split_name(name)
-        if not variable.endswith('_init'):
-            return None
-        state_var = variable[:-len('_init')]
-        for candidate in (f'{component}/{state_var}' if component else state_var, state_var):
-            kind, resolved = self._resolve_name(candidate)
-            if kind == 'state':
-                return resolved
-        return None
+    def states_initialised_by(self, names):
+        """The states (as ``_resolve_name`` gives them) that ``set_param_vals`` moves when it
+        sets any of the constants ``names`` (:meth:`_states_moved_by`)."""
+        return {('state', s) for kind, resolved in map(self._resolve_name, names)
+                if kind == 'const' for s in self._states_moved_by(resolved)}
+
+    def _states_moved_by(self, constant):
+        """The states whose start libOpenCOR computes from ``constant``: initialised to it or to
+        a computed constant that uses it, read from the model's equations (:func:`analyser_graph`
+        of the flattened model, with libOpenCOR's ``component/variable`` names)."""
+        if self._graph is None:
+            analyser = lc.Analyser()
+            analyser.analyseModel(self._flat_model)
+
+            def name(av):
+                variable = av.variable()
+                return f'{variable.parent().name()}/{variable.name()}'
+            self._graph = analyser_graph(cellml.get_analysed_model(analyser), name)
+        return states_moved(self._graph, {constant})
 
     def modify_params_and_run_and_get_results(self, param_names, mod_factors, obs_names,
                                               absolute=False):
