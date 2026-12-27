@@ -2456,12 +2456,13 @@ def test_a_calibrated_parameter_gives_null_a_value_for_a_variable_with_no_value(
         refuse_nulls_without_value(sim, ["c/Q"], p2c, 0, [["c/P"]], [12.0])
 
 
-def _x_after_null_protocol(params_to_change, id_names=None, id_vals=None):
-    """x over one 1 s run of state_initial_value_undefined (x' = -x, x starts at x0, which has no
-    value) with ``params_to_change``."""
+def _x_after_null_protocol(params_to_change, id_names=None, id_vals=None,
+                           model="state_initial_value_undefined"):
+    """x over one 1 s run of ``model`` (x' = -x, x starts at x0, which has no value, by
+    default) with ``params_to_change``."""
     from libcuflynx.protocol_runners.protocol_runner import ProtocolRunner
     path = os.path.join(os.path.dirname(__file__), "test_inputs", "derivations", "derivations",
-                        "state_initial_value_undefined.cellml")
+                        f"{model}.cellml")
     runner = ProtocolRunner(path, inp_data_dict={"dt": 0.1, "solver_info": {"MaximumStep": 0.01}})
     info = {"pre_times": [0.0], "sim_times": [[1.0]], "params_to_change": params_to_change}
     out = runner.run_protocols(path, info, id_names, id_vals, result_variables=["c/x"])
@@ -2469,15 +2470,24 @@ def _x_after_null_protocol(params_to_change, id_names=None, id_vals=None):
 
 
 @pytest.mark.solver
-def test_null_for_a_state_whose_initial_value_has_no_value():
-    """null for x, whose initial value x0 has no value: refused, naming x0, not run from 0; with
-    x0 calibrated, x starts at x0's calibrated value (x = 2 exp(-t))."""
+@pytest.mark.parametrize("model, x_start", [
+    ("state_initial_value_undefined", 2.0),
+    # x' = k (x - x0): x0 is also in the rate, so x stays at x0
+    ("state_initial_value_undefined_in_rate", 2.0),
+    # x starts at y = 2 x0: x0 reached through y's equation
+    ("state_initial_value_undefined_through_y", 4.0),
+])
+def test_null_for_a_state_whose_initial_value_has_no_value(model, x_start):
+    """null for x, whose initial value uses x0, which has no value: refused, naming x0, not run
+    from 0, also with x0 given a number in params_to_change; with x0 calibrated to 2, x starts at
+    its initial value from x0's calibrated value."""
     from libcuflynx.errors import CAInputError
-    with pytest.raises(CAInputError, match=r"to c/x \(its initial value uses c\.x0\)"):
-        _x_after_null_protocol({"c/x": [[None]]})
-    x = _x_after_null_protocol({"c/x": [[None]]}, [["c/x0"]], [2.0])
-    assert x[0] == pytest.approx(2.0)
-    assert x[-1] == pytest.approx(2.0 * np.exp(-1.0), rel=1e-4)
+    for p2c in ({"c/x": [[None]]}, {"c/x": [[None]], "c/x0": [[2.0]]}):
+        with pytest.raises(CAInputError, match=r"to the state c/x \(its initial value uses "
+                                               r"c\.x0\)"):
+            _x_after_null_protocol(p2c, model=model)
+    x = _x_after_null_protocol({"c/x": [[None]]}, [["c/x0"]], [2.0], model=model)
+    assert x[0] == pytest.approx(x_start)
 
 
 @pytest.mark.solver

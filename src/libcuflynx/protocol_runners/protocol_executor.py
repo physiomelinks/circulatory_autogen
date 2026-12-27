@@ -76,7 +76,7 @@ def refuse_nulls_without_value(sim_helper, keys, params_to_change, exp_idx, id_p
              if rows[exp_idx][0] is not None] + list(calibrated)
     set_states = [v[1] for v in given if isinstance(v, tuple) and v[0] == 'state']
     runtime = getattr(sim_helper, 'python_derivations', None)
-    missing, from_initial_value = [], set()
+    missing, from_states, from_initial_value = [], [], set()
     for k in keys:
         if variable_of(sim_helper, k) in calibrated or (
                 runtime is not None and runtime.key(k) in runtime.outputs):
@@ -84,18 +84,25 @@ def refuse_nulls_without_value(sim_helper, keys, params_to_change, exp_idx, id_p
         unset = unset_inputs_of(k, set_states)
         if not unset:
             continue
-        if variable_of(sim_helper, k)[0] == 'state' and \
-                all(variable_of(sim_helper, q) in calibrated for q in unset):
+        if variable_of(sim_helper, k)[0] != 'state':
+            missing.append(k)
+        elif all(variable_of(sim_helper, q) in calibrated for q in unset):
             from_initial_value.add(k)
         else:
-            missing.append(k if unset == [variable_of(sim_helper, k)[1]]
-                           else f'{k} (its initial value uses {", ".join(unset)})')
+            from_states.append(f'{k} (its initial value uses {", ".join(unset)})')
     if missing:
         raise CAInputError(
             f'params_to_change gives null (the model\'s value) to {", ".join(missing)}, but the '
             'CellML model gives it no value (no initial_value and no equation). Give it an '
             'initial_value or an equation in the CellML, or a number or a trace in '
             'params_to_change; it would run as 0.')
+    if from_states:
+        raise CAInputError(
+            f'params_to_change gives null (the model\'s value) to the state '
+            f'{", ".join(from_states)}, and the CellML model gives no value (no initial_value '
+            'and no equation) to a variable its initial value uses. Give that variable an '
+            'initial_value or an equation in the CellML, or calibrate it, or give the state a '
+            'number in params_to_change; it would start at 0.')
     return from_initial_value
 
 

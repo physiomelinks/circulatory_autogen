@@ -926,12 +926,25 @@ class SimulationHelper(ExperimentTimeMixin):
         """The variables with no value in the CellML (see variables_without_value) that the
         model's value of ``name`` uses: ``name`` itself, unless it is used only in the initial
         values of ``set_states`` (qnames of states given a value, so not started from it); for a
-        state, those its initial value uses."""
+        state, those its initial value reaches through the equations of the variables in it."""
         qname = self._resolve_name(name)[1]
         if qname in self._unset_inputs:
             eq_users, init_users = self._unset_inputs[qname]
             return [qname] if eq_users or set(init_users) - set(set_states) else []
-        return [q for q, (_, init_users) in self._unset_inputs.items() if qname in init_users]
+        if qname not in self.state_index:
+            return []
+        found, seen, todo = [], set(), [self.qname_to_var[qname].initial_value()]
+        while todo:
+            for ref in todo.pop().references():
+                var = ref.var()
+                if var.qname() in seen:
+                    continue
+                seen.add(var.qname())
+                if var.qname() in self._unset_inputs:
+                    found.append(var.qname())
+                elif not var.is_state() and var.rhs() is not None:
+                    todo.append(var.rhs())
+        return found
 
     def run(self):
         self._refuse_unset_inputs()

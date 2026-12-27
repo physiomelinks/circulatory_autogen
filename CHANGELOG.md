@@ -40,8 +40,8 @@ next release; add to that section as you land a change.
 - **A protocol that gives null (the model's value) to a variable with no value in the CellML is
   refused** on CVODE_myokit, naming it, unless a calibrated parameter sets it. It ran the variable
   as 0, with no error, past the check above. So is null for a state whose initial value uses
-  such a variable, naming that variable; when it is calibrated, the state starts at its
-  calibrated initial value. A variable used only in the initial value of a state that is
+  such a variable, directly or through other equations, naming that variable; when every such
+  variable is calibrated, the state starts at its initial value from their calibrated values. A variable used only in the initial value of a state that is
   calibrated or set in params_to_change is not used, and runs. Before an `offline_pre_time`
   warm-up whose first value is null, a python derivation's output is held at its derivation's
   value (it was held at the CellML's value, or at 0 with none), and a variable with no value is
