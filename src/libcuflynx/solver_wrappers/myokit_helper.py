@@ -1800,7 +1800,8 @@ class SimulationHelper(ExperimentTimeMixin):
         A state that is itself calibrated is set directly, so its initial value is not used:
         its factor is 0. Returns ``_FD`` when the constant reaches an initial value but the
         chain rule cannot take it (also used in the dynamics or by a dependent, a factor that
-        depends on another calibrated parameter, or an expression Myokit cannot differentiate):
+        depends on any constant, which a protocol, a derivation or the calibration can change
+        between runs, or an expression Myokit cannot differentiate):
         Myokit would accept it as an independent and silently drop the initial-value term, so
         it falls back to finite differences.
         """
@@ -1809,22 +1810,24 @@ class SimulationHelper(ExperimentTimeMixin):
         except Exception:
             return None
         const_name = myokit.Name(const_var)
+        literals = [v for v in self.model.variables(deep=True) if v.is_literal()]
+        literals += [self.model.get(q) for q in calib_qnames]
         targets = []
         try:
             for state in self.model.states():
                 init_expr = state.initial_value()
                 if init_expr is None:
                     continue
-                # every variable but the calibrated ones replaced by its equation
-                expanded = init_expr.clone(expand=True, retain=[self.model.get(q) for q in calib_qnames])
+                # every variable but the constants replaced by its equation
+                expanded = init_expr.clone(expand=True, retain=literals)
                 if not any(ref.var().qname() == const_qname for ref in expanded.references()):
                     continue
                 if state.qname() in calib_qnames:
                     targets.append((state.qname(), 0.0))
                     continue
                 deriv = expanded.diff(const_name)
-                # A derivative that depends on another calibration param is not a fixed factor.
-                if any(ref.var().qname() in calib_qnames for ref in deriv.references()):
+                # The factor is evaluated once: one that names a constant would go stale.
+                if deriv.references():
                     return _FD
                 targets.append((state.qname(), float(deriv.eval())))
         except Exception:

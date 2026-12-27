@@ -14,7 +14,8 @@ next release; add to that section as you land a change.
   `x0`. Local sensitivity no longer reads 0 for a parameter the FSA cannot take (such as one
   in the dynamics as well as an initial value): it takes it by finite differences, as the cost
   gradient does. A parameter that reaches an initial value through equations (`x` starts at
-  `y = 2 x0`) is taken by the chain rule.
+  `y = 2 x0`) is taken by the chain rule; one whose factor names a constant (`y = b x0`) by
+  finite differences, since a protocol or a derivation can change that constant between runs.
 
 - **Figures spread a recorded series over the whole sub-experiment**, not at its own sample
   times, when the data covered less or more than the run. A shorter recording was stretched: a
