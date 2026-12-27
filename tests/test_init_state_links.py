@@ -5,7 +5,6 @@ not depend on the constant's name (#965).
 
     dx/dt = -k x,  x(0) = x_start   (``x_start`` deliberately does not contain ``init``)
 """
-import copy
 import contextlib
 import io
 import json
@@ -284,6 +283,30 @@ def test_params_to_change_moves_the_states_only_at_the_start_of_an_experiment(tm
 
 
 @pytest.mark.integration
+def test_the_ad_graph_follows_a_warm_up_set_after_it_was_built(tmp_path):
+    """Adding a warm-up with set_protocol_info, then taking it away again, rebuilds CasADi's
+    symbolic cost: it equals the run's cost each time (#1169)."""
+    engine = _engine(tmp_path, "casadi_integrator", _means(5.0), do_ad=True)
+    pid = engine.param_id
+
+    def costs():
+        with contextlib.redirect_stdout(io.StringIO()):
+            return (float(np.ravel(pid.get_cost(np.array([3.0])))[0]),
+                    float(np.ravel(pid.get_cost_from_params(np.array([3.0])))[0]))
+
+    for offline_pre_time in (None, 1.0, None):
+        protocol = {**pid.protocol_info, "offline_pre_time": offline_pre_time}
+        with contextlib.redirect_stdout(io.StringIO()):
+            pid.set_protocol_info(protocol)
+        ad, run = costs()
+        assert ad == pytest.approx(run, rel=1e-8)
+        if offline_pre_time:
+            assert run != pytest.approx(costs_cold, rel=1e-3)   # the warm-up changes the cost
+        else:
+            costs_cold = run
+
+
+@pytest.mark.integration
 @pytest.mark.parametrize("do_ad", [False, True])
 @pytest.mark.parametrize("solver", list(_SOLVERS))
 def test_an_offline_warm_up_stays_the_start_when_the_constant_is_calibrated(tmp_path, solver, do_ad):
@@ -358,28 +381,3 @@ def test_a_calibration_recovers_the_constant(tmp_path, solver, do_ad):
     with contextlib.redirect_stdout(io.StringIO()):
         engine.run()
     assert float(np.ravel(engine.param_id.best_param_vals)[0]) == pytest.approx(5.0, rel=1e-3)
-
-
-@pytest.mark.integration
-def test_the_ad_graph_follows_a_warm_up_set_after_it_was_built(tmp_path):
-    """Adding a warm-up with set_protocol_info, then taking it away again, rebuilds CasADi's
-    symbolic cost: it equals the run's cost each time (#1169)."""
-    engine = _engine(tmp_path, "casadi_integrator", _means(5.0), do_ad=True)
-    pid = engine.param_id
-
-    def costs():
-        with contextlib.redirect_stdout(io.StringIO()):
-            return (float(np.ravel(pid.get_cost(np.array([3.0])))[0]),
-                    float(np.ravel(pid.get_cost_from_params(np.array([3.0])))[0]))
-
-    for offline_pre_time in (None, 1.0, None):
-        protocol = copy.deepcopy(pid.protocol_info)
-        protocol["offline_pre_time"] = offline_pre_time
-        with contextlib.redirect_stdout(io.StringIO()):
-            pid.set_protocol_info(protocol)
-        ad, run = costs()
-        assert ad == pytest.approx(run, rel=1e-8)
-        if offline_pre_time:
-            assert run != pytest.approx(costs_cold, rel=1e-3)   # the warm-up changes the cost
-        else:
-            costs_cold = run
