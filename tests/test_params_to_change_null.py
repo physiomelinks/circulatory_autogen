@@ -307,13 +307,27 @@ CELLML_X_INIT = CELLML.replace(
     '<variable name="x" units="dimensionless" initial_value="x_init"/>')
 
 
-@pytest.mark.parametrize('backend', list(MODEL_TYPE))
-def test_null_on_a_state_is_its_loaded_value_whatever_its_initial_constant_was_set_to(
-        backend, tmp_path):
-    """x_init written as 5 by a script, by an earlier run, passed to the run, and by the
-    experiment before in the same protocol: null on x is 2 each time."""
-    _skip_unless_available(backend)
+def _run_protocol_means(engine, params_to_change, sim_times, **ids):
+    """mean(y) of each sub-experiment of one experiment run with ``params_to_change``."""
     from libcuflynx.protocol_runners.protocol_executor import ProtocolExecutor
+    protocol = {**engine.protocol_info, 'pre_times': [0.0] * len(sim_times),
+                'sim_times': sim_times, 'num_experiments': len(sim_times),
+                'num_sub_total': sum(map(len, sim_times)),
+                'num_sub_per_exp': [len(t) for t in sim_times],
+                'params_to_change': params_to_change}
+    with contextlib.redirect_stdout(io.StringIO()):
+        ok, by_sub, _, _ = ProtocolExecutor(engine.sim_helper).run_protocol(
+            protocol, result_variables=['tank/y'], **ids)
+    assert ok
+    return [np.mean(by_sub[e, s][0]) for e, t in enumerate(sim_times) for s in range(len(t))]
+
+
+@pytest.mark.parametrize('backend', list(MODEL_TYPE))
+def test_null_on_a_state_is_the_start_the_run_gives_it(backend, tmp_path):
+    """x(0) = x_init, 2 in the model. null on x is the start the run gives x, as with no null
+    line: x_init calibrated, or given in params_to_change, at 5 starts x at 5; x_init written as
+    5 by a script or by an earlier run is not part of the run, so x starts at 2 (Q-0797)."""
+    _skip_unless_available(backend)
     engine = _engine(tmp_path, backend, ptc={}, sim_times=[[1.0]], values={(0, 0): 1.0},
                      cellml_text=CELLML_X_INIT)
     loaded = pytest.approx(_run_mean(engine, 2.0, 'tank/x'), rel=1e-6)
@@ -321,18 +335,29 @@ def test_null_on_a_state_is_its_loaded_value_whatever_its_initial_constant_was_s
     assert changed > _run_mean(engine, 2.0, 'tank/x') + 0.5
     assert _run_mean(engine, None, 'tank/x') == loaded
     assert _run_mean(engine, None, 'tank/x', id_param_names=['tank/x_init'],
-                     id_param_vals=[5.0]) == loaded
+                     id_param_vals=[5.0]) == pytest.approx(changed, rel=1e-6)
     engine.sim_helper.set_param_vals(['tank/x_init'], [5.0])
     assert _run_mean(engine, None, 'tank/x') == loaded
+    assert _run_protocol_means(
+        engine, {'tank/x_init': [[5.0], [None]], 'tank/x': [[None], [None]]},
+        [[1.0], [1.0]]) == [pytest.approx(changed, rel=1e-6), loaded]
 
-    protocol = {**engine.protocol_info, 'pre_times': [0.0] * 2, 'sim_times': [[1.0]] * 2,
-                'num_experiments': 2, 'num_sub_total': 2, 'num_sub_per_exp': [1, 1],
-                'params_to_change': {'tank/x_init': [[5.0], [None]], 'tank/x': [[None], [None]]}}
-    with contextlib.redirect_stdout(io.StringIO()):
-        ok, by_sub, _, _ = ProtocolExecutor(engine.sim_helper).run_protocol(
-            protocol, result_variables=['tank/y'])
-    assert ok
-    assert [np.mean(by_sub[e, 0][0]) for e in (0, 1)] == [loaded, loaded]
+
+@pytest.mark.parametrize('backend', list(MODEL_TYPE))
+def test_null_on_a_state_in_a_later_sub_experiment_carries_it_on(backend, tmp_path):
+    """x set in the first sub-experiment and null in the second runs on from where the first
+    ended, as with no null line, whether or not the run sets x_init (it was refused when it
+    did)."""
+    _skip_unless_available(backend)
+    engine = _engine(tmp_path, backend, ptc={}, sim_times=[[1.0]], values={(0, 0): 1.0},
+                     cellml_text=CELLML_X_INIT)
+    first = _run_mean(engine, 3.0, 'tank/x')
+    whole, = _run_protocol_means(engine, {'tank/x': [[3.0]]}, [[2.0]])
+    for ids in ({}, {'id_param_names': ['tank/x_init'], 'id_param_vals': [5.0]}):
+        means = _run_protocol_means(engine, {'tank/x': [[3.0, None]]}, [[1.0, 1.0]], **ids)
+        assert means[0] == pytest.approx(first, rel=1e-6)
+        assert means[1] != pytest.approx(first, rel=1e-2)
+        assert np.mean(means) == pytest.approx(whole, rel=1e-2)
 
 
 @pytest.mark.parametrize('backend', list(MODEL_TYPE))
