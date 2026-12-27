@@ -151,3 +151,55 @@ def test_a_state_in_a_nested_component_is_rewritten():
     from libcuflynx.utilities.libcellml_helper_funcs import scale_state_starts
     model = lc.Parser(False).parseModel(_model('', '', 'p and c inside a parent'))
     assert scale_state_starts(model) == ['c.x']
+
+
+def _model_ode_elsewhere():
+    """x (mm) starts from L0 in c, and its ODE is in d, connected to c."""
+    model = _model('', '')
+    model = model.replace(f'<math {MATHML}>{DECAY}</math>', '')
+    d = ('<component name="d"><variable name="time" units="second" interface="public_and_private"/>'
+         '<variable name="k" units="per_s" initial_value="1"/>'
+         '<variable name="x" units="mm" interface="public_and_private"/>'
+         f'<math {MATHML}>{DECAY}</math></component>'
+         '<connection component_1="c" component_2="d"><map_variables variable_1="time" '
+         'variable_2="time"/><map_variables variable_1="x" variable_2="x"/></connection>')
+    return model.replace('</model>', d + '</model>')
+
+
+def test_a_state_whose_ode_is_in_another_component_is_rewritten():
+    import libcellml as lc
+    from libcuflynx.utilities.libcellml_helper_funcs import scale_state_starts
+    model = lc.Parser(False).parseModel(_model_ode_elsewhere())
+    assert scale_state_starts(model) == ['c.x']
+
+
+# CVODE_myokit refuses a state started in one component and differentiated in another, and the
+# batched C solvers don't move such a start when L is set (#1166)
+@pytest.mark.integration
+@pytest.mark.parametrize('backend', [b for b in SOLVERS
+                                     if b != 'myokit' and not b.endswith('_batched')])
+def test_a_start_in_other_units_is_converted_when_the_ode_is_elsewhere(tmp_path, request, backend):
+    _skip_unavailable(request, backend)
+    (loaded, _), (after_set, _) = simulate(str(tmp_path), backend, _model_ode_elsewhere(), 'd/x',
+                                           [(['p/L'], [0.003])])
+    assert loaded == pytest.approx(2.0, rel=1e-12)
+    assert after_set == pytest.approx(3.0, rel=1e-12)
+
+
+@pytest.mark.parametrize('declare, math', [
+    ('xmlns:cmeta="http://www.cellml.org/metadata/1.0#"', f'<math {MATHML} cmeta:id="m1">'),
+    ('xmlns:mml="http://www.w3.org/1998/Math/MathML"', '<mml:math>')])
+def test_maths_using_a_prefix_declared_on_the_model_is_left_alone(declare, math):
+    """Such maths cannot be parsed on its own, so its states are not rewritten (#1166)."""
+    import libcellml as lc
+    from libcuflynx.utilities.libcellml_helper_funcs import scale_state_starts
+    text = _model('', '').replace('name="m">', f'{declare} name="m">')
+    if math.startswith('<mml:'):
+        text = text.replace(f'<math {MATHML}>{DECAY}</math>',
+                            '<mml:math>' + DECAY.replace('<', '<mml:').replace('<mml:/', '</mml:')
+                            + '</mml:math>')
+    else:
+        text = text.replace(f'<math {MATHML}>', math)
+    model = lc.Parser(False).parseModel(text)
+    assert model.component('c').math()
+    assert scale_state_starts(model) == []

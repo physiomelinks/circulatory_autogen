@@ -98,12 +98,16 @@ def _all_components(parent):
 
 
 def _state_names(component):
-    """Names of the variables a component's math differentiates."""
+    """Names of the variables a component's math differentiates; none if the math uses a namespace
+    prefix declared outside it (on ``<model>``), which it cannot be parsed without."""
     import xml.etree.ElementTree as ET
     names = set()
     if not component.math():
         return names
-    root = ET.fromstring(f'<maths>{component.math()}</maths>')
+    try:
+        root = ET.fromstring(f'<maths>{component.math()}</maths>')
+    except ET.ParseError:
+        return names
     for apply in root.iter('{http://www.w3.org/1998/Math/MathML}apply'):
         if len(apply) and apply[0].tag.endswith('}diff'):
             names.update(ci.text.strip() for ci in apply[1:] if ci.tag.endswith('}ci'))
@@ -119,9 +123,19 @@ def scale_state_starts(flat_model):
     analyser converts like any equation. Other variables are left as they are: rewriting a constant
     makes it a computed constant, which cannot be set, and libCellML's generator loops on a constant
     started from one. Returns the names of the states changed."""
-    changed = []
+    changed, state_names = [], {}
+
+    def is_state(var):
+        """Whether ``var`` or a variable connected to it is differentiated in its component."""
+        for e in _equivalence_set(var):
+            comp = e.parent()
+            if comp.name() not in state_names:
+                state_names[comp.name()] = _state_names(comp)
+            if e.name() in state_names[comp.name()]:
+                return True
+        return False
+
     for comp in _all_components(flat_model):
-        states = None
         for v in range(comp.variableCount()):
             var = comp.variable(v)
             ref = comp.variable(var.initialValue()) if var.initialValue() else None
@@ -129,8 +143,7 @@ def scale_state_starts(flat_model):
                 continue
             if all(Units.scalingFactor(var.units(), e.units()) == 1.0 for e in _equivalence_set(ref)):
                 continue
-            states = _state_names(comp) if states is None else states
-            if var.name() not in states:
+            if not is_state(var):
                 continue
             name = f'{var.name()}_start'
             while comp.variable(name) is not None:
