@@ -26,6 +26,17 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- **CVODE_myokit refuses to run a CellML variable that the model uses but that has no value** (no
+  `initial_value`, no equation), naming it and what uses it (#1124). Myokit only warned, and ran
+  it as 0, or as time in a model with no state: `R = P/Q` with `Q` unset gave R = inf, 120, 60,
+  ... A state's `initial_value` naming such a variable counts as a use, unless a parameter sets
+  that state itself. The check is made when a run starts, so a variable a parameter
+  (`set_param_vals`, `params_to_change`) or a protocol trace sets before the run still works, as
+  before. An `offline_pre_time` warm-up runs before any parameter is set, so there the refusal says
+  to drive the variable with a protocol trace or use `pre_time` instead. A variable with no value that nothing uses still
+  runs. In a model with no state, an unset variable named `t` or `time` in units of time is the
+  model's time (outputs that are functions of time); any other unset variable, in seconds too, is
+  an input.
 - **CVODE_myokit carries a segment shorter than `dt` into the next one** (#1128). Such a segment
   logs only its start, and the next sub-experiment or experiment started from that start, not
   from where the integration ended: 0 to 1.0 s, 1.0 to 1.1 s, 1.1 to 1.4 s at `dt` 0.25 gave

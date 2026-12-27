@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<model xmlns="http://www.cellml.org/cellml/2.0#" xmlns:cellml="http://www.cellml.org/cellml/2.0#" name="algebraic_undefined_input">
+ <units name="per_s"><unit units="second" exponent="-1"/></units>
+ <component name="c">
+  <variable name="P" units="dimensionless" initial_value="12"/>
+  <variable name="Q" units="dimensionless"/>
+  <variable name="R" units="dimensionless"/>
+ <math xmlns="http://www.w3.org/1998/Math/MathML">
+  <apply><eq/><ci>R</ci><apply><divide/><ci>P</ci><ci>Q</ci></apply></apply>
+ </math>
+ </component>
+</model>
