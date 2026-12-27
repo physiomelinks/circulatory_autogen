@@ -26,6 +26,15 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- **A local sensitivity analysis keeps a row for every data_item** (#1121). Two items with the
+  same `item_name_for_plotting`, experiment and sub-experiment shared one row, and the second's
+  sensitivities replaced the first's in all three `local_sensitivity_*.csv` files. Such labels
+  now also name the operation (`x [exp 0, sub 0] [min]`), then, if that repeats too, the
+  `data_item_name`. Labels that were unique are unchanged. In `local_sensitivity_signed.csv` an
+  item with weight 0 that shares its label with a weighted one gets its operation, then `#k`, so
+  the weighted item keeps the Sobol label. **Laplace uncertainties change for such studies:** the
+  Fisher information matrix looks its rows up by these labels, so every item sharing one used the
+  last item's sensitivities; it now uses each item's own.
 - **`reset_and_clear` on the batched C solvers puts back the model's constants** (#1115). It put
   back the states only, so a value set before it (by `set_param_vals` or a protocol's
   `params_to_change`) stayed for the next run that did not set it, as #1096 fixed on Myokit and
