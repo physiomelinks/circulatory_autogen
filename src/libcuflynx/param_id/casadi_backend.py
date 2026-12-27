@@ -406,12 +406,7 @@ def get_obs(pid, param_vals, get_all_series=False):
             obs[i][key] = traces
             continue
 
-        values = obs_dict[idx:idx+size]
-
-        if size == 1:
-            values = values[0]
-
-        obs[i][key] = values
+        obs[i][key] = obs_dict[idx:idx+size]
 
         idx += size
 
