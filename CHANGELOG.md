@@ -18,9 +18,13 @@ next release; add to that section as you land a change.
   (#1070).
 - **`BE_batched_c` and `CVODES_batched_c` give a later sub-experiment's `time` after the
   experiment's warm-up**, as every other solver does. It included the warm-up: with `pre_time`
-  0.5 s, a second sub-experiment starting at 0.1 s reported times from 0.6 s. Its values were
-  right; only the reported time was shifted: in saved results, prediction files, figures and
-  CUFLynx's protocol runs (#1134).
+  0.5 s, a second sub-experiment starting at 0.1 s reported times from 0.6 s. Saved results,
+  prediction files, figures and CUFLynx's protocol runs showed it. So did every observable that
+  takes `time` as an operand and returns a time (`first_peak_time`, `peak_times`): in such a
+  sub-experiment its value was 0.5 s late, so a calibration fitted it wrongly (1.27 times the
+  true frequency in a test), and its predictions and sensitivity outputs were late too. Run
+  again calibrations, predictions and sensitivity analyses on these two solvers that use such an
+  observable after the first sub-experiment of an experiment with a warm-up (#1134).
 
 ### Added
 
