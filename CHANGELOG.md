@@ -57,6 +57,14 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- **`WorkflowBuilder.write` writes through a symbolic link and never replaces a read-only file.**
+  It wrote a new file and renamed it over the old one, so a workflow file (or a step data file)
+  opened through a link became a plain copy while the file the link names kept the old content,
+  a read-only file was replaced by a writable one, and every file lost its permissions. It now
+  writes into the file the link names, keeps that file's permissions, and raises
+  `PermissionError` naming a read-only file it would change (one it leaves the same is not
+  touched). (CUFLynx #813)
+
 - **On `CVODE_myokit`, `enable_fsa` after an offline warm-up keeps the warm-up** (#1108). A
   script calling `SimulationHelper.enable_fsa` itself after `run_offline_pre_and_set_default_state`
   started every run from the model's initial values, with no warning, and

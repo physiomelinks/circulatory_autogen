@@ -433,6 +433,40 @@ def test_two_processes_writing_one_file_do_not_share_a_temporary_file(tmp_path, 
 
 
 @pytest.mark.unit
+def test_writing_a_workflow_writes_through_a_symbolic_link(tmp_path):
+    """A workflow file opened through a symbolic link is written into the file the link
+    points to; the link stays."""
+    from libcuflynx.calibration_workflow import builder
+    real = tmp_path / 'real' / 'calibration_workflow.json'
+    real.parent.mkdir()
+    real.write_text('old\n')
+    link = tmp_path / 'calibration_workflow.json'
+    try:
+        link.symlink_to(real)
+    except (OSError, NotImplementedError):
+        pytest.skip('this system cannot make symbolic links')
+    assert builder._write_if_changed(str(link), 'new\n')
+    assert link.is_symlink() and real.read_text() == 'new\n'
+
+
+@pytest.mark.unit
+@pytest.mark.skipif(os.name == 'nt' or (hasattr(os, 'geteuid') and os.geteuid() == 0),
+                    reason='needs POSIX permissions and a non-root user')
+def test_writing_keeps_the_files_permissions_and_refuses_a_read_only_file(tmp_path):
+    from libcuflynx.calibration_workflow import builder
+    path = tmp_path / 'calibration_workflow.json'
+    path.write_text('old\n')
+    path.chmod(0o600)
+    builder._write_if_changed(str(path), 'new\n')
+    assert path.stat().st_mode & 0o777 == 0o600
+    path.chmod(0o444)
+    assert not builder._write_if_changed(str(path), 'new\n')    # unchanged: not written
+    with pytest.raises(PermissionError, match='read-only'):
+        builder._write_if_changed(str(path), 'newer\n')
+    assert path.read_text() == 'new\n' and path.stat().st_mode & 0o777 == 0o444
+
+
+@pytest.mark.unit
 def test_the_launched_mpiexec_keeps_the_users_mpi_settings():
     """B7: run(ranks=N) starts mpiexec from a process that may itself be under a launcher.
     The variables of that job are left out; what the user set is passed on."""

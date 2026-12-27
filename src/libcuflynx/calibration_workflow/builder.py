@@ -54,6 +54,7 @@ from libcuflynx.utilities import atomic_files
 from libcuflynx.utilities.paths import forward_slashes
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import textwrap
@@ -2278,14 +2279,27 @@ class _Captured:
 
 
 def _write_if_changed(path, text):
+    """Write ``text`` to ``path`` unless it holds it already; whether it wrote. A symbolic link
+    is written through, into the file it points to, which keeps its permissions.
+
+    Raises:
+        PermissionError: the file is read-only (it is not replaced).
+    """
+    path, mode = os.path.realpath(path), None
     if os.path.isfile(path):
         with open(path, encoding='utf-8') as f:
             if f.read() == text:
                 return False
+        if not os.access(path, os.W_OK):
+            raise PermissionError(f'{path} is read-only, so it was not written: make it '
+                                  f'writable and write again')
+        mode = stat.S_IMODE(os.stat(path).st_mode)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = f'{path}.{os.getpid()}.tmp'    # one per process: several ranks may write at once
     with open(tmp, 'w', encoding='utf-8') as f:
         f.write(text)
+    if mode is not None:
+        os.chmod(tmp, mode)
     atomic_files.replace(tmp, path)
     return True
 
