@@ -2337,11 +2337,18 @@ def _derivation_model_helper(name, sim_time=0.4):
 def test_myokit_refuses_to_run_a_used_variable_with_no_value(name, unset, user):
     """A variable with no initial_value and no equation that the model uses: Myokit's importer
     only warns, and runs it as 0, or as time in a model with no state. CVODE_myokit refuses the
-    run, naming that variable (not the model's time) and what uses it."""
+    run, naming that variable (not the model's time) and what uses it. Its first remedy, a value
+    in the CellML, is the one that fixes every run: calibration and sensitivity runs read the
+    CellML's values, so a parameter or protocol input fixes only a simulation run."""
     from libcuflynx.errors import CAInputError
     sim = _derivation_model_helper(name)
     with pytest.raises(CAInputError, match=rf"no value.*: {re.escape(unset)}, used by "
-                                           rf"{re.escape(user)}\. Give each") as err:
+                                           rf"{re.escape(user)}\. Give each an initial_value or "
+                                           r"an equation in the CellML: that fixes every run\. A "
+                                           r"simulation run also runs if you set it as a "
+                                           r"parameter or protocol input before the run, but "
+                                           r"calibration and sensitivity runs still need the "
+                                           r"value in the CellML\.") as err:
         sim.run()
     assert "c.time" not in str(err.value)
 
@@ -2386,15 +2393,18 @@ def test_myokit_runs_a_state_set_directly_whose_initial_value_has_no_value():
     ("state_initial_value_undefined", r"c\.x0, used by c\.x", True),
 ])
 def test_myokit_offline_warm_up_refuses_a_variable_with_no_value(name, unset, set_state):
-    """An offline warm-up runs before the calibration or the protocol sets parameters: its
-    refusal says to drive the variable with a trace or use pre_time, not to set a parameter."""
+    """An offline warm-up runs before the protocol sets parameters: besides a value in the
+    CellML, its refusal says to drive the variable with a trace or use pre_time, not to set a
+    parameter."""
     from libcuflynx.errors import CAInputError
     sim = _derivation_model_helper(name, sim_time=1.0)
     if set_state:
         sim.set_param_vals(["c/x"], [5.0])
     with pytest.raises(CAInputError, match=unset + r"\. Give each an initial_value or an "
-                       r"equation in the CellML, or drive it with a protocol trace, or use "
-                       r"pre_time instead of offline_pre_time") as err:
+                       r"equation in the CellML: that fixes every run\. A simulation run also "
+                       r"runs if you drive it with a protocol trace, or use pre_time instead of "
+                       r"offline_pre_time .*, but calibration and sensitivity runs still need "
+                       r"the value in the CellML\.") as err:
         sim.run_offline_pre_and_set_default_state(0.5)
     assert "set it as a parameter" not in str(err.value)
 

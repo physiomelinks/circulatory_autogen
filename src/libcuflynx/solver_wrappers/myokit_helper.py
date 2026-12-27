@@ -912,15 +912,16 @@ class SimulationHelper(ExperimentTimeMixin):
                 unset[q] = users
         if not unset:
             return
-        remedy = ('drive it with a protocol trace, or use pre_time instead of offline_pre_time '
-                  '(the offline warm-up runs at the values in the CellML, before the calibration '
-                  'or the protocol sets any parameter)' if offline_warm_up
+        remedy = ('drive it with a protocol trace, or use pre_time instead of offline_pre_time (the '
+                  'offline warm-up runs at the values in the CellML, before the protocol sets any '
+                  'parameter)' if offline_warm_up
                   else 'set it as a parameter or protocol input before the run')
         raise CAInputError(
             'the CellML model uses variables that have no value (no initial_value and no '
             'equation): ' + '; '.join(f'{q}, used by {", ".join(u)}' for q, u in unset.items())
-            + f'. Give each an initial_value or an equation in the CellML, or {remedy}; Myokit '
-            'would run it as 0.')
+            + '. Give each an initial_value or an equation in the CellML: that fixes every run. '
+            f'A simulation run also runs if you {remedy}, but calibration and sensitivity runs '
+            'still need the value in the CellML. Myokit would run it as 0.')
 
     def run(self):
         self._refuse_unset_inputs()
