@@ -2689,6 +2689,46 @@ def test_solve_ivp_runs_segments_shorter_than_dt_or_not_divided_by_it_on_myokits
 
 
 @pytest.mark.solver
+@pytest.mark.parametrize("solver, method", [("casadi_integrator", "cvodes"),
+                                            ("casadi_integrator", "rk"),
+                                            ("BE_batched_c", None)])
+def test_a_segment_shorter_than_dt_is_integrated(tmp_path, solver, method):
+    """#1132: segments of 1.0, 0.1 and 0.3 s at dt 0.25 (x' = -0.5 x, x(0) = 1). The 0.1 s one
+    has one output, at its start, as on CVODE_myokit, and the next segment started from there
+    instead of its end (x 11 % off). Every output now follows exp(-0.5 t), on CVODE_myokit's
+    output times, and the run ends at the last stop time."""
+    cellml_path = os.path.join(os.path.dirname(__file__), "test_inputs", "resources",
+                               "initial_value_chain.cellml")
+    dt, segments = 0.25, [(0.0, 1.0), (1.0, 0.1), (1.1, 0.3)]
+    if solver == "BE_batched_c":
+        helper = get_simulation_helper(model_path=cellml_path, model_type="cellml", solver=solver,
+                                       dt=dt, sim_time=1.0,
+                                       solver_info={"rtol": 1e-9, "atol": 1e-12,
+                                                    "MaximumStep": 1e-4})
+        rel = 1e-4   # backward Euler at steps of at most 1e-4 s
+    else:
+        python_path = PythonGenerator(cellml_path, output_dir=str(tmp_path),
+                                      module_name="initial_value_chain_ca",
+                                      casadi_compat=True).generate()
+        helper = get_simulation_helper(model_path=python_path, model_type="casadi_python",
+                                       solver=solver, dt=dt, sim_time=1.0,
+                                       solver_info={"method": method, "reltol": 1e-10,
+                                                    "abstol": 1e-12})
+        rel = 1e-6 if method == "cvodes" else 1e-3   # rk: one RK4 step of 0.1 s
+    helper.reset_states()
+    times = []
+    for start, sim_time in segments:
+        helper.update_times(dt, start, sim_time, 0.0)
+        assert helper.run(), start
+        t = np.asarray(helper.get_time()).ravel()
+        x = np.asarray(helper.get_results(["main/x"], flatten=True)[0]).ravel()
+        assert x == pytest.approx(np.exp(-0.5 * t), rel=rel), start
+        times.append(t)
+    assert times[1] == pytest.approx([1.0])
+    assert times[2] == pytest.approx([1.1, 1.4])
+
+
+@pytest.mark.solver
 @pytest.mark.parametrize("dt, sim_time, pre_time", [(0.1, 0.3, 0.0), (0.01, 0.5, 0.29)])
 def test_solve_ivp_counts_a_whole_number_of_steps_that_rounding_puts_just_under(tmp_path, dt,
                                                                                 sim_time, pre_time):
