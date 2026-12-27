@@ -420,6 +420,16 @@ class SensitivityAnalysis():
         param_names = param_entry_labels(engine.param_id_info)
         first_member_names = [n[0] if isinstance(n, list) else n
                               for n in engine.param_id_info["param_names"]]
+        # The nominal is the model's value, so a parameter with none would be analysed at 0.
+        without_value = getattr(engine.sim_helper, 'names_without_value', lambda names: [])(
+            [m for n in engine.param_id_info["param_names"]
+             for m in (n if isinstance(n, list) else [n])])
+        if without_value:
+            raise CAInputError(
+                'local sensitivity is taken at the model\'s parameter values, and '
+                + ', '.join(without_value) + ' has no value in the CellML (no initial_value '
+                'and no equation). Give it an initial_value in the CellML, or use the sobol '
+                'method, which samples it between its bounds.')
         nominal = engine.sim_helper.get_init_param_vals(first_member_names)
         nominal = np.asarray(
             [float(v[0]) if isinstance(v, (list, tuple, np.ndarray)) else float(v)

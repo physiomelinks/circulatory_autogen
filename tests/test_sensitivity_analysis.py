@@ -775,3 +775,47 @@ def test_sobol_scales_a_modifier_parameter_from_its_model_value(
     assert not np.allclose(scaled[0], scaled[1])
     np.testing.assert_allclose(scaled, expected, rtol=1e-8)
     np.testing.assert_allclose(again, expected, rtol=1e-8)
+
+
+@pytest.mark.parametrize("q_in_cellml", [True, False])
+def test_local_sa_refuses_a_parameter_with_no_value_in_the_cellml(tmp_path, q_in_cellml):
+    """#1145: R = P/Q with Q analysed. Local SA is taken at the model's values: with Q = 4 in the
+    CellML, d max(R)/dQ = -P/Q^2 = -0.75; with Q unset it refuses, naming Q, instead of running
+    at Q = 0 and failing to evaluate R."""
+    from libcuflynx.errors import CAInputError
+    from libcuflynx.sensitivity_analysis.sensitivityAnalysis import SensitivityAnalysis
+    src = os.path.join(os.path.dirname(__file__), 'test_inputs', 'derivations', 'derivations',
+                       'state_undefined_input.cellml')
+    model = open(src).read()
+    if q_in_cellml:
+        model = model.replace('<variable name="Q" units="dimensionless"/>',
+                              '<variable name="Q" units="dimensionless" initial_value="4"/>')
+    model_path = str(tmp_path / 'm.cellml')
+    open(model_path, 'w').write(model)
+    obs_path, params_path = str(tmp_path / 'obs.json'), str(tmp_path / 'params.json')
+    json.dump({'protocol_info': {'pre_times': [0.0], 'sim_times': [[1.0]],
+                                 'params_to_change': {}},
+               'data_items': [{'data_item_name': 'R', 'data_type': 'constant',
+                               'operation': 'max', 'operands': ['c/R'],
+                               'unit': 'dimensionless', 'weight': 1.0, 'value': 3.0,
+                               'std': 0.1, 'experiment_idx': 0, 'subexperiment_idx': 0}]},
+              open(obs_path, 'w'))
+    json.dump({'version': 1, 'params': [{'targets': ['c/Q'], 'min': 1.0, 'max': 10.0}]},
+              open(params_path, 'w'))
+    solver_info = {'solver': 'CVODE_myokit'}
+    sa = SensitivityAnalysis(model_path, 'cellml', 'm',
+                             {'method': 'local', 'output_dir': str(tmp_path / 'sa')},
+                             solver_info=solver_info, dt=0.1, param_id_obs_path=obs_path,
+                             params_for_id_path=params_path)
+    # the config the local engine is built from (init_from_dict sets it from a full config)
+    sa._inp_data_dict = dict(
+        model_path=model_path, model_type='cellml', file_name_prefix='m', file_prefix='m',
+        param_id_method='CMA-ES', solver_info=solver_info, dt=0.1, param_id_obs_path=obs_path,
+        params_for_id_path=params_path, param_id_output_dir=str(tmp_path),
+        resources_dir=str(tmp_path), DEBUG=False, optimiser_options={})
+    if q_in_cellml:
+        local = sa.run_local_sensitivity()
+        assert local['absolute'][0][0] == pytest.approx(-0.75, rel=1e-4)
+    else:
+        with pytest.raises(CAInputError, match=r"c/Q has no value in the CellML"):
+            sa.run_local_sensitivity()

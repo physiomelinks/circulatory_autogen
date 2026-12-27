@@ -26,6 +26,12 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- **Local sensitivity refuses a parameter with no value in the CellML** (no `initial_value`, no
+  equation), naming it. Local sensitivity is taken at the model's parameter values, so it ran at
+  0 and failed with "variable ... not found. Did you mean" the same name. Give the parameter an
+  `initial_value`, or use the Sobol method, which samples it between its bounds. A constant that
+  CVODE_myokit cannot evaluate is now reported as such, not as missing (#1145).
+
 - **CVODE_myokit refuses to run a CellML variable that the model uses but that has no value** (no
   `initial_value`, no equation), naming it and what uses it (#1124). Myokit only warned, and ran
   it as 0, or as time in a model with no state: `R = P/Q` with `Q` unset gave R = inf, 120, 60,
