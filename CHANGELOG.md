@@ -7,6 +7,16 @@ next release; add to that section as you land a change.
 
 ### Results that change
 
+- **null on a state starts it where the run starts it, as with no null line** (Q-0797). When a
+  state's initial value uses a calibrated parameter, a constant params_to_change gives a value in
+  the experiment's first sub-experiment, or a python derivation's output, null on the state now
+  starts it from that value; it started at the value stored in the CellML, so the calibration
+  of that initial value had no effect in that experiment. These runs change: `x: [[null]]` with
+  `x_init` calibrated, given in params_to_change, or set by a python derivation. null in a later
+  sub-experiment on such a state carries it on from where the sub-experiment before ended (it
+  was refused), and a state whose initial value only a python derivation gives (no CellML value)
+  is no longer refused. null on any other state still starts it at its stored value, also after
+  an `offline_pre_time` warm-up or a `set_param_vals` call.
 - **casadi_python calibrates a state from the value it is given.** A state in params_for_id
   started every experiment at its CellML initial value, so with `gradient_method: FD` its local
   sensitivity and cost gradient read 0, and `AD` refused the state. The state now starts at its
