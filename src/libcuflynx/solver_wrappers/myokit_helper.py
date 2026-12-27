@@ -922,10 +922,16 @@ class SimulationHelper(ExperimentTimeMixin):
             + f'. Give each an initial_value or an equation in the CellML, or {remedy}; Myokit '
             'would run it as 0.')
 
-    def has_no_value(self, name):
-        """Whether the variable ``name`` is used but has no value in the CellML (see
-        variables_without_value), so the model's value for it is none."""
-        return self._resolve_name(name)[1] in self._unset_inputs
+    def unset_inputs_of(self, name, set_states=()):
+        """The variables with no value in the CellML (see variables_without_value) that the
+        model's value of ``name`` uses: ``name`` itself, unless it is used only in the initial
+        values of ``set_states`` (qnames of states given a value, so not started from it); for a
+        state, those its initial value uses."""
+        qname = self._resolve_name(name)[1]
+        if qname in self._unset_inputs:
+            eq_users, init_users = self._unset_inputs[qname]
+            return [qname] if eq_users or set(init_users) - set(set_states) else []
+        return [q for q, (_, init_users) in self._unset_inputs.items() if qname in init_users]
 
     def run(self):
         self._refuse_unset_inputs()
@@ -1042,9 +1048,13 @@ class SimulationHelper(ExperimentTimeMixin):
         # Traced inputs hold experiment 0's first value; set_protocol_info binds them.
         for name, value in first_traced_values(self.protocol_info).items():
             if value is None:  # null is the model's value
-                if self.has_no_value(name):
+                runtime = getattr(self, 'python_derivations', None)
+                if runtime is not None and runtime.key(name) in runtime.outputs:
+                    value = runtime.values[runtime.key(name)]  # its derivation's value
+                elif self.unset_inputs_of(name):
                     continue    # left unset: _refuse_unset_inputs names it
-                value = self.get_default_param_vals([name])[0]
+                else:
+                    value = self.get_default_param_vals([name])[0]
             self._set_trace_protocol(self._resolve_name(name)[1], myokit.TimeSeriesProtocol(
                 [0.0, offline_pre_time], [value, value]))
         self._refuse_unset_inputs(offline_warm_up=True)

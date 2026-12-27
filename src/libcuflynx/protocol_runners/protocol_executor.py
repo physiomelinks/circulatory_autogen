@@ -54,24 +54,49 @@ def model_values(sim_helper, keys, id_param_names=None, id_param_vals=None):
     return vals
 
 
-def refuse_nulls_without_value(sim_helper, keys, id_param_names=None, id_param_vals=None):
-    """Raise CAInputError for each of ``keys`` (given null, the model's value) whose variable has
-    no value in the CellML (``sim_helper.has_no_value``), unless a calibrated parameter in
-    ``id_param_names`` or a python derivation gives it one: null would run it as 0."""
-    has_no_value = getattr(sim_helper, 'has_no_value', None)
-    if has_no_value is None:
-        return
+#: null_values' value for a key not to set: the state starts at its initial value.
+FROM_INITIAL_VALUE = object()
+
+
+def refuse_nulls_without_value(sim_helper, keys, params_to_change, exp_idx, id_param_names=None,
+                               id_param_vals=None):
+    """Raise CAInputError for each of ``keys`` (given null, the model's value) whose value in the
+    CellML uses a variable with no value (``sim_helper.unset_inputs_of``) that neither a
+    calibrated parameter in ``id_param_names`` nor a python derivation gives one: null would
+    run it as 0. A variable used only in the initial values of states calibrated or given a
+    value in experiment ``exp_idx`` is not used. Returns the state keys whose initial value uses
+    such variables only when they are calibrated: those start at their initial value
+    (``FROM_INITIAL_VALUE``), not at the one as loaded."""
+    unset_inputs_of = getattr(sim_helper, 'unset_inputs_of', None)
+    if unset_inputs_of is None:
+        return set()
     calibrated = (values_by_variable(sim_helper, id_param_names, id_param_vals)
                   if id_param_names is not None and id_param_vals is not None else {})
+    given = [variable_of(sim_helper, k) for k, rows in params_to_change.items()
+             if rows[exp_idx][0] is not None] + list(calibrated)
+    set_states = [v[1] for v in given if isinstance(v, tuple) and v[0] == 'state']
     runtime = getattr(sim_helper, 'python_derivations', None)
-    missing = [k for k in keys if has_no_value(k) and variable_of(sim_helper, k) not in calibrated
-               and not (runtime is not None and runtime.key(k) in runtime.outputs)]
+    missing, from_initial_value = [], set()
+    for k in keys:
+        if variable_of(sim_helper, k) in calibrated or (
+                runtime is not None and runtime.key(k) in runtime.outputs):
+            continue
+        unset = unset_inputs_of(k, set_states)
+        if not unset:
+            continue
+        if variable_of(sim_helper, k)[0] == 'state' and \
+                all(variable_of(sim_helper, q) in calibrated for q in unset):
+            from_initial_value.add(k)
+        else:
+            missing.append(k if unset == [variable_of(sim_helper, k)[1]]
+                           else f'{k} (its initial value uses {", ".join(unset)})')
     if missing:
         raise CAInputError(
             f'params_to_change gives null (the model\'s value) to {", ".join(missing)}, but the '
             'CellML model gives it no value (no initial_value and no equation). Give it an '
             'initial_value or an equation in the CellML, or a number or a trace in '
             'params_to_change; it would run as 0.')
+    return from_initial_value
 
 
 def protocol_values(params_to_change, exp_idx, sub_idx, null_values):
@@ -246,8 +271,11 @@ class ProtocolExecutor:
 
             null_values = {}
             if nulls:
-                refuse_nulls_without_value(self.sim_helper, nulls, id_param_names, id_param_vals)
+                from_initial_value = refuse_nulls_without_value(
+                    self.sim_helper, nulls, params_to_change, exp_idx, id_param_names,
+                    id_param_vals)
                 null_values = model_values(self.sim_helper, nulls, id_param_names, id_param_vals)
+                null_values.update(dict.fromkeys(from_initial_value, FROM_INITIAL_VALUE))
             if id_param_names is not None and id_param_vals is not None:
                 self.sim_helper.set_param_vals(id_param_names, id_param_vals)
             self.sim_helper.reset_states()
@@ -277,11 +305,12 @@ class ProtocolExecutor:
                     # off there. A params_to_change entry naming a state directly is therefore
                     # only honoured in the first sub-experiment and raises after that.
                     # null is the model's value: the calibrated value when the key is calibrated.
+                    pairs = [(k, v) for k, v in zip(params_to_change, protocol_values(
+                        params_to_change, exp_idx, sub_idx, null_values))
+                        if v is not FROM_INITIAL_VALUE]
                     self.sim_helper.set_param_vals(
-                        list(params_to_change.keys()),
-                        protocol_values(params_to_change, exp_idx, sub_idx, null_values),
-                        change_states=(sub_idx == 0),
-                    )
+                        [k for k, _ in pairs], [v for _, v in pairs],
+                        change_states=(sub_idx == 0))
                     if note_nulls is not None:
                         note_nulls({k for k in nulls
                                     if params_to_change[k][exp_idx][sub_idx] is None})
