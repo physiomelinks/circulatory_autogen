@@ -64,6 +64,13 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- **solve_ivp runs a sub-experiment shorter than `dt`, and ends every segment at its stop time**
+  (#1122). A segment shorter than `dt` failed with an indexing error. One that `dt` does not divide
+  stopped at its last whole step, so the next segment started early. The output times are now
+  steps of `dt` spanning exactly `sim_time`, counted so that a whole number of steps is not lost to
+  rounding (0.3 s at `dt` 0.1 is 3 steps). That is the grid of CVODE_myokit and the CasADi helper,
+  except that those two still lose a step to rounding in some segments (#982). A warm-up no longer
+  leaves a sample in the results.
 - **On `CVODE_myokit`, `enable_fsa` after an offline warm-up keeps the warm-up** (#1108). A
   script calling `SimulationHelper.enable_fsa` itself after `run_offline_pre_and_set_default_state`
   started every run from the model's initial values, with no warning, and
