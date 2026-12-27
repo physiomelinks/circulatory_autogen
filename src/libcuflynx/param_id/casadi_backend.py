@@ -97,9 +97,9 @@ def functions_cache_key(pid, param_names, get_all_series):
     include their numeric values. Everything else does, because get_cost_and_obs_from_params
     bakes it into the SX graph as literal constants: the ground truth, the standard
     deviations, the per-experiment/sub weights, the cost type, the params_to_change
-    protocol values and the offline warm-up. Those are all reachable through public setters
-    (set_ground_truth_data, set_obs_info, set_protocol_info) and by direct mutation of
-    obs_info, so without them in the key a flow that re-points the data --
+    protocol values and traces, and the offline warm-up. Those are all reachable through
+    public setters (set_ground_truth_data, set_obs_info, set_protocol_info) and by direct
+    mutation of obs_info, so without them in the key a flow that re-points the data --
     `set_ground_truth_data(A); run(); set_ground_truth_data(B); run()`, a staged
     re-calibration, MCMC after calibration --
     would hit the cache and silently keep optimising against the *previous* data while
@@ -125,7 +125,7 @@ def functions_cache_key(pid, param_names, get_all_series):
         obs.get('data_types'), obs.get('cost_type'), pid.cost_type,
         proto.get('scaled_weight_const_from_exp_sub'),
         proto.get('scaled_weight_series_from_exp_sub'),
-        proto.get('params_to_change'),
+        proto.get('params_to_change'), proto.get('protocol_traces'),
         # a warm-up makes the graph start from the states, not from the constants they are
         # computed from: one added or taken away by set_protocol_info rebuilds it
         warm_up_inputs(proto),

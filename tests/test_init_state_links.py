@@ -282,28 +282,55 @@ def test_params_to_change_moves_the_states_only_at_the_start_of_an_experiment(tm
     assert _cost(engine, 3.0) < 1e-8
 
 
+def _set_protocol(engine, **changes):
+    with contextlib.redirect_stdout(io.StringIO()):
+        engine.param_id.set_protocol_info({**engine.param_id.protocol_info, **changes})
+
+
+def _evaluate(engine, what, x0):
+    """``run``: get_cost_from_params; ``ad``: CasADi's graph cost; ``gradient``: its gradient."""
+    pid, x = engine.param_id, np.array([x0])
+    call = {"run": pid.get_cost_from_params, "ad": pid.get_cost, "gradient": pid.get_gradient}
+    with contextlib.redirect_stdout(io.StringIO()):
+        return float(np.ravel(call[what](x))[0])
+
+
+def _assert_same_costs(used, new, x0=3.0):
+    """AD cost, gradient and run cost of an engine used before are a new engine's."""
+    for what in ("ad", "gradient", "run"):
+        assert _evaluate(used, what, x0) == pytest.approx(_evaluate(new, what, x0), rel=1e-8), what
+
+
 @pytest.mark.integration
-def test_the_ad_graph_follows_a_warm_up_set_after_it_was_built(tmp_path):
-    """Adding a warm-up with set_protocol_info, then taking it away again, rebuilds CasADi's
-    symbolic cost: it equals the run's cost each time (#1169)."""
-    engine = _engine(tmp_path, "casadi_integrator", _means(5.0), do_ad=True)
-    pid = engine.param_id
+@pytest.mark.parametrize("before", ["run", "ad", "gradient"])
+def test_a_warm_up_set_on_a_used_engine_gives_a_new_engines_costs(tmp_path, before):
+    """A warm-up added with set_protocol_info after an evaluation at another x0, with k set by
+    params_to_change, then taken away again, gives the costs of an engine built that way."""
+    case = dict(values=_means(5.0), params_to_change={"tank/k": [[1.5, 0.5]]}, do_ad=True)
+    used = _engine(tmp_path / "used", "casadi_integrator", **case)
+    _evaluate(used, before, 7.0)
+    _set_protocol(used, offline_pre_time=1.0)
+    warm = _engine(tmp_path / "warm", "casadi_integrator", offline_pre_time=1.0, **case)
+    assert _evaluate(warm, "run", 3.0) != pytest.approx(_evaluate(used, "run", 7.0), rel=1e-3)
+    _assert_same_costs(used, warm)
+    _set_protocol(used, offline_pre_time=None)
+    _assert_same_costs(used, _engine(tmp_path / "cold", "casadi_integrator", **case))
 
-    def costs():
-        with contextlib.redirect_stdout(io.StringIO()):
-            return (float(np.ravel(pid.get_cost(np.array([3.0])))[0]),
-                    float(np.ravel(pid.get_cost_from_params(np.array([3.0])))[0]))
 
-    for offline_pre_time in (None, 1.0, None):
-        protocol = {**pid.protocol_info, "offline_pre_time": offline_pre_time}
-        with contextlib.redirect_stdout(io.StringIO()):
-            pid.set_protocol_info(protocol)
-        ad, run = costs()
-        assert ad == pytest.approx(run, rel=1e-8)
-        if offline_pre_time:
-            assert run != pytest.approx(costs_cold, rel=1e-3)   # the warm-up changes the cost
-        else:
-            costs_cold = run
+@pytest.mark.integration
+@pytest.mark.parametrize("offline_pre_time", [None, 1.0])
+def test_the_ad_graph_follows_new_values_of_a_protocol_trace(tmp_path, offline_pre_time):
+    """set_protocol_info with other values under the same trace name gives a new engine's costs."""
+    def traced(path, values):
+        engine = _engine(path, "casadi_integrator", _means(5.0), do_ad=True)
+        _set_protocol(engine, offline_pre_time=offline_pre_time,
+                      params_to_change={"tank/k": [["k_trace", "k_trace"]]},
+                      protocol_traces={"k_trace": {"t": [0.0, 2.0], "values": values}})
+        return engine
+    used = traced(tmp_path / "used", [1.0, 3.0])
+    _evaluate(used, "gradient", 3.0)
+    _set_protocol(used, protocol_traces={"k_trace": {"t": [0.0, 2.0], "values": [2.0, 9.0]}})
+    _assert_same_costs(used, traced(tmp_path / "new", [2.0, 9.0]))
 
 
 @pytest.mark.integration
