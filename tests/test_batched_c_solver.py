@@ -783,6 +783,24 @@ def test_a_trace_runs_through_the_protocol_executor_as_on_cvode_myokit(tmp_path,
 
 @needs_c
 @pytest.mark.solver
+def test_a_trace_redefined_by_a_new_protocol_is_followed(tmp_path):
+    """A second set_protocol_info with new points under the same trace name: the next run follows the new
+    points, with no set_param_vals in between."""
+    helper = _helper(tmp_path, TRACED, sim_time=1.0, dt=0.05, rtol=1e-8, atol=1e-12, method='trbdf2')
+    helper.set_protocol_info(_ramp_protocol())
+    helper.set_param_vals(['drive/u'], ['ramp'])
+    assert helper.run()
+    steeper = _ramp_protocol()
+    steeper['protocol_traces']['ramp']['values'] = [0.0, 4.0]
+    helper.set_protocol_info(steeper)
+    helper.reset_states()
+    assert helper.run()
+    t = helper.get_time()
+    assert helper.get_results([['drive/u']])[0][0] == pytest.approx(np.interp(t, [0.0, 0.5], [0.0, 4.0]))
+
+
+@needs_c
+@pytest.mark.solver
 def test_a_trace_reaches_the_computed_constants_it_feeds(tmp_path):
     """k = 2 u is a computed constant (it reads only constants), and x' = k: with u traced, the kernel computes k
     along the trace, so x = 2 * integral of u."""

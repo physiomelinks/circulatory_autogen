@@ -322,6 +322,7 @@ class SimulationHelper:
             materialise_shapes(protocol_info)
             validate_trace_references(protocol_info)
         self.protocol_info = protocol_info
+        self._placed = {}           # a trace of the same name may have new points: place each again
         self._trace_targets = []
         for name, values in (protocol_info or {}).get('params_to_change', {}).items():
             if any(isinstance(v, str) for sub in values for v in (sub if isinstance(sub, list) else [sub])):
