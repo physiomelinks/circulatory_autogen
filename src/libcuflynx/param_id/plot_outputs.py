@@ -474,10 +474,18 @@ class ParamIDPlotOutputs:
                         # settle/pre subexperiment nothing is measured on is still left out,
                         # so the axis never stretches over a window the ground truth says
                         # nothing about -- but a trace measured on two of them gets both.
-                        # Every solver's samples span the sub-experiment evenly, but not every
-                        # solver counts the steps with step_count: one that rounds 0.29 / 0.01
-                        # down returns 29 samples where solve_ivp returns 30.
+                        # The trace is drawn evenly over its sub-experiment at its own number of
+                        # samples: a solver that counts int(sim_time / dt) steps returns one
+                        # sample fewer than step_count's axis (29 for 0.29 s at dt 0.01, where
+                        # solve_ivp returns 30). AADC and external models step by dt, so their
+                        # last sample can be up to one dt before the end, where it is drawn. More
+                        # than one sample apart is a fault in the results, not a count.
                         t_sub = tSim_per_sub_count[subexp_count]
+                        if abs(len(reconstruction) - len(t_sub)) > 1:
+                            raise ValueError(
+                                f'the trace "{obs_name_for_plot}" of experiment {exp_idx}, '
+                                f"sub-experiment {this_sub_idx} has {len(reconstruction)} "
+                                f"samples; its time axis has {len(t_sub)}")
                         axs.plot(
                             np.linspace(t_sub[0], t_sub[-1], len(reconstruction)),
                             conversion * reconstruction[:],

@@ -53,3 +53,25 @@ def test_each_trace_spans_its_subexperiment_at_every_sample(tmp_path, monkeypatc
         np.testing.assert_allclose(np.diff(times), np.diff(times)[0], rtol=1e-9)
     if backend == "solve_ivp":   # it counts with step_count: a sample every dt
         np.testing.assert_allclose(np.diff(traces[0][0]), DT, rtol=1e-9)
+
+
+@pytest.mark.integration
+def test_a_trace_missing_samples_stops_the_figure(tmp_path, monkeypatch):
+    """A trace two or more samples short of its sub-experiment is a fault in the results: the
+    figure stops and names it, rather than stretching it over the sub-experiment."""
+    pid = toy_calibration(tmp_path, "solve_ivp", False, ["drv/k"], ((SUB_TIME, SUB_TIME),))
+    fetch = ParamIDPlotOutputs._fetch_best_fit_data
+
+    def halved(self):
+        obs_dicts, all_series = fetch(self)
+        return obs_dicts, [[np.asarray(s)[: len(s) // 2] if np.ndim(s) else s for s in per_sub]
+                           for per_sub in all_series]
+
+    monkeypatch.setattr(ParamIDPlotOutputs, "_fetch_best_fit_data", halved)
+    try:
+        pid.set_best_param_vals(np.array([1.5]))
+        with pytest.raises(ValueError, match=r'"cell/x" of experiment 0, sub-experiment 0 has 15 '
+                                             r"samples; its time axis has 30"):
+            ParamIDPlotOutputs(pid).plot_outputs()
+    finally:
+        pid.close_simulation()
