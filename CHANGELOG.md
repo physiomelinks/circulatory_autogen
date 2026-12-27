@@ -34,6 +34,11 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- **On `CVODE_myokit`, `enable_fsa` after an offline warm-up keeps the warm-up** (#1108). A
+  script calling `SimulationHelper.enable_fsa` itself after `run_offline_pre_and_set_default_state`
+  started every run from the model's initial values, with no warning, and
+  `has_offline_default_state()` gave False. Calibrations with FSA gradients were not affected:
+  they restored the warm-up themselves, which `enable_fsa` now does.
 - **Local sensitivity refuses a parameter with no value in the CellML** (no `initial_value`, no
   equation), naming it. Local sensitivity is taken at the model's parameter values, so it ran at
   0 and failed with "variable ... not found. Did you mean" the same name. Give the parameter an

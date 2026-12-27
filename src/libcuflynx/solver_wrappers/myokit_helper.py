@@ -1550,12 +1550,18 @@ class SimulationHelper(ExperimentTimeMixin):
         # Myokit Simulation clones the model at construction time, so recreate it to
         # pick up the new bindings.
         self._recreate_simulation()
-        if warm is not None:  # an offline warm-up stays the start of every run (#1100)
-            self._offline_default_state = list(warm)
-            self.simulation.set_default_state(list(warm))
-            self.default_states = list(warm)
+        self._restore_offline_default_state(warm)
         self.simulation.set_state(current_state)
         self.simulation.set_time(current_time)
+
+    def _restore_offline_default_state(self, warm):
+        """After a Simulation rebuild, make *warm* (an offline warm-up's end state, or None)
+        the start of every run again, the next one included, as it was before the rebuild."""
+        if warm is not None:
+            self._offline_default_state = list(warm)
+            self.simulation.set_default_state(list(warm))
+            self.simulation.set_state(list(warm))
+            self.default_states = list(warm)
 
     def _set_trace_protocol(self, qname, protocol):
         """Drive traced input *qname* with *protocol*, through its own label."""
@@ -1762,10 +1768,13 @@ class SimulationHelper(ExperimentTimeMixin):
         self._fsa_chain_rule_map = chain_rule_map
         self._fsa_enabled = True
 
-        # Rebuild the simulation with sensitivities and refresh derived maps/defaults.
+        # Rebuild the simulation with sensitivities and refresh derived maps/defaults; an
+        # offline warm-up stays the start of every run (#1108).
+        warm = self._offline_default_state
         self._recreate_simulation()
         self._build_variable_maps()
         self._init_defaults()
+        self._restore_offline_default_state(warm)
         # The multi-sub sensitivity carry in update_times() reads and writes Myokit's private
         # CVODES sensitivity matrix, `Simulation._s_state` (a list indexed
         # [independent][state]); Myokit exposes no public setter for it. Fail loudly here if it
