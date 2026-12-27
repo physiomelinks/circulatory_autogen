@@ -133,3 +133,29 @@ def test_solve_ivp_keeps_a_state_set_until_reset_and_clear(tmp_path):
     helper.reset_and_clear()
     helper.reset_states()
     assert start() == pytest.approx(warm)
+
+
+#: a state set in one experiment, and in the other a constant its start x0 = c d reads
+SET_THEN_CONSTANT = {'tank/x': [[5.0], [None]], 'tank/c': [[None], [4.0]]}
+CONSTANT_THEN_SET = {'tank/c': [[4.0], [None]], 'tank/x': [[None], [5.0]]}
+
+
+@pytest.mark.parametrize('offline_pre_time', [0, 0.7])
+@pytest.mark.parametrize('ptc', [SET_THEN_CONSTANT, CONSTANT_THEN_SET],
+                         ids=['set-then-constant', 'constant-then-set'])
+def test_a_state_set_under_do_ad_lasts_for_its_own_experiment(tmp_path, ptc, offline_pre_time):
+    """casadi do_ad runs the protocol without reset_and_clear between experiments: a state the
+    protocol sets reaches no other experiment, and nothing get_gradient set is left for the
+    next run. AD cost = run cost, AD gradient = central differences of the run cost."""
+    _skip_unless_available('casadi_integrator')
+    engine = _engine(tmp_path, 'casadi_integrator', do_ad=True, ptc=ptc, sim_times=SIM_TIMES,
+                     values={(0, 0): 1.0, (1, 0): 1.0}, params=PARAMS[1:],
+                     cellml_text=COMPUTED_START, offline_pre_time=offline_pre_time)
+    k, h = np.array([0.9]), 1e-5
+    with contextlib.redirect_stdout(io.StringIO()):
+        run = _cost(engine, k)
+        assert float(np.ravel(engine.get_cost_ca(k))[0]) == pytest.approx(run, rel=1e-6)
+        gradient = float(np.ravel(engine.get_gradient(k))[0])
+        assert _cost(engine, k) == pytest.approx(run, rel=1e-9)
+    fd = (_cost(engine, k + h) - _cost(engine, k - h)) / (2 * h)
+    assert gradient == pytest.approx(fd, rel=1e-4)

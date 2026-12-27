@@ -97,7 +97,7 @@ def _model(folder, model_type, cellml_text=CELLML):
 
 
 def _engine(tmp_path, backend, do_ad=False, values=None, ptc=PTC, sim_times=SIM_TIMES,
-            params=None, cellml_text=CELLML):
+            params=None, cellml_text=CELLML, offline_pre_time=0):
     from libcuflynx.param_id.paramID import CVS0DParamID
     out = os.path.join(str(tmp_path), f'{backend}_{do_ad}')
     os.makedirs(out, exist_ok=True)
@@ -108,7 +108,10 @@ def _engine(tmp_path, backend, do_ad=False, values=None, ptc=PTC, sim_times=SIM_
              for (e, s), v in values.items()]
     with open(os.path.join(out, 'obs.json'), 'w') as f:
         json.dump({'protocol_info': {'pre_times': [0.0] * len(sim_times), 'sim_times': sim_times,
-                                     'params_to_change': ptc}, 'data_items': items}, f)
+                                     'params_to_change': ptc,
+                                     **({'offline_pre_time': offline_pre_time}
+                                        if offline_pre_time else {})},
+                   'data_items': items}, f)
     with open(os.path.join(out, 'params.json'), 'w') as f:
         json.dump({'version': 1, 'params': params or [
             {'targets': [f'tank/{c}'], 'min': 0.05, 'max': 5, 'name_for_plotting': c,

@@ -199,6 +199,12 @@ class SimulationHelper:
         self.clock = 0.0
         self.sim.set_time_origin(0.0)
 
+    def clear_state_overrides(self):
+        """Forget the states set_param_vals set, keeping everything else: the next reset_states
+        starts them from the model, or the offline warm-up's end. The protocol executor calls it
+        between experiments it runs without reset_and_clear (do_ad)."""
+        self._state_overrides = {}
+
     def reset_and_clear(self, only_one_exp=-1):
         """Back to the model as loaded: its constants and initial states, with no traces, then
         ``after_restoring_model_values`` (python derivations set their first outputs again). The

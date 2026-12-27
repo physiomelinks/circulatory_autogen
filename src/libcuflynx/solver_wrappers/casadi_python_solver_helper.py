@@ -1421,6 +1421,12 @@ class SimulationHelper(ExperimentTimeMixin):
         super().clear_offline_default_state()
         self._x0_symb_pristine = self.x0_symb = self._x0_symb_initial
 
+    def clear_state_overrides(self):
+        """Forget the states set_param_vals set, keeping everything else: the next reset_states
+        starts them from the model, or the offline warm-up's end. The protocol executor calls it
+        between experiments it runs without reset_and_clear (do_ad)."""
+        self._state_overrides = {}
+
     def reset_and_clear(self, only_one_exp=-1):
         self._do_ad = False
         self._traces = {}

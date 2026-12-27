@@ -443,6 +443,12 @@ class SimulationHelper(ExperimentTimeMixin):
         self._has_run = False
         self.reset_states()
 
+    def clear_state_overrides(self):
+        """Forget the states set_param_vals set, keeping everything else: the next reset_states
+        starts them from the model, or the offline warm-up's end. The protocol executor calls it
+        between experiments it runs without reset_and_clear (do_ad)."""
+        self._state_overrides = {}
+
     def reset_and_clear(self, only_one_exp=-1):
         """Reset the model state to initial conditions, caching the last results."""
         if self._has_run:

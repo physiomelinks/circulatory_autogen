@@ -255,6 +255,15 @@ class ProtocolExecutor:
     # Public API
     # ------------------------------------------------------------------
 
+    def _end_experiment(self, reset):
+        """Reset the helper after an experiment, or without a reset (do_ad keeps the symbolic
+        traces the gradient needs) forget only the states the experiment set, so they reach no
+        other experiment and no later evaluation."""
+        if reset:
+            self.sim_helper.reset_and_clear()
+        elif hasattr(self.sim_helper, 'clear_state_overrides'):
+            self.sim_helper.clear_state_overrides()
+
     def run_protocol(self, protocol_info,
                      id_param_names=None, id_param_vals=None,
                      result_variables=None,
@@ -431,12 +440,12 @@ class ProtocolExecutor:
                     else:
                         t_vec = np.concatenate([t_vec, t_seg[1:]])
 
-                    if is_last_sub and reset_after_experiment:
-                        self.sim_helper.reset_and_clear()
+                    if is_last_sub:
+                        self._end_experiment(reset_after_experiment)
 
                 else:
-                    if is_last_sub and reset_after_experiment:
-                        self.sim_helper.reset_and_clear()
+                    if is_last_sub:
+                        self._end_experiment(reset_after_experiment)
 
                     if continue_on_failure:
                         results_by_sub[(exp_idx, sub_idx)] = None
