@@ -1268,11 +1268,6 @@ class SimulationHelper(ExperimentTimeMixin):
         """The model's values as loaded, whatever set_param_vals or a warm-up has written since."""
         return self._read_param_vals(param_names, self.loaded_states, self.loaded_values)
 
-    def names_without_value(self, names):
-        """Those of ``names`` whose variable has no value in the CellML (no initial_value and no
-        equation, see variables_without_value): get_init_param_vals reads them as 0."""
-        return [n for n in names if self._resolve_name(n)[1] in self._unset_inputs]
-
     def get_init_param_vals(self, param_names):
         return self._read_param_vals(param_names, self.default_states, self.default_values)
 
