@@ -761,6 +761,7 @@ def test_a_trace_runs_through_the_protocol_executor_as_on_cvode_myokit(tmp_path,
     """The same ramp protocol through ProtocolExecutor on the batched solvers and on CVODE_myokit. With a
     pre_time the trace starts after it, its first value held through it (#1175: it started at the warm-up, so u
     was 1.2 at the sub-experiment's start with 0.3 s of pre_time, and x 2.1 instead of 1.5 at its end)."""
+    from libcuflynx.generators.cpp.batched import BatchedBuildError
     from libcuflynx.protocol_runners.protocol_executor import ProtocolExecutor
     from libcuflynx.solver_wrappers import get_simulation_helper
     path = _write(tmp_path, 'model', TRACED)
@@ -769,8 +770,11 @@ def test_a_trace_runs_through_the_protocol_executor_as_on_cvode_myokit(tmp_path,
     for name, info in [(solver, {'build_dir': str(tmp_path / 'build'), 'rtol': 1e-8, 'atol': 1e-12,
                                  **({'method': 'trbdf2'} if solver == 'BE_batched_c' else {})}),
                        ('CVODE_myokit', {'rtol': 1e-10, 'atol': 1e-12, 'MaximumStep': 0.01})]:
-        helper = get_simulation_helper(path, name, 'cellml', dt=0.05, sim_time=1.0, solver_info=info,
-                                       pre_time=pre_time)
+        try:
+            helper = get_simulation_helper(path, name, 'cellml', dt=0.05, sim_time=1.0, solver_info=info,
+                                           pre_time=pre_time)
+        except BatchedBuildError as exc:
+            _skip_without_sundials(exc, name)
         helper.set_protocol_info(protocol)                  # as ProtocolRunner hands it over
         ok, by_sub, _, _ = ProtocolExecutor(helper).run_protocol(
             protocol, result_variables=[['drive/x', 'drive/u']])
