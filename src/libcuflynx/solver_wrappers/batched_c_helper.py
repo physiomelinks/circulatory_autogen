@@ -90,6 +90,7 @@ class SimulationHelper:
         self.state_init_ref = info['state_init_ref']
         self._init_values()
         self._traced = {}           # one-array index -> trace name
+        self._placed = {}           # one-array index -> (trace name, pre_time) the runtime holds
         self._trace_targets = []    # constants the protocol traces somewhere: reported as time series
         self.clock = 0.0
         self.last_states = None
@@ -157,6 +158,7 @@ class SimulationHelper:
         self.sim.set_time_origin(self.clock)
 
     def run(self):
+        self._place_traces()
         times = self.clock + self.pre_time + (self.tSim - self.tSim[0])
         failures = []
         if self.pre_time > 0:
@@ -343,6 +345,16 @@ class SimulationHelper:
         for index in list(self._traced):
             self.sim.clear_trace(index)
         self._traced = {}
+        self._placed = {}
+
+    def _place_traces(self):
+        """Hands each trace to the runtime ``pre_time`` later than written: the clock starts at the warm-up, the
+        trace at the sub-experiment, and the runtime holds its first value before that, as CVODE_myokit does."""
+        for index, name in self._traced.items():
+            if self._placed.get(index) != (name, self.pre_time):
+                trace = self._trace(name)
+                self.sim.set_trace(index, np.asarray(trace['t'], dtype=float) + self.pre_time, trace['values'])
+                self._placed[index] = (name, self.pre_time)
 
     def set_param_vals(self, param_names, param_vals, change_states=True):
         """Set constants (and computed constants), or states; by default states initialised by a changed
@@ -353,16 +365,17 @@ class SimulationHelper:
             for name, val in pair_names_with_values(name_or_list, param_vals[idx], 'set_param_vals'):
                 kind, index = self._index(name)
                 if isinstance(val, str):
-                    # a protocol trace: the variable follows it on the model's clock from the next run
+                    # a protocol trace: the variable follows it from the next run (_place_traces)
                     if kind == 'state' or self._kind_of_var[index] != 'constant':
                         raise ValueError(f'{name} cannot follow a trace: only constants can')
-                    trace = self._trace(val)
-                    self.sim.set_trace(index, trace['t'], trace['values'])
+                    self._trace(val)
                     self._traced[index] = val
+                    self._placed.pop(index, None)
                     continue
                 if kind != 'state' and index in self._traced:
                     self.sim.clear_trace(index)
                     del self._traced[index]
+                    self._placed.pop(index, None)
                 if kind == 'state':
                     if not change_states:
                         raise ValueError(

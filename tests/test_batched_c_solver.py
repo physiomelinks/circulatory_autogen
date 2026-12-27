@@ -755,24 +755,30 @@ def test_a_constant_follows_its_protocol_trace(tmp_path, method):
 
 @needs_c
 @pytest.mark.solver
-def test_a_trace_runs_through_the_protocol_executor_as_on_cvode_myokit(tmp_path):
-    """The same ramp protocol through ProtocolExecutor on BE_batched_c and on CVODE_myokit."""
+@pytest.mark.parametrize('solver', ['BE_batched_c', 'CVODES_batched_c'])
+@pytest.mark.parametrize('pre_time', [0.0, 0.3])
+def test_a_trace_runs_through_the_protocol_executor_as_on_cvode_myokit(tmp_path, solver, pre_time):
+    """The same ramp protocol through ProtocolExecutor on the batched solvers and on CVODE_myokit. With a
+    pre_time the trace starts after it, its first value held through it (#1175: it started at the warm-up, so u
+    was 1.2 at the sub-experiment's start with 0.3 s of pre_time, and x 2.1 instead of 1.5 at its end)."""
     from libcuflynx.protocol_runners.protocol_executor import ProtocolExecutor
     from libcuflynx.solver_wrappers import get_simulation_helper
     path = _write(tmp_path, 'model', TRACED)
+    protocol = dict(_ramp_protocol(), pre_times=[pre_time])
     out = {}
-    for solver, info in [('BE_batched_c', {'build_dir': str(tmp_path / 'build'), 'rtol': 1e-8, 'atol': 1e-12,
-                                           'method': 'trbdf2'}),
-                         ('CVODE_myokit', {'rtol': 1e-10, 'atol': 1e-12, 'MaximumStep': 0.01})]:
-        helper = get_simulation_helper(path, solver, 'cellml', dt=0.05, sim_time=1.0, solver_info=info,
-                                       pre_time=0.0)
-        helper.set_protocol_info(_ramp_protocol())          # as ProtocolRunner hands it over
-        ok, by_sub, _, _ = ProtocolExecutor(helper).run_protocol(_ramp_protocol(),
-                                                                 result_variables=[['drive/x']])
+    for name, info in [(solver, {'build_dir': str(tmp_path / 'build'), 'rtol': 1e-8, 'atol': 1e-12,
+                                 **({'method': 'trbdf2'} if solver == 'BE_batched_c' else {})}),
+                       ('CVODE_myokit', {'rtol': 1e-10, 'atol': 1e-12, 'MaximumStep': 0.01})]:
+        helper = get_simulation_helper(path, name, 'cellml', dt=0.05, sim_time=1.0, solver_info=info,
+                                       pre_time=pre_time)
+        helper.set_protocol_info(protocol)                  # as ProtocolRunner hands it over
+        ok, by_sub, _, _ = ProtocolExecutor(helper).run_protocol(
+            protocol, result_variables=[['drive/x', 'drive/u']])
         assert ok
-        out[solver] = np.asarray(by_sub[(0, 0)][0][0] if len(by_sub[(0, 0)]) == 1 else by_sub[(0, 0)][0],
-                                 dtype=float).ravel()
-    assert out['BE_batched_c'] == pytest.approx(out['CVODE_myokit'], abs=1e-6)
+        out[name] = np.asarray(by_sub[(0, 0)][0], dtype=float).reshape(2, -1)
+    t = np.arange(21) * 0.05
+    assert out['CVODE_myokit'][1] == pytest.approx(np.interp(t, [0.0, 0.5], [0.0, 2.0]))
+    assert out[solver] == pytest.approx(out['CVODE_myokit'], abs=1e-6)
 
 
 @needs_c
