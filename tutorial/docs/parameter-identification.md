@@ -121,10 +121,12 @@ model's value is the one in the model file: a value a script wrote with `set_par
 the run is not used, but one passed to the run (`id_param_names`, `id_param_vals`) is. `null` on a
 parameter a Python derivation sets is what the derivation gives from the values of that
 sub-experiment. `null` on a
-state is its starting value in the model file, also after an `offline_pre_time` warm-up or when the
-constant that sets that start (e.g. `q_init`) is changed or calibrated: such an experiment does not
-depend on the constant, so a calibration ignores it there. To start from the constant's value,
-leave the state out of `params_to_change`. A
+state is the start the run gives it, the same as leaving the state out of `params_to_change`: when
+the constant that sets that start (e.g. `q_init`) is calibrated, given a value in the experiment's
+first sub-experiment, or set by a Python derivation, the state starts at the value that gives it;
+otherwise at its starting value in the model file, also after an `offline_pre_time` warm-up or
+when a script wrote the constant with `set_param_vals`. In a later sub-experiment, `null` on such a
+state carries it on from where the sub-experiment before ended. A
 calibrated parameter set to a number gets gradient 0 in that sub-experiment; the `CVODE_myokit`
 sensitivity (FSA) gradient refuses such a run instead, as it cannot yet zero it.
 - **params_to_change_factors** (optional, calibration workflow steps only): The same shape as

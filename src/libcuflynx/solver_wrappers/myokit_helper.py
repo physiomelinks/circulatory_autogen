@@ -1328,6 +1328,12 @@ class SimulationHelper(ExperimentTimeMixin):
         self.simulation.set_default_state(state)
         self.default_states = state
 
+    def states_initialised_by(self, names):
+        """The states (as ``_resolve_name`` gives them) that ``set_param_vals`` moves when it
+        sets any of the constants ``names``."""
+        given = {qname for kind, qname in map(self._resolve_name, names) if kind == 'var'}
+        return {('state', s.qname()) for s in self._states_initialised_by(given)}
+
     def _states_initialised_by(self, changed_qnames):
         """States whose CellML initial value depends on any of ``changed_qnames``, directly or
         through computed variables (``x(0) = x_init``, ``x_init = a * b``).

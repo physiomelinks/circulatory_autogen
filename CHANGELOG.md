@@ -15,6 +15,25 @@ next release; add to that section as you land a change.
   later call sets a constant it starts from, or `reset_and_clear`. Redo calibrations,
   sensitivity and identifiability analyses that calibrate a state on these backends (#1154).
   The AADC gradient (`do_ad`) still refuses a calibrated state.
+- **null on a state starts it where the run starts it, as with no null line** (Q-0797). When a
+  state's initial value uses (directly or through a computed constant such as `x0 = a*b`) a
+  calibrated parameter, a constant params_to_change gives a value in
+  the experiment's first sub-experiment, or a python derivation's output, null on the state now
+  starts it from that value; it started at the value stored in the CellML, so the calibration
+  of that initial value had no effect in that experiment. These runs change: `x: [[null]]` with
+  `x_init` calibrated, given in params_to_change, or set by a python derivation. null in a later
+  sub-experiment on such a state carries it on from where the sub-experiment before ended (it
+  was refused), and a state whose initial value only a python derivation gives (no CellML value)
+  is no longer refused. null on any other state still starts it at its stored value, also after
+  an `offline_pre_time` warm-up or a `set_param_vals` call. This includes #1153's case: null on a
+  state beside a constant the protocol sets (`x_start`) now starts it at that constant's value.
+  Which starts a constant moves is read from the model's equations, not from its values: a start
+  that reads the constant directly or through computed constants moves with it (`x0 = a*b` moves
+  with `a` even while `b` is 0, and null then gives the same start as no line for x). On CVODE_libopencor, also without a null line, a constant moves the states whose
+  start uses it, whatever its name, as on the other backends; a constant named `x_init` that the
+  CellML does not use for x's start no longer moves x (CA-generated models always use it); after an
+  `offline_pre_time` warm-up a calibrated initial value keeps the warm-up's end state, and one
+  the protocol gives moves the state, as on the other backends (AADC: #1160).
 - **casadi_python calibrates a state from the value it is given.** A state in params_for_id
   started every experiment at its CellML initial value, so with `gradient_method: FD` its local
   sensitivity and cost gradient read 0, and `AD` refused the state. The state now starts at its
