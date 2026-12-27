@@ -70,3 +70,25 @@ def test_a_segment_shorter_than_dt_is_integrated(resources_dir):
     np.testing.assert_allclose(t, [1.1, 1.4])
     dx_dk = np.asarray(helper.get_sensitivities(['main/x'], ['main/k'])['main/x']['main/k'])
     np.testing.assert_allclose(dx_dk.ravel(), -t * x, rtol=1e-5)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize('start', [2.3e4 + 0.4321, 3.7e5 + 0.5678, 6.1e7 + 0.9012])
+def test_a_segment_at_a_large_protocol_time_logs_its_end(helper, start):
+    """#1133: at protocol times of 1e4 s and more, shifting the cumulative output times onto
+    Myokit's clock rounded the last one past the end of the integration, so a segment returned
+    one output too few and the next one started a dt early. Each of these segments of 5 to 40 dt
+    now logs all its outputs, and the next starts at the end of the one before."""
+    dt = 0.001
+    helper.update_times(dt, 0.0, dt, 0.0)
+    rng = np.random.default_rng(1)
+    for _ in range(20):
+        helper.reset_states()
+        a, b = int(rng.integers(5, 40)) * dt, int(rng.integers(5, 40)) * dt
+        helper.update_times(dt, start, a, 0.0)
+        assert helper.run()
+        t, x = _x(helper)
+        assert len(x) == len(helper.tSim) == int(a / dt) + 1
+        helper.update_times(dt, start + a, b, 0.0)
+        assert helper.run()
+        np.testing.assert_allclose(_x(helper)[1][0], x[0] * np.exp(-K * a), rtol=1e-6)

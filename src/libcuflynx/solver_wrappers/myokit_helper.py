@@ -794,9 +794,11 @@ class SimulationHelper(ExperimentTimeMixin):
                 f"  log_times passed to Myokit.run (aligned to sim time after reset+pre): "
                 f"length={pl.size}, min={float(pl.min())!r}, max={float(pl.max())!r}"
             )
-        lines.append(
-            f"  duration passed to Simulation.run(): {self.sim_time + 1e-12!r} (sim_time + eps)"
-        )
+        iv = getattr(self, "_last_integration_interval", None)
+        if iv is not None:
+            lines.append(
+                f"  duration passed to Simulation.run(): {iv[1] - iv[0]!r} (sim_time + eps)"
+            )
         if self.last_log is not None:
             time_key = None
             try:
@@ -974,10 +976,8 @@ class SimulationHelper(ExperimentTimeMixin):
             log = self._make_log()
             # Use explicit log times so the end-point is included.
             start_time = self.simulation.time()
-            eps = self.dt * 1e-9 # run for eps after the end time to make sure the final requested log point is emitted.
-            # Logical output grid on the cumulative protocol timeline
-            logical_log_times = np.asarray(self.tSim, dtype=float) - float(self.pre_time)
-            if logical_log_times.size == 0:
+            n_log = np.asarray(self.tSim).size
+            if n_log == 0:
                 self._last_log_times_passed_to_myokit = None
                 raise RuntimeError(
                     "Cannot run Myokit simulation: no sampling instants (log_times is empty).\n"
@@ -986,15 +986,20 @@ class SimulationHelper(ExperimentTimeMixin):
                     + self._describe_myokit_log_configuration()
                 )
             # update_times() calls simulation.reset(), so Myokit's clock starts at t=0 for every
-            # segment. pre() advances to t==pre_time. Requested sampling instants must be
-            # shifted from cumulative protocol times to simulator-absolute times.
+            # segment and the warm-up advances it to pre_time. The sampling instants are built on
+            # that clock, not shifted from the cumulative protocol times in tSim: at a protocol
+            # time of 1e4 s a float step is ~2e-12 s, so the shift would leave the last instant
+            # past the end of the integration and Myokit would drop it (#1133).
             run_t0 = float(self.simulation.time())
-            log_times = logical_log_times + (run_t0 - float(logical_log_times.flat[0]))
+            log_times = run_t0 + np.linspace(0.0, float(self.sim_time), n_log)
+            # Run for eps past the end so the final instant is emitted: at least a few float
+            # steps of the end time, however small dt is.
+            eps = max(self.dt * 1e-9, 8 * float(np.spacing(log_times[-1])))
             self._last_log_times_passed_to_myokit = np.asarray(log_times, dtype=float).copy()
             duration = float(self.sim_time) + eps
             self._last_integration_interval = (run_t0, run_t0 + duration)
             run_out = self.simulation.run(
-                self.sim_time+eps,
+                duration,
                 log=log,
                 log_times=log_times,
             )
