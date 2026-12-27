@@ -7,6 +7,11 @@ next release; add to that section as you land a change.
 
 ### Results that change
 
+- **casadi_python's AD cost follows an `offline_pre_time` added or removed with
+  `set_protocol_info`** after a cost was evaluated. The symbolic graph built before kept its
+  old start, so `get_cost_ca` and the AD gradient were wrong with no warning while
+  `get_cost_from_params` was right. Calibrations and CUFLynx, which build a new engine per
+  step, were not affected; a script that reused an engine and changed its warm-up was (#1169).
 - **casadi_python calibrates a state from the value it is given.** A state in params_for_id
   started every experiment at its CellML initial value, so with `gradient_method: FD` its local
   sensitivity and cost gradient read 0, and `AD` refused the state. The state now starts at its

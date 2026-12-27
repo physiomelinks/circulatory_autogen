@@ -85,6 +85,7 @@ def content_hash(obj):
 
 from libcuflynx.parsers.PrimitiveParsers import (expand_modifier_param_vals,
                                       modifier_weights_by_index, param_entry_labels)
+from libcuflynx.protocol_runners.offline_warm_up import warm_up_inputs
 from libcuflynx.solver_wrappers.param_grouping import pair_names_with_values
 
 
@@ -95,11 +96,12 @@ def functions_cache_key(pid, param_names, get_all_series):
     The free parameters enter the graph symbolically, so the key deliberately does NOT
     include their numeric values. Everything else does, because get_cost_and_obs_from_params
     bakes it into the SX graph as literal constants: the ground truth, the standard
-    deviations, the per-experiment/sub weights, the cost type, and the params_to_change
-    protocol values. Those are all reachable through public setters (set_ground_truth_data,
-    set_obs_info, set_protocol_info) and by direct mutation of obs_info, so without them in
-    the key a flow that re-points the data -- `set_ground_truth_data(A); run();
-    set_ground_truth_data(B); run()`, a staged re-calibration, MCMC after calibration --
+    deviations, the per-experiment/sub weights, the cost type, the params_to_change
+    protocol values and the offline warm-up. Those are all reachable through public setters
+    (set_ground_truth_data, set_obs_info, set_protocol_info) and by direct mutation of
+    obs_info, so without them in the key a flow that re-points the data --
+    `set_ground_truth_data(A); run(); set_ground_truth_data(B); run()`, a staged
+    re-calibration, MCMC after calibration --
     would hit the cache and silently keep optimising against the *previous* data while
     reporting a plausible converged cost. Hashing them here rather than clearing the key in
     each setter also covers in-place mutation, which no setter can intercept.
@@ -124,6 +126,9 @@ def functions_cache_key(pid, param_names, get_all_series):
         proto.get('scaled_weight_const_from_exp_sub'),
         proto.get('scaled_weight_series_from_exp_sub'),
         proto.get('params_to_change'),
+        # a warm-up makes the graph start from the states, not from the constants they are
+        # computed from: one added or taken away by set_protocol_info rebuilds it
+        warm_up_inputs(proto),
     ])
     return (pnames, bool(get_all_series), float(pid.dt),
             repr(proto.get('sim_times')), repr(proto.get('pre_times')),
