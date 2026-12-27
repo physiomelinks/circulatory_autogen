@@ -2691,21 +2691,22 @@ def test_solve_ivp_runs_segments_shorter_than_dt_or_not_divided_by_it_on_myokits
 @pytest.mark.solver
 @pytest.mark.parametrize("solver, method", [("casadi_integrator", "cvodes"),
                                             ("casadi_integrator", "rk"),
-                                            ("BE_batched_c", None)])
+                                            ("BE_batched_c", None),
+                                            ("CVODES_batched_c", None)])
 def test_a_segment_shorter_than_dt_is_integrated(tmp_path, solver, method):
-    """#1132: segments of 1.0, 0.1 and 0.3 s at dt 0.25 (x' = -0.5 x, x(0) = 1). The 0.1 s one
+    """#1132 (and CVODES_batched_c): segments of 1.0, 0.1 and 0.3 s at dt 0.25 (x' = -0.5 x, x(0) = 1). The 0.1 s one
     has one output, at its start, as on CVODE_myokit, and the next segment started from there
     instead of its end (x 11 % off). Every output now follows exp(-0.5 t), on CVODE_myokit's
     output times, and the run ends at the last stop time."""
     cellml_path = os.path.join(os.path.dirname(__file__), "test_inputs", "resources",
                                "initial_value_chain.cellml")
     dt, segments = 0.25, [(0.0, 1.0), (1.0, 0.1), (1.1, 0.3)]
-    if solver == "BE_batched_c":
+    if solver.endswith("batched_c"):
         helper = get_simulation_helper(model_path=cellml_path, model_type="cellml", solver=solver,
                                        dt=dt, sim_time=1.0,
                                        solver_info={"rtol": 1e-9, "atol": 1e-12,
                                                     "MaximumStep": 1e-4})
-        rel = 1e-4   # backward Euler at steps of at most 1e-4 s
+        rel = 1e-4   # backward Euler (BE_batched_c) at steps of at most 1e-4 s
     else:
         python_path = PythonGenerator(cellml_path, output_dir=str(tmp_path),
                                       module_name="initial_value_chain_ca",
