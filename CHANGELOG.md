@@ -7,6 +7,13 @@ next release; add to that section as you land a change.
 
 ### Results that change
 
+- **A state started from a variable in other units starts from the converted value** on
+  casadi_python, solve_ivp, AADC, BE_batched_c and CVODES_batched_c, and on CVODE_myokit when
+  the variable is used only as that start: `x` in mm with `initial_value="L0"`, where `L0` maps
+  to `L = 0.002` metre, started at 0.002 instead of 2 (libCellML 0.7.2 and Myokit leave the
+  factor out). CVODE_libopencor was right. Such a start is now a computed constant `x_start` in
+  the state's units, so setting or calibrating `L` moves it too. No CellML file in CA or
+  physiome-modules has such a start; redo results of a model of your own that has one (#1163).
 - **casadi_python calibrates a state from the value it is given.** A state in params_for_id
   started every experiment at its CellML initial value, so with `gradient_method: FD` its local
   sensitivity and cost gradient read 0, and `AD` refused the state. The state now starts at its

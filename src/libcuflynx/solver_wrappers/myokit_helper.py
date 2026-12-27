@@ -674,6 +674,7 @@ class SimulationHelper(ExperimentTimeMixin):
 
             # Flatten the model to resolve all imports and connections
             flat_model = cellml.flatten_model(model, importer)
+            cellml.scale_state_starts(flat_model)
             self._last_flat_model = flat_model
 
             # Print the flattened model to string

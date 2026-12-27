@@ -3,7 +3,7 @@ import re
 
 try:
     from libcellml import Analyser, AnalyserModel, AnalyserExternalVariable, Component, Generator, GeneratorProfile, \
-                          Parser, Importer, Model, Printer, Validator, versionString
+                          Parser, Importer, Model, Printer, Units, Validator, Variable, versionString
     LIBCELLML_available = True
 except ImportError as e:
     print("Error -> ", e)
@@ -78,6 +78,48 @@ def resolve_imports(model, base_dir, strict_mode):
 def flatten_model(model, importer):
     flat_model = importer.flattenModel(model)
     return flat_model
+
+def _equivalence_set(variable):
+    seen, todo = {}, [variable]
+    while todo:
+        v = todo.pop()
+        key = (v.parent().name(), v.name())
+        if key not in seen:
+            seen[key] = v
+            todo.extend(v.equivalentVariable(i) for i in range(v.equivalentVariableCount()))
+    return seen.values()
+
+
+def scale_state_starts(flat_model):
+    """Start each variable whose initial value names a variable in other units from a computed
+    constant in its own units, so the analyser scales the start.
+
+    libCellML 0.7.2 and Myokit start such a state from the connected variable's value with no unit
+    conversion (L = 0.002 metre mapped to L0 in mm gives x(0) = 0.002, not 2 mm). The added
+    ``<name>_start`` equals the named variable, which the analyser converts like any equation.
+    Returns the names of the variables changed."""
+    changed = []
+    for c in range(flat_model.componentCount()):
+        comp = flat_model.component(c)
+        for v in range(comp.variableCount()):
+            var = comp.variable(v)
+            ref = comp.variable(var.initialValue()) if var.initialValue() else None
+            if ref is None or ref is var:
+                continue
+            if all(Units.scalingFactor(var.units(), e.units()) == 1.0 for e in _equivalence_set(ref)):
+                continue
+            name = f'{var.name()}_start'
+            while comp.variable(name) is not None:
+                name += '_'
+            start = Variable(name)
+            start.setUnits(var.units())
+            comp.addVariable(start)
+            comp.appendMath('<math xmlns="http://www.w3.org/1998/Math/MathML"><apply><eq/>'
+                            f'<ci>{name}</ci><ci>{ref.name()}</ci></apply></math>')
+            var.setInitialValue(name)
+            changed.append(f'{comp.name()}.{var.name()}')
+    return changed
+
 
 def get_analysed_model(analyser):
     """The AnalyserModel produced by analyser.analyseModel(...)."""
