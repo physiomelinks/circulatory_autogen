@@ -1084,6 +1084,21 @@ def test_store_input_keeps_each_saved_content_in_its_own_dated_folder(tmp_path, 
     assert [v['kind'] for v in cuflynx_study.read_index(work)] == ['obs_data', 'obs_data']
 
 
+def test_the_input_stored_last_is_the_latest_within_one_clock_tick(tmp_path, monkeypatch):
+    """Storing A, then B, then A again, all at one clock reading: A is the latest (#1158)."""
+    class Frozen(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 10, 31, 9, 0, 0)
+    monkeypatch.setattr(cuflynx_study, 'datetime', Frozen)
+    work = tmp_path / 'work'
+    a = cuflynx_study.store_input(work, 'obs_data', b'{"a": 1}', 'demo_obs_data.json')
+    b = cuflynx_study.store_input(work, 'obs_data', b'{"a": 2}', 'demo_obs_data.json')
+    assert cuflynx_study.latest_input(work, 'obs_data', 'demo_obs_data.json') == str(work / b)
+    assert cuflynx_study.store_input(work, 'obs_data', b'{"a": 1}', 'demo_obs_data.json') == a
+    assert cuflynx_study.latest_input(work, 'obs_data', 'demo_obs_data.json') == str(work / a)
+
+
 def test_store_input_takes_a_file_a_renamed_file_or_a_folder(tmp_path, clock):
     work = tmp_path / 'work'
     source = tmp_path / 'src'

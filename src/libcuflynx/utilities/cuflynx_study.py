@@ -141,7 +141,7 @@ import tempfile
 import threading
 import xml.etree.ElementTree as ET
 import zipfile
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 import yaml
 
@@ -723,12 +723,22 @@ def store_input(working_dir, kind, source, name=None):
             versions = read_index(root)
             version = _version_holding(versions, root, stored)
             if version is not None:
-                version['stored'] = datetime.now().isoformat()
+                version['stored'] = _later_than_stored(versions)
                 _write_index(root, versions)
     finally:
         if staging:
             shutil.rmtree(staging, ignore_errors=True)
     return _slashes(os.path.relpath(stored, given))
+
+
+def _later_than_stored(versions):
+    """Now as an ISO time, or one microsecond past the latest ``stored`` of ``versions`` when the
+    clock has not passed it, so the input stored last is the latest even within one clock tick."""
+    now = datetime.now()
+    stored = [datetime.fromisoformat(v['stored']) for v in versions if v.get('stored')]
+    if stored and now <= max(stored):
+        now = max(stored) + timedelta(microseconds=1)
+    return now.isoformat()
 
 
 def latest_input(working_dir, kind, name=None):
