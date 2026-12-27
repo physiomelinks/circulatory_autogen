@@ -13,6 +13,7 @@ from libcuflynx.protocol_runners.protocol_runner instead.
 import numpy as np
 
 from libcuflynx.protocol_runners.offline_warm_up import apply_offline_pre_time, warm_up_inputs
+from libcuflynx.errors import CAInputError
 from libcuflynx.solver_wrappers.param_grouping import pair_names_with_values
 
 
@@ -51,6 +52,26 @@ def model_values(sim_helper, keys, id_param_names=None, id_param_vals=None):
         for k in keys:
             vals[k] = calibrated.get(variable_of(sim_helper, k), vals[k])
     return vals
+
+
+def refuse_nulls_without_value(sim_helper, keys, id_param_names=None, id_param_vals=None):
+    """Raise CAInputError for each of ``keys`` (given null, the model's value) whose variable has
+    no value in the CellML (``sim_helper.has_no_value``), unless a calibrated parameter in
+    ``id_param_names`` or a python derivation gives it one: null would run it as 0."""
+    has_no_value = getattr(sim_helper, 'has_no_value', None)
+    if has_no_value is None:
+        return
+    calibrated = (values_by_variable(sim_helper, id_param_names, id_param_vals)
+                  if id_param_names is not None and id_param_vals is not None else {})
+    runtime = getattr(sim_helper, 'python_derivations', None)
+    missing = [k for k in keys if has_no_value(k) and variable_of(sim_helper, k) not in calibrated
+               and not (runtime is not None and runtime.key(k) in runtime.outputs)]
+    if missing:
+        raise CAInputError(
+            f'params_to_change gives null (the model\'s value) to {", ".join(missing)}, but the '
+            'CellML model gives it no value (no initial_value and no equation). Give it an '
+            'initial_value or an equation in the CellML, or a number or a trace in '
+            'params_to_change; it would run as 0.')
 
 
 def protocol_values(params_to_change, exp_idx, sub_idx, null_values):
@@ -225,6 +246,7 @@ class ProtocolExecutor:
 
             null_values = {}
             if nulls:
+                refuse_nulls_without_value(self.sim_helper, nulls, id_param_names, id_param_vals)
                 null_values = model_values(self.sim_helper, nulls, id_param_names, id_param_vals)
             if id_param_names is not None and id_param_vals is not None:
                 self.sim_helper.set_param_vals(id_param_names, id_param_vals)

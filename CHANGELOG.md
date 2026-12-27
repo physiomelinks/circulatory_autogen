@@ -37,6 +37,10 @@ next release; add to that section as you land a change.
   runs. In a model with no state, an unset variable named `t` or `time` in units of time is the
   model's time (outputs that are functions of time); any other unset variable, in seconds too, is
   an input.
+- **A protocol that gives null (the model's value) to a variable with no value in the CellML is
+  refused** on CVODE_myokit, naming it, unless a calibrated parameter sets it. It ran the variable
+  as 0, with no error, past the check above. Before an `offline_pre_time` warm-up whose first value
+  is null, the variable is left unset, so the check above names it.
 - **CVODE_myokit carries a segment shorter than `dt` into the next one** (#1128). Such a segment
   logs only its start, and the next sub-experiment or experiment started from that start, not
   from where the integration ended: 0 to 1.0 s, 1.0 to 1.1 s, 1.1 to 1.4 s at `dt` 0.25 gave

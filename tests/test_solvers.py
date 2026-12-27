@@ -2413,6 +2413,48 @@ def test_myokit_runs_a_variable_with_no_value_that_the_protocol_drives():
     assert r == pytest.approx(12.0 / (3.0 + 3.0 * (t - t[0])))
 
 
+_NULL_NO_VALUE = r"params_to_change gives null \(the model's value\) to c/Q, but the CellML model"
+
+
+@pytest.mark.solver
+@pytest.mark.parametrize("q, sim_times, offline_pre_time, message", [
+    ([["q", None]], [[1.0, 0.5]], None, _NULL_NO_VALUE),
+    ([["q"], [None]], [[1.0], [0.5]], None, _NULL_NO_VALUE),
+    ([[None], ["q"]], [[1.0], [0.5]], None, _NULL_NO_VALUE),
+    # the offline warm-up holds experiment 0's first value, null here: Q stays unset
+    ([[None], ["q"]], [[1.0], [0.5]], 0.5,
+     r"no value .*: c\.Q, used by .*drive it with a protocol trace"),
+])
+def test_myokit_protocol_refuses_null_for_a_variable_with_no_value(q, sim_times,
+                                                                  offline_pre_time, message):
+    """null in params_to_change is the model's value; for Q, which has none in the CellML, a
+    protocol run is refused rather than running Q as 0 (R = P/Q = inf)."""
+    from libcuflynx.errors import CAInputError
+    from libcuflynx.protocol_runners.protocol_runner import ProtocolRunner
+    path = os.path.join(os.path.dirname(__file__), "test_inputs", "derivations", "derivations",
+                        "state_undefined_input.cellml")
+    info = {"pre_times": [0.0] * len(sim_times), "sim_times": sim_times,
+            "params_to_change": {"c/Q": q},
+            "protocol_traces": {"q": {"t": [0.0, 1.0], "values": [3.0, 6.0]}}}
+    if offline_pre_time:
+        info["offline_pre_time"] = offline_pre_time
+    runner = ProtocolRunner(path, inp_data_dict={"dt": 0.1, "solver_info": {"MaximumStep": 0.01}})
+    with pytest.raises(CAInputError, match=message):
+        runner.run_protocols(path, info)
+
+
+@pytest.mark.solver
+def test_a_calibrated_parameter_gives_null_a_value_for_a_variable_with_no_value():
+    """null stands for the calibrated value of a calibrated parameter, so a variable with no
+    value in the CellML that calibration sets is not refused; uncalibrated, it is."""
+    from libcuflynx.errors import CAInputError
+    from libcuflynx.protocol_runners.protocol_executor import refuse_nulls_without_value
+    sim = _derivation_model_helper("state_undefined_input")
+    refuse_nulls_without_value(sim, ["c/Q"], [["c/Q"]], [4.0])
+    with pytest.raises(CAInputError, match=_NULL_NO_VALUE):
+        refuse_nulls_without_value(sim, ["c/Q"], [["c/P"]], [12.0])
+
+
 @pytest.mark.solver
 def test_myokit_runs_an_algebraic_model_with_an_unused_input_before_its_time():
     """An unset variable in seconds that nothing uses, declared before the model's time: the

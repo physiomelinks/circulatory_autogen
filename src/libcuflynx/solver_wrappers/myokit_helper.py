@@ -922,6 +922,11 @@ class SimulationHelper(ExperimentTimeMixin):
             + f'. Give each an initial_value or an equation in the CellML, or {remedy}; Myokit '
             'would run it as 0.')
 
+    def has_no_value(self, name):
+        """Whether the variable ``name`` is used but has no value in the CellML (see
+        variables_without_value), so the model's value for it is none."""
+        return self._resolve_name(name)[1] in self._unset_inputs
+
     def run(self):
         self._refuse_unset_inputs()
         try:
@@ -1037,6 +1042,8 @@ class SimulationHelper(ExperimentTimeMixin):
         # Traced inputs hold experiment 0's first value; set_protocol_info binds them.
         for name, value in first_traced_values(self.protocol_info).items():
             if value is None:  # null is the model's value
+                if self.has_no_value(name):
+                    continue    # left unset: _refuse_unset_inputs names it
                 value = self.get_default_param_vals([name])[0]
             self._set_trace_protocol(self._resolve_name(name)[1], myokit.TimeSeriesProtocol(
                 [0.0, offline_pre_time], [value, value]))
