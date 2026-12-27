@@ -245,6 +245,12 @@ class SimulationHelper:
         kind, key = VariableNameResolver.resolve_key(name, indices.items())
         return kind, None if kind is None else indices[kind][key]
 
+    def states_initialised_by(self, names):
+        """The states (as ``_resolve_name`` gives them) that ``set_param_vals`` moves when it
+        sets any of the constants ``names``: those initialised to one of them."""
+        given = {idx for kind, idx in map(self._resolve_name, names) if kind == 'var'}
+        return {('state', i) for i, ref in enumerate(self.state_init_ref) if ref in given}
+
     def _index(self, name):
         kind, index = self._resolve_name(name)
         if kind is None:

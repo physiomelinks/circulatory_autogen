@@ -381,6 +381,13 @@ class SimulationHelper(ExperimentTimeMixin):
         self._refresh_computed_constants(keep_vars=set_vars,
                                          keep_states=set_states if change_states else None)
 
+    def states_initialised_by(self, names):
+        """The states (as ``_resolve_name`` gives them) that ``set_param_vals`` moves when it
+        sets any of the constants ``names``."""
+        found = (self.init_state_index(idx) for kind, idx in map(self._resolve_name, names)
+                 if kind == 'var')
+        return {('state', s) for s in found if s is not None}
+
     def init_state_index(self, var_idx):
         """The state a ``<state>_init`` constant initialises, or None.
 

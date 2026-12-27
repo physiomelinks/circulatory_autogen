@@ -45,6 +45,14 @@ class ExperimentTimeMixin:
                 self.default_state_inits[state_idx] = float(val)
         return moved
 
+    def states_initialised_by(self, names):
+        """The states (as ``_resolve_name`` gives them) that ``set_param_vals`` moves when it
+        sets any of the constants ``names``: those the model initialises from one of them."""
+        if self._initial_value_links is None:
+            self._initial_value_links = initial_value_links(self.model)
+        given = {idx for kind, idx in map(self._resolve_name, names) if kind == 'var'}
+        return {('state', s) for s, v in self._initial_value_links.items() if v in given}
+
     def has_offline_default_state(self):
         """Whether reset_states() returns to an offline warm-up's end state."""
         return self._pre_offline_state_inits is not None

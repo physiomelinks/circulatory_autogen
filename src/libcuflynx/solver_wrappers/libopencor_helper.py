@@ -479,6 +479,13 @@ class SimulationHelper(ExperimentTimeMixin):
                     self._carried_state.pop(state, None)
         self._initial_values = None
 
+    def states_initialised_by(self, names):
+        """The states (as ``_resolve_name`` gives them) that ``set_param_vals`` moves when it
+        sets any of the constants ``names``."""
+        found = (self._state_for_init_constant(resolved)
+                 for kind, resolved in map(self._resolve_name, names) if kind == 'const')
+        return {('state', s) for s in found if s is not None}
+
     def _state_for_init_constant(self, name):
         """The state ``<component>/<x>`` that a ``<component>/<x>_init`` constant initialises."""
         component, variable = _split_name(name)
