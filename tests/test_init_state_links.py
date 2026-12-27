@@ -93,14 +93,14 @@ def test_an_initial_value_constant_moves_its_state_whatever_its_name(tmp_path, b
 
 @pytest.mark.integration
 @pytest.mark.parametrize("state_value", [4.0, None], ids=["set", "null"])
-@pytest.mark.parametrize("state,constant,loaded", [("m/x", "m/x_start", 2.0),
-                                                   ("m/y", "m/y_init", 3.0)])
+@pytest.mark.parametrize("state,constant", [("m/x", "m/x_start"), ("m/y", "m/y_init")])
 @pytest.mark.parametrize("backend", [
     "aadc_python", "casadi_python", "python", "CVODE_myokit",
     pytest.param("CVODE_libopencor", marks=pytest.mark.need_libopencor)])
 def test_a_protocol_starts_a_state_at_its_own_entry_in_either_order(
-        tmp_path, backend, state, constant, loaded, state_value):
-    """An entry for a state wins over its constant's (#966); null is the value as loaded."""
+        tmp_path, backend, state, constant, state_value):
+    """An entry for a state wins over its constant's (#966); null is the start the run gives
+    it, its constant's 5 (Q-0797)."""
     from libcuflynx.protocol_runners.protocol_executor import ProtocolExecutor
     entries = {state: [[state_value]], constant: [[5.0]]}
     for keys in ([state, constant], [constant, state]):
@@ -113,7 +113,7 @@ def test_a_protocol_starts_a_state_at_its_own_entry_in_either_order(
             protocol, result_variables=[state])
         assert ok
         assert np.ravel(results[0, 0][0])[0] == pytest.approx(
-            loaded if state_value is None else state_value)
+            5.0 if state_value is None else state_value)
 
 
 @pytest.mark.integration
@@ -333,11 +333,11 @@ def test_a_null_constant_starts_its_states_at_the_calibrated_value_after_a_warm_
                                           ("casadi_integrator", True)])
 def test_a_state_set_beside_its_constant_keeps_its_own_value(
         tmp_path, solver, do_ad, keys, x_value, offline_pre_time):
-    """x starts at 7, or at the model's 2 for null, whatever the order (#966), and w at its
-    constant's 5, warmed up or not."""
+    """x starts at 7, or for null at the 5 the protocol gives its constant x0 (Q-0797),
+    whatever the order (#966), and w at its constant's 5, warmed up or not."""
     entries = {"tank/x": [[x_value]], "tank/x0": [[5.0]]}
     decay = np.exp(-np.linspace(0.0, 1.0, 101))
-    y = (x_value or 2.0) * decay + 2.5 + 2.5 * decay
+    y = (x_value or 5.0) * decay + 2.5 + 2.5 * decay
     engine = _engine(tmp_path, solver, [y.mean()], do_ad=do_ad, sim_times=[1.0],
                      params_to_change={key: entries[key] for key in keys},
                      offline_pre_time=offline_pre_time)

@@ -307,13 +307,27 @@ CELLML_X_INIT = CELLML.replace(
     '<variable name="x" units="dimensionless" initial_value="x_init"/>')
 
 
-@pytest.mark.parametrize('backend', list(MODEL_TYPE))
-def test_null_on_a_state_is_its_loaded_value_whatever_its_initial_constant_was_set_to(
-        backend, tmp_path):
-    """x_init written as 5 by a script, by an earlier run, passed to the run, and by the
-    experiment before in the same protocol: null on x is 2 each time."""
-    _skip_unless_available(backend)
+def _run_protocol_means(engine, params_to_change, sim_times, **ids):
+    """mean(y) of each sub-experiment of one experiment run with ``params_to_change``."""
     from libcuflynx.protocol_runners.protocol_executor import ProtocolExecutor
+    protocol = {**engine.protocol_info, 'pre_times': [0.0] * len(sim_times),
+                'sim_times': sim_times, 'num_experiments': len(sim_times),
+                'num_sub_total': sum(map(len, sim_times)),
+                'num_sub_per_exp': [len(t) for t in sim_times],
+                'params_to_change': params_to_change}
+    with contextlib.redirect_stdout(io.StringIO()):
+        ok, by_sub, _, _ = ProtocolExecutor(engine.sim_helper).run_protocol(
+            protocol, result_variables=['tank/y'], **ids)
+    assert ok
+    return [np.mean(by_sub[e, s][0]) for e, t in enumerate(sim_times) for s in range(len(t))]
+
+
+@pytest.mark.parametrize('backend', list(MODEL_TYPE))
+def test_null_on_a_state_is_the_start_the_run_gives_it(backend, tmp_path):
+    """x(0) = x_init, 2 in the model. null on x is the start the run gives x, as with no null
+    line: x_init calibrated, or given in params_to_change, at 5 starts x at 5; x_init written as
+    5 by a script or by an earlier run is not part of the run, so x starts at 2 (Q-0797)."""
+    _skip_unless_available(backend)
     engine = _engine(tmp_path, backend, ptc={}, sim_times=[[1.0]], values={(0, 0): 1.0},
                      cellml_text=CELLML_X_INIT)
     loaded = pytest.approx(_run_mean(engine, 2.0, 'tank/x'), rel=1e-6)
@@ -321,18 +335,277 @@ def test_null_on_a_state_is_its_loaded_value_whatever_its_initial_constant_was_s
     assert changed > _run_mean(engine, 2.0, 'tank/x') + 0.5
     assert _run_mean(engine, None, 'tank/x') == loaded
     assert _run_mean(engine, None, 'tank/x', id_param_names=['tank/x_init'],
-                     id_param_vals=[5.0]) == loaded
+                     id_param_vals=[5.0]) == pytest.approx(changed, rel=1e-6)
     engine.sim_helper.set_param_vals(['tank/x_init'], [5.0])
     assert _run_mean(engine, None, 'tank/x') == loaded
+    assert _run_protocol_means(
+        engine, {'tank/x_init': [[5.0], [None]], 'tank/x': [[None], [None]]},
+        [[1.0], [1.0]]) == [pytest.approx(changed, rel=1e-6), loaded]
 
-    protocol = {**engine.protocol_info, 'pre_times': [0.0] * 2, 'sim_times': [[1.0]] * 2,
-                'num_experiments': 2, 'num_sub_total': 2, 'num_sub_per_exp': [1, 1],
-                'params_to_change': {'tank/x_init': [[5.0], [None]], 'tank/x': [[None], [None]]}}
+
+# x(0) is the computed constant x0 = b*c, 2 as loaded
+CELLML_X_COMPUTED = CELLML_X_INIT.replace(
+    '<variable name="x_init" units="dimensionless" initial_value="2"/>',
+    '<variable name="b" units="dimensionless" initial_value="1"/>'
+    '<variable name="c" units="dimensionless" initial_value="2"/>'
+    '<variable name="x_init" units="dimensionless"/>').replace(
+    '<math xmlns="' + M + '">',
+    '<math xmlns="' + M + '"><apply><eq/><ci>x_init</ci>'
+    '<apply><times/><ci>b</ci><ci>c</ci></apply></apply>')
+
+
+@pytest.mark.parametrize('backend', list(MODEL_TYPE))
+def test_null_on_a_state_computed_from_a_calibrated_constant_is_the_runs_start(backend, tmp_path):
+    """x(0) = x0 = b*c, 2 in the model. b calibrated, or given in params_to_change, at 2.5
+    starts x at 5 without a line for x; null on x starts it there too (Q-0797)."""
+    _skip_unless_available(backend)
+    engine = _engine(tmp_path, backend, ptc={}, sim_times=[[1.0]], values={(0, 0): 1.0},
+                     cellml_text=CELLML_X_COMPUTED)
+    loaded = _run_mean(engine, 2.0, 'tank/x')
+    changed = _run_mean(engine, 5.0, 'tank/x')
+    assert changed > loaded + 0.5
+    assert _run_mean(engine, 2.5, 'tank/b') == pytest.approx(changed, rel=1e-6)
+    assert _run_mean(engine, None, 'tank/x', id_param_names=['tank/b'],
+                     id_param_vals=[2.5]) == pytest.approx(changed, rel=1e-6)
+    assert _run_protocol_means(engine, {'tank/b': [[2.5]], 'tank/x': [[None]]},
+                               [[1.0]]) == [pytest.approx(changed, rel=1e-6)]
+
+
+# x(0) = x_init stored at -2, where an affine probe v -> 1.5*v + 1 stands still
+CELLML_X_INIT_FIXED_POINT = CELLML_X_INIT.replace(
+    '<variable name="x_init" units="dimensionless" initial_value="2"/>',
+    '<variable name="x_init" units="dimensionless" initial_value="-2"/>')
+
+# x(0) is the computed constant x0 = b/c, 1 as loaded with b = c = 1
+CELLML_X_RATIO = CELLML_X_COMPUTED.replace(
+    '<variable name="c" units="dimensionless" initial_value="2"/>',
+    '<variable name="c" units="dimensionless" initial_value="1"/>').replace(
+    '<apply><times/><ci>b</ci><ci>c</ci></apply>', '<apply><divide/><ci>b</ci><ci>c</ci></apply>')
+
+# x(0) is the computed constant x0 = b*c, 0 as loaded with b = c = 0
+CELLML_X_PRODUCT_AT_0 = CELLML_X_COMPUTED.replace(
+    '"b" units="dimensionless" initial_value="1"', '"b" units="dimensionless" initial_value="0"'
+    ).replace('"c" units="dimensionless" initial_value="2"', '"c" units="dimensionless" initial_value="0"')
+
+
+@pytest.mark.parametrize('model', ['x_init stored at -2', 'x0 = b/c, b = c = 1',
+                                   'x0 = b*c, b = c = 0'])
+@pytest.mark.parametrize('backend', list(MODEL_TYPE))
+def test_null_finds_a_calibrated_start_whatever_its_stored_values(backend, model, tmp_path):
+    """null on x is the start the calibrated constants give x, whatever values they are stored
+    at: x_init = -2, where moving each constant by the same affine map leaves it put;
+    b = c = 1, where moving both by one map leaves b/c at 1; and b = c = 0, where moving either
+    alone leaves b*c at 0 (#1157)."""
+    _skip_unless_available(backend)
+    cellml, names, vals, x_stored, x_changed = {
+        'x_init stored at -2': (CELLML_X_INIT_FIXED_POINT, ['tank/x_init'], [5.0], -2.0, 5.0),
+        'x0 = b/c, b = c = 1': (CELLML_X_RATIO, ['tank/b', 'tank/c'], [6.0, 2.0], 1.0, 3.0),
+        'x0 = b*c, b = c = 0': (CELLML_X_PRODUCT_AT_0, ['tank/b', 'tank/c'], [2.5, 2.0], 0.0, 5.0),
+    }[model]
+    engine = _engine(tmp_path, backend, ptc={}, sim_times=[[1.0]], values={(0, 0): 1.0},
+                     cellml_text=cellml)
+    stored, changed = _run_mean(engine, x_stored, 'tank/x'), _run_mean(engine, x_changed, 'tank/x')
+    assert abs(changed - stored) > 0.5
+    assert _run_mean(engine, None, 'tank/x', id_param_names=names,
+                     id_param_vals=vals) == pytest.approx(changed, rel=1e-6)
+    assert _run_protocol_means(
+        engine, {**{n: [[v]] for n, v in zip(names, vals)}, 'tank/x': [[None]]},
+        [[1.0]]) == [pytest.approx(changed, rel=1e-6)]
+
+
+def _x_init_is(expression, variables):
+    """CELLML_X_COMPUTED with x(0) = x_init = ``expression`` (MathML) of the constants
+    ``variables`` ({name: stored value}) in place of b and c."""
+    declared = ''.join(f'<variable name="{n}" units="dimensionless" initial_value="{v}"/>'
+                       for n, v in variables.items())
+    return CELLML_X_COMPUTED.replace(
+        '<variable name="b" units="dimensionless" initial_value="1"/>'
+        '<variable name="c" units="dimensionless" initial_value="2"/>', declared).replace(
+        '<apply><times/><ci>b</ci><ci>c</ci></apply>', expression)
+
+
+# dx/dt = ln(p) - 2 k x: p, 5 as loaded, is in the rate only
+CELLML_RATE_LN_P = CELLML.replace(
+    '<variable name="u" units="per_s" initial_value="1"/>',
+    '<variable name="u" units="per_s" initial_value="1"/>'
+    '<variable name="p" units="dimensionless" initial_value="5"/>').replace(
+    '<apply><minus/><ci>u</ci>', '<apply><minus/><apply><ln/><ci>p</ci></apply>')
+CELLML_X_LN_EXP = _x_init_is('<apply><plus/><apply><ln/><ci>b</ci></apply>'
+                             '<apply><exp/><ci>c</ci></apply></apply>', {'b': 1, 'c': 0})
+CELLML_X_MAX = _x_init_is('<apply><max/><ci>b</ci><cn cellml:units="dimensionless">100</cn>'
+                          '</apply>', {'b': 4})
+
+
+@pytest.mark.parametrize('model', ['dx/dt = ln(p) - 2kx', 'x0 = ln(b) + exp(c)',
+                                   'x0 = max(b, 100)'])
+@pytest.mark.parametrize('backend', list(MODEL_TYPE))
+def test_null_on_a_state_reads_its_start_from_the_equations(backend, model, tmp_path):
+    """null on x is the start the calibrated constants give x, read from the model's equations
+    with no evaluation at other values: p in the rate only (x starts at 2, ln(p) defined only
+    for p > 0), x0 = ln(b) + exp(c) (b at 3 starts x at 1 + ln 3) and x0 = max(b, 100), b
+    stored at 4, which moves only above 100 (b at 150 starts x at 150) (#1157)."""
+    _skip_unless_available(backend)
+    cellml, names, vals, x_start, x_stored = {
+        'dx/dt = ln(p) - 2kx': (CELLML_RATE_LN_P, ['tank/p'], [6.0], 2.0, 2.0),
+        'x0 = ln(b) + exp(c)': (CELLML_X_LN_EXP, ['tank/b'], [3.0], 1.0 + np.log(3.0), 1.0),
+        'x0 = max(b, 100)': (CELLML_X_MAX, ['tank/b'], [150.0], 150.0, 100.0),
+    }[model]
+    engine = _engine(tmp_path, backend, ptc={}, sim_times=[[1.0]], values={(0, 0): 1.0},
+                     cellml_text=cellml)
+    ids = {'id_param_names': names, 'id_param_vals': vals}
+    expected = _run_mean(engine, x_start, 'tank/x', **ids)
+    if x_start != x_stored:
+        assert abs(expected - _run_mean(engine, x_stored, 'tank/x', **ids)) > 0.5
+    assert _run_mean(engine, None, 'tank/x', **ids) == pytest.approx(expected, rel=1e-6)
+    assert _run_protocol_means(
+        engine, {**{n: [[v]] for n, v in zip(names, vals)}, 'tank/x': [[None]]},
+        [[1.0]]) == [pytest.approx(expected, rel=1e-6)]
+
+
+# x(0) = z, with z + z*z = b*m a nonlinear system of constants
+CELLML_X_NLA = CELLML.replace(
+    '<variable name="x" units="dimensionless" initial_value="2"/>',
+    '<variable name="m" units="dimensionless" initial_value="1"/>'
+    '<variable name="b" units="dimensionless" initial_value="2"/>'
+    '<variable name="z" units="dimensionless"/>'
+    '<variable name="x" units="dimensionless" initial_value="z"/>').replace(
+    '<math xmlns="' + M + '">',
+    '<math xmlns="' + M + '"><apply><eq/><apply><plus/><ci>z</ci>'
+    '<apply><times/><ci>z</ci><ci>z</ci></apply></apply>'
+    '<apply><times/><ci>b</ci><ci>m</ci></apply></apply>')
+
+
+def test_the_equations_start_a_state_from_a_nonlinear_systems_constants():
+    """The dependence libOpenCOR's and the batched C solvers' set_param_vals read from libCellML's
+    analysis: x(0) = z, with z + z*z = b*m, moves with b and m and not with u. libOpenCOR
+    itself cannot load such a model (it stops on a state started from z) (#1157)."""
+    import libcellml as lc
+    from libcuflynx.solver_wrappers.computed_states import analyser_graph, states_moved
+    analyser = lc.Analyser()
+    analyser.analyseModel(lc.Parser(False).parseModel(CELLML_X_NLA))
+    assert analyser.issueCount() == 0
+    graph = analyser_graph(analyser.analyserModel(),
+                           lambda av: f'{av.variable().parent().name()}/{av.variable().name()}')
+    assert states_moved(graph, {'tank/b'}) == states_moved(graph, {'tank/m'}) == {'tank/x'}
+    assert states_moved(graph, {'tank/u'}) == states_moved(graph, {'tank/k'}) == set()
+    assert states_moved(graph, {'tank/b'}, cut={'tank/z'}) == set()
+
+
+def test_libopencor_moves_the_states_myokit_moves_for_every_constant_of_a_shipped_model():
+    """For every constant of the shipped (imported, then flattened) 3compartment model,
+    libOpenCOR's set_param_vals moves the states Myokit finds initialised from it; setting each
+    to its own value leaves the run as it was (#1157)."""
+    pytest.importorskip('libopencor')
+    from libcuflynx.solver_wrappers import get_simulation_helper
+    path = os.path.join(os.path.dirname(__file__), 'test_inputs', '3compartment_unflattened',
+                        '3compartment.cellml')
     with contextlib.redirect_stdout(io.StringIO()):
-        ok, by_sub, _, _ = ProtocolExecutor(engine.sim_helper).run_protocol(
-            protocol, result_variables=['tank/y'])
-    assert ok
-    assert [np.mean(by_sub[e, 0][0]) for e in (0, 1)] == [loaded, loaded]
+        loc = get_simulation_helper(solver='CVODE_libopencor', model_path=path, dt=0.01,
+                                    sim_time=0.1, pre_time=0.0)
+        myo = get_simulation_helper(solver='CVODE_myokit', model_path=path, dt=0.01,
+                                    sim_time=0.1, pre_time=0.0)
+    constants = loc._constants
+    moved = {c: {name.replace('/', '.') for _, name in loc.states_initialised_by([c])}
+             for c in constants}
+    assert moved == {c: {name for _, name in myo.states_initialised_by([c])} for c in constants}
+    assert any(moved.values())
+    states = loc._states
+    assert loc.run()
+    before = loc.get_results(states, flatten=True)
+    loc.reset_and_clear()
+    for c, value in zip(constants, loc.get_default_param_vals(constants)):
+        loc.set_param_vals([c], [value])
+    assert loc.run()
+    np.testing.assert_array_equal(loc.get_results(states, flatten=True), before)
+
+
+@pytest.mark.parametrize('backend', list(MODEL_TYPE))
+def test_a_calibrated_initial_value_keeps_an_offline_warm_ups_end_state(backend, tmp_path):
+    """After a warm-up, x_init calibrated at 5 leaves x at the warm-up's end state, as with
+    x_init not calibrated; x_init given by the protocol starts x at 5."""
+    _skip_unless_available(backend)
+    if backend == 'CVODES_batched_c':
+        pytest.skip(f'{backend} has no offline warm-up')
+    if backend == 'aadc_semi_implicit':
+        pytest.xfail('AADC starts x at the calibrated x_init after a warm-up (#1160)')
+    engine = _engine(tmp_path, backend, ptc={}, sim_times=[[1.0]], values={(0, 0): 1.0},
+                     cellml_text=CELLML_X_INIT)
+    cold = _run_mean(engine, 5.0, 'tank/x')
+    engine.sim_helper.run_offline_pre_and_set_default_state(0.7)
+    warm = _run_mean(engine, 1.0)
+    assert warm != pytest.approx(cold, rel=1e-3)
+    assert _run_mean(engine, 1.0, id_param_names=['tank/x_init'],
+                     id_param_vals=[5.0]) == pytest.approx(warm, rel=1e-6)
+    assert _run_mean(engine, 5.0, 'tank/x_init') == pytest.approx(cold, rel=1e-6)
+
+
+@pytest.mark.parametrize('first', [3.0, None])
+@pytest.mark.parametrize('backend', list(MODEL_TYPE))
+def test_null_on_a_state_the_run_starts_carries_it_on_in_a_later_sub_experiment(
+        backend, first, tmp_path):
+    """x_init calibrated to 3; x is 3 or null (so 3) in the first sub-experiment and null in the
+    second: the run is the one with no line for x, so the second runs on from where the first
+    ended, as the solver runs sub-experiments (it was refused)."""
+    _skip_unless_available(backend)
+    engine = _engine(tmp_path, backend, ptc={}, sim_times=[[1.0]], values={(0, 0): 1.0},
+                     cellml_text=CELLML_X_INIT)
+    ids = {'id_param_names': ['tank/x_init'], 'id_param_vals': [3.0]}
+    no_line = _run_protocol_means(engine, {'tank/u': [[1.0, 1.0]]}, [[1.0, 1.0]], **ids)
+    assert no_line[0] == pytest.approx(_run_mean(engine, 3.0, 'tank/x'), rel=1e-6)
+    assert _run_protocol_means(engine, {'tank/x': [[first, None]]}, [[1.0, 1.0]],
+                               **ids) == pytest.approx(no_line, rel=1e-6)
+
+
+def _toy_x_init_from_a_derivation(folder, backend, stored):
+    """derivation_toy's model, whose python derivation gives x_init = k q = 2 (x_init stored as
+    1, or with no value when not ``stored``), not tau."""
+    from derivation_toy import SOLVERS, toy_model
+    cellml = toy_model(folder, 'myokit', coupled=False)
+    if not stored:
+        text = open(cellml).read()
+        unset = text.replace('<variable name="x_init" units="dimensionless" initial_value="1"/>',
+                             '<variable name="x_init" units="dimensionless"/>')
+        assert unset != text
+        with open(cellml, 'w') as f:
+            f.write(unset)
+    path, model_type = cellml, SOLVERS[backend][1]
+    if model_type != 'cellml':
+        from libcuflynx.generators.PythonGenerator import PythonGenerator
+        path = PythonGenerator(cellml, output_dir=str(folder), module_name='toy',
+                               casadi_compat=model_type == 'casadi_python',
+                               aadc_compat=model_type == 'aadc_python').generate()
+    with open(os.path.join(str(folder), 'f.py'), 'w') as f:
+        f.write('def f(inputs, units):\n    return {"x_init": inputs["k"] * inputs["q"]}\n')
+    with open(os.path.splitext(path)[0] + '_python_derivations.json', 'w') as f:
+        json.dump({'derivations': [{
+            'name': 'x_init_of_k', 'python': 'f.py:f', 'inputs': {'k': 'drv/k', 'q': 'drv/q'},
+            'outputs': {'x_init': 'cell/x_init'},
+            'units': dict.fromkeys(('k', 'q', 'x_init'), 'dimensionless')}]}, f)
+    return path
+
+
+@pytest.mark.parametrize('stored', [True, False], ids=['x_init stored', 'x_init unset'])
+@pytest.mark.parametrize('backend', ['myokit', 'solve_ivp', 'casadi', 'aadc'])
+def test_null_on_a_state_a_derivation_starts_is_its_derived_start(backend, stored, tmp_path):
+    """x(0) = x_init, which a python derivation sets to 2: null on x starts it at 2, as with no
+    null line, also when x_init has no value in the CellML (that was refused)."""
+    from derivation_toy import SOLVERS
+    from libcuflynx.protocol_runners import ProtocolRunner
+    if backend in ('casadi', 'aadc'):
+        pytest.importorskip(backend)
+    solver, model_type, solver_info = SOLVERS[backend]
+    if not stored and model_type != 'cellml':
+        pytest.skip('the python generators refuse a constant with no value')
+    runner = ProtocolRunner(_toy_x_init_from_a_derivation(tmp_path, backend, stored),
+                            solver=solver, model_type=model_type,
+                            inp_data_dict={'dt': 0.01,
+                                           'solver_info': {'solver': solver, **solver_info}})
+    for ptc in ({}, {'cell/x': [[None]]}):
+        with contextlib.redirect_stdout(io.StringIO()):
+            _, results, _ = runner.run_protocols(
+                protocol_info={'pre_times': [0.0], 'sim_times': [[1.0]],
+                               'params_to_change': ptc}, result_variables=[['cell/x']])
+        assert np.ravel(np.asarray(results[0][0], dtype=float))[0] == pytest.approx(2.0)
 
 
 @pytest.mark.parametrize('backend', list(MODEL_TYPE))

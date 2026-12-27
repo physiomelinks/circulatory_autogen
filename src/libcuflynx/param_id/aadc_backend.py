@@ -161,11 +161,10 @@ def prepare_first_segment(sim_helper, protocol_info, id_param_names=None, id_par
     params_to_change = protocol_info.get('params_to_change') or {}
     if params_to_change:
         from libcuflynx.protocol_runners.protocol_executor import (
-            model_values, null_keys, protocol_values)
-        nulls = model_values(sim_helper, null_keys(params_to_change), id_param_names,
-                             id_param_vals)
-        sim_helper.set_param_vals(list(params_to_change.keys()),
-                                  protocol_values(params_to_change, exp_idx, 0, nulls),
+            null_values_of, protocol_settings)
+        nulls = null_values_of(sim_helper, params_to_change, exp_idx, id_param_names,
+                               id_param_vals)
+        sim_helper.set_param_vals(*protocol_settings(params_to_change, exp_idx, 0, nulls),
                                   change_states=True)
 
 
