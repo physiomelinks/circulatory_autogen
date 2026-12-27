@@ -371,6 +371,48 @@ def test_null_on_a_state_computed_from_a_calibrated_constant_is_the_runs_start(b
                                [[1.0]]) == [pytest.approx(changed, rel=1e-6)]
 
 
+# x(0) = x_init stored at -2, where an affine probe v -> 1.5*v + 1 stands still
+CELLML_X_INIT_FIXED_POINT = CELLML_X_INIT.replace(
+    '<variable name="x_init" units="dimensionless" initial_value="2"/>',
+    '<variable name="x_init" units="dimensionless" initial_value="-2"/>')
+
+# x(0) is the computed constant x0 = b/c, 1 as loaded with b = c = 1
+CELLML_X_RATIO = CELLML_X_COMPUTED.replace(
+    '<variable name="c" units="dimensionless" initial_value="2"/>',
+    '<variable name="c" units="dimensionless" initial_value="1"/>').replace(
+    '<apply><times/><ci>b</ci><ci>c</ci></apply>', '<apply><divide/><ci>b</ci><ci>c</ci></apply>')
+
+# x(0) is the computed constant x0 = b*c, 0 as loaded with b = c = 0
+CELLML_X_PRODUCT_AT_0 = CELLML_X_COMPUTED.replace(
+    '"b" units="dimensionless" initial_value="1"', '"b" units="dimensionless" initial_value="0"'
+    ).replace('"c" units="dimensionless" initial_value="2"', '"c" units="dimensionless" initial_value="0"')
+
+
+@pytest.mark.parametrize('model', ['x_init stored at -2', 'x0 = b/c, b = c = 1',
+                                   'x0 = b*c, b = c = 0'])
+@pytest.mark.parametrize('backend', list(MODEL_TYPE))
+def test_null_finds_a_calibrated_start_whatever_its_stored_values(backend, model, tmp_path):
+    """null on x is the start the calibrated constants give x, whatever values they are stored
+    at: x_init = -2, where moving each constant by the same affine map leaves it put;
+    b = c = 1, where moving both by one map leaves b/c at 1; and b = c = 0, where moving either
+    alone leaves b*c at 0 (#1157)."""
+    _skip_unless_available(backend)
+    cellml, names, vals, x_stored, x_changed = {
+        'x_init stored at -2': (CELLML_X_INIT_FIXED_POINT, ['tank/x_init'], [5.0], -2.0, 5.0),
+        'x0 = b/c, b = c = 1': (CELLML_X_RATIO, ['tank/b', 'tank/c'], [6.0, 2.0], 1.0, 3.0),
+        'x0 = b*c, b = c = 0': (CELLML_X_PRODUCT_AT_0, ['tank/b', 'tank/c'], [2.5, 2.0], 0.0, 5.0),
+    }[model]
+    engine = _engine(tmp_path, backend, ptc={}, sim_times=[[1.0]], values={(0, 0): 1.0},
+                     cellml_text=cellml)
+    stored, changed = _run_mean(engine, x_stored, 'tank/x'), _run_mean(engine, x_changed, 'tank/x')
+    assert abs(changed - stored) > 0.5
+    assert _run_mean(engine, None, 'tank/x', id_param_names=names,
+                     id_param_vals=vals) == pytest.approx(changed, rel=1e-6)
+    assert _run_protocol_means(
+        engine, {**{n: [[v]] for n, v in zip(names, vals)}, 'tank/x': [[None]]},
+        [[1.0]]) == [pytest.approx(changed, rel=1e-6)]
+
+
 @pytest.mark.parametrize('backend', list(MODEL_TYPE))
 def test_a_calibrated_initial_value_keeps_an_offline_warm_ups_end_state(backend, tmp_path):
     """After a warm-up, x_init calibrated at 5 leaves x at the warm-up's end state, as with

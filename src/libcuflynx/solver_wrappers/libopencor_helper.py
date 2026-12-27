@@ -8,7 +8,7 @@ It compiles the model once per helper and runs it as a SED-ML uniform time cours
   the same ``component/variable`` names;
 - parameter values and state values are applied as SED-ML attribute changes on the model, which
   libOpenCOR applies when it instantiates a run, recomputing everything that depends on them
-  (a state whose initial value references a ``*_init`` constant follows that constant);
+  (a state whose initial value uses a constant, whatever its name, follows that constant);
 - ``pre_time`` is the gap between the time course's initial time and its output start time, so
   the warm-up is integrated without being stored;
 - a run continues from the state the previous run ended in, until ``reset_states`` or
@@ -36,7 +36,7 @@ else:
 
 import libcuflynx.utilities.libcellml_helper_funcs as cellml
 from libcuflynx.solver_wrappers.name_resolver import VariableNameResolver
-from libcuflynx.solver_wrappers.computed_states import differs
+from libcuflynx.solver_wrappers.computed_states import differs, probe_value
 from libcuflynx.solver_wrappers.experiment_time import ExperimentTimeMixin
 from libcuflynx.solver_wrappers.param_grouping import pair_names_with_values, scaled_param_vals
 
@@ -144,8 +144,9 @@ class SimulationHelper(ExperimentTimeMixin):
         self._state_set, self._constant_set, self._computed_set, self._algebraic_set = (
             set(group) for group in names)
         self._index = {name: i for group in names for i, name in enumerate(group)}
-        # {constant: the states set_param_vals moves with it}, found once per constant.
-        self._moved_by = {}
+        # {constant: the states set_param_vals moves with it}, found once per constant, and the
+        # two starts it is found against (_states_moved_by).
+        self._moved_by, self._probe_bases = {}, {}
 
         self.dt = dt
         if sim_time is not None and pre_time is not None:
@@ -496,19 +497,29 @@ class SimulationHelper(ExperimentTimeMixin):
 
     def _states_moved_by(self, constant):
         """The states whose start libOpenCOR computes from ``constant``: initialised to it or to
-        a computed constant that uses it. Found by evaluating the start with the constant at its
-        stored value and at another value."""
+        a computed constant that uses it. Found as ``probe_pairs`` finds it, by name: the start
+        with every constant at its stored value, then with ``constant`` at a probe value; and
+        with every constant at a probe value, then with ``constant`` at the other one. The two
+        bases are evaluated once; each constant costs two more evaluations, once."""
         if constant not in self._moved_by:
+            index = self._index[constant]
+            probed = {name: probe_value(i, 0) for i, name in enumerate(self._constants)}
+            pairs = (('stored', {}, {constant: probe_value(index, 0)}),
+                     ('probed', probed, {**probed, constant: probe_value(index, 1)}))
             written = self._constant_values
+            moved = set()
             try:
-                self._constant_values = {}
-                base = self._evaluate_initial_values({})
-                self._constant_values = {constant: base[constant] * 1.5 + 1.0}
-                moved = self._evaluate_initial_values({})
+                for key, base, other in pairs:
+                    if key not in self._probe_bases:
+                        self._constant_values = base
+                        self._probe_bases[key] = self._evaluate_initial_values({})
+                    before = self._probe_bases[key]
+                    self._constant_values = other
+                    after = self._evaluate_initial_values({})
+                    moved |= {s for s in self._states if differs(before[s], after[s])}
             finally:
                 self._constant_values = written
-            self._moved_by[constant] = {s for s in self._states
-                                        if differs(base[s], moved[s])}
+            self._moved_by[constant] = moved
         return self._moved_by[constant]
 
     def modify_params_and_run_and_get_results(self, param_names, mod_factors, obs_names,

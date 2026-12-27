@@ -65,12 +65,30 @@ def differs(a, b):
     return not (a == b or (a != a and b != b))
 
 
-def perturbed(values, indices):
-    """A copy of ``values`` with each of ``indices`` moved to a value it does not have."""
-    out = [float(v) for v in values]
+def probe_value(index, which):
+    """A value for probing whether a start depends on the constant ``index``, unrelated to any
+    stored value: ``which`` 0 gives one in [0.731, 12.43], 1 one in [-5.74, -2.41], so the two
+    never meet."""
+    k = index % 10
+    return 0.7310 + 1.3 * k if which == 0 else -2.413 - 0.37 * k
+
+
+def probe_pairs(values, indices):
+    """Pairs ``(base, moved)`` of copies of ``values`` that differ in one of ``indices``. A start
+    that depends on any of ``indices`` differs within at least one pair, whatever the stored
+    values (``x0 = a`` with ``a`` stored at a probe's fixed point, ``x0 = a/b`` with ``a = b``,
+    ``x0 = a*b`` with both 0). Per index: the stored values, then with it at a probe value; and
+    every index at a probe value, then with it at the other one."""
+    indices = sorted(set(indices))
+    stored = [float(v) for v in values]
+    probed = list(stored)
     for i in indices:
-        out[i] = out[i] * 1.5 + 1.0
-    return out
+        probed[i] = probe_value(i, 0)
+    for i in indices:
+        for base, value in ((stored, probe_value(i, 0)), (probed, probe_value(i, 1))):
+            moved = list(base)
+            moved[i] = value
+            yield base, moved
 
 
 def states_moved_by(model, variables, var_idxs):
@@ -78,19 +96,17 @@ def states_moved_by(model, variables, var_idxs):
     change: the states initialised to one of them, and those ``compute_computed_constants``
     computes from them (``x0 = a*b``, an initial value that is a computed constant).
 
-    Found by running the model's own initialisation on a copy of ``variables`` and on a copy
-    with ``var_idxs`` moved, so it follows exactly what the backend computes.
+    Found by running the model's own initialisation on the pairs :func:`probe_pairs` gives, so
+    it follows exactly what the backend computes.
     """
-    var_idxs = set(var_idxs)
-    if not var_idxs:
-        return set()
-    base, moved = perturbed(variables, ()), perturbed(variables, var_idxs)
-    base_states = computed_initial_states(model, base)
-    moved_states = computed_initial_states(model, moved)
-    changed = {i for i, (a, b) in enumerate(zip(base, moved)) if differs(a, b)}
-    return ({s for s, v in initial_value_links(model).items() if v in changed}
-            | {s for s in base_states.keys() | moved_states.keys()
-               if differs(base_states.get(s), moved_states.get(s))})
+    links = initial_value_links(model)
+    moved_states = set()
+    for base, moved in probe_pairs(variables, var_idxs):
+        changed = {i for i, (a, b) in enumerate(zip(base, moved)) if a != b}
+        a, b = computed_initial_states(model, list(base)), computed_initial_states(model, moved)
+        moved_states |= {s for s, v in links.items() if v in changed}
+        moved_states |= {s for s in a.keys() | b.keys() if differs(a.get(s), b.get(s))}
+    return moved_states
 
 
 def recompute_computed_constants(model, variables):

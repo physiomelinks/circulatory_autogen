@@ -39,6 +39,7 @@ import numpy as np
 
 from libcuflynx.errors import CAInputError
 from libcuflynx.generators.cpp import batched
+from libcuflynx.solver_wrappers.computed_states import probe_pairs
 from libcuflynx.solver_wrappers.name_resolver import VariableNameResolver
 from libcuflynx.solver_wrappers.param_grouping import pair_names_with_values, scaled_param_vals
 from libcuflynx.utilities.protocol_shapes import materialise_shapes, validate_trace_references
@@ -249,22 +250,21 @@ class SimulationHelper:
         """The states (as ``_resolve_name`` gives them) that ``set_param_vals`` moves when it
         sets any of the constants ``names``: those initialised to a variable that moves with
         them, the constant itself or a computed constant (``x0 = a*b``). Found as set_param_vals
-        finds it: the model's computed constants on a copy of the variables, then with ``names``
-        moved."""
+        finds it: the model's computed constants on the pairs of copies of the variables that
+        ``probe_pairs`` gives."""
         given = {idx for kind, idx in map(self._resolve_name, names) if kind == 'var'}
-        if not given:
-            return set()
-        base, moved = self.variables.copy(), self.variables.copy()
-        moved[list(given)] = moved[list(given)] * 1.5 + 1.0
-        for values in (base, moved):
-            self.library.bk_compute_computed_constants(
-                batched.ptr(np.zeros(self.STATE_COUNT)), batched.ptr(np.zeros(self.STATE_COUNT)),
-                batched.ptr(values))
-            for index, val in self._var_overrides.items():
-                if index not in given:
-                    values[index] = val
-        changed = set(np.flatnonzero(~((base == moved) | (np.isnan(base) & np.isnan(moved)))))
-        return {('state', i) for i, ref in enumerate(self.state_init_ref) if ref in changed}
+        moved_refs = set()
+        for pair in probe_pairs(self.variables, given):
+            base, moved = (np.asarray(values, dtype=float) for values in pair)
+            for values in (base, moved):
+                self.library.bk_compute_computed_constants(
+                    batched.ptr(np.zeros(self.STATE_COUNT)), batched.ptr(np.zeros(self.STATE_COUNT)),
+                    batched.ptr(values))
+                for index, val in self._var_overrides.items():
+                    if index not in given:
+                        values[index] = val
+            moved_refs |= set(np.flatnonzero(~((base == moved) | (np.isnan(base) & np.isnan(moved)))))
+        return {('state', i) for i, ref in enumerate(self.state_init_ref) if ref in moved_refs}
 
     def _index(self, name):
         kind, index = self._resolve_name(name)
