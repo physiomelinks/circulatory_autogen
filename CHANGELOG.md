@@ -73,6 +73,10 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- **The best-fit figure of a solve_ivp calibration no longer stops with `x and y must have same
+  first dimension`** when a sub-experiment's length is a whole number of steps that rounding puts
+  just under it (0.29 s at `dt` 0.01): it counted 28 steps where solve_ivp takes 29. Each trace is
+  now drawn over its sub-experiment at every sample the solver returns, on every solver (#982).
 - **solve_ivp runs a sub-experiment shorter than `dt`, and ends every segment at its stop time**
   (#1122). A segment shorter than `dt` failed with an indexing error. One that `dt` does not divide
   stopped at its last whole step, so the next segment started early. The output times are now
