@@ -1482,10 +1482,11 @@ class CVS0DParamID():
         frequency, which one box cannot show.
         """
         sim_obj = mcmc_object if self.mcmc_instead else self.param_id
-        names = obs_item_labels(self.obs_info)
-        data_types = self.obs_info['data_types']
-        values = {name: {} for name, kind in zip(names, data_types) if kind != 'frequency'}
-        left_out = sorted({name for name, kind in zip(names, data_types) if kind == 'frequency'})
+        features = self._drawn_features()
+        values = {feature: {} for feature in features if feature is not None}
+        left_out = sorted({name for name, kind in zip(obs_item_labels(self.obs_info),
+                                                      self.obs_info['data_types'])
+                           if kind == 'frequency'})
         if left_out:
             print(f'Frequency items are not drawn in the posterior predictive plots: {left_out}')
 
@@ -1507,14 +1508,14 @@ class CVS0DParamID():
                     obs_proc = sim_obj.get_obs_output_dict(obs_list[subexp_count])
                     subexp_count += 1
 
-                    for obs_idx, name in enumerate(names):
-                        if (data_types[obs_idx] == 'frequency'
+                    for obs_idx, feature in enumerate(features):
+                        if (feature is None
                                 or self.obs_info['experiment_idxs'][obs_idx] != exp_idx
                                 or self.obs_info['subexperiment_idxs'][obs_idx] != sub_idx):
                             continue
                         value = self._predictive_value(obs_proc, obs_idx)
                         if value is not None:
-                            values[name].setdefault(exp_idx, []).append(value)
+                            values[feature].setdefault(exp_idx, []).append(value)
 
             sim_obj.sim_helper.reset_and_clear()
             print(f'Processed {count}/{n_actual} posterior samples for the predictive plots.')
@@ -1551,11 +1552,11 @@ class CVS0DParamID():
 
     def _add_measured_values(self, values):
         """Add the measured data each feature is answerable to, under 'exp_data'."""
-        for obs_idx, name in enumerate(obs_item_labels(self.obs_info)):
-            data_type = self.obs_info['data_types'][obs_idx]
-            if data_type == 'frequency':        # not drawn: _posterior_predictive_values
+        for obs_idx, feature in enumerate(self._drawn_features()):
+            if feature is None:                 # not drawn: _posterior_predictive_values
                 continue
-            measured = values[name].setdefault('exp_data', [])
+            data_type = self.obs_info['data_types'][obs_idx]
+            measured = values[feature].setdefault('exp_data', [])
             if data_type == 'constant':
                 # A constant scored against a distribution already *is* samples -- use them as
                 # given. Otherwise the observation is a mean and a std, so draw from it and the
@@ -1646,7 +1647,8 @@ class CVS0DParamID():
 
             ax.set_xticks(range(len(labels)))
             ax.set_xticklabels(labels, rotation=15)
-            ax.set_ylabel(f"{feature} ({units[feature]})")
+            unit = f' ({units[feature]})'
+            ax.set_ylabel(feature if feature.endswith(unit) else feature + unit)  # #1110 names hold it
             ax.set_title(feature)
             sns.despine(ax=ax)
             fig.tight_layout()
@@ -1666,15 +1668,25 @@ class CVS0DParamID():
         self.plot_distribution_grid(values)
         return written
 
+    def _drawn_features(self):
+        """Each obs_data item's feature in the predictive plots, None for a frequency item (not
+        drawn, #1106). A feature is the item's label, or ``label (unit)`` when the drawn items
+        sharing that label have different units, so each unit gets its own panel (#1110)."""
+        labels = obs_item_labels(self.obs_info)
+        drawn = [kind != 'frequency' for kind in self.obs_info['data_types']]
+        units_of = {}
+        for label, unit, is_drawn in zip(labels, self.obs_info['units'], drawn):
+            if is_drawn:
+                units_of.setdefault(label, set()).add(unit)
+        return [None if not is_drawn
+                else label if len(units_of[label]) == 1 else f'{label} ({unit})'
+                for label, unit, is_drawn in zip(labels, self.obs_info['units'], drawn)]
+
     def _drawn_units(self):
-        """Each obs_data label's unit, from its first item that the predictive plots draw:
-        frequency items are not drawn, so their unit is never a figure's (#1106)."""
-        units = {}
-        for name, unit, kind in zip(obs_item_labels(self.obs_info), self.obs_info['units'],
-                                    self.obs_info['data_types']):
-            if kind != 'frequency':
-                units.setdefault(name, unit)
-        return units
+        """Each predictive-plot feature's unit (_drawn_features)."""
+        return {feature: unit for feature, unit in zip(self._drawn_features(),
+                                                       self.obs_info['units'])
+                if feature is not None}
 
     @paper_style()
     def plot_distribution_grid(self, values):
@@ -2197,18 +2209,24 @@ def observable_base_label(obs_info, obs_idx):
 
 
 def observable_labels(obs_info):
-    """One disambiguated label per data_item, in obs_info order. See ``_observable_label``."""
-    bases = [observable_base_label(obs_info, idx) for idx in range(obs_info["num_obs"])]
-    counts = {}
-    for base in bases:
-        counts[base] = counts.get(base, 0) + 1
-    labels = []
-    for idx, base in enumerate(bases):
-        if counts[base] == 1:
-            labels.append(base)
-        else:
-            labels.append(f'{base} [exp {obs_info["experiment_idxs"][idx]}, '
-                          f'sub {obs_info["subexperiment_idxs"][idx]}]')
+    """One unique label per data_item, in obs_info order: the row keys of the local-sensitivity
+    matrices (the keys of ``get_observable_sensitivities``). Each is ``item_name_for_plotting``;
+    a label that repeats gets `` [exp <e>, sub <s>]``, one that still repeats its operation
+    (`` [max]``), and one that repeats even then its ``data_item_name``, which is unique. Only
+    when needed, so every label that was unique keeps its spelling."""
+    labels = [observable_base_label(obs_info, idx) for idx in range(obs_info["num_obs"])]
+    ops = obs_info.get("operations") or []
+    names = obs_item_names(obs_info)
+    suffixes = (
+        lambda i: f'exp {obs_info["experiment_idxs"][i]}, sub {obs_info["subexperiment_idxs"][i]}',
+        lambda i: ops[i] if i < len(ops) and ops[i] else None,
+        lambda i: names[i] if i < len(names) else None)
+    for suffix in suffixes:
+        counts = {}
+        for label in labels:
+            counts[label] = counts.get(label, 0) + 1
+        labels = [f'{label} [{suffix(i)}]' if counts[label] > 1 and suffix(i) else label
+                  for i, label in enumerate(labels)]
     return labels
 
 
@@ -4219,44 +4237,15 @@ A caller that steps through the segments in order does so inside
         else:
             raise ValueError(f"Gradient not available for model_type={self.model_type}")
 
-    def _observable_base_label(self, obs_idx):
-        return observable_base_label(self.obs_info, obs_idx)
-
-    def _ambiguous_observable_labels(self):
-        """Base labels shared by more than one observable. Computed once per obs_info."""
-        obs_info = self.obs_info
-        cached = getattr(self, '_ambiguous_labels_cache', None)
-        if cached is not None and cached[0] is obs_info:
-            return cached[1]
-        counts = {}
-        for II in range(obs_info["num_obs"]):
-            base = self._observable_base_label(II)
-            counts[base] = counts.get(base, 0) + 1
-        ambiguous = {base for base, n in counts.items() if n > 1}
-        self._ambiguous_labels_cache = (obs_info, ambiguous)
-        return ambiguous
-
     def _observable_label(self, obs_idx):
-        """Human-readable, disambiguating label for observable ``obs_idx`` (used as the row key
-        of the local-sensitivity matrices). item_names_for_plotting can repeat across observables that
-        share a variable but differ by operation (e.g. mean vs max of the same trace), so the
-        operation and operand are folded in.
-
-        The experiment and sub-experiment are folded in too, but only when even that repeats.
-        A data_item names both, and two experiments measuring the same feature of the same
-        variable is an ordinary obs_data -- SN_simple has exactly that. These labels are the
-        keys of the dict get_observable_sensitivities returns, so without this the two share
-        one key and the second silently overwrites the first: one experiment's local
-        sensitivity reported for both, with nothing to show anything was lost.
-
-        Only when needed, so every unambiguous label -- all of them in a single-experiment
-        study -- keeps the spelling it already had."""
-        base = self._observable_base_label(obs_idx)
-        if base not in self._ambiguous_observable_labels():
-            return base
-        exp = self.obs_info["experiment_idxs"][obs_idx]
-        sub = self.obs_info["subexperiment_idxs"][obs_idx]
-        return f"{base} [exp {exp}, sub {sub}]"
+        """The label of observable ``obs_idx`` (``observable_labels``), unique among the
+        data_items, so no two share a key of the dict get_observable_sensitivities returns.
+        Computed once per obs_info."""
+        obs_info = self.obs_info
+        cached = getattr(self, '_observable_labels_cache', None)
+        if cached is None or cached[0] is not obs_info:
+            cached = self._observable_labels_cache = (obs_info, observable_labels(obs_info))
+        return cached[1][obs_idx]
 
     def get_observable_sensitivities(self, param_vals, gradient_method=None, fd_rel_step=None):
         """d(observable feature)/d(param) for the scalar observables -- the backend-agnostic

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<model xmlns="http://www.cellml.org/cellml/2.0#" xmlns:cellml="http://www.cellml.org/cellml/2.0#" name="state_initial_value_undefined_in_rate">
+<units name="per_s"><unit units="second" exponent="-1"/></units><units name="ms"><unit units="second" prefix="milli"/></units>
+<component name="c">
+  <variable name="x" units="dimensionless" interface="public" initial_value="x0"/>
+  <variable name="x0" units="dimensionless" interface="public"/>
+  <variable name="k" units="per_s" interface="public" initial_value="-1"/>
+  <variable name="time" units="second" interface="public"/>
+<math xmlns="http://www.w3.org/1998/Math/MathML"><apply><eq/><apply><diff/><bvar><ci>time</ci></bvar><ci>x</ci></apply><apply><times/><ci>k</ci><apply><minus/><ci>x</ci><ci>x0</ci></apply></apply></apply></math>
+</component>
+</model>

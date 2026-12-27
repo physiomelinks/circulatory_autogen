@@ -31,6 +31,7 @@ import pandas as pd
 import pytest
 
 from _supermodules import write_supermodule
+from _windows_os import WindowsOs
 from _parameters import MODULE, read_parameters, write_parameters
 from _params_for_id import params_for_id_entries, write_params_for_id
 from libcuflynx.calibration_workflow import (StoredDistribution, WorkflowError,
@@ -939,6 +940,24 @@ def test_fixed_values_flow_into_the_supermodule_and_editing_obs_data_redoes_it(l
     status = workflow_status(library['chain_rest'], out)
     assert status['steps']['fit_a']['stale'] and status['steps']['rest']['stale']
     assert not status['complete']
+
+
+@pytest.mark.integration
+def test_each_step_result_keeps_the_libcuflynx_version_that_ran_it(library, tmp_path,
+                                                                   monkeypatch):
+    from libcuflynx.calibration_workflow import runner
+    out = str(tmp_path / 'chain')
+    monkeypatch.setattr(runner, '_libcuflynx_version', lambda: '0.9.2')
+    run_calibration_workflow(library['chain_rest'], output_dir=out)
+    monkeypatch.setattr(runner, '_libcuflynx_version', lambda: '0.9.3')
+    events = []
+    run_calibration_workflow(library['chain_rest'], output_dir=out, only='rest',
+                             progress=events.append)
+    assert ('step_skipped', 'fit_a') in [(e['event'], e.get('step')) for e in events]
+    versions = {s: _read_json(os.path.join(out, s, 'step_result.json'))['libcuflynx_version']
+                for s in ('fit_a', 'rest')}
+    assert versions == {'fit_a': '0.9.2', 'rest': '0.9.3'}
+    assert _read_json(os.path.join(out, 'workflow_result.json'))['libcuflynx_version'] == '0.9.3'
 
 
 @pytest.mark.integration
@@ -2150,42 +2169,6 @@ def test_a_packed_workflow_runs_without_the_files_it_was_packed_from(tmp_path, w
 
 
 
-class _WindowsPath:
-    """``os.path`` as Windows behaves for the names a pack builds: relative paths come back with
-    ``\\``. Absolute paths stay native, so the files are still written and read on this
-    system."""
-    sep = '\\'
-
-    @staticmethod
-    def _native(value):
-        return value.replace('\\', '/') if isinstance(value, str) else value
-
-    @classmethod
-    def _windows(cls, value):
-        return value if os.path.isabs(value) else value.replace('/', '\\')
-
-    def __getattr__(self, name):
-        found = getattr(os.path, name)
-        return (lambda *a, **k: found(*map(self._native, a), **k)) if callable(found) else found
-
-    def join(self, *parts):
-        return self._windows(os.path.join(*map(self._native, parts)))
-
-    def relpath(self, *paths):
-        return self._windows(os.path.relpath(*map(self._native, paths)))
-
-    def normpath(self, value):
-        return self._windows(os.path.normpath(self._native(value)))
-
-
-class _WindowsOs:
-    """``os`` with ``_WindowsPath`` as its ``path`` and ``\\`` as its ``sep``."""
-    path, sep = _WindowsPath(), '\\'
-
-    def __getattr__(self, name):
-        return getattr(os, name)
-
-
 @pytest.mark.unit
 @pytest.mark.parametrize('which', ['chain_analysed', 'chain_array'])
 def test_a_workflow_packed_on_windows_names_its_files_with_forward_slashes(
@@ -2203,7 +2186,7 @@ def test_a_workflow_packed_on_windows_names_its_files_with_forward_slashes(
     raw['settings']['operation_funcs_external_path'] = 'funcs/my_operations.py'
     path = os.path.join(os.path.dirname(library[which]), 'with_funcs.json')
     _write_json(path, raw)
-    monkeypatch.setattr(pack, 'os', _WindowsOs())
+    monkeypatch.setattr(pack, 'os', WindowsOs())
     packed = pack.pack_workflow(path, str(tmp_path / 'pack'))
     monkeypatch.undo()
 
