@@ -60,6 +60,39 @@ def initial_value_links(model):
     return {s_idx: val.var_idx for s_idx, val in enumerate(states) if isinstance(val, _VarRef)}
 
 
+def differs(a, b):
+    """Whether two values differ, NaN equal to NaN."""
+    return not (a == b or (a != a and b != b))
+
+
+def perturbed(values, indices):
+    """A copy of ``values`` with each of ``indices`` moved to a value it does not have."""
+    out = [float(v) for v in values]
+    for i in indices:
+        out[i] = out[i] * 1.5 + 1.0
+    return out
+
+
+def states_moved_by(model, variables, var_idxs):
+    """The state indices whose start ``set_param_vals`` changes when the constants ``var_idxs``
+    change: the states initialised to one of them, and those ``compute_computed_constants``
+    computes from them (``x0 = a*b``, an initial value that is a computed constant).
+
+    Found by running the model's own initialisation on a copy of ``variables`` and on a copy
+    with ``var_idxs`` moved, so it follows exactly what the backend computes.
+    """
+    var_idxs = set(var_idxs)
+    if not var_idxs:
+        return set()
+    base, moved = perturbed(variables, ()), perturbed(variables, var_idxs)
+    base_states = computed_initial_states(model, base)
+    moved_states = computed_initial_states(model, moved)
+    changed = {i for i, (a, b) in enumerate(zip(base, moved)) if differs(a, b)}
+    return ({s for s, v in initial_value_links(model).items() if v in changed}
+            | {s for s in base_states.keys() | moved_states.keys()
+               if differs(base_states.get(s), moved_states.get(s))})
+
+
 def recompute_computed_constants(model, variables):
     """Re-evaluate the model's computed constants into ``variables`` in place.
 

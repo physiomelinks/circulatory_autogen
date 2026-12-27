@@ -25,7 +25,8 @@ import warnings
 import numpy as np
 
 from libcuflynx.solver_wrappers.computed_states import (computed_initial_states, initial_value_links,
-                                                       recompute_computed_constants)
+                                                       recompute_computed_constants,
+                                                       states_moved_by)
 from libcuflynx.solver_wrappers.param_grouping import pair_names_with_values
 from libcuflynx.parsers.PrimitiveParsers import AADC_FORWARD_METHODS
 from libcuflynx.solver_wrappers.experiment_time import ExperimentTimeMixin
@@ -383,10 +384,13 @@ class SimulationHelper(ExperimentTimeMixin):
 
     def states_initialised_by(self, names):
         """The states (as ``_resolve_name`` gives them) that ``set_param_vals`` moves when it
-        sets any of the constants ``names``."""
-        found = (self.init_state_index(idx) for kind, idx in map(self._resolve_name, names)
-                 if kind == 'var')
-        return {('state', s) for s in found if s is not None}
+        sets any of the constants ``names``: those initialised to one of them or computed from
+        them (:func:`states_moved_by`)."""
+        given = {idx for kind, idx in map(self._resolve_name, names) if kind == 'var'}
+        full = [float(v) for v in self._numeric_variables_all]
+        for pos, idx in enumerate(self.constant_indices):
+            full[idx] = float(self.variables[pos])
+        return {('state', s) for s in states_moved_by(self.model, full, given)}
 
     def init_state_index(self, var_idx):
         """The state a ``<state>_init`` constant initialises, or None.

@@ -36,6 +36,7 @@ else:
 
 import libcuflynx.utilities.libcellml_helper_funcs as cellml
 from libcuflynx.solver_wrappers.name_resolver import VariableNameResolver
+from libcuflynx.solver_wrappers.computed_states import differs
 from libcuflynx.solver_wrappers.experiment_time import ExperimentTimeMixin
 from libcuflynx.solver_wrappers.param_grouping import pair_names_with_values, scaled_param_vals
 
@@ -107,8 +108,7 @@ class SimulationHelper(ExperimentTimeMixin):
         # below, never read from that (virtual) path.
         self._file = oc.File(
             f'cuflynx-{os.getpid()}-{next(_file_counter)}-{os.path.basename(cellml_path)}', False)
-        flat_model = self._flattened_model(cellml_path)
-        self._file.contents = list(cellml.print_model(flat_model).encode('utf-8'))
+        self._file.contents = list(self._flattened_model(cellml_path).encode('utf-8'))
         if self._file.has_errors:
             raise ValueError(f'libOpenCOR cannot read {cellml_path}: {_issue_text(self._file)}')
         self._document = oc.SedDocument(self._file)
@@ -129,6 +129,9 @@ class SimulationHelper(ExperimentTimeMixin):
         self._carried_state = {}
         # The state an offline warm-up ended in, which reset_states() returns to.
         self._offline_state = {}
+        # States whose initial-value constants set_param_vals set since the last reset: the next
+        # run starts them where libOpenCOR computes them from the constants, not at the warm-up's.
+        self._restarted = set()
         self._task = None
         self._instance = None
         self._has_run = False
@@ -141,7 +144,8 @@ class SimulationHelper(ExperimentTimeMixin):
         self._state_set, self._constant_set, self._computed_set, self._algebraic_set = (
             set(group) for group in names)
         self._index = {name: i for group in names for i, name in enumerate(group)}
-        self._init_links = self._initial_value_links(flat_model)
+        # {constant: the states set_param_vals moves with it}, found once per constant.
+        self._moved_by = {}
 
         self.dt = dt
         if sim_time is not None and pre_time is not None:
@@ -154,41 +158,10 @@ class SimulationHelper(ExperimentTimeMixin):
 
     @staticmethod
     def _flattened_model(path):
-        """The libCellML model at ``path`` with its imports resolved and flattened."""
+        """The model at ``path`` with its imports resolved and flattened, as CellML text."""
         model = cellml.parse_model(path, False)
         importer = cellml.resolve_imports(model, os.path.dirname(os.path.abspath(path)), False)
-        return cellml.flatten_model(model, importer)
-
-    def _initial_value_links(self, model):
-        """``{constant: {states}}`` for every state whose CellML ``initial_value`` names a
-        variable that is (or is connected to) a constant, whatever the names are."""
-        links = {}
-        for c in range(model.componentCount()):
-            component = model.component(c)
-            for v in range(component.variableCount()):
-                variable = component.variable(v)
-                state = f'{component.name()}/{variable.name()}'
-                ref = variable.initialValue()
-                if state not in self._state_set or not component.hasVariable(ref):
-                    continue
-                constant = self._connected_constant(component.variable(ref))
-                if constant is not None:
-                    links.setdefault(constant, set()).add(state)
-        return links
-
-    def _connected_constant(self, variable):
-        """The constant name libOpenCOR uses for ``variable`` or a variable connected to it."""
-        seen, todo = set(), [variable]
-        while todo:
-            var = todo.pop()
-            name = f'{var.parent().name()}/{var.name()}'
-            if name in seen:
-                continue
-            if name in self._constant_set:
-                return name
-            seen.add(name)
-            todo.extend(var.equivalentVariable(i) for i in range(var.equivalentVariableCount()))
-        return None
+        return cellml.print_model(cellml.flatten_model(model, importer))
 
     def _apply_solver_info(self, solver_info):
         merged = dict(DEFAULT_SOLVER_INFO)
@@ -270,7 +243,7 @@ class SimulationHelper(ExperimentTimeMixin):
         """The states the next run starts from: the offline warm-up's, overridden by states set
         with set_param_vals, overridden by where the previous run ended (set_param_vals drops a
         state it sets from that)."""
-        state = dict(self._offline_state)
+        state = {k: v for k, v in self._offline_state.items() if k not in self._restarted}
         state.update(self._state_values)
         state.update(self._carried_state)
         return state
@@ -344,6 +317,7 @@ class SimulationHelper(ExperimentTimeMixin):
         if self._has_run:
             self._last_results_dict = self._collect_all_results_dict()
         self._carried_state = {}
+        self._restarted = set()
         self._initial_values = None
         self._has_run = False
 
@@ -471,10 +445,11 @@ class SimulationHelper(ExperimentTimeMixin):
     def set_param_vals(self, param_names, param_vals, change_states=True):
         """Set constants and state values for the next run.
 
-        A constant that is a state's CellML initial value, or is named ``<state>_init``, also sets
-        that state (when ``change_states``), as the other backends do. ``change_states=False`` is
-        for mid-protocol updates that keep the state the previous sub-experiment ended in; naming
-        a state there is an error.
+        Setting a constant also restarts the states whose start uses it (when ``change_states``),
+        as the other backends do: the next run starts them where libOpenCOR computes them, also
+        after an offline warm-up, until reset_states() returns to the warm-up's end state.
+        ``change_states=False`` is for mid-protocol updates that keep the state the previous
+        sub-experiment ended in; naming a state there is an error.
         """
         updates = []
         pairs = [pair for names, vals in zip(param_names, param_vals)
@@ -507,30 +482,34 @@ class SimulationHelper(ExperimentTimeMixin):
                 continue
             self._constant_values[resolved] = value
             if change_states:
-                for state in self._states_for_init_constant(resolved):
-                    self._state_values[state] = value
+                for state in self._states_moved_by(resolved):
+                    self._restarted.add(state)
+                    self._state_values.pop(state, None)
                     self._carried_state.pop(state, None)
         self._initial_values = None
 
     def states_initialised_by(self, names):
         """The states (as ``_resolve_name`` gives them) that ``set_param_vals`` moves when it
-        sets any of the constants ``names``."""
+        sets any of the constants ``names`` (:meth:`_states_moved_by`)."""
         return {('state', s) for kind, resolved in map(self._resolve_name, names)
-                if kind == 'const' for s in self._states_for_init_constant(resolved)}
+                if kind == 'const' for s in self._states_moved_by(resolved)}
 
-    def _states_for_init_constant(self, name):
-        """The states the constant ``name`` initialises: those whose CellML initial value is
-        it, and the state ``<component>/<x>`` of a ``<component>/<x>_init`` constant."""
-        states = set(self._init_links.get(name, ()))
-        component, variable = _split_name(name)
-        if variable.endswith('_init'):
-            state_var = variable[:-len('_init')]
-            for candidate in (f'{component}/{state_var}' if component else state_var, state_var):
-                kind, resolved = self._resolve_name(candidate)
-                if kind == 'state':
-                    states.add(resolved)
-                    break
-        return states
+    def _states_moved_by(self, constant):
+        """The states whose start libOpenCOR computes from ``constant``: initialised to it or to
+        a computed constant that uses it. Found by evaluating the start with the constant at its
+        stored value and at another value."""
+        if constant not in self._moved_by:
+            written = self._constant_values
+            try:
+                self._constant_values = {}
+                base = self._evaluate_initial_values({})
+                self._constant_values = {constant: base[constant] * 1.5 + 1.0}
+                moved = self._evaluate_initial_values({})
+            finally:
+                self._constant_values = written
+            self._moved_by[constant] = {s for s in self._states
+                                        if differs(base[s], moved[s])}
+        return self._moved_by[constant]
 
     def modify_params_and_run_and_get_results(self, param_names, mod_factors, obs_names,
                                               absolute=False):

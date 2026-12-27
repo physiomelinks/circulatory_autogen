@@ -343,6 +343,54 @@ def test_null_on_a_state_is_the_start_the_run_gives_it(backend, tmp_path):
         [[1.0], [1.0]]) == [pytest.approx(changed, rel=1e-6), loaded]
 
 
+# x(0) is the computed constant x0 = b*c, 2 as loaded
+CELLML_X_COMPUTED = CELLML_X_INIT.replace(
+    '<variable name="x_init" units="dimensionless" initial_value="2"/>',
+    '<variable name="b" units="dimensionless" initial_value="1"/>'
+    '<variable name="c" units="dimensionless" initial_value="2"/>'
+    '<variable name="x_init" units="dimensionless"/>').replace(
+    '<math xmlns="' + M + '">',
+    '<math xmlns="' + M + '"><apply><eq/><ci>x_init</ci>'
+    '<apply><times/><ci>b</ci><ci>c</ci></apply></apply>')
+
+
+@pytest.mark.parametrize('backend', list(MODEL_TYPE))
+def test_null_on_a_state_computed_from_a_calibrated_constant_is_the_runs_start(backend, tmp_path):
+    """x(0) = x0 = b*c, 2 in the model. b calibrated, or given in params_to_change, at 2.5
+    starts x at 5 without a line for x; null on x starts it there too (Q-0797)."""
+    _skip_unless_available(backend)
+    engine = _engine(tmp_path, backend, ptc={}, sim_times=[[1.0]], values={(0, 0): 1.0},
+                     cellml_text=CELLML_X_COMPUTED)
+    loaded = _run_mean(engine, 2.0, 'tank/x')
+    changed = _run_mean(engine, 5.0, 'tank/x')
+    assert changed > loaded + 0.5
+    assert _run_mean(engine, 2.5, 'tank/b') == pytest.approx(changed, rel=1e-6)
+    assert _run_mean(engine, None, 'tank/x', id_param_names=['tank/b'],
+                     id_param_vals=[2.5]) == pytest.approx(changed, rel=1e-6)
+    assert _run_protocol_means(engine, {'tank/b': [[2.5]], 'tank/x': [[None]]},
+                               [[1.0]]) == [pytest.approx(changed, rel=1e-6)]
+
+
+@pytest.mark.parametrize('backend', list(MODEL_TYPE))
+def test_a_calibrated_initial_value_keeps_an_offline_warm_ups_end_state(backend, tmp_path):
+    """After a warm-up, x_init calibrated at 5 leaves x at the warm-up's end state, as with
+    x_init not calibrated; x_init given by the protocol starts x at 5."""
+    _skip_unless_available(backend)
+    if backend == 'CVODES_batched_c':
+        pytest.skip(f'{backend} has no offline warm-up')
+    if backend == 'aadc_semi_implicit':
+        pytest.xfail('AADC starts x at the calibrated x_init after a warm-up (#1160)')
+    engine = _engine(tmp_path, backend, ptc={}, sim_times=[[1.0]], values={(0, 0): 1.0},
+                     cellml_text=CELLML_X_INIT)
+    cold = _run_mean(engine, 5.0, 'tank/x')
+    engine.sim_helper.run_offline_pre_and_set_default_state(0.7)
+    warm = _run_mean(engine, 1.0)
+    assert warm != pytest.approx(cold, rel=1e-3)
+    assert _run_mean(engine, 1.0, id_param_names=['tank/x_init'],
+                     id_param_vals=[5.0]) == pytest.approx(warm, rel=1e-6)
+    assert _run_mean(engine, 5.0, 'tank/x_init') == pytest.approx(cold, rel=1e-6)
+
+
 @pytest.mark.parametrize('first', [3.0, None])
 @pytest.mark.parametrize('backend', list(MODEL_TYPE))
 def test_null_on_a_state_the_run_starts_carries_it_on_in_a_later_sub_experiment(

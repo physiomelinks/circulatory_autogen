@@ -247,9 +247,24 @@ class SimulationHelper:
 
     def states_initialised_by(self, names):
         """The states (as ``_resolve_name`` gives them) that ``set_param_vals`` moves when it
-        sets any of the constants ``names``: those initialised to one of them."""
+        sets any of the constants ``names``: those initialised to a variable that moves with
+        them, the constant itself or a computed constant (``x0 = a*b``). Found as set_param_vals
+        finds it: the model's computed constants on a copy of the variables, then with ``names``
+        moved."""
         given = {idx for kind, idx in map(self._resolve_name, names) if kind == 'var'}
-        return {('state', i) for i, ref in enumerate(self.state_init_ref) if ref in given}
+        if not given:
+            return set()
+        base, moved = self.variables.copy(), self.variables.copy()
+        moved[list(given)] = moved[list(given)] * 1.5 + 1.0
+        for values in (base, moved):
+            self.library.bk_compute_computed_constants(
+                batched.ptr(np.zeros(self.STATE_COUNT)), batched.ptr(np.zeros(self.STATE_COUNT)),
+                batched.ptr(values))
+            for index, val in self._var_overrides.items():
+                if index not in given:
+                    values[index] = val
+        changed = set(np.flatnonzero(~((base == moved) | (np.isnan(base) & np.isnan(moved)))))
+        return {('state', i) for i, ref in enumerate(self.state_init_ref) if ref in changed}
 
     def _index(self, name):
         kind, index = self._resolve_name(name)

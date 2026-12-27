@@ -471,6 +471,9 @@ class SimulationHelper(ExperimentTimeMixin):
         """Convert a VARIABLE_INFO index to its position in self.variables (constants array)."""
         return self.constant_indices.index(var_idx)
 
+    def _model_variables(self):
+        return self.variables_model
+
     # ---- timing helpers ----
     def update_times(self, dt, start_time, sim_time, pre_time):
         self.dt = dt
