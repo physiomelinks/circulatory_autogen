@@ -11,6 +11,7 @@ import pytest
 
 from libcuflynx.protocol_runners.protocol_executor import ProtocolExecutor
 from libcuflynx.solver_wrappers import get_simulation_helper
+from test_batched_c_solver import _skip_without_sundials, needs_c
 
 # dx/dt = u
 _CELLML = """<?xml version="1.0" encoding="UTF-8"?>
@@ -64,6 +65,8 @@ _BACKENDS = {
     "casadi": ("casadi_python", "casadi_integrator", "casadi"),
     "aadc": ("aadc_python", "aadc_semi_implicit", "aadc"),
     "external": ("external_python", "external", "external"),
+    "batched_c": ("cellml", "BE_batched_c", "cellml"),
+    "cvodes_batched_c": ("cellml", "CVODES_batched_c", "cellml"),
 }
 _SOLVER_INFO = {
     "myokit": {"MaximumStep": 0.01},
@@ -95,15 +98,22 @@ def _model_file(kind, tmp_path):
     "casadi",
     "aadc",
     "external",
+    pytest.param("batched_c", marks=needs_c),
+    pytest.param("cvodes_batched_c", marks=needs_c),
 ])
 def test_time_result_matches_t_by_exp(backend, tmp_path):
     if backend == "aadc":
         pytest.importorskip("aadc")
     model_type, solver, kind = _BACKENDS[backend]
-    helper = get_simulation_helper(
-        model_path=_model_file(kind, tmp_path), model_type=model_type, solver=solver,
-        dt=_DT, sim_time=1.0, pre_time=0.5,
-        solver_info=_SOLVER_INFO.get(backend, {}))
+    solver_info = dict(_SOLVER_INFO.get(backend, {}))
+    if "batched_c" in backend:
+        solver_info["build_dir"] = str(tmp_path / "build")
+    try:
+        helper = get_simulation_helper(
+            model_path=_model_file(kind, tmp_path), model_type=model_type, solver=solver,
+            dt=_DT, sim_time=1.0, pre_time=0.5, solver_info=solver_info)
+    except RuntimeError as exc:
+        _skip_without_sundials(exc, solver)
 
     ok, _, time_by_sub, t_by_exp = ProtocolExecutor(helper).run_protocol(
         _PROTOCOL, result_variables=["time"], extra_result_variables=["time"])

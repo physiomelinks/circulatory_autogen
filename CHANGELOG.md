@@ -16,6 +16,11 @@ next release; add to that section as you land a change.
   the errors use the cost's alignment. The cost was right. Redraw the figures of runs whose data
   were shorter or longer than the run, and rewrite the error vectors of runs with `obs_dt` != `dt`
   (#1070).
+- **`BE_batched_c` and `CVODES_batched_c` give a later sub-experiment's `time` after the
+  experiment's warm-up**, as every other solver does. It included the warm-up: with `pre_time`
+  0.5 s, a second sub-experiment starting at 0.1 s reported times from 0.6 s. Its values were
+  right; only the reported time was shifted: in saved results, prediction files, figures and
+  CUFLynx's protocol runs (#1134).
 
 ### Added
 
