@@ -7,6 +7,14 @@ next release; add to that section as you land a change.
 
 ### Results that change
 
+- **A series fitted on a segment that `dt` does not divide is compared at the times the solver
+  sampled it** (#1136). The cost took sample k to be at `k*dt`, but CVODE_myokit, the CasADi
+  helper, the batched C solvers and libOpenCOR space their samples `sim_time/steps` apart there,
+  so the data were compared with the model at other times, with no error: a fit to exact data
+  over 1 s at `dt` 0.07 gave theta 0.98 instead of 1. Costs, fits and the error vectors in the
+  figures change for such segments on those solvers; segments `dt` divides, and AADC and
+  solve_ivp, give exactly the costs they did.
+
 - **Figures spread a recorded series over the whole sub-experiment**, not at its own sample
   times, when the data covered less or more than the run. A shorter recording was stretched: a
   280 ms recording in a 305 ms run ended 9 % late, so a good fit looked mistimed. A longer one was
