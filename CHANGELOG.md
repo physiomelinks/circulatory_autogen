@@ -7,6 +7,15 @@ next release; add to that section as you land a change.
 
 ### Results that change
 
+- **CVODE_myokit's FSA gradient for a parameter in a state's initial value** matches finite
+  differences. A calibrated state that a calibrated parameter also starts (a group `[x, x0]`, or
+  `x` and `x0` as separate entries) no longer adds `x0`'s term through `x`'s initial value, which
+  setting `x` overrides: the cost gradient was twice the true one for the group and nonzero for
+  `x0`. Local sensitivity no longer reads 0 for a parameter the FSA cannot take (such as one
+  in the dynamics as well as an initial value): it takes it by finite differences, as the cost
+  gradient does. A parameter that reaches an initial value through equations (`x` starts at
+  `y = 2 x0`) is taken by the chain rule; one whose factor names a constant (`y = b x0`) by
+  finite differences, since a protocol or a derivation can change that constant between runs.
 - **A series fitted on a segment that `dt` does not divide is compared at the times the solver
   sampled it** (#1136). The cost took sample k to be at `k*dt`, but CVODE_myokit, the CasADi
   helper, the batched C solvers and libOpenCOR space their samples `sim_time/steps` apart there,

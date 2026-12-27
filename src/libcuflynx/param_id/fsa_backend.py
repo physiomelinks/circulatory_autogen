@@ -165,8 +165,9 @@ def observable_feature_sensitivities(pid, param_vals):
     are per calibrated variable, keyed by ``param_entry_labels``: a grouped or modifier entry
     reports d(feature)/d(theta) = sum_i w_i * d(feature)/d(p_i) over its members (see
     ``combined_entry_sensitivities``). Only entries whose members all carry a CVODES
-    sensitivity (FSA-eligible plus initial-value chain-rule, #270) are included; there is no
-    finite-difference fallback here.
+    sensitivity (FSA-eligible plus initial-value chain-rule, #270) are taken from it; the others
+    (ineligible members, which ensure_setup warns about) by central finite differences, as the
+    cost gradient takes them.
     """
     ensure_setup(pid)
     param_vals = np.asarray(param_vals, dtype=float)
@@ -198,8 +199,10 @@ def observable_feature_sensitivities(pid, param_vals):
     nominal_obs = pid.get_obs_output_dict(operands)
     const_to_obs = pid.obs_info["const_idx_to_obs_idx"]
     out = {pid._observable_label(obs_idx): {} for obs_idx in const_to_obs}
+    without_sensitivity = []
     for j, label in enumerate(labels):
         if not entry_has_sensitivity(pid, j, has_sensitivity):
+            without_sensitivity.append(j)
             continue
         entry_sens = combined_entry_sensitivities(pid, sens, j)
         exact = exact_obs_tangent(pid, operands, entry_sens, obs=nominal_obs)
@@ -214,6 +217,11 @@ def observable_feature_sensitivities(pid, param_vals):
             d_feature = (const_p - const_m) / (2.0 * h)
         for k, obs_idx in enumerate(const_to_obs):
             out[pid._observable_label(obs_idx)][label] = float(d_feature[k])
+    if without_sensitivity:
+        from libcuflynx.param_id import fd_backend
+        for obs_label, per_param in fd_backend.observable_feature_sensitivities(
+                pid, param_vals, entries=without_sensitivity).items():
+            out[obs_label].update(per_param)
     return out
 
 
