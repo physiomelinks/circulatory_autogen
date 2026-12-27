@@ -17,11 +17,12 @@ next release; add to that section as you land a change.
   were shorter or longer than the run, and rewrite the error vectors of runs with `obs_dt` != `dt`
   (#1070).
 - **CVODE_myokit logs every output of a sub-experiment at large protocol times.** From about
-  1e4 s into a protocol (1e5 s at `dt` 0.01), float rounding put the last output time a few
-  1e-12 s past the end of the integration, so about a third of sub-experiments returned one output
-  too few and the next one started a `dt` early, from the second-last output: its first value was
-  5 % off at `dt` 0.01 for `dx/dt = -5x`. No error or warning. Output times are now built on
-  Myokit's own clock. Rerun CVODE_myokit runs whose protocols reach 1e4 s (#1133).
+  1e5 s into a protocol at `dt` 0.01, 1e4 s at 0.001 and 1e3 s at 0.0001 or less, float rounding
+  put the last output time just past the end of the integration, so many sub-experiments returned
+  one output too few and the next one started a `dt` early, from the second-last output: its first
+  value was 5 % off at `dt` 0.01 for `dx/dt = -5x`. No error or warning. Output times are now built
+  on Myokit's own clock. Rerun CVODE_myokit runs whose protocols reach those times for their `dt`
+  (#1133).
 
 ### Added
 
