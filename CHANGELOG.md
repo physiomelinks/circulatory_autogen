@@ -7,6 +7,14 @@ next release; add to that section as you land a change.
 
 ### Results that change
 
+- **casadi_python calibrates a state from the value it is given.** A state in params_for_id
+  started every experiment at its CellML initial value, so with `gradient_method: FD` its local
+  sensitivity and cost gradient read 0, and `AD` refused the state. The state now starts at its
+  calibrated value in the run and in the AD graph, as on CVODE_myokit, unless params_to_change
+  sets it in that experiment. A state set by `set_param_vals` now also stays the start for the
+  next experiment, as on CVODE_myokit. Redo casadi_python calibrations, sensitivity and
+  identifiability analyses that calibrate a state (#1151).
+
 - **Figures spread a recorded series over the whole sub-experiment**, not at its own sample
   times, when the data covered less or more than the run. A shorter recording was stretched: a
   280 ms recording in a 305 ms run ended 9 % late, so a good fit looked mistimed. A longer one was
