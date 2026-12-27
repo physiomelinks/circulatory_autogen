@@ -8,7 +8,8 @@ next release; add to that section as you land a change.
 ### Results that change
 
 - **null on a state starts it where the run starts it, as with no null line** (Q-0797). When a
-  state's initial value uses a calibrated parameter, a constant params_to_change gives a value in
+  state's initial value uses (directly or through a computed constant such as `x0 = a*b`) a
+  calibrated parameter, a constant params_to_change gives a value in
   the experiment's first sub-experiment, or a python derivation's output, null on the state now
   starts it from that value; it started at the value stored in the CellML, so the calibration
   of that initial value had no effect in that experiment. These runs change: `x: [[null]]` with
@@ -18,8 +19,10 @@ next release; add to that section as you land a change.
   is no longer refused. null on any other state still starts it at its stored value, also after
   an `offline_pre_time` warm-up or a `set_param_vals` call. This includes #1153's case: null on a
   state beside a constant the protocol sets (`x_start`) now starts it at that constant's value.
-  On CVODE_libopencor a constant moves the states whose CellML initial value it is, whatever its
-  name, as on the other backends (only `<x>_init` did).
+  On CVODE_libopencor, also without a null line, a constant moves the states whose start uses
+  it, whatever its name (only `<x>_init` did), as on the other backends; after an
+  `offline_pre_time` warm-up a calibrated initial value keeps the warm-up's end state, and one
+  the protocol gives moves the state, as on the other backends (AADC: #1160).
 - **casadi_python calibrates a state from the value it is given.** A state in params_for_id
   started every experiment at its CellML initial value, so with `gradient_method: FD` its local
   sensitivity and cost gradient read 0, and `AD` refused the state. The state now starts at its
