@@ -113,9 +113,10 @@ def initial_value_links(model):
     return {s_idx: val.var_idx for s_idx, val in enumerate(states) if isinstance(val, _VarRef)}
 
 
-def starts_states_only(model, var_idx):
-    """Whether constant ``var_idx`` starts a state, directly or through computed constants, and
-    enters nothing else: no rate and no algebraic variable."""
+def _traced_starts(model):
+    """Run the model's start code on traced arrays: ``(reads, states)``, where ``reads.sources``
+    maps each variable written to every variable it is computed from, and ``states.sources``
+    each state started to every variable its start is computed from."""
     reads = _Reads()
     variables = _TracedVariables(model.create_variables_array(), reads)
     states = _TracedStates(model.create_states_array(), reads)
@@ -125,6 +126,13 @@ def starts_states_only(model, var_idx):
         model.compute_computed_constants(variables, states)
     else:
         model.compute_computed_constants(variables)
+    return reads, states
+
+
+def starts_states_only(model, var_idx):
+    """Whether constant ``var_idx`` starts a state, directly or through computed constants, and
+    enters nothing else: no rate and no algebraic variable."""
+    reads, states = _traced_starts(model)
     if not any(var_idx in used for used in states.sources.values()):
         return False
     # From the source, not a run: a branch of a conditional may read it later. Generated code
@@ -134,6 +142,47 @@ def starts_states_only(model, var_idx):
     names = getattr(model, "VARIABLE_ATTR_TO_INDEX", {})
     read |= {names[name] for name in re.findall(r"\bvar\.(\w+)", source)}
     return not any(idx == var_idx or var_idx in reads.sources.get(idx, ()) for idx in read)
+
+
+_ASSIGNMENT = re.compile(r"^\s*(?:(state|var)\.(\w+)|(states|variables)\[(\d+)\])\s*=\s*(.+?)\s*$")
+
+
+def state_start_equations(model, var_idx):
+    """``{state name: [(left, right), ...]}`` for every state constant ``var_idx`` starts,
+    directly or through computed constants: the state's start ``x(0) = ...`` first, then each
+    computed constant on the way that depends on ``var_idx``, in the model's order. Names are
+    ``component/variable``. Read from the generated start code; empty when it starts no state."""
+    reads, states = _traced_starts(model)
+    started = [idx for idx, used in states.sources.items() if var_idx in used]
+    if not started:
+        return {}
+    state_names = [n.replace(".", "/") for n in model.STATE_QUALIFIED_NAMES]
+    var_names = [n.replace(".", "/") for n in model.VARIABLE_QUALIFIED_NAMES]
+    state_attrs, var_attrs = model.STATE_ATTR_TO_INDEX, model.VARIABLE_ATTR_TO_INDEX
+
+    def named(code):
+        code = re.sub(r"\bvariables\[(\d+)\]", lambda m: var_names[int(m[1])], code)
+        code = re.sub(r"\bstates\[(\d+)\]", lambda m: state_names[int(m[1])], code)
+        code = re.sub(r"\bvar\.(\w+)", lambda m: var_names[var_attrs[m[1]]], code)
+        return re.sub(r"\bstate\.(\w+)", lambda m: state_names[state_attrs[m[1]]], code)
+
+    written = {}  # ('state' | 'var', index) -> right-hand side, the last write winning
+    source = (inspect.getsource(model.initialise_variables)
+              + inspect.getsource(model.compute_computed_constants))
+    for line in source.splitlines():
+        match = _ASSIGNMENT.match(line)
+        if match:
+            view, attr, array, idx, right = match.groups()
+            kind = "state" if (view or array).startswith("state") else "var"
+            if attr is not None:
+                idx = (state_attrs if kind == "state" else var_attrs)[attr]
+            written.pop((kind, int(idx)), None)
+            written[(kind, int(idx))] = named(right)
+    return {
+        state_names[s]: [(f"{state_names[s]}(0)", written[("state", s)])]
+        + [(var_names[v], right) for (kind, v), right in written.items()
+           if kind == "var" and v in states.sources[s] and var_idx in reads.sources.get(v, ())]
+        for s in started}
 
 
 def recompute_computed_constants(model, variables):

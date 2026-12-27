@@ -424,8 +424,42 @@ def test_a_warm_up_refuses_a_constant_that_only_starts_states(tmp_path, monkeypa
     name = "b" if computed else "x0"
     monkeypatch.setattr(sys.modules[__name__], "_SHARED", (_COMPUTED if computed else _SHARED).replace(
         "<divide/><ci>x0</ci>", '<divide/><cn cellml:units="dimensionless">1</cn>'))
-    with pytest.raises(ValueError, match=f"offline_pre_time can't be used.*tank/{name}"):
+    refusal = rf"(?s)offline_pre_time can't be used.*tank/{name} starts tank/x: tank/x\(0\) = tank/x0"
+    with pytest.raises(ValueError, match=refusal):
         _engine(tmp_path, solver, _means(5.0), offline_pre_time=1.0, target=name)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("backend", ["CVODE_myokit", "python", "casadi_python", "aadc_python"])
+def test_the_refusal_names_each_start_and_its_equation(tmp_path, monkeypatch, backend):
+    """b starts x and w through x0 = 2 b; x0 starts both directly; k starts nothing."""
+    from libcuflynx.protocol_runners.offline_warm_up import describe_offenders
+    monkeypatch.setattr(sys.modules[__name__], "_CELLML", _COMPUTED)
+    h = _helper(tmp_path, backend)
+
+    def equations(name):
+        return {state: [(left, right.replace(" ", "").replace(".0", "")) for left, right in eqs]
+                for state, eqs in h.state_start_equations(name).items()}
+
+    via_x0 = [("tank/x0", "2*tank/b")]
+    assert equations("tank/b") == {"tank/x": [("tank/x(0)", "tank/x0")] + via_x0,
+                                   "tank/w": [("tank/w(0)", "tank/x0")] + via_x0}
+    assert equations("tank/x0") == {"tank/x": [("tank/x(0)", "tank/x0")],
+                                    "tank/w": [("tank/w(0)", "tank/x0")]}
+    assert equations("tank/k") == {}
+    lines = describe_offenders(["tank/b", "tank/x"], h).replace(" ", "").replace(".0", "")
+    assert lines == ("-tank/bstartstank/x:tank/x(0)=tank/x0,tank/x0=2*tank/b;"
+                     "tank/w:tank/w(0)=tank/x0,tank/x0=2*tank/b\n"
+                     "-tank/xisastate:itsetsthatstate'sstart")
+
+
+@pytest.mark.unit
+def test_the_refusal_says_when_only_the_name_is_known():
+    from libcuflynx.protocol_runners.offline_warm_up import describe_offenders
+    from libcuflynx.solver_wrappers.emulator_solver_helper import SimulationHelper
+    assert describe_offenders(["tank/x_init"], object.__new__(SimulationHelper)) == (
+        "  - tank/x_init is taken as a start from its name (it ends in _init); this model type "
+        "cannot show which state it starts")
 
 
 @pytest.mark.integration
@@ -451,7 +485,7 @@ def test_a_warm_up_accepts_a_start_that_the_protocol_lists_as_null(
         _assert_gradient(tmp_path / "gradient", engine, 4.0, **case)
     late = dict(case, values=[1.0, 1.0], sim_times=[1.0, 1.0],
                 params_to_change={f"tank/{name}": [[2.0, None]]})
-    with pytest.raises(ValueError, match=f"offline_pre_time can't be used.*tank/{name}"):
+    with pytest.raises(ValueError, match=f"(?s)offline_pre_time can't be used.*tank/{name}"):
         _engine(tmp_path / "late", solver, do_ad=do_ad, **late)
 
 

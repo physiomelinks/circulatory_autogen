@@ -16,8 +16,9 @@ next release; add to that section as you land a change.
   whatever its name; before, only a name ending in `_init` was refused, and any other was fitted
   with no effect on the cost. A constant that also enters a rate is still accepted, and so is one
   that `params_to_change` lists as `null` in an experiment's first sub-experiment, which starts
-  the state at the calibrated value.
-  `CVODE_libopencor` still goes by the name (#968).
+  the state at the calibrated value. The refusal names, for each such constant, every state it
+  starts and the equations of that start (`tank/b starts tank/x: tank/x(0) = tank/x0, tank/x0 =
+  2*tank/b`). `CVODE_libopencor`, emulators and external models still go by the name (#968).
 - **casadi_python calibrates a state from the value it is given.** A state in params_for_id
   started every experiment at its CellML initial value, so with `gradient_method: FD` its local
   sensitivity and cost gradient read 0, and `AD` refused the state. The state now starts at its

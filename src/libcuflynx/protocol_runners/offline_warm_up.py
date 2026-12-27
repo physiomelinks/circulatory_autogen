@@ -57,6 +57,30 @@ def params_that_set_initial_states(param_id_info, sim_helper, protocol_info=None
     return offenders
 
 
+def describe_offenders(offenders, sim_helper):
+    """One line per offending parameter: the states it starts and the equation of each start,
+    e.g. ``tank/b starts tank/x: tank/x(0) = tank/x0, tank/x0 = 2.0*tank/b``."""
+    resolve = getattr(sim_helper, '_resolve_name', None)
+    equations_of = getattr(sim_helper, 'state_start_equations', None)
+    lines = []
+    for name in offenders:
+        try:
+            is_state = resolve is not None and resolve(name)[0] == 'state'
+        except Exception:
+            is_state = False
+        starts = equations_of(name) if equations_of is not None and not is_state else {}
+        if is_state:
+            lines.append(f"{name} is a state: it sets that state's start")
+        elif starts:
+            lines.append(f"{name} starts " + "; ".join(
+                f"{state}: " + ", ".join(f"{left} = {right}" for left, right in equations)
+                for state, equations in starts.items()))
+        else:
+            lines.append(f"{name} is taken as a start from its name (it ends in _init); this "
+                         "model type cannot show which state it starts")
+    return "\n".join(f"  - {line}" for line in lines)
+
+
 def warm_up_inputs(protocol_info):
     """What the end state of ``protocol_info``'s warm-up depends on besides the model: its
     ``offline_pre_time`` and the first value of each traced input, which the warm-up holds (a
@@ -101,6 +125,6 @@ def apply_offline_pre_time(sim_helper, protocol_info, param_id_info, warm_up=Tru
     if offenders:
         raise ValueError(
             OFFLINE_PRE_TIME_INIT_STATE_ERROR
-            + f" Offending calibration parameter(s): {', '.join(offenders)}.")
+            + " Offending calibration parameter(s):\n" + describe_offenders(offenders, sim_helper))
     if warm_up:
         sim_helper.run_offline_pre_and_set_default_state(float(offline_pre_time))

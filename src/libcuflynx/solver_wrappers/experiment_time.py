@@ -8,7 +8,7 @@ user sees is ``tSim`` minus *the experiment's* warm-up -- not the current sub-ex
 is 0 after the first. That is the same axis as the executor's ``t_by_exp``.
 """
 from libcuflynx.solver_wrappers.computed_states import (computed_initial_states, initial_value_links,
-                                                        starts_states_only)
+                                                        starts_states_only, state_start_equations)
 
 
 class ExperimentTimeMixin:
@@ -58,6 +58,14 @@ class ExperimentTimeMixin:
         generated Python models; False where ``_resolve_name`` has no kind 'var' (libOpenCOR)."""
         kind, idx = self._resolve_name(name)
         return kind == 'var' and starts_states_only(self.model, idx)
+
+    def state_start_equations(self, name):
+        """``{state: [(left, right), ...]}``: the states constant ``name`` starts and the
+        equations each start is computed by (``computed_states.state_start_equations``). Empty
+        for a helper with no model to read (emulators) or no kind 'var' (libOpenCOR)."""
+        resolve = getattr(self, '_resolve_name', None)
+        kind, idx = resolve(name) if resolve is not None else (None, None)
+        return state_start_equations(self.model, idx) if kind == 'var' else {}
 
     def _start_states_at(self, starts):
         for state_idx, val in starts.items():

@@ -181,12 +181,11 @@ def prune_flattened_cellml_cache(cache_dir, max_files=None, keep=None):
 _MATHML_NS = '{http://www.w3.org/1998/Math/MathML}'
 
 
-def initial_value_dependencies(state):
-    """The qnames of every variable a Myokit state's initial value depends on: those its
-    expression references and, through each referenced variable that is not a state but has an
-    equation, the ones that equation references in turn. Empty for a literal initial value."""
-    initial = state.initial_value()
-    pending = list(initial.references()) if initial is not None else []
+def expression_dependencies(expression):
+    """The qnames of every variable a Myokit expression depends on: those it references and,
+    through each referenced variable that is not a state but has an equation, the ones that
+    equation references in turn. Empty for None or a literal."""
+    pending = list(expression.references()) if expression is not None else []
     found = set()
     while pending:
         var = pending.pop().var()
@@ -196,6 +195,17 @@ def initial_value_dependencies(state):
         if not var.is_state() and var.rhs() is not None:
             pending.extend(var.rhs().references())
     return found
+
+
+def initial_value_dependencies(state):
+    """The qnames of every variable a Myokit state's initial value depends on
+    (``expression_dependencies``)."""
+    return expression_dependencies(state.initial_value())
+
+
+def _slashed(code):
+    """Myokit code with ``component.variable`` names written ``component/variable``."""
+    return re.sub(r"\b([A-Za-z_]\w*)\.(?=[A-Za-z_])", r"\1/", code)
 
 
 def _all_components(parent):
@@ -1356,6 +1366,28 @@ class SimulationHelper(ExperimentTimeMixin):
                 seen.add(var)
                 waiting.extend(var.refs_by())
         return True
+
+    def state_start_equations(self, name):
+        """``{state: [(left, right), ...]}`` for every state constant ``name`` starts: the
+        state's start ``x(0) = ...`` first, then each equation on the way that depends on
+        ``name``. Names are ``component/variable``; empty when it starts no state."""
+        kind, qname = self._resolve_name(name)
+        if kind != 'var':
+            return {}
+        starts = {}
+        for state in self._states_initialised_by({qname}):
+            equations = [(f"{state.qname()}(0)", state.initial_value().code())]
+            pending, seen = list(state.initial_value().references()), {qname}
+            while pending:
+                var = pending.pop().var()
+                if var.qname() in seen or var.is_state() or var.rhs() is None:
+                    continue
+                seen.add(var.qname())
+                if qname in expression_dependencies(var.rhs()):
+                    equations.append((var.qname(), var.rhs().code()))
+                    pending.extend(var.rhs().references())
+            starts[_slashed(state.qname())] = [(_slashed(a), _slashed(b)) for a, b in equations]
+        return starts
 
     def _refresh_initial_states_for(self, changed_qnames):
         """Re-evaluate and apply the initial values driven by ``changed_qnames``.
