@@ -16,7 +16,10 @@ next release; add to that section as you land a change.
   sub-experiment on such a state carries it on from where the sub-experiment before ended (it
   was refused), and a state whose initial value only a python derivation gives (no CellML value)
   is no longer refused. null on any other state still starts it at its stored value, also after
-  an `offline_pre_time` warm-up or a `set_param_vals` call.
+  an `offline_pre_time` warm-up or a `set_param_vals` call. This includes #1153's case: null on a
+  state beside a constant the protocol sets (`x_start`) now starts it at that constant's value.
+  On CVODE_libopencor a constant moves the states whose CellML initial value it is, whatever its
+  name, as on the other backends (only `<x>_init` did).
 - **casadi_python calibrates a state from the value it is given.** A state in params_for_id
   started every experiment at its CellML initial value, so with `gradient_method: FD` its local
   sensitivity and cost gradient read 0, and `AD` refused the state. The state now starts at its
