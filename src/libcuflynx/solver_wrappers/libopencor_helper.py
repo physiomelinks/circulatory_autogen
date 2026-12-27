@@ -107,7 +107,8 @@ class SimulationHelper(ExperimentTimeMixin):
         # below, never read from that (virtual) path.
         self._file = oc.File(
             f'cuflynx-{os.getpid()}-{next(_file_counter)}-{os.path.basename(cellml_path)}', False)
-        self._file.contents = list(self._flattened_model(cellml_path).encode('utf-8'))
+        flat_model = self._flattened_model(cellml_path)
+        self._file.contents = list(cellml.print_model(flat_model).encode('utf-8'))
         if self._file.has_errors:
             raise ValueError(f'libOpenCOR cannot read {cellml_path}: {_issue_text(self._file)}')
         self._document = oc.SedDocument(self._file)
@@ -140,6 +141,7 @@ class SimulationHelper(ExperimentTimeMixin):
         self._state_set, self._constant_set, self._computed_set, self._algebraic_set = (
             set(group) for group in names)
         self._index = {name: i for group in names for i, name in enumerate(group)}
+        self._init_links = self._initial_value_links(flat_model)
 
         self.dt = dt
         if sim_time is not None and pre_time is not None:
@@ -152,10 +154,41 @@ class SimulationHelper(ExperimentTimeMixin):
 
     @staticmethod
     def _flattened_model(path):
-        """The model at ``path`` with its imports resolved and flattened, as CellML text."""
+        """The libCellML model at ``path`` with its imports resolved and flattened."""
         model = cellml.parse_model(path, False)
         importer = cellml.resolve_imports(model, os.path.dirname(os.path.abspath(path)), False)
-        return cellml.print_model(cellml.flatten_model(model, importer))
+        return cellml.flatten_model(model, importer)
+
+    def _initial_value_links(self, model):
+        """``{constant: {states}}`` for every state whose CellML ``initial_value`` names a
+        variable that is (or is connected to) a constant, whatever the names are."""
+        links = {}
+        for c in range(model.componentCount()):
+            component = model.component(c)
+            for v in range(component.variableCount()):
+                variable = component.variable(v)
+                state = f'{component.name()}/{variable.name()}'
+                ref = variable.initialValue()
+                if state not in self._state_set or not component.hasVariable(ref):
+                    continue
+                constant = self._connected_constant(component.variable(ref))
+                if constant is not None:
+                    links.setdefault(constant, set()).add(state)
+        return links
+
+    def _connected_constant(self, variable):
+        """The constant name libOpenCOR uses for ``variable`` or a variable connected to it."""
+        seen, todo = set(), [variable]
+        while todo:
+            var = todo.pop()
+            name = f'{var.parent().name()}/{var.name()}'
+            if name in seen:
+                continue
+            if name in self._constant_set:
+                return name
+            seen.add(name)
+            todo.extend(var.equivalentVariable(i) for i in range(var.equivalentVariableCount()))
+        return None
 
     def _apply_solver_info(self, solver_info):
         merged = dict(DEFAULT_SOLVER_INFO)
@@ -438,9 +471,10 @@ class SimulationHelper(ExperimentTimeMixin):
     def set_param_vals(self, param_names, param_vals, change_states=True):
         """Set constants and state values for the next run.
 
-        A constant named ``<state>_init`` also sets that state (when ``change_states``), as the
-        other backends do. ``change_states=False`` is for mid-protocol updates that keep the
-        state the previous sub-experiment ended in; naming a state there is an error.
+        A constant that is a state's CellML initial value, or is named ``<state>_init``, also sets
+        that state (when ``change_states``), as the other backends do. ``change_states=False`` is
+        for mid-protocol updates that keep the state the previous sub-experiment ended in; naming
+        a state there is an error.
         """
         updates = []
         pairs = [pair for names, vals in zip(param_names, param_vals)
@@ -473,8 +507,7 @@ class SimulationHelper(ExperimentTimeMixin):
                 continue
             self._constant_values[resolved] = value
             if change_states:
-                state = self._state_for_init_constant(resolved)
-                if state is not None:
+                for state in self._states_for_init_constant(resolved):
                     self._state_values[state] = value
                     self._carried_state.pop(state, None)
         self._initial_values = None
@@ -482,21 +515,22 @@ class SimulationHelper(ExperimentTimeMixin):
     def states_initialised_by(self, names):
         """The states (as ``_resolve_name`` gives them) that ``set_param_vals`` moves when it
         sets any of the constants ``names``."""
-        found = (self._state_for_init_constant(resolved)
-                 for kind, resolved in map(self._resolve_name, names) if kind == 'const')
-        return {('state', s) for s in found if s is not None}
+        return {('state', s) for kind, resolved in map(self._resolve_name, names)
+                if kind == 'const' for s in self._states_for_init_constant(resolved)}
 
-    def _state_for_init_constant(self, name):
-        """The state ``<component>/<x>`` that a ``<component>/<x>_init`` constant initialises."""
+    def _states_for_init_constant(self, name):
+        """The states the constant ``name`` initialises: those whose CellML initial value is
+        it, and the state ``<component>/<x>`` of a ``<component>/<x>_init`` constant."""
+        states = set(self._init_links.get(name, ()))
         component, variable = _split_name(name)
-        if not variable.endswith('_init'):
-            return None
-        state_var = variable[:-len('_init')]
-        for candidate in (f'{component}/{state_var}' if component else state_var, state_var):
-            kind, resolved = self._resolve_name(candidate)
-            if kind == 'state':
-                return resolved
-        return None
+        if variable.endswith('_init'):
+            state_var = variable[:-len('_init')]
+            for candidate in (f'{component}/{state_var}' if component else state_var, state_var):
+                kind, resolved = self._resolve_name(candidate)
+                if kind == 'state':
+                    states.add(resolved)
+                    break
+        return states
 
     def modify_params_and_run_and_get_results(self, param_names, mod_factors, obs_names,
                                               absolute=False):
