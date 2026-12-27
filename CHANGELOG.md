@@ -26,6 +26,11 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- **CVODE_myokit carries a segment shorter than `dt` into the next one** (#1128). Such a segment
+  logs only its start, and the next sub-experiment or experiment started from that start, not
+  from where the integration ended: 0 to 1.0 s, 1.0 to 1.1 s, 1.1 to 1.4 s at `dt` 0.25 gave
+  `x' = -0.5 x` about 5 % high after the short segment, with no warning. The FSA sensitivities
+  carried across it now match the state too.
 - **A local sensitivity analysis keeps a row for every data_item** (#1121). Two items with the
   same `item_name_for_plotting`, experiment and sub-experiment shared one row, and the second's
   sensitivities replaced the first's in all three `local_sensitivity_*.csv` files. Such labels
