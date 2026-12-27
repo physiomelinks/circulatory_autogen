@@ -473,6 +473,36 @@ def test_sobolSA_generate_samples_supports_both_sample_types():
 
 
 @pytest.mark.unit
+def test_a_failed_sample_puts_back_the_values_it_set():
+    """A sample whose run fails still calls reset_and_clear, so the next sample, or a warm-up run
+    again, does not start from its parameter values (#1096)."""
+    from libcuflynx.sensitivity_analysis.sobolSA import sobol_SA
+
+    calls = []
+
+    class FailingHelper:
+        def set_param_vals(self, names, vals):
+            calls.append('set_param_vals')
+
+        def reset_states(self):
+            calls.append('reset_states')
+
+        def run(self):
+            return False
+
+        def reset_and_clear(self):
+            calls.append('reset_and_clear')
+
+    mgr = object.__new__(sobol_SA)
+    mgr.rank = 0
+    mgr.SA_info = {'param_names': ['a']}
+    mgr.param_id_info = {'param_names': ['a']}
+    mgr.sim_helper = FailingHelper()
+    assert mgr.run_model_and_get_results([1.0]) is None
+    assert calls == ['set_param_vals', 'reset_states', 'reset_and_clear']
+
+
+@pytest.mark.unit
 def test_init_from_all_dicts_is_a_classmethod(monkeypatch):
     """Regression for #369: the decorator was missing, so the method was an *instance* method
     and calling it on the class -- its only sensible use -- raised a TypeError before any of
@@ -514,6 +544,28 @@ def test_the_sobol_manager_is_built_only_when_used(resources_dir, tmp_path):
     sa.set_sa_options({**sa_options, 'method': 'sobol'})
     assert sa.SA_manager.param_id_info['param_names'] == [['aortic_root/C']]
     assert os.path.exists(os.path.join(out_dir, 'param_names.csv'))
+
+
+def test_sobol_samples_the_bounds_of_the_last_params_for_id_set(resources_dir, tmp_path):
+    """set_params_for_id after set_sa_options samples the new parameters and bounds, not the
+    ones set before (#1095)."""
+    from libcuflynx.sensitivity_analysis.sensitivityAnalysis import SensitivityAnalysis
+    sa_options = {'method': 'sobol', 'sample_type': 'saltelli', 'num_samples': 8,
+                  'output_dir': str(tmp_path / 'sa')}
+    sa = SensitivityAnalysis(
+        os.path.join(resources_dir, '3compartment.cellml'), 'cellml', '3compartment', sa_options,
+        solver_info={'solver': 'CVODE_myokit', 'MaximumStep': 0.001},
+        param_id_obs_path=os.path.join(resources_dir, '3compartment_obs_data.json'),
+        params_for_id_path=os.path.join(resources_dir, '3compartment_params_for_id.json'))
+    sa.set_sa_options(sa_options)
+    manager = sa.SA_manager
+    manager.set_params_for_id([{'targets': ['aortic_root/C'], 'min': 1e-9, 'max': 2e-9}])
+    manager.set_params_for_id([{'targets': ['aortic_root/C'], 'min': 1e-8, 'max': 2e-8},
+                               {'targets': ['aortic_root/R'], 'min': 1e6, 'max': 2e6}])
+    samples = manager.generate_samples()
+    assert samples.shape[1] == 2
+    assert samples[:, 0].min() >= 1e-8 and samples[:, 0].max() <= 2e-8
+    assert samples[:, 1].min() >= 1e6 and samples[:, 1].max() <= 2e6
 
 
 @pytest.mark.integration
@@ -668,3 +720,147 @@ def test_a_sobol_run_writes_its_progress_design_and_sample_status(
     assert convergence['n'] == [2] and len(convergence['outputs']) > 0
     indices = pd.read_csv(os.path.join(out_dir, 'all_outputs_n2_Sobol_indices.csv'))
     assert len(indices) > 0, 'the indices were written before the state became done'
+
+
+@pytest.mark.integration
+@pytest.mark.mpi
+@pytest.mark.parametrize('helper_first', [False, True], ids=['params_first', 'helper_first'])
+def test_sobol_scales_a_modifier_parameter_from_its_model_value(
+        base_user_inputs, resources_dir, temp_output_dir, temp_generated_models_dir, mpi_comm,
+        helper_first):
+    """A modifier's theta multiplies the model value of what it modifies (#1037): theta 1
+    gives the same outputs as that value set directly, theta 2 as twice it. Both orders of
+    building the helper and setting params_for_id resolve the baselines, and setting it again
+    after samples have run reads the model value, not the last sample's."""
+    from libcuflynx.parsers.PrimitiveParsers import YamlFileParser
+    from libcuflynx.sensitivity_analysis.sensitivityAnalysis import SensitivityAnalysis
+    config = base_user_inputs.copy()
+    config.update({
+        'file_prefix': '3compartment', 'input_param_file': '3compartment_parameters.json',
+        'model_type': 'cellml', 'solver': 'CVODE_myokit', 'pre_time': 20, 'sim_time': 2,
+        'dt': 0.01, 'solver_info': {'MaximumStep': 0.001},
+        'param_id_obs_path': os.path.join(resources_dir, '3compartment_obs_data.json'),
+        'param_id_output_dir': temp_output_dir, 'generated_models_dir': temp_generated_models_dir,
+        'sa_options': {'method': 'sobol', 'num_samples': 2, 'sample_type': 'saltelli',
+                       'output_dir': os.path.join(temp_output_dir, 'modifier_sobol')}})
+    _ensure_cellml_model_generated(config, mpi_comm)
+    if mpi_comm.Get_size() > 1:
+        pytest.skip('compares the outputs of one rank')
+    config = YamlFileParser().parse_user_inputs_file(config, obs_path_needed=True,
+                                                     do_generation_with_fit_parameters=False)
+
+    def manager_with(entries, build_helper_first=False):
+        manager = SensitivityAnalysis.init_from_dict(config).SA_manager
+        manager.set_sa_options(config['sa_options'])
+        if build_helper_first:
+            _ = manager.sim_helper
+        manager.set_params_for_id(entries)
+        return manager
+
+    modifier = [{'name': 'C_scale', 'modifies': ['aortic_root/C'], 'modifier': 'scale',
+                 'min': 0.5, 'max': 2.0}]
+    modified = manager_with(modifier, helper_first)
+    scaled = np.array(modified.generate_outputs_mpi(np.array([[1.0], [2.0]])), dtype=float)
+    # set again on the same helper after samples have written C: the baseline is still the
+    # model's own value, not the last sample's
+    modified.set_params_for_id(modifier)
+    again = np.array(modified.generate_outputs_mpi(np.array([[1.0], [2.0]])), dtype=float)
+
+    c0 = float(np.ravel(modified.sim_helper.get_default_param_vals(['aortic_root/C']))[0])
+    direct = manager_with([{'vessel_name': 'aortic_root', 'param_name': 'C',
+                            'min': 0.1 * c0, 'max': 10 * c0}])
+    expected = np.array(direct.generate_outputs_mpi(np.array([[c0], [2 * c0]])), dtype=float)
+
+    assert np.all(np.isfinite(scaled))
+    assert not np.allclose(scaled[0], scaled[1])
+    np.testing.assert_allclose(scaled, expected, rtol=1e-8)
+    np.testing.assert_allclose(again, expected, rtol=1e-8)
+
+
+def _local_sa(tmp_path, cellml, replace, params, operand):
+    """Local SA on a derivations test model (with ``replace`` applied to its text) for the
+    params_for_id entries ``params``, observing max(``operand``)."""
+    from libcuflynx.sensitivity_analysis.sensitivityAnalysis import SensitivityAnalysis
+    src = os.path.join(os.path.dirname(__file__), 'test_inputs', 'derivations', 'derivations',
+                       cellml)
+    model = open(src).read()
+    for old, new in replace:
+        assert old in model
+        model = model.replace(old, new)
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    model_path = str(tmp_path / 'm.cellml')
+    open(model_path, 'w').write(model)
+    obs_path, params_path = str(tmp_path / 'obs.json'), str(tmp_path / 'params.json')
+    json.dump({'protocol_info': {'pre_times': [0.0], 'sim_times': [[1.0]],
+                                 'params_to_change': {}},
+               'data_items': [{'data_item_name': 'y', 'data_type': 'constant',
+                               'operation': 'max', 'operands': [operand],
+                               'unit': 'dimensionless', 'weight': 1.0, 'value': 3.0,
+                               'std': 0.1, 'experiment_idx': 0, 'subexperiment_idx': 0}]},
+              open(obs_path, 'w'))
+    json.dump({'version': 1, 'params': params}, open(params_path, 'w'))
+    solver_info = {'solver': 'CVODE_myokit'}
+    sa = SensitivityAnalysis(model_path, 'cellml', 'm',
+                             {'method': 'local', 'output_dir': str(tmp_path / 'sa')},
+                             solver_info=solver_info, dt=0.1, param_id_obs_path=obs_path,
+                             params_for_id_path=params_path)
+    # the config the local engine is built from (init_from_dict sets it from a full config)
+    sa._inp_data_dict = dict(
+        model_path=model_path, model_type='cellml', file_name_prefix='m', file_prefix='m',
+        param_id_method='CMA-ES', solver_info=solver_info, dt=0.1, param_id_obs_path=obs_path,
+        params_for_id_path=params_path, param_id_output_dir=str(tmp_path),
+        resources_dir=str(tmp_path), DEBUG=False, optimiser_options={})
+    return sa.run_local_sensitivity()['absolute']
+
+
+_Q = '<variable name="Q" units="dimensionless"/>'
+_Q_STORED = [(_Q, '<variable name="Q" units="dimensionless" initial_value="4"/>')]
+
+
+@pytest.mark.parametrize("q_in_cellml", [True, False])
+def test_local_sa_refuses_a_parameter_with_no_value_in_the_cellml(tmp_path, q_in_cellml):
+    """#1145: R = P/Q with Q analysed. Local SA is taken at the model's values: with Q = 4 in the
+    CellML, d max(R)/dQ = -P/Q^2 = -0.75; with Q unset it refuses, naming Q, instead of running
+    at Q = 0 and failing to evaluate R."""
+    from libcuflynx.errors import CAInputError
+    run = lambda: _local_sa(tmp_path, 'state_undefined_input.cellml',
+                            _Q_STORED if q_in_cellml else [],
+                            [{'targets': ['c/Q'], 'min': 1.0, 'max': 10.0}], 'c/R')
+    if q_in_cellml:
+        assert run()[0][0] == pytest.approx(-0.75, rel=1e-4)
+    else:
+        with pytest.raises(CAInputError, match=r"c/Q \(uses c/Q\)"):
+            run()
+
+
+def test_local_sa_group_needs_a_value_only_at_its_first_member(tmp_path):
+    """Every member of a group starts at its first member's value: [P, Q] with Q unset runs as
+    with Q stored (both at P = 12); [Q, P] with Q unset is refused."""
+    from libcuflynx.errors import CAInputError
+    group = lambda first, second: [{'targets': [first, second], 'min': 1.0, 'max': 20.0}]
+    stored = _local_sa(tmp_path / 's', 'state_undefined_input.cellml', _Q_STORED,
+                       group('c/P', 'c/Q'), 'c/R')
+    unset = _local_sa(tmp_path / 'u', 'state_undefined_input.cellml', [],
+                      group('c/P', 'c/Q'), 'c/R')
+    np.testing.assert_allclose(unset, stored, rtol=1e-10)
+    with pytest.raises(CAInputError, match=r"c/Q \(uses c/Q\)"):
+        _local_sa(tmp_path / 'r', 'state_undefined_input.cellml', [], group('c/Q', 'c/P'),
+                  'c/R')
+
+
+@pytest.mark.parametrize("cellml, uses", [
+    ('state_initial_value_undefined.cellml', 'c/x0'),
+    ('state_initial_value_undefined_through_y.cellml', 'c/x0'),
+])
+def test_local_sa_refuses_a_state_whose_initial_value_has_no_value(tmp_path, cellml, uses):
+    """x with initial_value x0 (directly, or through y = 2 x0) and x0 unset: analysing x would
+    start it at 0, so local SA refuses, naming x and x0. With x0 = 2 stored, d max(x)/dx = 1
+    (x decays from its start, so its max is the start)."""
+    from libcuflynx.errors import CAInputError
+    params = [{'targets': ['c/x'], 'min': 1.0, 'max': 3.0}]
+    with pytest.raises(CAInputError, match=rf"c/x \(uses {uses}\)"):
+        _local_sa(tmp_path / 'u', cellml, [], params, 'c/x')
+    x0 = '<variable name="x0" units="dimensionless" interface="public"/>'
+    stored = _local_sa(tmp_path / 's', cellml,
+                       [(x0, x0.replace('/>', ' initial_value="2"/>'))], params, 'c/x')
+    assert stored[0][0] == pytest.approx(1.0, rel=1e-4)

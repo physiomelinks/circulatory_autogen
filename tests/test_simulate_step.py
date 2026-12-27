@@ -227,3 +227,20 @@ def test_read_workflow_result_moves_the_paths_under_its_run_directory(tmp_path):
     assert result['calibrated_parameters_file'] == str(here / 'calibrated_parameters.json')
     assert result['target_model']['parameters_path'] == str(here / '_target' / 'model' / 'p.json')
     assert result['workflow_file'] == '/data/workflow.json'
+
+
+@pytest.mark.unit
+def test_study_move_finds_the_folder_that_moved_with_the_run(tmp_path):
+    """The run directory's recorded and current paths, less their shared ending, give where
+    the study was and is; only a path whose new place exists is moved (#1001)."""
+    from libcuflynx.calibration_workflow.runner import _move_paths, _study_move
+    now = tmp_path / 'b' / 'study2' / 'out'
+    assert _study_move('/a/study/out', str(now)) == ('/a/study', str(tmp_path / 'b' / 'study2'))
+    assert _study_move(str(now), str(now)) == (None, None)
+    assert _study_move(None, str(now)) == (None, None)
+    (tmp_path / 'b' / 'study2').mkdir(parents=True)
+    (tmp_path / 'b' / 'study2' / 'obs.json').write_text('{}')
+    record = {'obs': '/a/study/obs.json', 'gone': '/a/study/left.json', 'other': '/x/y.json'}
+    assert _move_paths(record, '/a/study', str(tmp_path / 'b' / 'study2'), True) == {
+        'obs': str(tmp_path / 'b' / 'study2' / 'obs.json'), 'gone': '/a/study/left.json',
+        'other': '/x/y.json'}

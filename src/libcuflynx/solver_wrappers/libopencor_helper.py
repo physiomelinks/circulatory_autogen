@@ -37,7 +37,7 @@ else:
 import libcuflynx.utilities.libcellml_helper_funcs as cellml
 from libcuflynx.solver_wrappers.name_resolver import VariableNameResolver
 from libcuflynx.solver_wrappers.experiment_time import ExperimentTimeMixin
-from libcuflynx.solver_wrappers.param_grouping import pair_names_with_values
+from libcuflynx.solver_wrappers.param_grouping import pair_names_with_values, scaled_param_vals
 
 SOLVER_NAME = 'CVODE_libopencor'
 
@@ -295,6 +295,10 @@ class SimulationHelper(ExperimentTimeMixin):
         self._initial_values = None
         self._has_run = False
 
+    def has_offline_default_state(self):
+        """Whether reset_states() returns to an offline warm-up's end state."""
+        return bool(self._offline_state)
+
     def clear_offline_default_state(self):
         """Forget an offline warm-up: reset_states() returns to the model's initial values."""
         if not self._offline_state:
@@ -311,9 +315,16 @@ class SimulationHelper(ExperimentTimeMixin):
         self._has_run = False
 
     def reset_and_clear(self, only_one_exp=-1):
-        """As reset_states, and also drop states set with set_param_vals."""
+        """As reset_states, and also drop the constants and states set with set_param_vals, then
+        call ``after_restoring_model_values`` (python derivations set their first outputs
+        again)."""
         self.reset_states()
+        written = bool(self._constant_values)
+        self._constant_values = {}
         self._state_values = {}
+        after = getattr(self, 'after_restoring_model_values', None)
+        if written and after is not None:
+            after()
         self._initial_values = None
         self._task = self._instance = None
 
@@ -393,6 +404,8 @@ class SimulationHelper(ExperimentTimeMixin):
         return values
 
     def get_init_param_vals(self, param_names):
+        """The values the next run starts from. A name's value is a number, a list's is a
+        list."""
         return self._read_param_vals(param_names, self._current_initial_values())
 
     def get_default_param_vals(self, param_names):
@@ -405,8 +418,7 @@ class SimulationHelper(ExperimentTimeMixin):
                 self._default_values = self._evaluate_initial_values({})
             finally:
                 self._constant_values, self._state_values = written
-        rows = self._read_param_vals(param_names, self._default_values)
-        return [row if len(row) > 1 else row[0] for row in rows]
+        return self._read_param_vals(param_names, self._default_values)
 
     def _read_param_vals(self, param_names, values):
         param_init = []
@@ -420,7 +432,7 @@ class SimulationHelper(ExperimentTimeMixin):
                     raise ValueError(f'parameter name {param_name} is not a state or constant '
                                      f'of {self.cellml_path}')
                 row.append(values[resolved])
-            param_init.append(row)
+            param_init.append(row if len(row) > 1 else row[0])
         return param_init
 
     def set_param_vals(self, param_names, param_vals, change_states=True):
@@ -484,8 +496,7 @@ class SimulationHelper(ExperimentTimeMixin):
         if absolute:
             new_param_vals = mod_factors
         else:
-            init_param_vals = self.get_init_param_vals(param_names)
-            new_param_vals = [a * b for a, b in zip(init_param_vals, mod_factors)]
+            new_param_vals = scaled_param_vals(self, param_names, mod_factors)
         self.set_param_vals(param_names, new_param_vals)
         if not self.run():
             raise RuntimeError(f'{SOLVER_NAME}: simulation failed')

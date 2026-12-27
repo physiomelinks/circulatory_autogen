@@ -517,6 +517,10 @@ class CVS0DCellMLGenerator(object):
         """
 
         output_path = os.path.join(self.output_dir, f'{self.file_prefix}_parameters.cellml')
+        params = self.model.parameters_array
+        # a parameter a python derivation sets starts at the value the derivation gives it
+        derived = self.__embedding().python_values(
+            dict(zip(params['variable_name'], params['value']))) if self.__embedding() else {}
 
         def _write_parameters(wf):
             wf.write('<?xml version=\'1.0\' encoding=\'UTF-8\'?>\n')
@@ -534,12 +538,12 @@ class CVS0DCellMLGenerator(object):
             wf.write('<component name="parameters_global">\n')
             self.__write_constant_declarations(wf, global_params_array["variable_name"],
                                                global_params_array["units"],
-                                               global_params_array["value"])
+                                               global_params_array["value"], derived)
             wf.write('</component>\n')
             wf.write('<component name="parameters">\n')
             self.__write_constant_declarations(wf, module_params_array["variable_name"],
                                                module_params_array["units"],
-                                               module_params_array["value"])
+                                               module_params_array["value"], derived)
             wf.write('</component>\n')
             wf.write('</model>\n')
 
@@ -1639,6 +1643,7 @@ class CVS0DCellMLGenerator(object):
             wf.write(embedded.component_xml())
             for symbol, (component, variable) in embedded.sources.items():
                 self._add_connection(component, embedded.component, [(variable, symbol)])
+        wf.write(self.__embedding().mark_xml())
 
     def __write_param_mappings(self, wf, vessel_df, params_array=None):
         vessel_df.apply(self.__write_param_mappings_for_row, args=(wf,), params_array=params_array, axis=1)
@@ -1902,8 +1907,9 @@ class CVS0DCellMLGenerator(object):
             else:
                 wf.write(f'<variable name="{variable}" public_interface="{in_out}" units="{unit}"/>\n')
 
-    def __write_constant_declarations(self, wf, variable_names, units, values):
+    def __write_constant_declarations(self, wf, variable_names, units, values, derived):
         for variable, unit, value in zip(variable_names, units, values):
+            value = repr(derived[variable]) if variable in derived else value
             wf.write(f'<variable initial_value="{value}" name="{variable}" '
                      f'public_interface="out" units="{unit}"/>\n')
 

@@ -23,7 +23,7 @@ from .name_resolver import VariableNameResolver
 from libcuflynx.solver_wrappers.computed_states import computed_initial_states, initial_value_links
 from libcuflynx.solver_wrappers.param_grouping import pair_names_with_values
 from libcuflynx.solver_wrappers.experiment_time import ExperimentTimeMixin
-from libcuflynx.utilities.protocol_shapes import materialise_shapes
+from libcuflynx.utilities.protocol_shapes import first_traced_values, materialise_shapes
 
 #: The SUNDIALS methods, integrated once over the whole output grid (see _run_sundials_grid).
 _GRID_METHODS = ('cvodes', 'idas')
@@ -194,7 +194,8 @@ class SimulationHelper(ExperimentTimeMixin):
         # previous sub's symbolic end state so the sub-experiments chain inside the graph.
         self._sub_carry_symb = None
         # Must precede update_times below, which branches on it to choose the symbolic or the
-        # numeric carry. Set True by _create_param_subset; cleared by reset_and_clear.
+        # numeric carry. Set True by _create_param_subset; cleared by reset_and_clear and once
+        # casadi_backend.build_functions has its graph.
         self._do_ad = False
         self._state_traj_symb = None
         self._state_traj_symb_builder = None
@@ -320,6 +321,10 @@ class SimulationHelper(ExperimentTimeMixin):
         self.default_constants = [self.variables[i] for i in self.constant_indices]
         self.loaded_states = list(self.states)  # never rewritten, unlike default_state_inits
         self.default_state_inits = list(self.states)
+        # states set directly (index -> value): every experiment starts them there, also after
+        # an offline warm-up, until a later call sets a constant they start from, or
+        # reset_and_clear
+        self._state_overrides = {}
 
     def _store_variable_defaults(self):
         self.variables_symb = ca.vertcat(
@@ -594,6 +599,8 @@ class SimulationHelper(ExperimentTimeMixin):
                 if kind == "state":
                     self.states[idx_res] = val
                     set_states.add(idx_res)
+                    if change_states:
+                        self._state_overrides[idx_res] = val
                 elif kind == "var":
                     self._traces.pop(idx_res, None)
                     self.variables[self._var_idx_to_const_pos(idx_res)] = val
@@ -605,8 +612,11 @@ class SimulationHelper(ExperimentTimeMixin):
                 else:
                     raise ValueError(f"parameter name {name} not found in states or variables")
         if change_states:
+            # states computed from a constant set here follow it, except those named in this call
             moved |= self._set_states_computed_from(self.variables_model, set_vars,
                                                     keep_states=set_states)
+            for idx in moved & self._state_overrides.keys():
+                self._state_overrides[idx] = self.states[idx]
             # The cost graph is evaluated at one set of states for every experiment, so a state
             # named here enters this experiment's start as a number. One started from a constant
             # set here starts at the constant's symbol, also after an offline warm-up: run()
@@ -793,11 +803,22 @@ class SimulationHelper(ExperimentTimeMixin):
         at the last sub-experiment's. Calibrated constants stay symbolic, the variables of the
         gradient, except one params_to_change sets to a number in this sub-experiment: this
         run does not depend on its calibrated value. Where its value is null (the model's
-        value, set_protocol_model_value_keys) it stays symbolic.
+        value, set_protocol_model_value_keys) it stays symbolic. The outputs of the model's
+        python derivations stay symbolic too, so the graph is right at other calibrated values,
+        except those params_to_change sets or that depend on a parameter it sets: they differ between the
+        runs, and ``casadi_backend.functions_cache_key`` has the graph built again for new values.
         """
         free = set(getattr(self, '_calib_const_positions', None) or [])
+        changed = (self.protocol_info or {}).get('params_to_change') or {}
+        runtime = getattr(self, 'python_derivations', None)
+        if runtime is not None:
+            # one value in every run, set again with the calibrated values
+            for name in runtime.outputs - runtime.changed_by(changed):
+                kind, idx = self._resolver.resolve(runtime.helper_names[name])
+                if kind == 'var':
+                    free.add(self._var_idx_to_const_pos(idx))
         at_model_value = getattr(self, '_protocol_model_value_keys', set())
-        for name in ((self.protocol_info or {}).get('params_to_change') or {}):
+        for name in changed:
             if name in at_model_value:
                 continue
             kind, idx = self._resolver.resolve(name)
@@ -1106,10 +1127,27 @@ class SimulationHelper(ExperimentTimeMixin):
             self._run_start = self.x0_symb
             self._run_start_dm = ca.DM(self._sub_carry_state)
         else:
+            self._start_calibrated_states_at_their_symbols()
             self._run_start = ca.substitute(self.x0_symb, self.variables_symb, self._run_frozen)
             self._run_start_dm = ca.Function(
                 'x0', [self.states_symb, self.variables_symb], [self.x0_symb])(
                 ca.DM(self._x0_numeric()), ca.DM(self.variables))
+
+    def _start_calibrated_states_at_their_symbols(self):
+        """At an experiment's start, a calibrated state starts at its own symbol
+        (states_symb[i], set to its calibrated value where the graph is evaluated), so the
+        cost depends on it, unless params_to_change sets it to a number in this run."""
+        calibrated = getattr(self, '_calib_state_idx', None)
+        if not calibrated:
+            return
+        changed = (self.protocol_info or {}).get('params_to_change') or {}
+        at_model_value = getattr(self, '_protocol_model_value_keys', set())
+        symbolic = {i for i, name in calibrated.items()
+                    if name not in changed or name in at_model_value}
+        if symbolic:
+            self.x0_symb = ca.vertcat(*[
+                self.states_symb[i] if i in symbolic else self.x0_symb[i]
+                for i in range(self.STATE_COUNT)])
 
     def _run_start_symb(self):
         """The symbolic start of this run's trajectory. Under do_ad it is a placeholder that
@@ -1301,19 +1339,27 @@ class SimulationHelper(ExperimentTimeMixin):
                 f"{grouped}. Flatten grouped/modifier entries to their members (and expand "
                 f"their values) before calling; see param_id.casadi_backend.flatten_entries.")
 
-        # Resolve each param to its VARIABLE_INFO index, then find its SX symbol
+        # Resolve each param to its SX symbol: a constant's, or for a calibrated state its
+        # start, states_symb[i] (_set_run_start starts the state there).
         var_indices = []   # VARIABLE_INFO indices
         const_positions = []  # positions in self.variables (constants-only array)
         symb_list = []
+        kinds = []
+        self._calib_state_idx = {}  # state index -> name
 
         for name in param_names:
-            kind, var_idx = self._resolver.resolve(name)
+            kind, idx = self._resolver.resolve(name)
+            kinds.append((kind, idx))
+            if kind == "state":
+                self._calib_state_idx[idx] = name
+                symb_list.append(self.states_symb[idx])
+                continue
             if kind != "var":
-                raise ValueError(f"Parameter {name!r} not found as a variable (resolved kind={kind!r})")
-            const_pos = self._var_idx_to_const_pos(var_idx)
-            var_indices.append(var_idx)
-            const_positions.append(const_pos)
-            symb_list.append(self.variables_all_symb[var_idx])
+                raise ValueError(f"Parameter {name!r} not found as a variable or state "
+                                 f"(resolved kind={kind!r})")
+            var_indices.append(idx)
+            const_positions.append(self._var_idx_to_const_pos(idx))
+            symb_list.append(self.variables_all_symb[idx])
 
         self.variables_symb_subset = ca.vertcat(*symb_list)
         # Positions (into self.variables / self.variables_symb) of the parameters being
@@ -1326,29 +1372,39 @@ class SimulationHelper(ExperimentTimeMixin):
             if len(param_vals) != len(param_names):
                 raise ValueError(f"_create_param_subset got {len(param_vals)} value(s) for "
                                  f"{len(param_names)} name(s) {param_names}.")
-            for const_pos, val in zip(const_positions, param_vals):
-                self.variables[const_pos] = val
-            for var_idx, val in zip(var_indices, param_vals):
-                self.variables_model[var_idx] = val
-                self._set_states_initialised_by(var_idx, val)
+            for (kind, idx), val in zip(kinds, param_vals):
+                if kind == "var":
+                    self.variables[self._var_idx_to_const_pos(idx)] = val
+                    self.variables_model[idx] = val
+                    self._set_states_initialised_by(idx, val)
             if self._pre_offline_state_inits is not None:
                 self.states = list(self.default_state_inits)  # every evaluation's start
+            # a calibrated state's value is the graph's states input at that state
+            for (kind, idx), val in zip(kinds, param_vals):
+                if kind == "state":
+                    self.states[idx] = val
             self.variables_subset = param_vals
         else:
             self.variables_subset = np.array(
-                [self.variables[pos] for pos in const_positions], dtype=float
-            )
+                [self.states[idx] if kind == "state" else
+                 self.variables[self._var_idx_to_const_pos(idx)] for kind, idx in kinds],
+                dtype=float)
 
         self._do_ad = True  # switch get_results to symbolic mode for AD
 
     # ---- reset helpers ----
     def run_offline_pre_and_set_default_state(self, offline_pre_time):
-        """Run unlogged warmup once; use end state as default for reset_states()."""
+        """Run unlogged warmup once; use end state as default for reset_states(). Traced inputs
+        hold experiment 0's first value."""
         offline_pre_time = float(offline_pre_time)
         if offline_pre_time <= 0:
             return
         self._start_offline_warm_up()
         self._do_ad = False
+        held = {name: value for name, value in first_traced_values(self.protocol_info).items()
+                if value is not None}  # null is the model's value
+        own = self.get_init_param_vals(list(held))
+        self.set_param_vals(list(held), list(held.values()), change_states=False)
         self.update_times(self.dt, 0.0, offline_pre_time, 0.0)
         success = self.run()
         if not success:
@@ -1357,7 +1413,7 @@ class SimulationHelper(ExperimentTimeMixin):
         self.default_state_inits = copy.copy(self.states)
         self._has_run = False
         self.states = copy.copy(self.default_state_inits)
-        self.model.compute_computed_constants(self.variables_model)
+        self.set_param_vals(list(held), own, change_states=False)
         # Runs now start from the warm-up's end state, not from the init parameters or the
         # constants a state is computed from (which x0_symb otherwise follows).
         self._x0_symb_pristine = self.x0_symb = self.states_symb
@@ -1370,19 +1426,27 @@ class SimulationHelper(ExperimentTimeMixin):
     def reset_and_clear(self, only_one_exp=-1):
         self._do_ad = False
         self._traces = {}
+        self._state_overrides = {}
         self._reset_keeping_offline_warm_state()
+        self._drop_sub_carry()
 
-    def reset_states(self):
-        self.states = copy.copy(self.default_state_inits)
-        self.model.compute_computed_constants(self.variables_model)
-        # Experiment boundary: drop any carried sub-experiment end state so the next
-        # experiment's first sub-experiment starts from the default (reset) state. The symbolic
-        # carry is dropped with it, and x0_symb is re-rooted at the pristine initial state --
-        # otherwise the next experiment's graph would still be composed on top of the previous
-        # experiment's trajectory.
+    def _drop_sub_carry(self):
+        """Forget the last run's end state, so the next run starts from the initial state.
+
+        update_times() would otherwise continue from it, as a sub-experiment does. x0_symb is
+        re-rooted at the pristine initial state with it, or the next experiment's graph would be
+        composed on top of the previous experiment's trajectory.
+        """
         self._sub_carry_state = None
         self._sub_carry_symb = None
         self.x0_symb = self._x0_symb_pristine
+
+    def reset_states(self):
+        self.states = copy.copy(self.default_state_inits)
+        for idx, val in self._state_overrides.items():
+            self.states[idx] = val
+        self.model.compute_computed_constants(self.variables_model)
+        self._drop_sub_carry()  # an experiment boundary
 
     def close_simulation(self):
         # no-op for scipy solver

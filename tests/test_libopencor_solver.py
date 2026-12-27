@@ -93,7 +93,7 @@ def test_parameter_changes_between_runs():
         for helper in (lo, mk):
             helper.set_param_vals(['Lotka_Volterra_module/alpha'], [alpha])
             assert helper.run()
-        assert lo.get_init_param_vals(['Lotka_Volterra_module/alpha']) == [[alpha]]
+        assert lo.get_init_param_vals(['Lotka_Volterra_module/alpha']) == [alpha]
         _assert_close(lo.get_results(names, flatten=True), mk.get_results(names, flatten=True),
                       names)
         lo.reset_and_clear()
@@ -106,9 +106,9 @@ def test_parameter_changes_between_runs():
 
 def test_setting_a_state_directly_and_through_its_init_constant(three_compartment):
     lo = _helper('CVODE_libopencor', three_compartment, 0.1)
-    [[q_lv0]] = lo.get_init_param_vals(['heart/q_lv'])
+    [q_lv0] = lo.get_init_param_vals(['heart/q_lv'])
     lo.set_param_vals(['heart/q_lv_init'], [1.5 * q_lv0])
-    assert lo.get_init_param_vals(['heart/q_lv']) == [[pytest.approx(1.5 * q_lv0)]]
+    assert lo.get_init_param_vals(['heart/q_lv']) == [pytest.approx(1.5 * q_lv0)]
     assert lo.run()
     assert lo.get_results(['heart/q_lv'], flatten=True)[0][0] == pytest.approx(1.5 * q_lv0)
 
@@ -173,6 +173,32 @@ def test_a_second_offline_warm_up_starts_from_the_initial_values_and_clearing_re
     np.testing.assert_array_equal(run(helper), once)
     helper.clear_offline_default_state()
     np.testing.assert_array_equal(run(helper), cold)
+
+
+def test_reset_and_clear_puts_back_the_values_a_run_set():
+    """As test_offline_warm_up_reset.py's test of the same name, for libOpenCOR (#1096)."""
+    names = ['Lotka_Volterra_module/x', 'Lotka_Volterra_module/y']
+    alpha = 'Lotka_Volterra_module/alpha'
+
+    def run(helper):
+        helper.reset_states()
+        assert helper.run()
+        return np.array(helper.get_results(names, flatten=True), dtype=float)
+
+    helper = _helper('CVODE_libopencor', _LOTKA, 2.0)
+    helper.run_offline_pre_and_set_default_state(1.5)
+    fresh = run(helper)
+
+    def run_with_another_alpha():
+        helper.set_param_vals([alpha], [1.7 * helper.get_default_param_vals([alpha])[0]])
+        assert np.max(np.abs(run(helper) - fresh)) > 1e-6
+        helper.reset_and_clear()
+
+    run_with_another_alpha()
+    np.testing.assert_array_equal(run(helper), fresh)
+    run_with_another_alpha()
+    helper.run_offline_pre_and_set_default_state(1.5)
+    np.testing.assert_array_equal(run(helper), fresh)
 
 
 def test_offline_warm_up_is_the_start_of_every_run():

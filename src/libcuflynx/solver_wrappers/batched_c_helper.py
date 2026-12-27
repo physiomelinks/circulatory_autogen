@@ -37,9 +37,10 @@ import warnings
 
 import numpy as np
 
+from libcuflynx.errors import CAInputError
 from libcuflynx.generators.cpp import batched
 from libcuflynx.solver_wrappers.name_resolver import VariableNameResolver
-from libcuflynx.solver_wrappers.param_grouping import pair_names_with_values
+from libcuflynx.solver_wrappers.param_grouping import pair_names_with_values, scaled_param_vals
 from libcuflynx.utilities.protocol_shapes import materialise_shapes, validate_trace_references
 
 DEFAULT_RTOL = 1e-4
@@ -198,12 +199,21 @@ class SimulationHelper:
         self.sim.set_time_origin(0.0)
 
     def reset_and_clear(self, only_one_exp=-1):
+        """Back to the model as loaded: its constants and initial states, with no traces, then
+        ``after_restoring_model_values`` (python derivations set their first outputs again). The
+        next set_param_vals or protocol starts from the model's own values, not the last run's."""
         self._state_overrides = {}
+        self._var_overrides = {}
         self._clear_traces()
+        self.variables[:] = self.default_variables
         self.states[:] = self.original_states
+        self.default_states = list(self.original_states)
         self._restart_clock()
         self.last_states = None
         self.sim.invalidate()
+        after = getattr(self, 'after_restoring_model_values', None)
+        if after is not None:
+            after()
 
     def reset_states(self):
         self.states[:] = self._initial_states()
@@ -212,24 +222,34 @@ class SimulationHelper:
         self.last_states = None
         self.sim.invalidate()
 
+    def run_offline_pre_and_set_default_state(self, offline_pre_time):
+        """Refused: these solvers cannot start every run from a warm-up's end state."""
+        raise CAInputError(
+            f"the solver {self.SOLVER} does not support offline_pre_time ({offline_pre_time:g} s in "
+            f"this protocol_info). Remove it and add its time to each of pre_times (each evaluation "
+            f"then warms up with its own parameter values, not once with the model file's, so a "
+            f"calibration gives another cost), or use another solver, such as CVODE_myokit.")
+
     def close_simulation(self):
         self.sim.close()
 
     # ------------------------------------------------------------------ names and values
 
     def _resolve_name(self, name):
-        """(kind, index): kind 'state' (into the states) or 'var' (into the one variables array)."""
+        """(kind, index): kind 'state' (into the states) or 'var' (into the one variables array), the
+        same for every name of a variable (systemic_T/C_T, parameters/C_T_systemic_T); (None, None)
+        for a name the model does not have."""
         if '/' not in name and name.count('.') == 1:
             name = name.replace('.', '/')
-        return VariableNameResolver.resolve_key(name, [('state', self.state_index), ('var', self.var_index)])
+        indices = {'state': self.state_index, 'var': self.var_index}
+        kind, key = VariableNameResolver.resolve_key(name, indices.items())
+        return kind, None if kind is None else indices[kind][key]
 
     def _index(self, name):
-        kind, key = self._resolve_name(name)
-        if kind == 'state':
-            return kind, self.state_index[key]
-        if kind == 'var':
-            return kind, self.var_index[key]
-        raise ValueError(f'variable {name} not found')
+        kind, index = self._resolve_name(name)
+        if kind is None:
+            raise ValueError(f'variable {name} not found')
+        return kind, index
 
     def get_time(self, include_pre_time=False):
         return self.tSim if include_pre_time else self.tSim - self.pre_time
@@ -376,8 +396,7 @@ class SimulationHelper:
         if absolute:
             new_param_vals = mod_factors
         else:
-            init_param_vals = self.get_init_param_vals(param_names)
-            new_param_vals = [a * b for a, b in zip(init_param_vals, mod_factors)]
+            new_param_vals = scaled_param_vals(self, param_names, mod_factors)
         self.set_param_vals(param_names, new_param_vals)
         if not self.run():
             raise RuntimeError('simulation failed')

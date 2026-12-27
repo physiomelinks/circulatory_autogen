@@ -6,6 +6,7 @@ written. Plots divide by the recorded factor, so they draw in the item's unit.
 """
 import json
 import os
+import re
 
 import numpy as np
 import pytest
@@ -142,3 +143,25 @@ def test_a_nested_vessels_variable_is_found_by_its_path(tmp_path):
     model.write_text(CELLML.replace('<component name="a">', '<component name="SN__soma">'))
     units = ModelUnits(str(model))
     assert units.of("SN/soma/q") == units.of("SN__soma/q") == "m3_per_s"
+
+
+@pytest.mark.unit
+def test_scale_factor_names_a_unit_that_is_not_a_cellml_name():
+    """A unit that is not a CellML name is refused with a message saying so, not read as a
+    product; spaces around a name, '' and '1', and identical strings still convert (#1117)."""
+    from libcuflynx.utilities.utility_funcs import UnitConverter
+    converter = UnitConverter()
+    for from_units, to_units, factor in [
+            ('m_per_s', 'mm_per_s', 1.0e3), ('  J_per_m3', 'J_per_m3', 1.0),
+            (' mmHg', 'Pa ', 133.322), ('', 'dimensionless', 1.0), ('1', 'dimensionless', 1.0),
+            ('m3/s', 'm3/s', 1.0)]:
+        assert np.isclose(converter.get_scale_factor(from_units, to_units), factor, rtol=1e-5)
+    # 'm/s' -> 'm_s' and 'µm' -> 'm' gave 1 on master, '%' -> 'dimensionless' too: a wrong
+    # factor, now an error.
+    for from_units, to_units in [('m/s', 'm_per_s'), ('m/s', 'm_s'), ('mm per s', 'm_per_s'),
+                                 ('1_per_s', 'per_s'), ('m*s', 'mm_s'), ('\u00b5m', 'm'),
+                                 ('-', 'dimensionless'), ('%', 'dimensionless')]:
+        message = (re.escape(f"'{from_units}' is not a CellML unit name")
+                   + ".*'m_per_s'.*'dimensionless' for a quantity with no unit")
+        with pytest.raises(ValueError, match=message):
+            converter.get_scale_factor(from_units, to_units)

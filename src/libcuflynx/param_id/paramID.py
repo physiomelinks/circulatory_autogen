@@ -25,6 +25,8 @@ import traceback
 from libcuflynx.utilities.utility_funcs import Normalise_class
 from libcuflynx.utilities.paths import default_param_id_output_dir, default_resources_dir
 from libcuflynx.solver_wrappers import get_simulation_helper
+from libcuflynx.protocol_runners.offline_warm_up import (
+    OFFLINE_PRE_TIME_INIT_STATE_ERROR, apply_offline_pre_time, params_that_set_initial_states)
 from libcuflynx.protocol_runners.protocol_executor import ProtocolExecutor
 from libcuflynx.parsers.PrimitiveParsers import scriptFunctionParser, cost_experiment_idxs
 from libcuflynx.param_id.held_entries import HeldEntries
@@ -69,7 +71,7 @@ import csv
 import shutil
 from datetime import date, datetime
 # from skopt import gp_minimize, Optimizer
-from libcuflynx.derivations.runtime import fd_entries
+from libcuflynx.derivations.runtime import fd_entries, refuse_input_and_output
 from libcuflynx.parsers.PrimitiveParsers import (CSVFileParser, ObsAndParamDataParser, PARAM_ID_METHODS,
                                       PARAM_PRIOR_TYPES, prior_param_default,
                                       check_dt_solver_and_max_step)
@@ -1468,11 +1470,17 @@ class CVS0DParamID():
 
         Returns ``{name_for_plotting: {experiment_idx: [values], 'exp_data': [values]}}`` -- the
         model's predictive distribution per feature, alongside the measurements it is answerable
-        to.
+        to. Frequency items are left out: their simulated value is a spectrum, one amplitude per
+        frequency, which one box cannot show.
         """
         sim_obj = mcmc_object if self.mcmc_instead else self.param_id
-        names = obs_item_labels(self.obs_info)
-        values = {name: {} for name in names}
+        features = self._drawn_features()
+        values = {feature: {} for feature in features if feature is not None}
+        left_out = sorted({name for name, kind in zip(obs_item_labels(self.obs_info),
+                                                      self.obs_info['data_types'])
+                           if kind == 'frequency'})
+        if left_out:
+            print(f'Frequency items are not drawn in the posterior predictive plots: {left_out}')
 
         flat_samples = np.asarray(flat_samples, dtype=float)
         n_actual = int(min(n_sims, len(flat_samples)))
@@ -1492,13 +1500,14 @@ class CVS0DParamID():
                     obs_proc = sim_obj.get_obs_output_dict(obs_list[subexp_count])
                     subexp_count += 1
 
-                    for obs_idx, name in enumerate(names):
-                        if (self.obs_info['experiment_idxs'][obs_idx] != exp_idx
+                    for obs_idx, feature in enumerate(features):
+                        if (feature is None
+                                or self.obs_info['experiment_idxs'][obs_idx] != exp_idx
                                 or self.obs_info['subexperiment_idxs'][obs_idx] != sub_idx):
                             continue
                         value = self._predictive_value(obs_proc, obs_idx)
                         if value is not None:
-                            values[name].setdefault(exp_idx, []).append(value)
+                            values[feature].setdefault(exp_idx, []).append(value)
 
             sim_obj.sim_helper.reset_and_clear()
             print(f'Processed {count}/{n_actual} posterior samples for the predictive plots.')
@@ -1507,20 +1516,26 @@ class CVS0DParamID():
         return values
 
     def _predictive_value(self, obs_proc, obs_idx):
-        """One observable's scalar out of a simulated obs dict, by its data_type, in the item's
-        own unit (``unit_factors``)."""
+        """One constant or series observable's scalar out of a simulated obs dict, in the item's
+        own unit (``unit_factors``): a series gives its maximum."""
         data_type = self.obs_info['data_types'][obs_idx]
         f = self._unit_factor(obs_idx)
         try:
             if data_type == 'constant':
-                return obs_proc['const'][obs_idx] / f
+                return obs_proc['const'][self._index_in_type(obs_idx)] / f
             if data_type == 'series':
-                return np.max(obs_proc['series'][obs_idx]) / f
-            if data_type == 'frequency':
-                return obs_proc['amp'][obs_idx] / f
+                return np.max(obs_proc['series'][self._index_in_type(obs_idx)]) / f
         except (IndexError, KeyError, TypeError):
             return None
         return None
+
+    def _index_in_type(self, obs_idx):
+        """A data_item's index among the items of its data_type: the index into the
+        per-type arrays (``ground_truth_const``, ``get_obs_output_dict``'s ``const``,
+        ``series`` and ``amp``)."""
+        kind = {'constant': 'const', 'series': 'series',
+                'frequency': 'freq'}[self.obs_info['data_types'][obs_idx]]
+        return self.obs_info[f'{kind}_idx_to_obs_idx'].index(obs_idx)
 
     def _unit_factor(self, obs_idx):
         """Value in the model's units / value in the item's unit (utilities.obs_units)."""
@@ -1529,9 +1544,11 @@ class CVS0DParamID():
 
     def _add_measured_values(self, values):
         """Add the measured data each feature is answerable to, under 'exp_data'."""
-        for obs_idx, name in enumerate(obs_item_labels(self.obs_info)):
+        for obs_idx, feature in enumerate(self._drawn_features()):
+            if feature is None:                 # not drawn: _posterior_predictive_values
+                continue
             data_type = self.obs_info['data_types'][obs_idx]
-            measured = values[name].setdefault('exp_data', [])
+            measured = values[feature].setdefault('exp_data', [])
             if data_type == 'constant':
                 # A constant scored against a distribution already *is* samples -- use them as
                 # given. Otherwise the observation is a mean and a std, so draw from it and the
@@ -1541,8 +1558,8 @@ class CVS0DParamID():
                     measured.extend(np.asarray(params['data_points'], dtype=float))
                 else:
                     f = self._unit_factor(obs_idx)
-                    mean = self.obs_info['ground_truth_const'][obs_idx] / f
-                    std = self.obs_info['std_const_vec'][obs_idx] / f
+                    mean = self.obs_info['ground_truth_const'][self._index_in_type(obs_idx)] / f
+                    std = self.obs_info['std_const_vec'][self._index_in_type(obs_idx)] / f
                     if np.isfinite(mean):           # NaN: an item with no data
                         measured.extend(np.random.normal(mean, std, 20))
 
@@ -1560,14 +1577,17 @@ class CVS0DParamID():
                     rows.append({'feature': feature, 'experiment_idx': key,
                                  'value': value, 'data_type': kind})
         path = os.path.join(self.output_dir, 'posterior_predictions.csv')
-        pd.DataFrame(rows).to_csv(path, index=False)
+        pd.DataFrame(rows, columns=['feature', 'experiment_idx', 'value', 'data_type']).to_csv(
+            path, index=False)
         print(f'Saved posterior predictions to {path}')
         return path
 
     @paper_style()
     def plot_boxplots_for_predictions(self, flat_samples, n_sims=50, show_points=True):
         """Violin + box + jittered points per feature: the model's predictive spread against
-        the measurements, one figure per feature, plus a summary grid.
+        the measurements, one figure per feature, plus a summary grid. Constant and series items
+        are drawn (a series by its maximum); frequency items are left out, of the figures and of
+        posterior_predictions.csv.
 
         This is the plot that answers "does the calibrated model reproduce the data, and with
         what spread" -- which a best-fit line cannot show.
@@ -1578,6 +1598,7 @@ class CVS0DParamID():
 
         values = self._posterior_predictive_values(flat_samples, n_sims=n_sims)
         self.save_posterior_predictions(values)
+        units = self._drawn_units()
 
         written = []
         for feature, by_experiment in values.items():
@@ -1616,10 +1637,10 @@ class CVS0DParamID():
                     ax.scatter(np.random.normal(idx, 0.04, size=len(vals)), vals,
                                color='black', s=5, alpha=0.2, zorder=2)
 
-            obs_idx = obs_item_labels(self.obs_info).index(feature)
             ax.set_xticks(range(len(labels)))
             ax.set_xticklabels(labels, rotation=15)
-            ax.set_ylabel(f"{feature} ({self.obs_info['units'][obs_idx]})")
+            unit = f' ({units[feature]})'
+            ax.set_ylabel(feature if feature.endswith(unit) else feature + unit)  # #1110 names hold it
             ax.set_title(feature)
             sns.despine(ax=ax)
             fig.tight_layout()
@@ -1639,14 +1660,36 @@ class CVS0DParamID():
         self.plot_distribution_grid(values)
         return written
 
+    def _drawn_features(self):
+        """Each obs_data item's feature in the predictive plots, None for a frequency item (not
+        drawn, #1106). A feature is the item's label, or ``label (unit)`` when the drawn items
+        sharing that label have different units, so each unit gets its own panel (#1110)."""
+        labels = obs_item_labels(self.obs_info)
+        drawn = [kind != 'frequency' for kind in self.obs_info['data_types']]
+        units_of = {}
+        for label, unit, is_drawn in zip(labels, self.obs_info['units'], drawn):
+            if is_drawn:
+                units_of.setdefault(label, set()).add(unit)
+        return [None if not is_drawn
+                else label if len(units_of[label]) == 1 else f'{label} ({unit})'
+                for label, unit, is_drawn in zip(labels, self.obs_info['units'], drawn)]
+
+    def _drawn_units(self):
+        """Each predictive-plot feature's unit (_drawn_features)."""
+        return {feature: unit for feature, unit in zip(self._drawn_features(),
+                                                       self.obs_info['units'])
+                if feature is not None}
+
     @paper_style()
     def plot_distribution_grid(self, values):
-        """One figure of KDE panels, model posterior against measurement, for every feature."""
+        """One figure of KDE panels, model posterior against measurement, one per feature of
+        ``values`` (as _posterior_predictive_values gives them: no frequency items)."""
         if self.rank != 0:
             return None
         import seaborn as sns
 
-        features = list(obs_item_labels(self.obs_info))
+        features = list(values)
+        units = self._drawn_units()
         if not features:
             return None
         cols = min(3, len(features))
@@ -1656,14 +1699,14 @@ class CVS0DParamID():
 
         for idx, feature in enumerate(features):
             ax = flat_axes[idx]
-            by_experiment = values.get(feature, {})
+            by_experiment = values[feature]
             model_vals = [v for key, vals in by_experiment.items() if key != 'exp_data'
                           for v in vals]
             self._draw_density(ax, model_vals, 'Model posterior', '#1f77b4')
             self._draw_density(ax, by_experiment.get('exp_data', []), 'Experimental', '#d62728')
 
             ax.set_title(feature, fontweight='bold')
-            ax.set_xlabel(f"Value ({self.obs_info['units'][idx]})")
+            ax.set_xlabel(f"Value ({units[feature]})")
             ax.set_ylabel('Density')
             ax.legend(fontsize=8, frameon=False)
             sns.despine(ax=ax)
@@ -1969,7 +2012,9 @@ class CVS0DParamID():
                             calibrated_model_name(self.file_name_prefix))
         self.calibrated_model_report = write_calibrated_model(
             cellml_path, engine.param_id_info, best, path, flatten=flatten, return_report=True,
-            derived={name: value for name, (value, _) in self.derived_values().items()})
+            derived=None if getattr(getattr(engine, 'sim_helper', None), 'python_derivations',
+                                    None) is None else
+            {name: value for name, (value, _) in self.derived_values().items()})
         if self._study_inp:
             cuflynx_study.update_study(self._study_inp)
         print(f'calibrated model saved in {path}')
@@ -2156,18 +2201,24 @@ def observable_base_label(obs_info, obs_idx):
 
 
 def observable_labels(obs_info):
-    """One disambiguated label per data_item, in obs_info order. See ``_observable_label``."""
-    bases = [observable_base_label(obs_info, idx) for idx in range(obs_info["num_obs"])]
-    counts = {}
-    for base in bases:
-        counts[base] = counts.get(base, 0) + 1
-    labels = []
-    for idx, base in enumerate(bases):
-        if counts[base] == 1:
-            labels.append(base)
-        else:
-            labels.append(f'{base} [exp {obs_info["experiment_idxs"][idx]}, '
-                          f'sub {obs_info["subexperiment_idxs"][idx]}]')
+    """One unique label per data_item, in obs_info order: the row keys of the local-sensitivity
+    matrices (the keys of ``get_observable_sensitivities``). Each is ``item_name_for_plotting``;
+    a label that repeats gets `` [exp <e>, sub <s>]``, one that still repeats its operation
+    (`` [max]``), and one that repeats even then its ``data_item_name``, which is unique. Only
+    when needed, so every label that was unique keeps its spelling."""
+    labels = [observable_base_label(obs_info, idx) for idx in range(obs_info["num_obs"])]
+    ops = obs_info.get("operations") or []
+    names = obs_item_names(obs_info)
+    suffixes = (
+        lambda i: f'exp {obs_info["experiment_idxs"][i]}, sub {obs_info["subexperiment_idxs"][i]}',
+        lambda i: ops[i] if i < len(ops) and ops[i] else None,
+        lambda i: names[i] if i < len(names) else None)
+    for suffix in suffixes:
+        counts = {}
+        for label in labels:
+            counts[label] = counts.get(label, 0) + 1
+        labels = [f'{label} [{suffix(i)}]' if counts[label] > 1 and suffix(i) else label
+                  for i, label in enumerate(labels)]
     return labels
 
 
@@ -2180,94 +2231,6 @@ def emulated_feature_labels(obs_info):
     """
     names = obs_item_names(obs_info)
     return [str(names[obs_idx]) for obs_idx in obs_info["const_idx_to_obs_idx"]]
-
-
-OFFLINE_PRE_TIME_INIT_STATE_ERROR = (
-    "varying initial state (quantity) requires doing it from the actual initial state, so "
-    "offline_pre_time can't be used. If offline_pre_time is essential, calibrate a constant that "
-    "the model's equations also use, e.g. rather than the initial LV volume, a total volume from "
-    "which an equation computes one compartment's volume at every time."
-)
-
-
-def params_that_set_initial_states(param_id_info, sim_helper, protocol_info=None):
-    """Calibration parameters that set a state's initial value.
-
-    These are incompatible with an offline warm-up: the offline pass freezes one state and
-    every evaluation restarts from it, so a parameter whose only role is to initialise a state
-    never enters the simulation at all. Its gradient is then exactly zero and it is silently
-    unrecoverable -- measured on 3compartment, q_lv_init's response to a 25% perturbation
-    drops from 8.49% to 0.0000% once an offline warm-up is used.
-
-    Detected by a name that resolves to a state, a name ending in ``_init``, or the helper's
-    ``starts_states_only``, which reads from the model that a constant, whatever its name, starts
-    a state and enters nothing else. A constant that also enters a rate is accepted: it still
-    acts through the rate. So is one that ``params_to_change`` lists as null in an experiment's
-    first sub-experiment: that experiment starts the state at the calibrated value, not at the
-    warm-up's end. CVODE_libopencor, emulators and external models go by the name only.
-    """
-    param_names = (param_id_info or {}).get('param_names') or []
-    resolve = getattr(sim_helper, '_resolve_name', None)
-    starts_only = getattr(sim_helper, 'starts_states_only', None)
-    null_starts = [key for key, rows in ((protocol_info or {}).get('params_to_change') or {}).items()
-                   if any(row[0] is None for row in rows)]
-
-    def restarts_its_state(name):
-        return (bool(null_starts) and None not in (resolve, starts_only) and starts_only(name)
-                and resolve(name) in [resolve(key) for key in null_starts])
-
-    def sets_a_state(name):
-        if str(name).split('/')[-1].endswith('_init'):
-            return not restarts_its_state(name)
-        try:
-            return resolve is not None and resolve(name)[0] == 'state'
-        except Exception:
-            return False
-
-    offenders = []
-    for name_or_list in param_names:
-        names = name_or_list if isinstance(name_or_list, (list, tuple)) else [name_or_list]
-        found = [name for name in names if sets_a_state(name)]
-        # a grouped value still acts through any member that enters a rate
-        if (not found and None not in (resolve, starts_only)
-                and all(starts_only(name) for name in names)
-                and not any(restarts_its_state(name) for name in names)):
-            found = names
-        offenders.extend(str(name) for name in found)
-    return offenders
-
-
-def apply_offline_pre_time(sim_helper, protocol_info, param_id_info, warm_up=True):
-    """Apply the protocol's ``offline_pre_time``: refuse calibration parameters that set a
-    state's initial value (OFFLINE_PRE_TIME_INIT_STATE_ERROR), then run the warm-up once.
-
-    The one place this happens, so every route applies it the same way: the constructors, the
-    setters that change the protocol or the parameters afterwards (``warm_up=False`` when only
-    the parameters changed: the guard is rechecked, the warm-up is not rerun), and Sobol SA.
-    Call it after ``sim_helper.set_protocol_info``: that binds the traced inputs the warm-up
-    holds at their first value, and the rebuild it does would discard the warm-up's state.
-
-    The warm-up runs ONCE and its end state is the initial condition of every evaluation's
-    pre_time + sim_time -- the speed-up offline_pre_time exists for. It is only sound because
-    of the guard: for every remaining parameter the frozen state is a constant with respect to
-    the parameters being fitted, so its sensitivity is zero and FSA/AD accumulate d/dp correctly
-    across the per-evaluation pre_time (issue #269). pre_time still runs per evaluation and must
-    be long enough for the trial parameters to re-settle from the warm start (issue #328).
-    """
-    offline_pre_time = (protocol_info or {}).get('offline_pre_time')
-    if offline_pre_time is None or float(offline_pre_time) <= 0:
-        # a protocol without one, set after a protocol with one: back to the initial values
-        clear = getattr(sim_helper, 'clear_offline_default_state', None)
-        if warm_up and clear is not None:
-            clear()
-        return
-    offenders = params_that_set_initial_states(param_id_info, sim_helper, protocol_info)
-    if offenders:
-        raise ValueError(
-            OFFLINE_PRE_TIME_INIT_STATE_ERROR
-            + f" Offending calibration parameter(s): {', '.join(offenders)}.")
-    if warm_up:
-        sim_helper.run_offline_pre_and_set_default_state(float(offline_pre_time))
 
 
 class ParamID():
@@ -2387,6 +2350,8 @@ class ParamID():
         # Resolve modifier baselines here and nowhere else: the helper exists and nothing has
         # written a parameter yet. Deriving them later would read values the optimiser had
         # already scaled, and theta would compound every iteration.
+        refuse_input_and_output(self.param_id_info,
+                                getattr(self.sim_helper, 'python_derivations', None))
         resolve_modifier_baselines(self.param_id_info, self.sim_helper)
 
         if self.sim_time is not None and self.pre_time is not None:
@@ -2630,6 +2595,8 @@ class ParamID():
         # that set it afterwards resolve here instead. Idempotent, and still before any
         # parameter has been written, which is the property that stops theta compounding.
         if getattr(self, 'sim_helper', None) is not None:
+            refuse_input_and_output(self.param_id_info,
+                                    getattr(self.sim_helper, 'python_derivations', None))
             resolve_modifier_baselines(self.param_id_info, self.sim_helper)
             apply_offline_pre_time(self.sim_helper, self.protocol_info, self.param_id_info,
                                    warm_up=False)
@@ -2980,6 +2947,9 @@ class ParamID():
             print('simulation failed with params...')
             print(param_vals)
             return np.inf, [], []
+        # where each segment's samples are, for _align_series_to_ground_truth
+        self._segment_sample_times = {**getattr(self, '_segment_sample_times', {}),
+                                      **self._protocol_executor.segment_times}
 
         # Rebuild flat operands_outputs_list indexed by cumulative subexp_count,
         # preserving None entries for skipped experiments (needed by downstream callers).
@@ -3377,8 +3347,9 @@ class ParamID():
 
         obs_dt = self.obs_info["obs_dt"][series_idx]
         num_sim = series_obj.size1() if is_casadi else series_obj.shape[0]
+        t_sim = ParamID._series_sample_times(self, series_idx, num_sim)
 
-        if obs_dt == self.dt:
+        if obs_dt == self.dt and t_sim is None:
             min_len_series = min(ground_truth.shape[0], num_sim)
             return (series_obj[:min_len_series], ground_truth[:min_len_series],
                     std[:min_len_series])
@@ -3388,11 +3359,13 @@ class ParamID():
                 f'cannot interpolate series observable {series_idx}: the simulation produced '
                 f'{num_sim} sample(s).')
 
-        # Sample k of a series is at time k*dt, so the grids are built with arange. (Note
-        # linspace(0, n*dt, n) has a spacing of n*dt/(n-1), not dt, which stretches the two grids
-        # by different factors and drifts them apart over a long simulation.)
-        t_sim = np.arange(num_sim) * self.dt
+        # Observation k is at k*obs_dt. (Note linspace(0, n*dt, n) has a spacing of n*dt/(n-1),
+        # not dt, which stretches the two grids by different factors and drifts them apart over
+        # a long simulation.)
         t_obs = np.arange(ground_truth.shape[0]) * obs_dt
+        uniform = t_sim is None
+        if uniform:
+            t_sim = np.arange(num_sim) * self.dt
 
         # Only compare where the simulation actually reaches: past its end there is nothing to
         # interpolate between, and clamping to the final value would invent a flat tail.
@@ -3405,8 +3378,12 @@ class ParamID():
 
         # Each observation time sits between simulation samples lower and lower+1, a fraction
         # `frac` of the way along; interpolated[k] = (1-frac)*sim[lower] + frac*sim[lower+1].
-        lower = np.clip(np.floor(t_obs / self.dt).astype(int), 0, num_sim - 2)
-        frac = (t_obs - lower * self.dt) / self.dt
+        if uniform:
+            lower = np.clip(np.floor(t_obs / self.dt).astype(int), 0, num_sim - 2)
+            frac = (t_obs - lower * self.dt) / self.dt
+        else:
+            lower = np.clip(np.searchsorted(t_sim, t_obs, side='right') - 1, 0, num_sim - 2)
+            frac = (t_obs - t_sim[lower]) / (t_sim[lower + 1] - t_sim[lower])
 
         if is_casadi:
             # gathers, so every entry of the symbolic series is preserved and differentiable
@@ -3417,6 +3394,27 @@ class ParamID():
             series_entry = (1.0 - frac) * series_obj[lower] + frac * series_obj[lower + 1]
 
         return series_entry, ground_truth[:num_in_range], std[:num_in_range]
+
+    def _series_sample_times(self, series_idx, num_sim):
+        """The times of a series' ``num_sim`` samples from the start of its sub-experiment, as
+        the solver's last run placed them; None when they are k*dt or not known.
+
+        A solver spans a segment that dt does not divide in its own way: CVODE_myokit, the
+        CasADi helper, the batched C solver and libOpenCOR place their samples sim_time/steps
+        apart, AADC places them dt apart (#1136). The cost reads the times the run recorded
+        (ProtocolExecutor.segment_times) rather than assuming either.
+        """
+        times = getattr(self, '_segment_sample_times', None)
+        if not times:
+            return None
+        obs_idx = self.obs_info['series_idx_to_obs_idx'][series_idx]
+        t = times.get((self.obs_info['experiment_idxs'][obs_idx],
+                       self.obs_info['subexperiment_idxs'][obs_idx]))
+        if t is None or len(t) != num_sim:
+            return None
+        t = np.asarray(t, dtype=float)
+        k_dt = np.arange(num_sim) * self.dt
+        return None if np.allclose(t, k_dt, rtol=0, atol=1e-9 * self.dt) else t
 
     def _cost_kwargs_for(self, obs_idx):
         """The data_item's ``cost_kwargs`` for observable ``obs_idx`` (issue #84).
@@ -4228,6 +4226,20 @@ A caller that steps through the segments in order does so inside
         gradient[entries] = fd[entries]
         return gradient
 
+    def _python_derivation_sensitivities(self, param_vals, sensitivities):
+        """``sensitivities`` (observable -> parameter -> derivative) with the columns a python
+        derivation of the model reads taken by central finite differences, as
+        ``_python_derivation_gradient`` does for the gradient."""
+        runtime = getattr(getattr(self, 'sim_helper', None), 'python_derivations', None)
+        entries = [] if runtime is None else fd_entries(self.param_id_info, runtime)
+        if entries:
+            fd = fd_backend.observable_feature_sensitivities(
+                self, param_vals, h=float(self._use_time_setting('fd_rel_step', 1e-3)),
+                entries=entries)
+            for observable, row in fd.items():
+                sensitivities[observable].update(row)
+        return sensitivities
+
     def _backend_gradient(self, param_vals):
         if self.emulates_features:
             # Finite differences on the emulator's own cost -- the same function get_cost
@@ -4248,44 +4260,15 @@ A caller that steps through the segments in order does so inside
         else:
             raise ValueError(f"Gradient not available for model_type={self.model_type}")
 
-    def _observable_base_label(self, obs_idx):
-        return observable_base_label(self.obs_info, obs_idx)
-
-    def _ambiguous_observable_labels(self):
-        """Base labels shared by more than one observable. Computed once per obs_info."""
-        obs_info = self.obs_info
-        cached = getattr(self, '_ambiguous_labels_cache', None)
-        if cached is not None and cached[0] is obs_info:
-            return cached[1]
-        counts = {}
-        for II in range(obs_info["num_obs"]):
-            base = self._observable_base_label(II)
-            counts[base] = counts.get(base, 0) + 1
-        ambiguous = {base for base, n in counts.items() if n > 1}
-        self._ambiguous_labels_cache = (obs_info, ambiguous)
-        return ambiguous
-
     def _observable_label(self, obs_idx):
-        """Human-readable, disambiguating label for observable ``obs_idx`` (used as the row key
-        of the local-sensitivity matrices). item_names_for_plotting can repeat across observables that
-        share a variable but differ by operation (e.g. mean vs max of the same trace), so the
-        operation and operand are folded in.
-
-        The experiment and sub-experiment are folded in too, but only when even that repeats.
-        A data_item names both, and two experiments measuring the same feature of the same
-        variable is an ordinary obs_data -- SN_simple has exactly that. These labels are the
-        keys of the dict get_observable_sensitivities returns, so without this the two share
-        one key and the second silently overwrites the first: one experiment's local
-        sensitivity reported for both, with nothing to show anything was lost.
-
-        Only when needed, so every unambiguous label -- all of them in a single-experiment
-        study -- keeps the spelling it already had."""
-        base = self._observable_base_label(obs_idx)
-        if base not in self._ambiguous_observable_labels():
-            return base
-        exp = self.obs_info["experiment_idxs"][obs_idx]
-        sub = self.obs_info["subexperiment_idxs"][obs_idx]
-        return f"{base} [exp {exp}, sub {sub}]"
+        """The label of observable ``obs_idx`` (``observable_labels``), unique among the
+        data_items, so no two share a key of the dict get_observable_sensitivities returns.
+        Computed once per obs_info."""
+        obs_info = self.obs_info
+        cached = getattr(self, '_observable_labels_cache', None)
+        if cached is None or cached[0] is not obs_info:
+            cached = self._observable_labels_cache = (obs_info, observable_labels(obs_info))
+        return cached[1][obs_idx]
 
     def get_observable_sensitivities(self, param_vals, gradient_method=None, fd_rel_step=None):
         """d(observable feature)/d(param) for the scalar observables -- the backend-agnostic
@@ -4314,6 +4297,9 @@ A caller that steps through the segments in order does so inside
         * ``'FD'`` -- central finite differences (``param_id.fd_backend``). Works on any
           backend that runs a forward simulation, which is how AADC and the plain scipy
           backend get a local SA at all (issue #338). Costs 2M simulations for M parameters.
+
+        An analytic arm takes the parameters a python derivation reads by finite differences
+        (``_python_derivation_sensitivities``).
 
         ``fd_rel_step`` is the FD step, relative to each parameter, and is ignored by the
         analytic arms. It matters more than it looks: on Lotka-Volterra, moving it from
@@ -4369,7 +4355,8 @@ A caller that steps through the segments in order does so inside
                 + "; ".join(missing) + ". Use 'AD' for casadi_python, or 'FD'.")
 
         if self.model_type == 'casadi_python':
-            return casadi_backend.get_observable_sensitivities(self, param_vals)
+            return self._python_derivation_sensitivities(
+                param_vals, casadi_backend.get_observable_sensitivities(self, param_vals))
         elif self.model_type == 'aadc_python':
             raise NotImplementedError(
                 "Local (derivative-based) sensitivity analysis is not yet implemented for the "
@@ -4377,7 +4364,8 @@ A caller that steps through the segments in order does so inside
                 "'casadi_python', or 'cellml' with solver 'CVODE_myokit', or global "
                 "Sobol SA (sa_options method 'sobol').")
         elif fsa_backend.gradient_available(self):
-            return fsa_backend.observable_feature_sensitivities(self, param_vals)
+            return self._python_derivation_sensitivities(
+                param_vals, fsa_backend.observable_feature_sensitivities(self, param_vals))
         else:
             raise NotImplementedError(
                 "Local (derivative-based) sensitivity analysis needs an analytic sensitivity "
@@ -4677,6 +4665,19 @@ def sample_with_checkpoints(sampler, initial_state, num_steps, save_chain, save_
     return checkpoints
 
 
+def _flat_weights(vec):
+    """``vec`` (one weight per data_item row) with every non-zero weight 1 and every zero kept.
+    A row's weight is a number, or a list with one weight per frequency, flattened entry by
+    entry; a vector with any list row comes back as an object array of rows."""
+    rows = [(np.asarray(w, dtype=float) != 0).astype(float) if np.ndim(w) else float(w != 0)
+            for w in vec]
+    if all(np.ndim(r) == 0 for r in rows):
+        return np.asarray(rows, dtype=float)
+    out = np.empty(len(rows), dtype=object)
+    out[:] = rows
+    return out
+
+
 class MCMC(ParamID):
     """
     Class for doing mcmc on simulated models
@@ -4819,12 +4820,12 @@ class MCMC(ParamID):
         vectors = super()._cost_weight_vectors(exp_idx, sub_idx)
         if not getattr(self, '_flatten_weights', True):
             return vectors
-        flattened = tuple(np.asarray(vec != 0, dtype=float) for vec in vectors)
+        flattened = tuple(_flat_weights(vec) for vec in vectors)
 
         if not getattr(self, '_warned_about_flattened_weights', False):
             for original, flat in zip(vectors, flattened):
-                original = np.asarray(original, dtype=float)
-                if original.size and not np.allclose(original, flat):
+                if any(not np.allclose(np.asarray(w, dtype=float), f)
+                       for w, f in zip(original, flat)):
                     print(
                         'WARNING: obs_data weights are ignored for UQ -- every feature entering '
                         'the likelihood is weighted 1. A weighted likelihood is not a posterior: '

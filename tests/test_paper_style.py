@@ -20,7 +20,6 @@ _PLOTTING_MODULES = [
     'libcuflynx.sensitivity_analysis.sensitivityAnalysis',
     'libcuflynx.identifiabilty_analysis.identifiabilityAnalysis',
     'libcuflynx.utilities.plot_generated_model_outputs',
-    'libcuflynx.scripts.heart_paper_plots',
 ]
 
 # Imports every libcuflynx module in a fresh interpreter and prints, as JSON, the rcParams that

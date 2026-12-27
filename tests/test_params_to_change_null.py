@@ -339,12 +339,137 @@ def test_null_on_a_state_is_its_loaded_value_whatever_its_initial_constant_was_s
 def test_null_on_a_state_after_an_offline_warm_up_is_its_loaded_value(backend, tmp_path):
     _skip_unless_available(backend)
     engine = _engine(tmp_path, backend, ptc={}, sim_times=[[1.0]], values={(0, 0): 1.0})
-    if not hasattr(engine.sim_helper, 'run_offline_pre_and_set_default_state'):
+    if backend == 'CVODES_batched_c':
         pytest.skip(f'{backend} has no offline warm-up')
     loaded = _run_mean(engine, 2.0, 'tank/x')
     engine.sim_helper.run_offline_pre_and_set_default_state(3.0)
     assert engine.sim_helper.get_default_param_vals(['tank/x'])[0] == pytest.approx(2.0)
     assert _run_mean(engine, None, 'tank/x') == pytest.approx(loaded, rel=1e-6)
+
+
+@pytest.mark.parametrize('backend', ['CVODE_myokit', 'CVODE_libopencor'])
+def test_every_run_after_an_offline_warm_up_starts_from_its_end_state(backend, tmp_path):
+    """modify_params_and_run_and_get_results ends with reset_and_clear, which keeps the warm-up:
+    the next run starts from its end state too, not the model's initial values (#1091)."""
+    _skip_unless_available(backend)
+    engine = _engine(tmp_path, backend, ptc={}, sim_times=[[1.0]], values={(0, 0): 1.0})
+    helper = engine.sim_helper
+
+    def run_mean():
+        with contextlib.redirect_stdout(io.StringIO()):
+            y = helper.modify_params_and_run_and_get_results(['tank/u'], [0.5], ['tank/y'],
+                                                             absolute=True)
+        return float(np.mean(y[0]))
+
+    cold = run_mean()
+    helper.run_offline_pre_and_set_default_state(3.0)
+    first, second = run_mean(), run_mean()
+    assert first != pytest.approx(cold, rel=1e-3)
+    assert second == pytest.approx(first, rel=1e-6)
+    assert _run_mean(engine, 0.5) == pytest.approx(first, rel=1e-6)
+
+
+@pytest.mark.parametrize('backend', ['CVODE_myokit', 'CVODE_libopencor'])
+def test_reset_and_clear_after_a_warm_up_restores_the_parameter_and_keeps_the_warm_start(
+        backend, tmp_path):
+    """After a warm-up and a run with another u, reset_and_clear gives u back at the model's
+    value and the start at the warm-up's end state; restoring the constants (which re-reads the
+    model's initial values) does not drop the warm-up (#1091, #1098)."""
+    _skip_unless_available(backend)
+    engine = _engine(tmp_path, backend, ptc={}, sim_times=[[1.0]], values={(0, 0): 1.0})
+    helper = engine.sim_helper
+
+    def plain_mean():
+        with contextlib.redirect_stdout(io.StringIO()):
+            assert helper.run()
+        y = helper.get_results(['tank/y'])
+        helper.reset_and_clear()
+        return float(np.mean(y[0]))
+
+    helper.run_offline_pre_and_set_default_state(3.0)
+    warm = plain_mean()
+    with contextlib.redirect_stdout(io.StringIO()):
+        helper.modify_params_and_run_and_get_results(['tank/u'], [0.5], ['tank/y'], absolute=True)
+    assert helper.get_init_param_vals(['tank/u'])[0] == pytest.approx(U_MODEL)
+    assert plain_mean() == pytest.approx(warm, rel=1e-6)
+
+
+@pytest.mark.parametrize('backend', ['CVODE_myokit', 'CVODE_libopencor'])
+def test_a_factor_on_a_state_after_a_warm_up_scales_its_loaded_value_run_after_run(
+        backend, tmp_path):
+    """A relative factor on a state multiplies its value as loaded, not the warm-up's end state
+    (#1084), in every run; the other states start warm, and reset_and_clear still reports the
+    warm start as the state's initial value (#1091)."""
+    _skip_unless_available(backend)
+    engine = _engine(tmp_path, backend, ptc={}, sim_times=[[1.0]], values={(0, 0): 1.0})
+    helper = engine.sim_helper
+    helper.run_offline_pre_and_set_default_state(3.0)
+    warm_x = helper.get_init_param_vals(['tank/x'])[0]
+    loaded_x = helper.get_default_param_vals(['tank/x'])[0]
+    assert loaded_x != pytest.approx(warm_x, rel=1e-3)
+
+    def doubled_x_mean():
+        with contextlib.redirect_stdout(io.StringIO()):
+            y = helper.modify_params_and_run_and_get_results(['tank/x'], [2.0], ['tank/y'])
+        assert helper.get_init_param_vals(['tank/x'])[0] == pytest.approx(warm_x, rel=1e-9)
+        return float(np.mean(y[0]))
+
+    with contextlib.redirect_stdout(io.StringIO()):
+        absolute = helper.modify_params_and_run_and_get_results(['tank/x'], [2 * loaded_x],
+                                                                ['tank/y'], absolute=True)
+    assert doubled_x_mean() == pytest.approx(float(np.mean(absolute[0])), rel=1e-6)
+    assert doubled_x_mean() == pytest.approx(float(np.mean(absolute[0])), rel=1e-6)
+
+
+@pytest.mark.parametrize('ended', [False, True], ids=['trace set', 'trace set then ended'])
+def test_a_trace_bound_after_a_myokit_warm_up_keeps_it_run_after_run(ended, tmp_path):
+    """Binding or unbinding a trace rebuilds Myokit's simulation; every run after it still
+    starts from the warm-up's end state, not only the first (#1100)."""
+    engine = _engine(tmp_path, 'CVODE_myokit', ptc={}, sim_times=[[1.0]], values={(0, 0): 1.0})
+    helper = engine.sim_helper
+    helper.run_offline_pre_and_set_default_state(3.0)
+    warm_x = helper.get_init_param_vals(['tank/x'])[0]
+    untraced = {'pre_times': [0.0], 'sim_times': [[1.0]], 'params_to_change': {}}
+    helper.set_protocol_info({**untraced, 'params_to_change': {'tank/k': [['T']]},
+                              'protocol_traces': {'T': {'t': [0.0, 1.0], 'values': [0.5, 0.5]}}})
+    if ended:
+        helper.set_protocol_info(untraced)
+
+    def plain_mean():
+        if not ended:
+            helper.set_param_vals(['tank/k'], ['T'])
+        with contextlib.redirect_stdout(io.StringIO()):
+            assert helper.run()
+        y = helper.get_results(['tank/y'])
+        helper.reset_and_clear()
+        return float(np.mean(y[0]))
+
+    assert helper.has_offline_default_state()
+    assert helper.get_init_param_vals(['tank/x'])[0] == pytest.approx(warm_x, rel=1e-9)
+    first = plain_mean()
+    assert [plain_mean(), plain_mean()] == pytest.approx([first, first], rel=1e-6)
+
+
+def test_enable_fsa_after_a_myokit_warm_up_keeps_it_run_after_run(tmp_path):
+    """enable_fsa rebuilds Myokit's simulation with sensitivities; called by a script after an
+    offline warm-up, every run after it still starts from the warm-up's end state (#1108)."""
+    engine = _engine(tmp_path, 'CVODE_myokit', ptc={}, sim_times=[[1.0]], values={(0, 0): 1.0})
+    helper = engine.sim_helper
+    helper.run_offline_pre_and_set_default_state(3.0)
+    warm_x = helper.get_init_param_vals(['tank/x'])[0]
+
+    def mean_y():
+        with contextlib.redirect_stdout(io.StringIO()):
+            assert helper.run()
+        y = helper.get_results(['tank/y'])
+        helper.reset_and_clear()
+        return float(np.mean(y[0]))
+
+    warm = mean_y()
+    helper.enable_fsa(['tank/y'], ['tank/k'])
+    assert helper.has_offline_default_state()
+    assert helper.get_init_param_vals(['tank/x'])[0] == pytest.approx(warm_x, rel=1e-9)
+    assert [mean_y(), mean_y()] == pytest.approx([warm, warm], rel=1e-6)
 
 
 def test_the_myokit_loaded_values_survive_a_rebuilt_simulation(tmp_path):
@@ -360,3 +485,94 @@ def test_the_myokit_loaded_values_survive_a_rebuilt_simulation(tmp_path):
     helper.set_param_vals(names[1:], [5.0, 3.0])
     helper._recreate_simulation()
     assert helper.get_default_param_vals(names) == [2.0, 2.0, 0.5]
+
+
+# --- one parameter, named differently in params_for_id and params_to_change --------------------
+
+#: a parameter's name in its component, and in the component a generated model keeps it in
+OTHER_NAMES = {'global': ('global/k', 'parameters_global/k'),
+               'vessel': ('tank/a', 'parameters/a_tank')}
+#: CELLML with k in parameters_global and a in parameters
+HOISTED = CELLML.replace(
+    '<variable name="k" units="per_s" initial_value="0.5"/>',
+    '<variable name="k" units="per_s" interface="public"/>').replace(
+    '<variable name="a" units="dimensionless" initial_value="1"/>',
+    '<variable name="a" units="dimensionless" interface="public"/>').replace(
+    '</component></model>', '''</component>
+ <component name="parameters">
+  <variable name="a_tank" units="dimensionless" initial_value="1" interface="public"/></component>
+ <component name="parameters_global">
+  <variable name="k" units="per_s" initial_value="0.5" interface="public"/></component>
+ <connection component_1="parameters" component_2="tank">
+  <map_variables variable_1="a_tank" variable_2="a"/></connection>
+ <connection component_1="parameters_global" component_2="tank">
+  <map_variables variable_1="k" variable_2="k"/></connection></model>''')
+#: one sub-experiment per experiment, which AADC runs too
+TWO_TIMES = [[1.0], [1.0]]
+
+
+def _named_engine(tmp_path, backend, calibrated, changed, rows, **kwargs):
+    return _engine(tmp_path, backend, ptc={changed: rows}, sim_times=TWO_TIMES,
+                   values={(0, 0): 1.0, (1, 0): 1.0}, cellml_text=HOISTED, params=[
+                       {'targets': [calibrated], 'min': 0.05, 'max': 5, 'name_for_plotting': 'p',
+                        'prior': 'uniform'}], **kwargs)
+
+
+@pytest.mark.parametrize('parameter', list(OTHER_NAMES))
+@pytest.mark.parametrize('backend', list(MODEL_TYPE))
+def test_null_is_the_calibrated_value_by_any_of_the_parameters_names(backend, parameter, tmp_path):
+    from types import SimpleNamespace
+
+    from libcuflynx.param_id.plot_outputs import ParamIDPlotOutputs
+    _skip_unless_available(backend)
+    here, there = OTHER_NAMES[parameter]
+    rows, costs = [[None], [0.9]], []
+    for i, (calibrated, changed) in enumerate(
+            [(here, here), (here, there), (there, here), (there, there)]):
+        engine = _named_engine(tmp_path / str(i), backend, calibrated, changed, rows)
+        costs.append([_cost(engine, [p]) for p in (0.7, 1.4)])
+        engine.best_param_vals = np.array([0.7])
+        plotter = ParamIDPlotOutputs(SimpleNamespace(param_id=engine,
+                                                     protocol_info=engine.protocol_info))
+        assert plotter._model_param_value(changed, 0, 0) == pytest.approx(0.7)
+    assert abs(costs[0][0] - costs[0][1]) > 0.1
+    np.testing.assert_allclose(costs, [costs[0]] * 4, rtol=1e-9)
+
+
+@pytest.mark.parametrize('calibrated, changed', [('global/k', 'parameters_global/k'),
+                                                 ('parameters_global/k', 'global/k')])
+def test_a_gradient_knows_the_calibrated_parameter_by_its_other_name(
+        calibrated, changed, tmp_path):
+    """Always null, both gradients are the finite differences; with a number in one experiment,
+    CasADi's still is and Myokit's FSA refuses."""
+    for backend, rows in [('CVODE_myokit', [[None], [None]]),
+                          ('casadi_integrator', [[None], [None]]),
+                          ('casadi_integrator', [[None], [0.9]])]:
+        _skip_unless_available(backend)
+        folder = tmp_path / f'{backend}{rows[1][0]}'
+        engine = _named_engine(folder, backend, calibrated, changed, rows, do_ad=True)
+        plain = _named_engine(folder, backend, calibrated, changed, rows)
+        fd = (_cost(plain, [0.701]) - _cost(plain, [0.699])) / 0.002
+        assert abs(fd) > 0.1
+        with contextlib.redirect_stdout(io.StringIO()):
+            assert float(np.ravel(engine.get_gradient(np.array([0.7])))[0]) == pytest.approx(
+                fd, rel=2e-3)
+    engine = _named_engine(tmp_path / 'set', 'CVODE_myokit', calibrated, changed,
+                           [[None], [0.9]], do_ad=True)
+    with pytest.raises(NotImplementedError, match=changed):
+        engine.get_gradient(np.array([0.7]))
+
+
+def test_a_pooled_plot_places_a_null_at_the_value_a_modifier_gives(tmp_path):
+    """k = 0.5 scaled by 1.4 is drawn at 0.7, not at the scale."""
+    from types import SimpleNamespace
+
+    from libcuflynx.param_id.plot_outputs import ParamIDPlotOutputs
+    engine = _engine(tmp_path, 'CVODE_myokit', ptc={'tank/k': [[None], [0.9]]}, sim_times=TWO_TIMES,
+                     values={(0, 0): 1.0, (1, 0): 1.0}, params=[
+                         {'name': 'k_scale', 'modifies': ['tank/k'], 'modifier': 'scale',
+                          'min': 0.1, 'max': 5}])
+    engine.best_param_vals = np.array([1.4])
+    plotter = ParamIDPlotOutputs(SimpleNamespace(param_id=engine,
+                                                 protocol_info=engine.protocol_info))
+    assert plotter._model_param_value('tank/k', 0, 0) == pytest.approx(0.7)
