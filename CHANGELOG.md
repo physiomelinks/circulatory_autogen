@@ -60,7 +60,10 @@ next release; add to that section as you land a change.
 - **`store_input` makes the input stored last the latest, also within one clock tick** (#1158).
   Storing a content again in the same clock reading as another (fast on Windows, whose clock
   moves in coarse steps) gave both the same `stored` time, and `latest_input` returned the one
-  listed later in `inputs/index.json`. `stored` is now later than every other version's.
+  listed later in `inputs/index.json`. `stored` is now later than every other version's
+  (its `stored`, else `updated`, else `first_used`, which `latest_input` orders by too), so a
+  version only a run recorded, dated in the future, no longer beats a new save. A time in the
+  index with an offset or `Z` is compared as local time, and one that cannot be read is skipped.
 - **On `CVODE_myokit`, `enable_fsa` after an offline warm-up keeps the warm-up** (#1108). A
   script calling `SimulationHelper.enable_fsa` itself after `run_offline_pre_and_set_default_state`
   started every run from the model's initial values, with no warning, and

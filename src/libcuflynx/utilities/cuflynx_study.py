@@ -731,13 +731,28 @@ def store_input(working_dir, kind, source, name=None):
     return _slashes(os.path.relpath(stored, given))
 
 
+def _version_time(version):
+    """When ``version`` was stored last, as ``latest_input`` orders versions: its ``stored``,
+    else ``updated``, else ``first_used``, as a local time without an offset (one with an offset
+    or ``Z`` is converted); None when that time cannot be read, or is the latest a time can be
+    (nothing could be stored after it)."""
+    text = version.get('stored') or version.get('updated') or version.get('first_used')
+    try:
+        when = datetime.fromisoformat(str(text).replace('Z', '+00:00'))
+        when = when.astimezone().replace(tzinfo=None) if when.tzinfo else when
+    except (ValueError, TypeError, OverflowError):
+        return None
+    return when if when < datetime.max else None
+
+
 def _later_than_stored(versions):
-    """Now as an ISO time, or one microsecond past the latest ``stored`` of ``versions`` when the
-    clock has not passed it, so the input stored last is the latest even within one clock tick."""
+    """Now as an ISO time, or one microsecond past the latest time of ``versions``
+    (:func:`_version_time`) when the clock has not passed it, so the input stored last is the
+    latest even within one clock tick. Times that cannot be read are skipped."""
     now = datetime.now()
-    stored = [datetime.fromisoformat(v['stored']) for v in versions if v.get('stored')]
-    if stored and now <= max(stored):
-        now = max(stored) + timedelta(microseconds=1)
+    times = [t for t in map(_version_time, versions) if t is not None]
+    if times and now <= max(times):
+        now = max(times) + timedelta(microseconds=1)
     return now.isoformat()
 
 
@@ -760,8 +775,7 @@ def latest_input(working_dir, kind, name=None):
             os.path.join(root, version['folder'])
         if not os.path.exists(path):
             continue
-        key = (str(version.get('stored') or version.get('updated') or version.get('first_used')
-                    or ''), position)
+        key = (_version_time(version) or datetime.min, position)
         if best_key is None or key > best_key:
             best, best_key = path, key
     return best
