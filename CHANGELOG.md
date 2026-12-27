@@ -7,6 +7,14 @@ next release; add to that section as you land a change.
 
 ### Results that change
 
+- **python (solve_ivp) and aadc_python calibrate a state from the value it is given.** A state
+  in params_for_id started every experiment at its CellML initial value, so the cost did not
+  change with it and its finite-difference sensitivity and cost gradient read 0. It now starts
+  at its calibrated value, as on CVODE_myokit and casadi_python: a state set by
+  `set_param_vals` starts every later experiment there, also after an offline warm-up, until a
+  later call sets a constant it starts from, or `reset_and_clear`. Redo calibrations,
+  sensitivity and identifiability analyses that calibrate a state on these backends (#1154).
+  The AADC gradient (`do_ad`) still refuses a calibrated state.
 - **casadi_python calibrates a state from the value it is given.** A state in params_for_id
   started every experiment at its CellML initial value, so with `gradient_method: FD` its local
   sensitivity and cost gradient read 0, and `AD` refused the state. The state now starts at its

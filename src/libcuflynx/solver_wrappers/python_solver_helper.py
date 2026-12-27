@@ -45,6 +45,10 @@ class SimulationHelper(ExperimentTimeMixin):
             if k in ["rtol", "atol", "max_step", "vectorized", "dense_output", "jac"]
         }
         self._load_model()
+        # states set directly (index -> value): every experiment starts them there, also after
+        # an offline warm-up, until a later call sets a constant they start from, or
+        # reset_and_clear
+        self._state_overrides = {}
         self._init_state()
         self.update_times(dt, 0.0, sim_time, pre_time)
         self._has_run = False
@@ -103,6 +107,8 @@ class SimulationHelper(ExperimentTimeMixin):
                 self.states[idx] = val
                 if hasattr(self, "default_state_inits"):
                     self.default_state_inits[idx] = val
+                if idx in self._state_overrides:
+                    self._state_overrides[idx] = val
 
     def _store_constants_defaults(self):
         self.default_constants = [self.variables[i] for i in self.constant_indices]
@@ -197,6 +203,7 @@ class SimulationHelper(ExperimentTimeMixin):
                     f"given: {', '.join(offenders)}. change_states=False exists for mid-protocol "
                     "updates that must preserve the evolved state.")
         set_states = set()  # states named directly: not refreshed from computed constants
+        moved = set()  # states started from a constant set here
         for idx, name_or_list in enumerate(param_names):
             vals = param_vals[idx]
 
@@ -227,14 +234,18 @@ class SimulationHelper(ExperimentTimeMixin):
                 if kind == "state":
                     self.states[idx_res] = val
                     set_states.add(idx_res)
+                    self._state_overrides[idx_res] = val
                 elif kind == "var":
                     self.variables[idx_res] = val
                     if change_states:
-                        self._set_states_initialised_by(idx_res, val, keep_states=set_states)
+                        moved |= self._set_states_initialised_by(idx_res, val,
+                                                                 keep_states=set_states)
                 else:
                     raise ValueError(f"parameter name {name} not found in states or variables")
         if change_states:
             self._compute_computed_constants_and_states(keep_states=set_states)
+            for idx in moved & self._state_overrides.keys():
+                self._state_overrides[idx] = self.states[idx]
         else:
             self.model.compute_computed_constants(self.variables)
 
@@ -435,19 +446,21 @@ class SimulationHelper(ExperimentTimeMixin):
             raise RuntimeError("Offline pre-time simulation failed")
         self.default_state_inits = copy.copy(self.states)
         self._has_run = False
-        self.states = copy.copy(self.default_state_inits)
-        self.model.compute_computed_constants(self.variables)
+        self.reset_states()
 
     def reset_and_clear(self, only_one_exp=-1):
         """Reset the model state to initial conditions, caching the last results."""
         if self._has_run:
             self._last_results_dict = self._collect_all_results_dict()
+        self._state_overrides = {}
         self._reset_keeping_offline_warm_state()
         self._has_run = False
 
     def reset_states(self):
         """Reset the state variables to their default initial values."""
         self.states = copy.copy(self.default_state_inits)
+        for idx, val in self._state_overrides.items():
+            self.states[idx] = val
         self.model.compute_computed_constants(self.variables)
 
     def close_simulation(self):

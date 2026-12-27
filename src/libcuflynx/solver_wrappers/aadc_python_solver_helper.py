@@ -157,6 +157,10 @@ class SimulationHelper(ExperimentTimeMixin):
         self.sim_time = sim_time
         self.solver_info = solver_info or {}
         self._load_model()
+        # states set directly (index -> value): every experiment starts them there, also after
+        # an offline warm-up, until a later call sets a constant they start from, or
+        # reset_and_clear
+        self._state_overrides = {}
         self.update_times(dt, 0.0, sim_time, pre_time)
         self._init_state()
         self._has_run = False
@@ -368,6 +372,7 @@ class SimulationHelper(ExperimentTimeMixin):
                     self.states[idx_res] = val
                     set_states.add(idx_res)
                     named_states.add(idx_res)
+                    self._state_overrides[idx_res] = val
                 elif kind == "var":
                     set_vars.add(idx_res)
                     self.variables[self._var_idx_to_const_pos(idx_res)] = val
@@ -376,6 +381,8 @@ class SimulationHelper(ExperimentTimeMixin):
                         self.states[state_idx] = val
                         self.default_state_inits[state_idx] = val
                         set_states.add(state_idx)
+                        if state_idx in self._state_overrides:
+                            self._state_overrides[state_idx] = val
                 else:
                     raise ValueError(f"parameter name {name} not found")
         self._refresh_computed_constants(keep_vars=set_vars,
@@ -443,6 +450,8 @@ class SimulationHelper(ExperimentTimeMixin):
                 if idx not in keep_states:
                     self.states[idx] = val
                     self.default_state_inits[idx] = val
+                    if idx in self._state_overrides:
+                        self._state_overrides[idx] = val
 
     # ---- ODE integration ----
     def _integrate_implicit_euler_ift(self, states, variables_all, total_steps, dt):
@@ -2019,18 +2028,21 @@ class SimulationHelper(ExperimentTimeMixin):
         self._do_ad = False
         self.update_times(self.dt, 0.0, offline_pre_time, 0.0)
         self.run()
-        self.states = list(self.state_traj[:, -1])
-        self.default_state_inits = list(self.states)
+        self.default_state_inits = list(self.state_traj[:, -1])
         self._has_run = False
+        self.reset_states()
 
     def reset_and_clear(self, only_one_exp=-1):
         self._do_ad = False
         self._aad_funcs = None  # kernel recorded by _record_rhs_aad
         self._rk_data = None    # trajectory stored by _integrate
+        self._state_overrides = {}
         self._reset_keeping_offline_warm_state()
 
     def reset_states(self):
         self.states = list(self.default_state_inits)
+        for idx, val in self._state_overrides.items():
+            self.states[idx] = val
 
     def close_simulation(self):
         pass
