@@ -14,6 +14,15 @@ next release; add to that section as you land a change.
   experiment's params_to_change values), not at the model file's. Both were wrong with no
   warning. Calibrations and CUFLynx, which build a new engine per step, were not affected; a
   script that reused an engine and changed its protocol was (#1169).
+- **A state started from a variable in other units starts from the converted value** on
+  casadi_python, solve_ivp, AADC, BE_batched_c and CVODES_batched_c, and on CVODE_myokit when
+  the variable is used only as that start: `x` in mm with `initial_value="L0"`, where `L0` maps
+  to `L = 0.002` metre, started at 0.002 instead of 2 (libCellML 0.7.2 and Myokit leave the
+  factor out). CVODE_libopencor was right. Such a start is now a computed constant `x_start` in
+  the state's units, so setting or calibrating `L` moves it too; states in encapsulated
+  components included. A variable that is not a state, started the same way, still takes the
+  unconverted value, as before. No CellML file in CA or physiome-modules has such a start; redo
+  results of a model of your own that has one (#1163).
 - **casadi_python calibrates a state from the value it is given.** A state in params_for_id
   started every experiment at its CellML initial value, so with `gradient_method: FD` its local
   sensitivity and cost gradient read 0, and `AD` refused the state. The state now starts at its
@@ -54,6 +63,13 @@ next release; add to that section as you land a change.
   the errors use the cost's alignment. The cost was right. Redraw the figures of runs whose data
   were shorter or longer than the run, and rewrite the error vectors of runs with `obs_dt` != `dt`
   (#1070).
+- **CVODE_myokit logs every output of a sub-experiment at large protocol times.** From about
+  1e5 s into a protocol at `dt` 0.01, 1e4 s at 0.001 and 1e3 s at 0.0001 or less, float rounding
+  put the last output time just past the end of the integration, so many sub-experiments returned
+  one output too few and the next one started a `dt` early, from the second-last output: its first
+  value was 5 % off at `dt` 0.01 for `dx/dt = -5x`. No error or warning. Output times are now built
+  on Myokit's own clock. Rerun CVODE_myokit runs whose protocols reach those times for their `dt`
+  (#1133).
 
 ### Added
 
@@ -64,6 +80,13 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- **solve_ivp runs a sub-experiment shorter than `dt`, and ends every segment at its stop time**
+  (#1122). A segment shorter than `dt` failed with an indexing error. One that `dt` does not divide
+  stopped at its last whole step, so the next segment started early. The output times are now
+  steps of `dt` spanning exactly `sim_time`, counted so that a whole number of steps is not lost to
+  rounding (0.3 s at `dt` 0.1 is 3 steps). That is the grid of CVODE_myokit and the CasADi helper,
+  except that those two still lose a step to rounding in some segments (#982). A warm-up no longer
+  leaves a sample in the results.
 - **On `CVODE_myokit`, `enable_fsa` after an offline warm-up keeps the warm-up** (#1108). A
   script calling `SimulationHelper.enable_fsa` itself after `run_offline_pre_and_set_default_state`
   started every run from the model's initial values, with no warning, and
