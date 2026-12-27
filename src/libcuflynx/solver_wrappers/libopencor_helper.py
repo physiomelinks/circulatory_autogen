@@ -22,6 +22,7 @@ import os
 import traceback
 import warnings
 
+import libcellml as lc
 import numpy as np
 
 try:
@@ -36,7 +37,7 @@ else:
 
 import libcuflynx.utilities.libcellml_helper_funcs as cellml
 from libcuflynx.solver_wrappers.name_resolver import VariableNameResolver
-from libcuflynx.solver_wrappers.computed_states import differs, probe_value
+from libcuflynx.solver_wrappers.computed_states import analyser_graph, states_moved
 from libcuflynx.solver_wrappers.experiment_time import ExperimentTimeMixin
 from libcuflynx.solver_wrappers.param_grouping import pair_names_with_values, scaled_param_vals
 
@@ -108,7 +109,8 @@ class SimulationHelper(ExperimentTimeMixin):
         # below, never read from that (virtual) path.
         self._file = oc.File(
             f'cuflynx-{os.getpid()}-{next(_file_counter)}-{os.path.basename(cellml_path)}', False)
-        self._file.contents = list(self._flattened_model(cellml_path).encode('utf-8'))
+        self._flat_model = self._flattened_model(cellml_path)
+        self._file.contents = list(cellml.print_model(self._flat_model).encode('utf-8'))
         if self._file.has_errors:
             raise ValueError(f'libOpenCOR cannot read {cellml_path}: {_issue_text(self._file)}')
         self._document = oc.SedDocument(self._file)
@@ -144,9 +146,8 @@ class SimulationHelper(ExperimentTimeMixin):
         self._state_set, self._constant_set, self._computed_set, self._algebraic_set = (
             set(group) for group in names)
         self._index = {name: i for group in names for i, name in enumerate(group)}
-        # {constant: the states set_param_vals moves with it}, found once per constant, and the
-        # two starts it is found against (_states_moved_by).
-        self._moved_by, self._probe_bases = {}, {}
+        # The model's initial-value dependencies (_states_moved_by), read once when first needed.
+        self._graph = None
 
         self.dt = dt
         if sim_time is not None and pre_time is not None:
@@ -159,10 +160,10 @@ class SimulationHelper(ExperimentTimeMixin):
 
     @staticmethod
     def _flattened_model(path):
-        """The model at ``path`` with its imports resolved and flattened, as CellML text."""
+        """The libCellML model at ``path`` with its imports resolved and flattened."""
         model = cellml.parse_model(path, False)
         importer = cellml.resolve_imports(model, os.path.dirname(os.path.abspath(path)), False)
-        return cellml.print_model(cellml.flatten_model(model, importer))
+        return cellml.flatten_model(model, importer)
 
     def _apply_solver_info(self, solver_info):
         merged = dict(DEFAULT_SOLVER_INFO)
@@ -497,30 +498,17 @@ class SimulationHelper(ExperimentTimeMixin):
 
     def _states_moved_by(self, constant):
         """The states whose start libOpenCOR computes from ``constant``: initialised to it or to
-        a computed constant that uses it. Found as ``probe_pairs`` finds it, by name: the start
-        with every constant at its stored value, then with ``constant`` at a probe value; and
-        with every constant at a probe value, then with ``constant`` at the other one. The two
-        bases are evaluated once; each constant costs two more evaluations, once."""
-        if constant not in self._moved_by:
-            index = self._index[constant]
-            probed = {name: probe_value(i, 0) for i, name in enumerate(self._constants)}
-            pairs = (('stored', {}, {constant: probe_value(index, 0)}),
-                     ('probed', probed, {**probed, constant: probe_value(index, 1)}))
-            written = self._constant_values
-            moved = set()
-            try:
-                for key, base, other in pairs:
-                    if key not in self._probe_bases:
-                        self._constant_values = base
-                        self._probe_bases[key] = self._evaluate_initial_values({})
-                    before = self._probe_bases[key]
-                    self._constant_values = other
-                    after = self._evaluate_initial_values({})
-                    moved |= {s for s in self._states if differs(before[s], after[s])}
-            finally:
-                self._constant_values = written
-            self._moved_by[constant] = moved
-        return self._moved_by[constant]
+        a computed constant that uses it, read from the model's equations (:func:`analyser_graph`
+        of the flattened model, with libOpenCOR's ``component/variable`` names)."""
+        if self._graph is None:
+            analyser = lc.Analyser()
+            analyser.analyseModel(self._flat_model)
+
+            def name(av):
+                variable = av.variable()
+                return f'{variable.parent().name()}/{variable.name()}'
+            self._graph = analyser_graph(cellml.get_analysed_model(analyser), name)
+        return states_moved(self._graph, {constant})
 
     def modify_params_and_run_and_get_results(self, param_names, mod_factors, obs_names,
                                               absolute=False):

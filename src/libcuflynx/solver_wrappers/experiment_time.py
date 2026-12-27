@@ -7,7 +7,8 @@ So ``tSim`` is always on one clock that starts at the beginning of the warm-up, 
 user sees is ``tSim`` minus *the experiment's* warm-up -- not the current sub-experiment's, which
 is 0 after the first. That is the same axis as the executor's ``t_by_exp``.
 """
-from libcuflynx.solver_wrappers.computed_states import initial_value_links, states_moved_by
+from libcuflynx.solver_wrappers.computed_states import (initial_value_links, python_model_graph,
+                                                       states_moved)
 
 
 class ExperimentTimeMixin:
@@ -47,14 +48,11 @@ class ExperimentTimeMixin:
 
     def states_initialised_by(self, names):
         """The states (as ``_resolve_name`` gives them) that ``set_param_vals`` moves when it
-        sets any of the constants ``names``: those initialised to one of them or computed from
-        them (:func:`states_moved_by`)."""
+        sets any of the constants ``names``: those whose initial value reads one of them,
+        directly or through computed constants, in the generated model's code
+        (:func:`python_model_graph`)."""
         given = {idx for kind, idx in map(self._resolve_name, names) if kind == 'var'}
-        return {('state', s) for s in states_moved_by(self.model, self._model_variables(), given)}
-
-    def _model_variables(self):
-        """The model's numeric variables array, indexed as ``_resolve_name`` gives them."""
-        return self.variables
+        return {('state', s) for s in states_moved(python_model_graph(self.model), given)}
 
     def has_offline_default_state(self):
         """Whether reset_states() returns to an offline warm-up's end state."""

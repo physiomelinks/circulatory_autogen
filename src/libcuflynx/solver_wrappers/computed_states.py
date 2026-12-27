@@ -5,8 +5,11 @@ A CellML model can initialise a state from another variable (``V = V_init`` with
 rather than in ``initialise_variables``. The generated function writes such states into its optional
 ``states`` argument (absent for models that have none).
 """
+import ast
 import inspect
 import math
+import textwrap
+import weakref
 
 
 def computed_initial_states(model, variables):
@@ -60,53 +63,128 @@ def initial_value_links(model):
     return {s_idx: val.var_idx for s_idx, val in enumerate(states) if isinstance(val, _VarRef)}
 
 
-def differs(a, b):
-    """Whether two values differ, NaN equal to NaN."""
-    return not (a == b or (a != a and b != b))
+def python_model_graph(model):
+    """The dependency graph (:func:`states_moved`) of a generated Python model, read from the
+    source of its ``initialise_variables`` and ``compute_computed_constants``: each statement
+    ``state.X = expr`` (or ``states[i] = expr``) starts a state from the variables ``expr``
+    reads, each ``var.X = expr`` in ``compute_computed_constants`` computes a variable. The
+    generated functions are straight-line assignments. Cached per model."""
+    graph = _PYTHON_GRAPHS.get(model)
+    if graph is None:
+        graph = _PYTHON_GRAPHS[model] = _read_python_graph(model)
+    return graph
 
 
-def probe_value(index, which):
-    """A value for probing whether a start depends on the constant ``index``, unrelated to any
-    stored value: ``which`` 0 gives one in [0.731, 12.43], 1 one in [-5.74, -2.41], so the two
-    never meet."""
-    k = index % 10
-    return 0.7310 + 1.3 * k if which == 0 else -2.413 - 0.37 * k
+_PYTHON_GRAPHS = weakref.WeakKeyDictionary()
 
 
-def probe_pairs(values, indices):
-    """Pairs ``(base, moved)`` of copies of ``values`` that differ in one of ``indices``. A start
-    that depends on any of ``indices`` differs within at least one pair, whatever the stored
-    values (``x0 = a`` with ``a`` stored at a probe's fixed point, ``x0 = a/b`` with ``a = b``,
-    ``x0 = a*b`` with both 0). Per index: the stored values, then with it at a probe value; and
-    every index at a probe value, then with it at the other one."""
-    indices = sorted(set(indices))
-    stored = [float(v) for v in values]
-    probed = list(stored)
-    for i in indices:
-        probed[i] = probe_value(i, 0)
-    for i in indices:
-        for base, value in ((stored, probe_value(i, 0)), (probed, probe_value(i, 1))):
-            moved = list(base)
-            moved[i] = value
-            yield base, moved
+def _read_python_graph(model):
+    attr_index = {'var': getattr(model, 'VARIABLE_ATTR_TO_INDEX', {}),
+                  'state': getattr(model, 'STATE_ATTR_TO_INDEX', {})}
+
+    def ref(node):
+        if (isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name)
+                and node.value.id in attr_index and node.attr in attr_index[node.value.id]):
+            return node.value.id, attr_index[node.value.id][node.attr]
+        if (isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name)
+                and node.value.id in ('variables', 'states')):
+            index = node.slice.value if isinstance(node.slice, ast.Index) else node.slice
+            if isinstance(index, ast.Constant) and isinstance(index.value, int):
+                return 'var' if node.value.id == 'variables' else 'state', index.value
+        return None
+
+    starts, computed = {}, {}
+    for fn_name in ('initialise_variables', 'compute_computed_constants'):
+        fn = getattr(model, fn_name, None)
+        if fn is None:
+            continue
+        for node in ast.walk(ast.parse(textwrap.dedent(inspect.getsource(fn)))):
+            if not isinstance(node, ast.Assign) or len(node.targets) != 1:
+                continue
+            target = ref(node.targets[0])
+            if target is None:
+                continue
+            reads = {r[1] for r in map(ref, ast.walk(node.value)) if r is not None and r[0] == 'var'}
+            if target[0] == 'state':
+                starts[target[1]] = reads
+            elif fn_name == 'compute_computed_constants':
+                computed[target[1]] = reads
+    return starts, computed
 
 
-def states_moved_by(model, variables, var_idxs):
-    """The state indices whose start ``set_param_vals`` changes when the constants ``var_idxs``
-    change: the states initialised to one of them, and those ``compute_computed_constants``
-    computes from them (``x0 = a*b``, an initial value that is a computed constant).
+def analyser_graph(analysed_model, key):
+    """The dependency graph (:func:`states_moved`) of a libCellML AnalyserModel, with each
+    analyser variable named ``key(analyser_variable)``: a state starts from the variable its
+    initial value names, a computed constant reads the variables of its equation, and every
+    unknown of a system of nonlinear equations reads every variable of the system."""
+    import libcellml as lc
+    eq_type = lc.AnalyserEquation.Type
 
-    Found by running the model's own initialisation on the pairs :func:`probe_pairs` gives, so
-    it follows exactly what the backend computes.
+    def key_of(variable):
+        av = analysed_model.analyserVariable(variable)
+        return None if av is None else key(av)
+
+    def reads(ast_node, out):
+        if ast_node is None:
+            return out
+        if ast_node.type() == lc.AnalyserEquationAst.Type.CI:
+            k = key_of(ast_node.variable())
+            if k is not None:
+                out.add(k)
+        reads(ast_node.leftChild(), out)
+        reads(ast_node.rightChild(), out)
+        return out
+
+    starts = {}
+    for av in _items(analysed_model, 'state'):
+        variable = av.initialisingVariable()
+        initial = variable.initialValue() if variable is not None else ''
+        source = variable.parent().variable(initial) if initial else None
+        k = key_of(source) if source is not None else None
+        starts[key(av)] = set() if k is None else {k}
+    computed = {}
+    for eq in _items(analysed_model, 'analyserEquation'):
+        if eq.type() == eq_type.COMPUTED_CONSTANT:
+            system = [eq]
+        elif eq.type() == eq_type.NLA:
+            system = [eq] + _items(eq, 'nlaSibling')
+        else:
+            continue
+        system_reads = set()
+        for member in system:
+            reads(member.ast(), system_reads)
+        for unknown in _items(eq, 'computedConstant') + _items(eq, 'algebraicVariable'):
+            computed[key(unknown)] = system_reads - {key(unknown)}
+    return starts, computed
+
+
+def _items(obj, kind):
+    """A libCellML object's list of ``kind`` (``state`` gives ``obj.state(i)`` for each ``i``
+    below ``obj.stateCount()``): the SWIG lists it returns are not iterable."""
+    return [getattr(obj, kind)(i) for i in range(getattr(obj, kind + 'Count')())]
+
+
+def states_moved(graph, given, cut=()):
+    """The states whose start changes when the variables ``given`` change.
+
+    ``graph`` is ``(starts, computed)``: ``starts`` maps each state to the variables its initial
+    value reads, ``computed`` each computed variable to the variables it is computed from. A
+    variable moves when it is given, or when it is computed, not in ``cut`` (a computed
+    constant held at a value of its own), and reads a variable that moves. "Moves" is read
+    from the equations, not from values: ``x0 = a*b`` moves with ``a`` even while ``b`` is 0.
     """
-    links = initial_value_links(model)
-    moved_states = set()
-    for base, moved in probe_pairs(variables, var_idxs):
-        changed = {i for i, (a, b) in enumerate(zip(base, moved)) if a != b}
-        a, b = computed_initial_states(model, list(base)), computed_initial_states(model, moved)
-        moved_states |= {s for s, v in links.items() if v in changed}
-        moved_states |= {s for s in a.keys() | b.keys() if differs(a.get(s), b.get(s))}
-    return moved_states
+    starts, computed = graph
+    readers = {}
+    for var, var_reads in computed.items():
+        for r in var_reads:
+            readers.setdefault(r, []).append(var)
+    moving, pending = set(given), list(given)
+    while pending:
+        for reader in readers.get(pending.pop(), ()):
+            if reader not in moving and reader not in cut:
+                moving.add(reader)
+                pending.append(reader)
+    return {s for s, s_reads in starts.items() if s_reads & moving}
 
 
 def recompute_computed_constants(model, variables):

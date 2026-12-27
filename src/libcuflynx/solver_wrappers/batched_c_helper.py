@@ -39,7 +39,7 @@ import numpy as np
 
 from libcuflynx.errors import CAInputError
 from libcuflynx.generators.cpp import batched
-from libcuflynx.solver_wrappers.computed_states import probe_pairs
+from libcuflynx.solver_wrappers.computed_states import states_moved
 from libcuflynx.solver_wrappers.name_resolver import VariableNameResolver
 from libcuflynx.solver_wrappers.param_grouping import pair_names_with_values, scaled_param_vals
 from libcuflynx.utilities.protocol_shapes import materialise_shapes, validate_trace_references
@@ -248,23 +248,14 @@ class SimulationHelper:
 
     def states_initialised_by(self, names):
         """The states (as ``_resolve_name`` gives them) that ``set_param_vals`` moves when it
-        sets any of the constants ``names``: those initialised to a variable that moves with
-        them, the constant itself or a computed constant (``x0 = a*b``). Found as set_param_vals
-        finds it: the model's computed constants on the pairs of copies of the variables that
-        ``probe_pairs`` gives."""
+        sets any of the constants ``names``: those initialised to a variable that reads them,
+        directly or through computed constants not held at a value of their own, in the model's
+        equations (describe()'s ``state_init_ref`` and ``computed_reads``)."""
         given = {idx for kind, idx in map(self._resolve_name, names) if kind == 'var'}
-        moved_refs = set()
-        for pair in probe_pairs(self.variables, given):
-            base, moved = (np.asarray(values, dtype=float) for values in pair)
-            for values in (base, moved):
-                self.library.bk_compute_computed_constants(
-                    batched.ptr(np.zeros(self.STATE_COUNT)), batched.ptr(np.zeros(self.STATE_COUNT)),
-                    batched.ptr(values))
-                for index, val in self._var_overrides.items():
-                    if index not in given:
-                        values[index] = val
-            moved_refs |= set(np.flatnonzero(~((base == moved) | (np.isnan(base) & np.isnan(moved)))))
-        return {('state', i) for i, ref in enumerate(self.state_init_ref) if ref in moved_refs}
+        starts = {i: {ref} for i, ref in enumerate(self.state_init_ref) if ref is not None}
+        computed = {var: set(reads) for var, reads in self.info['computed_reads']}
+        return {('state', i) for i in states_moved((starts, computed), given,
+                                                   cut=set(self._var_overrides) - given)}
 
     def _index(self, name):
         kind, index = self._resolve_name(name)
