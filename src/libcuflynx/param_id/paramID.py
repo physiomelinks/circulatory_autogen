@@ -2201,18 +2201,24 @@ def observable_base_label(obs_info, obs_idx):
 
 
 def observable_labels(obs_info):
-    """One disambiguated label per data_item, in obs_info order. See ``_observable_label``."""
-    bases = [observable_base_label(obs_info, idx) for idx in range(obs_info["num_obs"])]
-    counts = {}
-    for base in bases:
-        counts[base] = counts.get(base, 0) + 1
-    labels = []
-    for idx, base in enumerate(bases):
-        if counts[base] == 1:
-            labels.append(base)
-        else:
-            labels.append(f'{base} [exp {obs_info["experiment_idxs"][idx]}, '
-                          f'sub {obs_info["subexperiment_idxs"][idx]}]')
+    """One unique label per data_item, in obs_info order: the row keys of the local-sensitivity
+    matrices (the keys of ``get_observable_sensitivities``). Each is ``item_name_for_plotting``;
+    a label that repeats gets `` [exp <e>, sub <s>]``, one that still repeats its operation
+    (`` [max]``), and one that repeats even then its ``data_item_name``, which is unique. Only
+    when needed, so every label that was unique keeps its spelling."""
+    labels = [observable_base_label(obs_info, idx) for idx in range(obs_info["num_obs"])]
+    ops = obs_info.get("operations") or []
+    names = obs_item_names(obs_info)
+    suffixes = (
+        lambda i: f'exp {obs_info["experiment_idxs"][i]}, sub {obs_info["subexperiment_idxs"][i]}',
+        lambda i: ops[i] if i < len(ops) and ops[i] else None,
+        lambda i: names[i] if i < len(names) else None)
+    for suffix in suffixes:
+        counts = {}
+        for label in labels:
+            counts[label] = counts.get(label, 0) + 1
+        labels = [f'{label} [{suffix(i)}]' if counts[label] > 1 and suffix(i) else label
+                  for i, label in enumerate(labels)]
     return labels
 
 
@@ -4223,44 +4229,15 @@ A caller that steps through the segments in order does so inside
         else:
             raise ValueError(f"Gradient not available for model_type={self.model_type}")
 
-    def _observable_base_label(self, obs_idx):
-        return observable_base_label(self.obs_info, obs_idx)
-
-    def _ambiguous_observable_labels(self):
-        """Base labels shared by more than one observable. Computed once per obs_info."""
-        obs_info = self.obs_info
-        cached = getattr(self, '_ambiguous_labels_cache', None)
-        if cached is not None and cached[0] is obs_info:
-            return cached[1]
-        counts = {}
-        for II in range(obs_info["num_obs"]):
-            base = self._observable_base_label(II)
-            counts[base] = counts.get(base, 0) + 1
-        ambiguous = {base for base, n in counts.items() if n > 1}
-        self._ambiguous_labels_cache = (obs_info, ambiguous)
-        return ambiguous
-
     def _observable_label(self, obs_idx):
-        """Human-readable, disambiguating label for observable ``obs_idx`` (used as the row key
-        of the local-sensitivity matrices). item_names_for_plotting can repeat across observables that
-        share a variable but differ by operation (e.g. mean vs max of the same trace), so the
-        operation and operand are folded in.
-
-        The experiment and sub-experiment are folded in too, but only when even that repeats.
-        A data_item names both, and two experiments measuring the same feature of the same
-        variable is an ordinary obs_data -- SN_simple has exactly that. These labels are the
-        keys of the dict get_observable_sensitivities returns, so without this the two share
-        one key and the second silently overwrites the first: one experiment's local
-        sensitivity reported for both, with nothing to show anything was lost.
-
-        Only when needed, so every unambiguous label -- all of them in a single-experiment
-        study -- keeps the spelling it already had."""
-        base = self._observable_base_label(obs_idx)
-        if base not in self._ambiguous_observable_labels():
-            return base
-        exp = self.obs_info["experiment_idxs"][obs_idx]
-        sub = self.obs_info["subexperiment_idxs"][obs_idx]
-        return f"{base} [exp {exp}, sub {sub}]"
+        """The label of observable ``obs_idx`` (``observable_labels``), unique among the
+        data_items, so no two share a key of the dict get_observable_sensitivities returns.
+        Computed once per obs_info."""
+        obs_info = self.obs_info
+        cached = getattr(self, '_observable_labels_cache', None)
+        if cached is None or cached[0] is not obs_info:
+            cached = self._observable_labels_cache = (obs_info, observable_labels(obs_info))
+        return cached[1][obs_idx]
 
     def get_observable_sensitivities(self, param_vals, gradient_method=None, fd_rel_step=None):
         """d(observable feature)/d(param) for the scalar observables -- the backend-agnostic

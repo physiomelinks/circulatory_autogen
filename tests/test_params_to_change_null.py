@@ -395,15 +395,18 @@ def test_reset_and_clear_after_a_warm_up_restores_the_parameter_and_keeps_the_wa
 
 
 @pytest.mark.parametrize('backend', ['CVODE_myokit', 'CVODE_libopencor'])
-def test_a_factor_on_a_state_after_a_warm_up_scales_the_warm_start_run_after_run(
+def test_a_factor_on_a_state_after_a_warm_up_scales_its_loaded_value_run_after_run(
         backend, tmp_path):
-    """A relative factor on a state multiplies the start the run uses, the warm-up's end state,
-    in every run: reset_and_clear reports the warm start as the state's initial value (#1091)."""
+    """A relative factor on a state multiplies its value as loaded, not the warm-up's end state
+    (#1084), in every run; the other states start warm, and reset_and_clear still reports the
+    warm start as the state's initial value (#1091)."""
     _skip_unless_available(backend)
     engine = _engine(tmp_path, backend, ptc={}, sim_times=[[1.0]], values={(0, 0): 1.0})
     helper = engine.sim_helper
     helper.run_offline_pre_and_set_default_state(3.0)
     warm_x = helper.get_init_param_vals(['tank/x'])[0]
+    loaded_x = helper.get_default_param_vals(['tank/x'])[0]
+    assert loaded_x != pytest.approx(warm_x, rel=1e-3)
 
     def doubled_x_mean():
         with contextlib.redirect_stdout(io.StringIO()):
@@ -411,7 +414,40 @@ def test_a_factor_on_a_state_after_a_warm_up_scales_the_warm_start_run_after_run
         assert helper.get_init_param_vals(['tank/x'])[0] == pytest.approx(warm_x, rel=1e-9)
         return float(np.mean(y[0]))
 
-    assert doubled_x_mean() == pytest.approx(doubled_x_mean(), rel=1e-6)
+    with contextlib.redirect_stdout(io.StringIO()):
+        absolute = helper.modify_params_and_run_and_get_results(['tank/x'], [2 * loaded_x],
+                                                                ['tank/y'], absolute=True)
+    assert doubled_x_mean() == pytest.approx(float(np.mean(absolute[0])), rel=1e-6)
+    assert doubled_x_mean() == pytest.approx(float(np.mean(absolute[0])), rel=1e-6)
+
+
+@pytest.mark.parametrize('ended', [False, True], ids=['trace set', 'trace set then ended'])
+def test_a_trace_bound_after_a_myokit_warm_up_keeps_it_run_after_run(ended, tmp_path):
+    """Binding or unbinding a trace rebuilds Myokit's simulation; every run after it still
+    starts from the warm-up's end state, not only the first (#1100)."""
+    engine = _engine(tmp_path, 'CVODE_myokit', ptc={}, sim_times=[[1.0]], values={(0, 0): 1.0})
+    helper = engine.sim_helper
+    helper.run_offline_pre_and_set_default_state(3.0)
+    warm_x = helper.get_init_param_vals(['tank/x'])[0]
+    untraced = {'pre_times': [0.0], 'sim_times': [[1.0]], 'params_to_change': {}}
+    helper.set_protocol_info({**untraced, 'params_to_change': {'tank/k': [['T']]},
+                              'protocol_traces': {'T': {'t': [0.0, 1.0], 'values': [0.5, 0.5]}}})
+    if ended:
+        helper.set_protocol_info(untraced)
+
+    def plain_mean():
+        if not ended:
+            helper.set_param_vals(['tank/k'], ['T'])
+        with contextlib.redirect_stdout(io.StringIO()):
+            assert helper.run()
+        y = helper.get_results(['tank/y'])
+        helper.reset_and_clear()
+        return float(np.mean(y[0]))
+
+    assert helper.has_offline_default_state()
+    assert helper.get_init_param_vals(['tank/x'])[0] == pytest.approx(warm_x, rel=1e-9)
+    first = plain_mean()
+    assert [plain_mean(), plain_mean()] == pytest.approx([first, first], rel=1e-6)
 
 def test_the_myokit_loaded_values_survive_a_rebuilt_simulation(tmp_path):
     """A gradient or a new traced input rebuilds the simulation from a model that
