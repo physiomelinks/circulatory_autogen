@@ -1645,11 +1645,12 @@ class SimulationHelper(ExperimentTimeMixin):
             # returned at every logged time, so it lines up with the logged series.
             try:
                 current_value = self.qname_to_var[qname].eval()
-            except Exception:
-                current_value = None
-            if current_value is not None:
-                n = len(self._get_log_time_series()) if self.last_log else 1
-                return np.full(max(n, 1), float(current_value))
+            except Exception as exc:
+                raise ValueError(
+                    f'variable {name} cannot be evaluated at the current parameter values: '
+                    f'{exc}') from exc
+            n = len(self._get_log_time_series()) if self.last_log else 1
+            return np.full(max(n, 1), float(current_value))
         raise ValueError(self._not_found('variable', name))
 
     def _not_found(self, what, name):

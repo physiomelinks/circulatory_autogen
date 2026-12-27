@@ -2362,6 +2362,21 @@ def test_myokit_runs_a_variable_with_no_value_once_a_parameter_sets_it(name):
 
 
 @pytest.mark.solver
+def test_myokit_names_a_variable_it_cannot_evaluate_rather_than_calling_it_missing():
+    """Q has no value in the CellML (unset_inputs_of finds it); set to 0, the run goes ahead,
+    and R = P/Q, a constant, cannot be evaluated: the error says so, not that the model has no
+    c/R (#1145)."""
+    sim = _derivation_model_helper("state_undefined_input")
+    assert [sim.unset_inputs_of(n) for n in ["c/Q", "c/P"]] == [["c.Q"], []]
+    sim.set_param_vals(["c/Q"], [0.0])
+    assert sim.run()
+    with pytest.raises(ValueError, match=r"c/R cannot be evaluated at the current parameter "
+                                         r"values") as err:
+        sim.get_results(["c/R"])
+    assert "not found" not in str(err.value)
+
+
+@pytest.mark.solver
 def test_myokit_runs_a_state_set_directly_whose_initial_value_has_no_value():
     """x starts at x0, which has no value; set_param_vals sets x itself, so x0 is not used and
     the run goes ahead (x = 5 exp(-t)). If x's own equation also uses x0 (x' = k (x - x0)), the
