@@ -901,12 +901,15 @@ class SimulationHelper(ExperimentTimeMixin):
     def _refuse_unset_inputs(self, offline_warm_up=False):
         """Raise CAInputError when a variable with no value in the CellML (see
         variables_without_value) is used and neither set_param_vals nor a protocol trace has
-        given it one; Myokit would run it as 0. A state set by set_param_vals does not start from
-        its initial value, so it does not use it, except in an offline warm-up, which starts from
-        the model's initial values."""
+        given it one; Myokit would run it as 0. A trace set_param_vals gave since the last run
+        counts in a run, which places it, but not in an offline warm-up, which does not. A state
+        set by set_param_vals does not start from its initial value, so it does not use it,
+        except in an offline warm-up, which starts from the model's initial values."""
         unset = {}
         for q, (eq_users, init_users) in self._unset_inputs.items():
-            if q in self._written_constants or self.trace_labels.get(q) in self._trace_protocols:
+            if (q in self._written_constants or self.trace_labels.get(q) in self._trace_protocols
+                    or (not offline_warm_up and q in self._pending_traces
+                        and q in self.trace_labels)):
                 continue
             users = eq_users + [u for u in init_users
                                 if offline_warm_up or u not in self._state_overrides]

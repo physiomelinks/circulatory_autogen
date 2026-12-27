@@ -2414,6 +2414,23 @@ def test_myokit_runs_a_variable_with_no_value_that_the_protocol_drives():
 
 
 @pytest.mark.solver
+def test_myokit_offline_warm_up_holds_a_trace_set_before_it_for_a_variable_with_no_value():
+    """Q with no value in the CellML, given its trace by set_param_vals before an offline
+    warm-up: the warm-up runs Q at the trace's first value, not refused and not as 0, and the
+    run after it follows the trace."""
+    sim = _derivation_model_helper("state_undefined_input", sim_time=1.0)
+    sim.set_protocol_info({"pre_times": [0.0], "sim_times": [[1.0]],
+                           "params_to_change": {"c/Q": [["q"]]},
+                           "protocol_traces": {"q": {"t": [0.0, 1.0], "values": [3.0, 6.0]}}})
+    sim.set_param_vals(["c/Q"], ["q"])
+    sim.run_offline_pre_and_set_default_state(0.5)
+    assert sim.run()
+    t = np.asarray(sim.tSim)
+    r = np.asarray(sim.get_results(["c/R"], flatten=True)[0])
+    assert r == pytest.approx(12.0 / (3.0 + 3.0 * (t - t[0])))
+
+
+@pytest.mark.solver
 def test_myokit_runs_an_algebraic_model_with_an_unused_input_before_its_time():
     """An unset variable in seconds that nothing uses, declared before the model's time: the
     model runs against its time (y = sin(time))."""
