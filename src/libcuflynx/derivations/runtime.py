@@ -346,6 +346,17 @@ def derived_model_values(model_path, values, keep=()):
     return {names[key]: runtime.values[key] for key in runtime.outputs if names[key] not in keep}
 
 
+def named_states(helper, param_names, param_vals):
+    """{name: value} for each state among ``param_names`` (grouped entries split), by the names
+    ``helper`` takes."""
+    resolve = getattr(helper, '_resolve_name', None)
+    if resolve is None:
+        return {}
+    return {name: v for names, val in zip(param_names, param_vals)
+            for name, v in pair_names_with_values(names, val, 'set_param_vals')
+            if not isinstance(v, str) and resolve(name)[0] == 'state'}
+
+
 def attach_python_derivations(helper, model_path):
     '''Give ``helper`` (a SimulationHelper of the generated model ``model_path``) the model's
     python derivations, when it has any: each runs once now, from the values the helper starts
@@ -386,7 +397,10 @@ def attach_python_derivations(helper, model_path):
         set_param_vals(param_names, param_vals, change_states=change_states)
         outputs, values = runtime.update(param_names, param_vals, derive=derive)
         if outputs:
-            set_param_vals(outputs, values, change_states=change_states)
+            # the states set here are named again, so the outputs do not move their start
+            states = named_states(helper, param_names, param_vals) if change_states else {}
+            set_param_vals(outputs + list(states), values + list(states.values()),
+                           change_states=change_states)
 
     helper.set_param_vals = set_with_derivations
     create_param_subset = getattr(helper, '_create_param_subset', None)
@@ -396,7 +410,8 @@ def attach_python_derivations(helper, model_path):
             if param_vals is not None:
                 outputs, values = runtime.update(param_names, param_vals)
                 if outputs:
-                    set_param_vals(outputs, values)
+                    states = named_states(helper, param_names, param_vals)
+                    set_param_vals(outputs + list(states), values + list(states.values()))
 
         helper._create_param_subset = create_with_derivations
     set_protocol_info = getattr(helper, 'set_protocol_info', None)

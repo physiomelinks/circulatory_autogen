@@ -54,6 +54,26 @@ def model_values(sim_helper, keys, id_param_names=None, id_param_vals=None):
     return vals
 
 
+def calibrated_states(sim_helper, id_param_names, id_param_vals, keys):
+    """The calibrated entries (names, values) that name only states, none of them among
+    ``keys``. Set in the same call as params_to_change, they keep their calibrated start
+    whatever constant the protocol sets."""
+    if id_param_names is None or id_param_vals is None:
+        return [], []
+    resolve = getattr(sim_helper, '_resolve_name', None)
+    if resolve is None:
+        return [], []
+    taken = {variable_of(sim_helper, k) for k in keys}
+    names, vals = [], []
+    for entry, val in zip(id_param_names, id_param_vals):
+        for name, v in pair_names_with_values(entry, val, 'calibrated states'):
+            found = resolve(name)
+            if found[0] == 'state' and found not in taken:
+                names.append(name)
+                vals.append(v)
+    return names, vals
+
+
 #: null_values' value for a key not to set: the state starts at its initial value.
 FROM_INITIAL_VALUE = object()
 
@@ -319,9 +339,13 @@ class ProtocolExecutor:
                     pairs = [(k, v) for k, v in zip(params_to_change, protocol_values(
                         params_to_change, exp_idx, sub_idx, null_values))
                         if v is not FROM_INITIAL_VALUE]
-                    self.sim_helper.set_param_vals(
-                        [k for k, _ in pairs], [v for _, v in pairs],
-                        change_states=(sub_idx == 0))
+                    names, vals = [k for k, _ in pairs], [v for _, v in pairs]
+                    if sub_idx == 0:
+                        state_names, state_vals = calibrated_states(
+                            self.sim_helper, id_param_names, id_param_vals, params_to_change)
+                        names += state_names
+                        vals += state_vals
+                    self.sim_helper.set_param_vals(names, vals, change_states=(sub_idx == 0))
                     if note_nulls is not None:
                         note_nulls({k for k in nulls
                                     if params_to_change[k][exp_idx][sub_idx] is None})
