@@ -116,6 +116,25 @@ def test_a_protocol_starts_a_state_at_its_own_entry_in_either_order(
             loaded if state_value is None else state_value)
 
 
+@pytest.mark.integration
+@pytest.mark.parametrize("state,constant", [("m/x", "m/x_start"), ("m/y", "m/y_init")])
+@pytest.mark.parametrize("backend", [
+    "aadc_python", "casadi_python", "python", "CVODE_myokit",
+    pytest.param("CVODE_libopencor", marks=pytest.mark.need_libopencor)])
+def test_a_calibrated_state_keeps_its_start_when_params_to_change_sets_its_constant(
+        tmp_path, backend, state, constant):
+    """A calibrated state starts at its calibrated value, not at the value of the constant
+    params_to_change sets (#1151)."""
+    from libcuflynx.protocol_runners.protocol_executor import ProtocolExecutor
+    protocol = {"pre_times": [0.0], "sim_times": [[0.1]], "num_experiments": 1,
+                "num_sub_total": 1, "num_sub_per_exp": [1],
+                "params_to_change": {constant: [[5.0]]}}
+    ok, results, _, _ = ProtocolExecutor(_helper(tmp_path, backend)).run_protocol(
+        protocol, id_param_names=[state], id_param_vals=[4.0], result_variables=[state])
+    assert ok
+    assert np.ravel(results[0, 0][0])[0] == pytest.approx(4.0)
+
+
 @pytest.mark.unit
 def test_aadc_init_state_index_reads_the_model(tmp_path):
     """The AADC vbdf driver differentiates through the same link (init_state_index)."""

@@ -53,6 +53,26 @@ def model_values(sim_helper, keys, id_param_names=None, id_param_vals=None):
     return vals
 
 
+def calibrated_states(sim_helper, id_param_names, id_param_vals, keys):
+    """The calibrated entries (names, values) that name only states, none of them among
+    ``keys``. Set in the same call as params_to_change, they keep their calibrated start
+    whatever constant the protocol sets."""
+    if id_param_names is None or id_param_vals is None:
+        return [], []
+    resolve = getattr(sim_helper, '_resolve_name', None)
+    if resolve is None:
+        return [], []
+    taken = {variable_of(sim_helper, k) for k in keys}
+    names, vals = [], []
+    for entry, val in zip(id_param_names, id_param_vals):
+        group = entry if isinstance(entry, (list, tuple)) else [entry]
+        found = [resolve(n) for n in group]
+        if all(f[0] == 'state' and f not in taken for f in found):
+            names.append(entry)
+            vals.append(val)
+    return names, vals
+
+
 def protocol_values(params_to_change, exp_idx, sub_idx, null_values):
     """Each params_to_change key's value in one sub-experiment, null replaced by
     ``null_values[key]``."""
@@ -255,11 +275,14 @@ class ProtocolExecutor:
                     # off there. A params_to_change entry naming a state directly is therefore
                     # only honoured in the first sub-experiment and raises after that.
                     # null is the model's value: the calibrated value when the key is calibrated.
-                    self.sim_helper.set_param_vals(
-                        list(params_to_change.keys()),
-                        protocol_values(params_to_change, exp_idx, sub_idx, null_values),
-                        change_states=(sub_idx == 0),
-                    )
+                    names = list(params_to_change.keys())
+                    vals = protocol_values(params_to_change, exp_idx, sub_idx, null_values)
+                    if sub_idx == 0:
+                        state_names, state_vals = calibrated_states(
+                            self.sim_helper, id_param_names, id_param_vals, names)
+                        names += state_names
+                        vals += state_vals
+                    self.sim_helper.set_param_vals(names, vals, change_states=(sub_idx == 0))
                     if note_nulls is not None:
                         note_nulls({k for k in nulls
                                     if params_to_change[k][exp_idx][sub_idx] is None})
