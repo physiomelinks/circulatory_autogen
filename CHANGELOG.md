@@ -11,9 +11,11 @@ next release; add to that section as you land a change.
   started every experiment at its CellML initial value, so with `gradient_method: FD` its local
   sensitivity and cost gradient read 0, and `AD` refused the state. The state now starts at its
   calibrated value in the run and in the AD graph, as on CVODE_myokit, unless params_to_change
-  sets it in that experiment. A state set by `set_param_vals` now also stays the start for the
-  next experiment, as on CVODE_myokit. Redo casadi_python calibrations, sensitivity and
-  identifiability analyses that calibrate a state (#1151).
+  sets it in that experiment; a constant set by params_to_change no longer moves it. As on
+  CVODE_myokit, a state set by `set_param_vals` starts every later experiment there until
+  `reset_and_clear`, which returns it to the model's start or the offline warm-up's end. Redo
+  casadi_python calibrations, sensitivity and identifiability analyses that calibrate a state
+  (#1151).
 
 - **Figures spread a recorded series over the whole sub-experiment**, not at its own sample
   times, when the data covered less or more than the run. A shorter recording was stretched: a

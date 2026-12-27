@@ -73,19 +73,82 @@ def test_the_cost_gradient_of_a_calibrated_state_matches_finite_differences(
                                differences, rtol=1e-3, atol=1e-6)
 
 
+def _state_iv_model(out, computed_start=False):
+    """x starts at x0 = 2 (or, with ``computed_start``, at y = x0 + x0), dx/dt = k x, k = -1."""
+    cellml = os.path.join(_INPUTS, 'derivations', 'derivations',
+                          'state_initial_value_undefined.cellml')
+    x0 = '<variable name="x0" units="dimensionless" interface="public"/>'
+    text = open(cellml).read().replace(
+        x0, '<variable name="x0" units="dimensionless" interface="public" initial_value="2"/>')
+    name = 'state_iv'
+    if computed_start:
+        name = 'state_iv_y'
+        text = text.replace('initial_value="x0"', 'initial_value="y"').replace(
+            '<variable name="k"',
+            '<variable name="y" units="dimensionless" interface="public"/><variable name="k"'
+        ).replace('<math xmlns="http://www.w3.org/1998/Math/MathML">',
+                  '<math xmlns="http://www.w3.org/1998/Math/MathML"><apply><eq/><ci>y</ci>'
+                  '<apply><plus/><ci>x0</ci><ci>x0</ci></apply></apply>')
+    cellml = os.path.join(out, f'{name}.cellml')
+    with open(cellml, 'w') as f:
+        f.write(text)
+    return _model(out, cellml, name)
+
+
+@pytest.mark.parametrize('computed_start, key', [(False, 'c/x0'), (True, 'c/x0'), (True, 'c/k')],
+                         ids=['x0-sets-x', 'x0-sets-y', 'other-constant'])
+def test_params_to_change_on_a_constant_keeps_a_calibrated_states_start(
+        computed_start, key, tmp_path):
+    """x is calibrated; params_to_change sets a constant its start comes from, or with a
+    computed start (x starts at y = 2 x0) any constant. x still starts at its calibrated value
+    in the numeric run, as in the AD graph and on CVODE_myokit."""
+    out = str(tmp_path)
+    model = _state_iv_model(out, computed_start)
+    protocol = {'pre_times': [0.0, 0.0], 'sim_times': [[1.0], [1.0]],
+                'params_to_change': {key: [[None], [-2.0 if key == 'c/k' else 3.0]]}}
+    numeric, ad = (_param_id(out, model, do_ad, 'bdf', ['c/x'], protocol, operand='c/x')
+                   for do_ad in (False, True))
+    p = np.array([5.0])
+    cost = numeric.get_cost_from_params(p)
+    assert float(np.asarray(ad.get_cost_ca(p)).ravel()[0]) == pytest.approx(cost, rel=1e-6)
+    h = 1e-3
+    fd = (numeric.get_cost_from_params(p + h) - numeric.get_cost_from_params(p - h)) / (2 * h)
+    assert abs(fd) > 0.1
+    np.testing.assert_allclose(np.asarray(ad.get_gradient(p), dtype=float).ravel(), [fd],
+                               rtol=1e-3)
+
+
+def test_reset_and_clear_returns_to_the_offline_warm_up_after_a_state_was_set(tmp_path):
+    """A state set by set_param_vals starts every later experiment there, until reset_and_clear,
+    which returns it to the offline warm-up's end state (as CVODE_myokit does)."""
+    from libcuflynx.solver_wrappers import get_simulation_helper
+    helper = get_simulation_helper(
+        model_path=_state_iv_model(str(tmp_path)), model_type='casadi_python',
+        solver='casadi_integrator', dt=0.01, sim_time=1.0, pre_time=0.0,
+        solver_info={'method': 'bdf', 'jit': False})
+
+    def start():
+        helper.update_times(0.01, 0.0, 1.0, 0.0)
+        assert helper.run()
+        return float(np.asarray(helper.get_results(['c/x'], flatten=True)[0]).ravel()[0])
+
+    helper.run_offline_pre_and_set_default_state(0.7)
+    warm = start()
+    assert warm == pytest.approx(2 * np.exp(-0.7), rel=1e-3)
+    helper.set_param_vals(['c/x'], [7.0])
+    helper.reset_states()
+    assert start() == pytest.approx(7.0)
+    helper.reset_states()  # a later experiment
+    assert start() == pytest.approx(7.0)
+    helper.reset_and_clear()
+    assert start() == pytest.approx(warm)
+
+
 def test_local_sensitivity_of_a_calibrated_state_started_from_a_constant(tmp_path):
     """x starts at x0 = 2 and dx/dt = -x: d mean(x) / d x is 1 - 1/e, by FD and by AD;
     d / d x0 is 0, since setting x overrides its initial value. CVODE_myokit gives the same."""
     out = str(tmp_path)
-    cellml = os.path.join(_INPUTS, 'derivations', 'derivations',
-                          'state_initial_value_undefined.cellml')
-    text = open(cellml).read().replace(
-        '<variable name="x0" units="dimensionless" interface="public"/>',
-        '<variable name="x0" units="dimensionless" interface="public" initial_value="2"/>')
-    cellml = os.path.join(out, 'state_iv.cellml')
-    with open(cellml, 'w') as f:
-        f.write(text)
-    model = _model(out, cellml, 'state_iv')
+    model = _state_iv_model(out)
     protocol = {'pre_times': [0.0], 'sim_times': [[1.0]], 'params_to_change': {}}
     sens = {}
     for gradient_method in ('FD', 'AD'):

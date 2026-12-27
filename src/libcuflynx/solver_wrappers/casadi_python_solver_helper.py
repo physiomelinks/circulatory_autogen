@@ -321,6 +321,9 @@ class SimulationHelper(ExperimentTimeMixin):
         self.default_constants = [self.variables[i] for i in self.constant_indices]
         self.loaded_states = list(self.states)  # never rewritten, unlike default_state_inits
         self.default_state_inits = list(self.states)
+        # states set directly (index -> value): every experiment starts them there, and a
+        # constant set later does not move them, until reset_and_clear (Myokit's _state_overrides)
+        self._state_overrides = {}
 
     def _store_variable_defaults(self):
         self.variables_symb = ca.vertcat(
@@ -594,21 +597,21 @@ class SimulationHelper(ExperimentTimeMixin):
                 if kind == "state":
                     self.states[idx_res] = val
                     set_states.add(idx_res)
-                    if change_states:  # reset_states() starts the state here too
-                        self.default_state_inits[idx_res] = val
+                    if change_states:
+                        self._state_overrides[idx_res] = val
                 elif kind == "var":
                     self._traces.pop(idx_res, None)
                     self.variables[self._var_idx_to_const_pos(idx_res)] = val
                     self.variables_model[idx_res] = val
                     if change_states:
-                        moved |= self._set_states_initialised_by(idx_res, val,
-                                                                 keep_states=set_states)
+                        moved |= self._set_states_initialised_by(
+                            idx_res, val, keep_states=set_states | self._state_overrides.keys())
                 else:
                     raise ValueError(f"parameter name {name} not found in states or variables")
         if change_states:
-            # states computed from constants follow them, except those named in this call
+            # states computed from constants follow them, except those set directly
             for idx, val in computed_initial_states(self.model, self.variables_model).items():
-                if idx not in set_states:
+                if idx not in set_states and idx not in self._state_overrides:
                     self.states[idx] = val
                     self.default_state_inits[idx] = val
             # The cost graph is evaluated at one set of states for every experiment, so a state
@@ -1420,6 +1423,7 @@ class SimulationHelper(ExperimentTimeMixin):
     def reset_and_clear(self, only_one_exp=-1):
         self._do_ad = False
         self._traces = {}
+        self._state_overrides = {}
         self._reset_keeping_offline_warm_state()
         self._drop_sub_carry()
 
@@ -1436,6 +1440,8 @@ class SimulationHelper(ExperimentTimeMixin):
 
     def reset_states(self):
         self.states = copy.copy(self.default_state_inits)
+        for idx, val in self._state_overrides.items():
+            self.states[idx] = val
         self.model.compute_computed_constants(self.variables_model)
         self._drop_sub_carry()  # an experiment boundary
 
