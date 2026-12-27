@@ -2362,6 +2362,21 @@ def test_myokit_runs_a_variable_with_no_value_once_a_parameter_sets_it(name):
 
 
 @pytest.mark.solver
+def test_myokit_names_a_variable_it_cannot_evaluate_rather_than_calling_it_missing():
+    """Q has no value in the CellML (unset_inputs_of finds it); set to 0, the run goes ahead,
+    and R = P/Q, a constant, cannot be evaluated: the error says so, not that the model has no
+    c/R (#1145)."""
+    sim = _derivation_model_helper("state_undefined_input")
+    assert [sim.unset_inputs_of(n) for n in ["c/Q", "c/P"]] == [["c.Q"], []]
+    sim.set_param_vals(["c/Q"], [0.0])
+    assert sim.run()
+    with pytest.raises(ValueError, match=r"c/R cannot be evaluated at the current parameter "
+                                         r"values") as err:
+        sim.get_results(["c/R"])
+    assert "not found" not in str(err.value)
+
+
+@pytest.mark.solver
 def test_myokit_runs_a_state_set_directly_whose_initial_value_has_no_value():
     """x starts at x0, which has no value; set_param_vals sets x itself, so x0 is not used and
     the run goes ahead (x = 5 exp(-t)). If x's own equation also uses x0 (x' = k (x - x0)), the
@@ -2411,6 +2426,126 @@ def test_myokit_runs_a_variable_with_no_value_that_the_protocol_drives():
     t = np.asarray(sim.tSim)
     r = np.asarray(sim.get_results(["c/R"], flatten=True)[0])
     assert r == pytest.approx(12.0 / (3.0 + 3.0 * (t - t[0])))
+
+
+_NULL_NO_VALUE = r"params_to_change gives null \(the model's value\) to c/Q, but the CellML model"
+
+
+@pytest.mark.solver
+@pytest.mark.parametrize("q, sim_times, offline_pre_time, message", [
+    ([["q", None]], [[1.0, 0.5]], None, _NULL_NO_VALUE),
+    ([["q"], [None]], [[1.0], [0.5]], None, _NULL_NO_VALUE),
+    ([[None], ["q"]], [[1.0], [0.5]], None, _NULL_NO_VALUE),
+    # the offline warm-up holds experiment 0's first value, null here: Q stays unset
+    ([[None], ["q"]], [[1.0], [0.5]], 0.5,
+     r"no value .*: c\.Q, used by .*drive it with a protocol trace"),
+])
+def test_myokit_protocol_refuses_null_for_a_variable_with_no_value(q, sim_times,
+                                                                  offline_pre_time, message):
+    """null in params_to_change is the model's value; for Q, which has none in the CellML, a
+    protocol run is refused rather than running Q as 0 (R = P/Q = inf)."""
+    from libcuflynx.errors import CAInputError
+    from libcuflynx.protocol_runners.protocol_runner import ProtocolRunner
+    path = os.path.join(os.path.dirname(__file__), "test_inputs", "derivations", "derivations",
+                        "state_undefined_input.cellml")
+    info = {"pre_times": [0.0] * len(sim_times), "sim_times": sim_times,
+            "params_to_change": {"c/Q": q},
+            "protocol_traces": {"q": {"t": [0.0, 1.0], "values": [3.0, 6.0]}}}
+    if offline_pre_time:
+        info["offline_pre_time"] = offline_pre_time
+    runner = ProtocolRunner(path, inp_data_dict={"dt": 0.1, "solver_info": {"MaximumStep": 0.01}})
+    with pytest.raises(CAInputError, match=message):
+        runner.run_protocols(path, info)
+
+
+@pytest.mark.solver
+def test_a_calibrated_parameter_gives_null_a_value_for_a_variable_with_no_value():
+    """null stands for the calibrated value of a calibrated parameter, so a variable with no
+    value in the CellML that calibration sets is not refused; uncalibrated, it is."""
+    from libcuflynx.errors import CAInputError
+    from libcuflynx.protocol_runners.protocol_executor import refuse_nulls_without_value
+    sim = _derivation_model_helper("state_undefined_input")
+    p2c = {"c/Q": [[None]]}
+    refuse_nulls_without_value(sim, ["c/Q"], p2c, 0, [["c/Q"]], [4.0])
+    with pytest.raises(CAInputError, match=_NULL_NO_VALUE):
+        refuse_nulls_without_value(sim, ["c/Q"], p2c, 0, [["c/P"]], [12.0])
+
+
+def _x_after_null_protocol(params_to_change, id_names=None, id_vals=None,
+                           model="state_initial_value_undefined"):
+    """x over one 1 s run of ``model`` (x' = -x, x starts at x0, which has no value, by
+    default) with ``params_to_change``."""
+    from libcuflynx.protocol_runners.protocol_runner import ProtocolRunner
+    path = os.path.join(os.path.dirname(__file__), "test_inputs", "derivations", "derivations",
+                        f"{model}.cellml")
+    runner = ProtocolRunner(path, inp_data_dict={"dt": 0.1, "solver_info": {"MaximumStep": 0.01}})
+    info = {"pre_times": [0.0], "sim_times": [[1.0]], "params_to_change": params_to_change}
+    out = runner.run_protocols(path, info, id_names, id_vals, result_variables=["c/x"])
+    return np.ravel(out[1][0][0])
+
+
+@pytest.mark.solver
+@pytest.mark.parametrize("model, x_start", [
+    ("state_initial_value_undefined", 2.0),
+    # x' = k (x - x0): x0 is also in the rate, so x stays at x0
+    ("state_initial_value_undefined_in_rate", 2.0),
+    # x starts at y = 2 x0: x0 reached through y's equation
+    ("state_initial_value_undefined_through_y", 4.0),
+])
+def test_null_for_a_state_whose_initial_value_has_no_value(model, x_start):
+    """null for x, whose initial value uses x0, which has no value: refused, naming x0, not run
+    from 0, also with x0 given a number in params_to_change; with x0 calibrated to 2, x starts at
+    its initial value from x0's calibrated value."""
+    from libcuflynx.errors import CAInputError
+    for p2c in ({"c/x": [[None]]}, {"c/x": [[None]], "c/x0": [[2.0]]}):
+        with pytest.raises(CAInputError, match=r"to the state c/x \(its initial value uses "
+                                               r"c\.x0\)"):
+            _x_after_null_protocol(p2c, model=model)
+    x = _x_after_null_protocol({"c/x": [[None]]}, [["c/x0"]], [2.0], model=model)
+    assert x[0] == pytest.approx(x_start)
+
+
+@pytest.mark.solver
+@pytest.mark.parametrize("params_to_change, id_names", [
+    ({"c/x0": [[None]], "c/x": [[2.0]]}, None),
+    ({"c/x0": [[None]]}, [["c/x"]]),
+])
+def test_null_for_an_unset_initial_value_of_a_state_given_a_value_runs(params_to_change,
+                                                                      id_names):
+    """null for x0, which has no value, while x is set in params_to_change or calibrated: x0 is
+    not used, so the run goes ahead from x = 2."""
+    x = _x_after_null_protocol(params_to_change, id_names, [2.0] if id_names else None)
+    assert x[0] == pytest.approx(2.0)
+    assert x[-1] == pytest.approx(2.0 * np.exp(-1.0), rel=1e-4)
+
+
+@pytest.mark.solver
+@pytest.mark.parametrize("stored", [None, "7"])
+def test_offline_warm_up_holds_a_derived_null_at_its_derivation(tmp_path, stored):
+    """Q, set by a python derivation Q = P/6 = 2, given null then a trace, with an offline
+    warm-up: the warm-up holds Q at 2, from the derivation, not at 0 (Q with no value in the
+    CellML) or at the CellML's value: x = 2 - exp(-0.5) after it (x' = -(x - Q), x(0) = 1)."""
+    import json
+    from libcuflynx.protocol_runners.protocol_runner import ProtocolRunner
+    model = open(os.path.join(os.path.dirname(__file__), "test_inputs", "derivations",
+                              "derivations", "relax_to_undefined_input.cellml")).read()
+    if stored:
+        model = model.replace('<variable name="Q" units="dimensionless"/>',
+                              f'<variable name="Q" units="dimensionless" initial_value="{stored}"/>')
+    path = str(tmp_path / "m.cellml")
+    open(path, "w").write(model)
+    (tmp_path / "f.py").write_text('def f(inputs, units):\n    return {"Q": inputs["P"] / 6}\n')
+    json.dump({"derivations": [{"name": "q", "python": "f.py:f", "inputs": {"P": "c/P"},
+                                "outputs": {"Q": "c/Q"},
+                                "units": {"P": "dimensionless", "Q": "dimensionless"}}]},
+              open(tmp_path / "m_python_derivations.json", "w"))
+    runner = ProtocolRunner(path, inp_data_dict={"dt": 0.1, "solver_info": {"MaximumStep": 0.01}})
+    info = {"pre_times": [0.0], "sim_times": [[0.5, 1.0]], "offline_pre_time": 0.5,
+            "params_to_change": {"c/Q": [[None, "q"]]},
+            "protocol_traces": {"q": {"t": [0.0, 1.0], "values": [3.0, 6.0]}}}
+    out = runner.run_protocols(path, info, result_variables=["c/x"])
+    x0 = float(np.ravel(out[1][0][0])[0])
+    assert x0 == pytest.approx(2.0 - np.exp(-0.5), rel=1e-4)
 
 
 @pytest.mark.solver

@@ -926,6 +926,30 @@ class SimulationHelper(ExperimentTimeMixin):
             + f'. Give each an initial_value or an equation in the CellML, or {remedy}; Myokit '
             'would run it as 0.')
 
+    def unset_inputs_of(self, name, set_states=()):
+        """The variables with no value in the CellML (see variables_without_value) that the
+        model's value of ``name`` uses: ``name`` itself, unless it is used only in the initial
+        values of ``set_states`` (qnames of states given a value, so not started from it); for a
+        state, those its initial value reaches through the equations of the variables in it."""
+        qname = self._resolve_name(name)[1]
+        if qname in self._unset_inputs:
+            eq_users, init_users = self._unset_inputs[qname]
+            return [qname] if eq_users or set(init_users) - set(set_states) else []
+        if qname not in self.state_index:
+            return []
+        found, seen, todo = [], set(), [self.qname_to_var[qname].initial_value()]
+        while todo:
+            for ref in todo.pop().references():
+                var = ref.var()
+                if var.qname() in seen:
+                    continue
+                seen.add(var.qname())
+                if var.qname() in self._unset_inputs:
+                    found.append(var.qname())
+                elif not var.is_state() and var.rhs() is not None:
+                    todo.append(var.rhs())
+        return found
+
     def run(self):
         self._refuse_unset_inputs()
         try:
@@ -1041,7 +1065,13 @@ class SimulationHelper(ExperimentTimeMixin):
         # Traced inputs hold experiment 0's first value; set_protocol_info binds them.
         for name, value in first_traced_values(self.protocol_info).items():
             if value is None:  # null is the model's value
-                value = self.get_default_param_vals([name])[0]
+                runtime = getattr(self, 'python_derivations', None)
+                if runtime is not None and runtime.key(name) in runtime.outputs:
+                    value = runtime.values[runtime.key(name)]  # its derivation's value
+                elif self.unset_inputs_of(name):
+                    continue    # left unset: _refuse_unset_inputs names it
+                else:
+                    value = self.get_default_param_vals([name])[0]
             self._set_trace_protocol(self._resolve_name(name)[1], myokit.TimeSeriesProtocol(
                 [0.0, offline_pre_time], [value, value]))
         self._refuse_unset_inputs(offline_warm_up=True)
@@ -1524,12 +1554,18 @@ class SimulationHelper(ExperimentTimeMixin):
         # Myokit Simulation clones the model at construction time, so recreate it to
         # pick up the new bindings.
         self._recreate_simulation()
-        if warm is not None:  # an offline warm-up stays the start of every run (#1100)
-            self._offline_default_state = list(warm)
-            self.simulation.set_default_state(list(warm))
-            self.default_states = list(warm)
+        self._restore_offline_default_state(warm)
         self.simulation.set_state(current_state)
         self.simulation.set_time(current_time)
+
+    def _restore_offline_default_state(self, warm):
+        """After a Simulation rebuild, make *warm* (an offline warm-up's end state, or None)
+        the start of every run again, the next one included, as it was before the rebuild."""
+        if warm is not None:
+            self._offline_default_state = list(warm)
+            self.simulation.set_default_state(list(warm))
+            self.simulation.set_state(list(warm))
+            self.default_states = list(warm)
 
     def _set_trace_protocol(self, qname, protocol):
         """Drive traced input *qname* with *protocol*, through its own label."""
@@ -1619,11 +1655,12 @@ class SimulationHelper(ExperimentTimeMixin):
             # returned at every logged time, so it lines up with the logged series.
             try:
                 current_value = self.qname_to_var[qname].eval()
-            except Exception:
-                current_value = None
-            if current_value is not None:
-                n = len(self._get_log_time_series()) if self.last_log else 1
-                return np.full(max(n, 1), float(current_value))
+            except Exception as exc:
+                raise ValueError(
+                    f'variable {name} cannot be evaluated at the current parameter values: '
+                    f'{exc}') from exc
+            n = len(self._get_log_time_series()) if self.last_log else 1
+            return np.full(max(n, 1), float(current_value))
         raise ValueError(self._not_found('variable', name))
 
     def _not_found(self, what, name):
@@ -1739,10 +1776,13 @@ class SimulationHelper(ExperimentTimeMixin):
         self._fsa_chain_rule_map = chain_rule_map
         self._fsa_enabled = True
 
-        # Rebuild the simulation with sensitivities and refresh derived maps/defaults.
+        # Rebuild the simulation with sensitivities and refresh derived maps/defaults; an
+        # offline warm-up stays the start of every run (#1108).
+        warm = self._offline_default_state
         self._recreate_simulation()
         self._build_variable_maps()
         self._init_defaults()
+        self._restore_offline_default_state(warm)
         # The multi-sub sensitivity carry in update_times() reads and writes Myokit's private
         # CVODES sensitivity matrix, `Simulation._s_state` (a list indexed
         # [independent][state]); Myokit exposes no public setter for it. Fail loudly here if it
