@@ -212,6 +212,9 @@ class ProtocolExecutor:
         self._applies_offline_pre_time = apply_offline_pre_time
         self._warmed_up_for = None  # what the warm-up in sim_helper depended on
         self._written_names = {}    # an ordered set of the parameters earlier runs wrote
+        # {(exp_idx, sub_idx): the times of the samples the last run_protocol returned for that
+        # sub-experiment, from its start}: solvers differ in where they put them (#1136)
+        self.segment_times = {}
 
     def _offline_pre_time(self, protocol_info, id_param_names):
         """Apply ``protocol_info``'s offline_pre_time, as calibration does: one warm-up at the
@@ -342,6 +345,7 @@ class ProtocolExecutor:
 
         results_by_sub = {}
         extra_by_sub = {}
+        self.segment_times = {}
         t_by_exp = [None] * num_experiments
         nulls = null_keys(params_to_change)
         # A backend that differentiates the run (CasADi) keeps a calibrated key symbolic in a
@@ -421,6 +425,7 @@ class ProtocolExecutor:
 
                     # Accumulate time vector (concatenate sub-experiment segments)
                     t_seg = np.array(self.sim_helper.tSim)
+                    self.segment_times[(exp_idx, sub_idx)] = t_seg - t_seg[0]
                     if t_vec is None:
                         t_vec = t_seg
                     else:

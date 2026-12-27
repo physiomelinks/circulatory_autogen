@@ -2947,6 +2947,9 @@ class ParamID():
             print('simulation failed with params...')
             print(param_vals)
             return np.inf, [], []
+        # where each segment's samples are, for _align_series_to_ground_truth
+        self._segment_sample_times = {**getattr(self, '_segment_sample_times', {}),
+                                      **self._protocol_executor.segment_times}
 
         # Rebuild flat operands_outputs_list indexed by cumulative subexp_count,
         # preserving None entries for skipped experiments (needed by downstream callers).
@@ -3344,8 +3347,9 @@ class ParamID():
 
         obs_dt = self.obs_info["obs_dt"][series_idx]
         num_sim = series_obj.size1() if is_casadi else series_obj.shape[0]
+        t_sim = ParamID._series_sample_times(self, series_idx, num_sim)
 
-        if obs_dt == self.dt:
+        if obs_dt == self.dt and t_sim is None:
             min_len_series = min(ground_truth.shape[0], num_sim)
             return (series_obj[:min_len_series], ground_truth[:min_len_series],
                     std[:min_len_series])
@@ -3355,11 +3359,13 @@ class ParamID():
                 f'cannot interpolate series observable {series_idx}: the simulation produced '
                 f'{num_sim} sample(s).')
 
-        # Sample k of a series is at time k*dt, so the grids are built with arange. (Note
-        # linspace(0, n*dt, n) has a spacing of n*dt/(n-1), not dt, which stretches the two grids
-        # by different factors and drifts them apart over a long simulation.)
-        t_sim = np.arange(num_sim) * self.dt
+        # Observation k is at k*obs_dt. (Note linspace(0, n*dt, n) has a spacing of n*dt/(n-1),
+        # not dt, which stretches the two grids by different factors and drifts them apart over
+        # a long simulation.)
         t_obs = np.arange(ground_truth.shape[0]) * obs_dt
+        uniform = t_sim is None
+        if uniform:
+            t_sim = np.arange(num_sim) * self.dt
 
         # Only compare where the simulation actually reaches: past its end there is nothing to
         # interpolate between, and clamping to the final value would invent a flat tail.
@@ -3372,8 +3378,12 @@ class ParamID():
 
         # Each observation time sits between simulation samples lower and lower+1, a fraction
         # `frac` of the way along; interpolated[k] = (1-frac)*sim[lower] + frac*sim[lower+1].
-        lower = np.clip(np.floor(t_obs / self.dt).astype(int), 0, num_sim - 2)
-        frac = (t_obs - lower * self.dt) / self.dt
+        if uniform:
+            lower = np.clip(np.floor(t_obs / self.dt).astype(int), 0, num_sim - 2)
+            frac = (t_obs - lower * self.dt) / self.dt
+        else:
+            lower = np.clip(np.searchsorted(t_sim, t_obs, side='right') - 1, 0, num_sim - 2)
+            frac = (t_obs - t_sim[lower]) / (t_sim[lower + 1] - t_sim[lower])
 
         if is_casadi:
             # gathers, so every entry of the symbolic series is preserved and differentiable
@@ -3384,6 +3394,27 @@ class ParamID():
             series_entry = (1.0 - frac) * series_obj[lower] + frac * series_obj[lower + 1]
 
         return series_entry, ground_truth[:num_in_range], std[:num_in_range]
+
+    def _series_sample_times(self, series_idx, num_sim):
+        """The times of a series' ``num_sim`` samples from the start of its sub-experiment, as
+        the solver's last run placed them; None when they are k*dt or not known.
+
+        A solver spans a segment that dt does not divide in its own way: CVODE_myokit, the
+        CasADi helper, the batched C solver and libOpenCOR place their samples sim_time/steps
+        apart, AADC places them dt apart (#1136). The cost reads the times the run recorded
+        (ProtocolExecutor.segment_times) rather than assuming either.
+        """
+        times = getattr(self, '_segment_sample_times', None)
+        if not times:
+            return None
+        obs_idx = self.obs_info['series_idx_to_obs_idx'][series_idx]
+        t = times.get((self.obs_info['experiment_idxs'][obs_idx],
+                       self.obs_info['subexperiment_idxs'][obs_idx]))
+        if t is None or len(t) != num_sim:
+            return None
+        t = np.asarray(t, dtype=float)
+        k_dt = np.arange(num_sim) * self.dt
+        return None if np.allclose(t, k_dt, rtol=0, atol=1e-9 * self.dt) else t
 
     def _cost_kwargs_for(self, obs_idx):
         """The data_item's ``cost_kwargs`` for observable ``obs_idx`` (issue #84).

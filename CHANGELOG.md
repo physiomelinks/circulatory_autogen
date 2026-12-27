@@ -21,6 +21,22 @@ next release; add to that section as you land a change.
   start or the offline warm-up's end. Redo calibrations, sensitivity and identifiability
   analyses that calibrate a state: on casadi_python any state, on other backends but
   CVODE_myokit a state whose start a params_to_change constant sets (#1151).
+- **CVODE_myokit's FSA gradient for a parameter in a state's initial value** matches finite
+  differences. A calibrated state that a calibrated parameter also starts (a group `[x, x0]`, or
+  `x` and `x0` as separate entries) no longer adds `x0`'s term through `x`'s initial value, which
+  setting `x` overrides: the cost gradient was twice the true one for the group and nonzero for
+  `x0`. Local sensitivity no longer reads 0 for a parameter the FSA cannot take (such as one
+  in the dynamics as well as an initial value): it takes it by finite differences, as the cost
+  gradient does. A parameter that reaches an initial value through equations (`x` starts at
+  `y = 2 x0`) is taken by the chain rule; one whose factor names a constant (`y = b x0`) by
+  finite differences, since a protocol or a derivation can change that constant between runs.
+- **A series fitted on a segment that `dt` does not divide is compared at the times the solver
+  sampled it** (#1136). The cost took sample k to be at `k*dt`, but CVODE_myokit, the CasADi
+  helper, the batched C solvers and libOpenCOR space their samples `sim_time/steps` apart there,
+  so the data were compared with the model at other times, with no error: a fit to exact data
+  over 1 s at `dt` 0.07 gave theta 0.98 instead of 1. Costs, fits and the error vectors in the
+  figures change for such segments on those solvers; segments `dt` divides, and AADC and
+  solve_ivp, give exactly the costs they did.
 
 - **Figures spread a recorded series over the whole sub-experiment**, not at its own sample
   times, when the data covered less or more than the run. A shorter recording was stretched: a
@@ -41,6 +57,11 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- **On `CVODE_myokit`, `enable_fsa` after an offline warm-up keeps the warm-up** (#1108). A
+  script calling `SimulationHelper.enable_fsa` itself after `run_offline_pre_and_set_default_state`
+  started every run from the model's initial values, with no warning, and
+  `has_offline_default_state()` gave False. Calibrations with FSA gradients were not affected:
+  they restored the warm-up themselves, which `enable_fsa` now does.
 - **Local sensitivity refuses a parameter with no value in the CellML** (no `initial_value`, no
   equation), naming it. Local sensitivity is taken at the model's parameter values, so it ran at
   0 and failed with "variable ... not found. Did you mean" the same name. Give the parameter an
