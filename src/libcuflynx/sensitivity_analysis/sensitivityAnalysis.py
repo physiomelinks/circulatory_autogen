@@ -420,6 +420,23 @@ class SensitivityAnalysis():
         param_names = param_entry_labels(engine.param_id_info)
         first_member_names = [n[0] if isinstance(n, list) else n
                               for n in engine.param_id_info["param_names"]]
+        # The nominal is the model's value at each first member (every member of a group gets
+        # it) and at every target of a modifier (its baselines): one with no value in the
+        # CellML would be analysed at 0.
+        unset_inputs_of = getattr(engine.sim_helper, 'unset_inputs_of', None)
+        if unset_inputs_of is not None:
+            checked = list(first_member_names)
+            for mod in engine.param_id_info.get("modifiers") or []:
+                checked += mod["targets"]
+            without_value = {n: unset_inputs_of(n) for n in dict.fromkeys(checked)}
+            without_value = {n: u for n, u in without_value.items() if u}
+            if without_value:
+                raise CAInputError(
+                    'local sensitivity is taken at the model\'s parameter values, and these have '
+                    'no value in the CellML (no initial_value and no equation): '
+                    + '; '.join(f'{n} (uses {", ".join(q.replace(".", "/") for q in u)})' for n, u in without_value.items())
+                    + '. Give each an initial_value in the CellML, or use the sobol method, '
+                    'which samples between the bounds.')
         nominal = engine.sim_helper.get_init_param_vals(first_member_names)
         nominal = np.asarray(
             [float(v[0]) if isinstance(v, (list, tuple, np.ndarray)) else float(v)
