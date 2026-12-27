@@ -63,7 +63,8 @@ next release; add to that section as you land a change.
   a read-only file was replaced by a writable one, and every file lost its permissions. It now
   writes into the file the link names, keeps that file's permissions, and raises
   `PermissionError` naming a read-only file it would change (one it leaves the same is not
-  touched). (CUFLynx #813)
+  touched). Every file a write would change (data, functions, workflow and the record of
+  them) is checked first, so a refused write leaves them all as they were. (CUFLynx #813)
 
 - **On `CVODE_myokit`, `enable_fsa` after an offline warm-up keeps the warm-up** (#1108). A
   script calling `SimulationHelper.enable_fsa` itself after `run_offline_pre_and_set_default_state`
