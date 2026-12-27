@@ -2,7 +2,11 @@
 backend: x in mm with initial_value="L0", where L0 (mm) is connected to L = 0.002 metre, starts at
 2, and at 3 once L is set to 0.003.'''
 
+import json
+import os
 import shutil
+import subprocess
+import sys
 
 import numpy as np
 import pytest
@@ -26,60 +30,124 @@ USES = {
 }
 
 
-def _model(extra_variables, extra_equations):
+#: where p and c sit: (extra components, encapsulation)
+LAYOUTS = {
+    'flat': ('', ''),
+    'c inside p': ('', '<component_ref component="p"><component_ref component="c"/></component_ref>'),
+    'p and c inside a parent': ('<component name="top"/>',
+                                '<component_ref component="top"><component_ref component="p"/>'
+                                '<component_ref component="c"/></component_ref>'),
+}
+#: a constant a (mm) started from L0 and used in a rate: w(0.1) = a (1 - exp(-0.1))
+CONSTANT = ('<variable name="a" units="mm" initial_value="L0"/>'
+            '<variable name="w" units="mm" initial_value="0"/>',
+            '<apply><eq/><apply><diff/><bvar><ci>time</ci></bvar><ci>w</ci></apply>'
+            '<apply><minus/><ci>a</ci><ci>w</ci></apply></apply>')
+
+
+def _model(extra_variables, extra_equations, layout='flat'):
+    components, encapsulation = LAYOUTS[layout]
+
     def var(name, units, initial=None):
         return (f'<variable name="{name}" units="{units}" interface="public_and_private"'
                 + ('' if initial is None else f' initial_value="{initial}"') + '/>')
     return ('<?xml version="1.0" encoding="UTF-8"?><model xmlns="http://www.cellml.org/cellml/2.0#" '
-            f'xmlns:cellml="http://www.cellml.org/cellml/2.0#" name="m">{UNITS}'
+            f'xmlns:cellml="http://www.cellml.org/cellml/2.0#" name="m">{UNITS}{components}'
             f'<component name="p">{var("L", "metre", 0.002)}</component>'
             f'<component name="c">{var("time", "second")}{var("k", "per_s", 1)}{var("L0", "mm")}'
             f'{var("x", "mm", "L0")}{extra_variables}<math {MATHML}>{DECAY}{extra_equations}</math>'
             '</component><connection component_1="p" component_2="c">'
-            '<map_variables variable_1="L" variable_2="L0"/></connection></model>')
+            '<map_variables variable_1="L" variable_2="L0"/></connection>'
+            + (f'<encapsulation>{encapsulation}</encapsulation>' if encapsulation else '') + '</model>')
 
 
-@pytest.mark.integration
-@pytest.mark.parametrize('use', USES)
-@pytest.mark.parametrize('backend', SOLVERS)
-def test_a_start_in_other_units_is_converted(tmp_path, request, backend, use):
+def _skip_unavailable(request, backend):
     if backend == 'aadc':
         request.getfixturevalue('aadc_licensed')
     if backend == 'libopencor':
         pytest.importorskip('libopencor')
     if backend.endswith('_batched') and shutil.which('cmake') is None:
         pytest.skip('cmake not found, which the batched C solvers need')
+
+
+def simulate(tmp_dir, backend, text, output, settings=()):
+    """``output``'s first and last values as loaded, then after each ``(names, values)`` setting."""
     from libcuflynx.solver_wrappers import get_simulation_helper
     solver, model_type, solver_info = SOLVERS[backend]
-    path = tmp_path / 'm.cellml'
-    path.write_text(_model(*USES[use]))
-    path = str(path)
+    path = os.path.join(tmp_dir, 'm.cellml')
+    with open(path, 'w') as f:
+        f.write(text)
     if model_type != 'cellml':
         from libcuflynx.generators.PythonGenerator import PythonGenerator
-        path = PythonGenerator(path, output_dir=str(tmp_path), module_name='m',
+        path = PythonGenerator(path, output_dir=tmp_dir, module_name='m',
                                casadi_compat=model_type == 'casadi_python',
                                aadc_compat=model_type == 'aadc_python').generate()
     helper = get_simulation_helper(path, solver, model_type=model_type, dt=0.01, sim_time=0.1,
                                    solver_info={'solver': solver, **solver_info})
-
-    def x0():
+    values = []
+    for names, vals in [((), ())] + list(settings):
+        if names:
+            helper.reset_and_clear()
+            helper.set_param_vals(list(names), list(vals))
+            helper.reset_states()
         assert helper.run()
-        return float(np.ravel(helper.get_results([['c/x']], flatten=True)[0])[0])
-
-    assert x0() == pytest.approx(2.0, rel=1e-12)
-    helper.reset_and_clear()
-    helper.set_param_vals(['p/L'], [0.003])
-    helper.reset_states()
-    assert x0() == pytest.approx(3.0, rel=1e-12)
+        trace = np.ravel(helper.get_results([[output]], flatten=True)[0])
+        values.append((float(trace[0]), float(trace[-1])))
+    return values
 
 
-def test_only_a_start_in_other_units_is_rewritten():
+CASES = [(use, 'flat') for use in USES] + [('only as a start', layout) for layout in LAYOUTS
+                                            if layout != 'flat']
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize('use, layout', CASES)
+@pytest.mark.parametrize('backend', SOLVERS)
+def test_a_start_in_other_units_is_converted(tmp_path, request, backend, use, layout):
+    _skip_unavailable(request, backend)
+    (loaded, _), (after_set, _) = simulate(str(tmp_path), backend, _model(*USES[use], layout), 'c/x',
+                                           [(['p/L'], [0.003])])
+    assert loaded == pytest.approx(2.0, rel=1e-12)
+    assert after_set == pytest.approx(3.0, rel=1e-12)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize('backend', SOLVERS)
+def test_a_constant_started_in_other_units_still_generates_and_can_be_set(tmp_path, request,
+                                                                          backend):
+    """libCellML's generator loops for ever on a constant started from a computed constant, so the
+    model runs in a subprocess that a hang fails by its time limit."""
+    _skip_unavailable(request, backend)
+    (tmp_path / 'm.txt').write_text(_model(*CONSTANT))
+    # CVODE_myokit refuses to set a constant started from another variable
+    settings = [] if backend == 'myokit' else [(['c/a'], [7.0])]
+    code = ('import json, sys; from test_state_start_units import simulate; '
+            'd = sys.argv[1]; print(json.dumps(simulate(d, sys.argv[2], '
+            f'open(d + "/m.txt").read(), "c/w", {settings!r})))')
+    from libcuflynx.utilities.mpi_utils import launcher_environment
+    result = subprocess.run([sys.executable, '-c', code, str(tmp_path), backend],
+                            cwd=os.path.dirname(__file__), capture_output=True, text=True,
+                            timeout=120, env=launcher_environment(os.environ))
+    assert result.returncode == 0, result.stderr[-2000:]
+    values = json.loads(result.stdout.strip().splitlines()[-1])
+    if settings:
+        assert values[1][1] == pytest.approx(7.0 * (1 - np.exp(-0.1)), rel=2e-3)
+
+
+def test_only_a_state_started_in_other_units_is_rewritten():
     import libcellml as lc
     from libcuflynx.utilities.libcellml_helper_funcs import scale_state_starts
     model = lc.Parser(False).parseModel(_model('<variable name="y" units="mm" initial_value="L0"/>'
                                                '<variable name="z" units="per_s" initial_value="k"/>',
                                                ''))
-    assert scale_state_starts(model) == ['c.x', 'c.y']
+    assert scale_state_starts(model) == ['c.x']
     c = model.component('c')
-    assert (c.variable('x').initialValue(), c.variable('z').initialValue()) == ('x_start', 'k')
+    assert [c.variable(n).initialValue() for n in 'xyz'] == ['x_start', 'L0', 'k']
     assert c.variable('x_start').units().name() == 'mm'
+
+
+def test_a_state_in_a_nested_component_is_rewritten():
+    import libcellml as lc
+    from libcuflynx.utilities.libcellml_helper_funcs import scale_state_starts
+    model = lc.Parser(False).parseModel(_model('', '', 'p and c inside a parent'))
+    assert scale_state_starts(model) == ['c.x']

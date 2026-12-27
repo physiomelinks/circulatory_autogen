@@ -90,23 +90,47 @@ def _equivalence_set(variable):
     return seen.values()
 
 
-def scale_state_starts(flat_model):
-    """Start each variable whose initial value names a variable in other units from a computed
-    constant in its own units, so the analyser scales the start.
+def _all_components(parent):
+    for i in range(parent.componentCount()):
+        component = parent.component(i)
+        yield component
+        yield from _all_components(component)
 
-    libCellML 0.7.2 and Myokit start such a state from the connected variable's value with no unit
-    conversion (L = 0.002 metre mapped to L0 in mm gives x(0) = 0.002, not 2 mm). The added
-    ``<name>_start`` equals the named variable, which the analyser converts like any equation.
-    Returns the names of the variables changed."""
+
+def _state_names(component):
+    """Names of the variables a component's math differentiates."""
+    import xml.etree.ElementTree as ET
+    names = set()
+    if not component.math():
+        return names
+    root = ET.fromstring(f'<maths>{component.math()}</maths>')
+    for apply in root.iter('{http://www.w3.org/1998/Math/MathML}apply'):
+        if len(apply) and apply[0].tag.endswith('}diff'):
+            names.update(ci.text.strip() for ci in apply[1:] if ci.tag.endswith('}ci'))
+    return names
+
+
+def scale_state_starts(flat_model):
+    """Convert each state's initial value that names a variable in other units.
+
+    libCellML 0.7.2 and Myokit take such a start from the connected variable's value with no unit
+    conversion (L = 0.002 metre mapped to L0 in mm gives x(0) = 0.002, not 2 mm). The state starts
+    instead from an added ``<name>_start`` = the named variable, in the state's units, which the
+    analyser converts like any equation. Other variables are left as they are: rewriting a constant
+    makes it a computed constant, which cannot be set, and libCellML's generator loops on a constant
+    started from one. Returns the names of the states changed."""
     changed = []
-    for c in range(flat_model.componentCount()):
-        comp = flat_model.component(c)
+    for comp in _all_components(flat_model):
+        states = None
         for v in range(comp.variableCount()):
             var = comp.variable(v)
             ref = comp.variable(var.initialValue()) if var.initialValue() else None
-            if ref is None or ref is var:
+            if ref is None or ref.name() == var.name():
                 continue
             if all(Units.scalingFactor(var.units(), e.units()) == 1.0 for e in _equivalence_set(ref)):
+                continue
+            states = _state_names(comp) if states is None else states
+            if var.name() not in states:
                 continue
             name = f'{var.name()}_start'
             while comp.variable(name) is not None:
@@ -114,9 +138,9 @@ def scale_state_starts(flat_model):
             start = Variable(name)
             start.setUnits(var.units())
             comp.addVariable(start)
+            var.setInitialValue(name)
             comp.appendMath('<math xmlns="http://www.w3.org/1998/Math/MathML"><apply><eq/>'
                             f'<ci>{name}</ci><ci>{ref.name()}</ci></apply></math>')
-            var.setInitialValue(name)
             changed.append(f'{comp.name()}.{var.name()}')
     return changed
 
