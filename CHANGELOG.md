@@ -7,6 +7,14 @@ next release; add to that section as you land a change.
 
 ### Results that change
 
+- **A series fitted on a segment that `dt` does not divide is compared at the times the solver
+  sampled it** (#1136). The cost took sample k to be at `k*dt`, but CVODE_myokit, the CasADi
+  helper, the batched C solvers and libOpenCOR space their samples `sim_time/steps` apart there,
+  so the data were compared with the model at other times, with no error: a fit to exact data
+  over 1 s at `dt` 0.07 gave theta 0.98 instead of 1. Costs, fits and the error vectors in the
+  figures change for such segments on those solvers; segments `dt` divides, and AADC and
+  solve_ivp, give exactly the costs they did.
+
 - **Figures spread a recorded series over the whole sub-experiment**, not at its own sample
   times, when the data covered less or more than the run. A shorter recording was stretched: a
   280 ms recording in a 305 ms run ended 9 % late, so a good fit looked mistimed. A longer one was
@@ -31,6 +39,14 @@ next release; add to that section as you land a change.
   started every run from the model's initial values, with no warning, and
   `has_offline_default_state()` gave False. Calibrations with FSA gradients were not affected:
   they restored the warm-up themselves, which `enable_fsa` now does.
+- **Local sensitivity refuses a parameter with no value in the CellML** (no `initial_value`, no
+  equation), naming it. Local sensitivity is taken at the model's parameter values, so it ran at
+  0 and failed with "variable ... not found. Did you mean" the same name. Give the parameter an
+  `initial_value`, or use the Sobol method, which samples it between its bounds. A state whose
+  initial value uses such a variable is refused too; in a group, only the first member needs a
+  value (every member starts at it), and in a modifier every target. A constant that
+  CVODE_myokit cannot evaluate is now reported as such, not as missing (#1145).
+
 - **CVODE_myokit refuses to run a CellML variable that the model uses but that has no value** (no
   `initial_value`, no equation), naming it and what uses it (#1124). Myokit only warned, and ran
   it as 0, or as time in a model with no state: `R = P/Q` with `Q` unset gave R = inf, 120, 60,
@@ -42,6 +58,15 @@ next release; add to that section as you land a change.
   runs. In a model with no state, an unset variable named `t` or `time` in units of time is the
   model's time (outputs that are functions of time); any other unset variable, in seconds too, is
   an input.
+- **A protocol that gives null (the model's value) to a variable with no value in the CellML is
+  refused** on CVODE_myokit, naming it, unless a calibrated parameter sets it. It ran the variable
+  as 0, with no error, past the check above. So is null for a state whose initial value uses
+  such a variable, directly or through other equations, naming that variable; when every such
+  variable is calibrated, the state starts at its initial value from their calibrated values. A variable used only in the initial value of a state that is
+  calibrated or set in params_to_change is not used, and runs. Before an `offline_pre_time`
+  warm-up whose first value is null, a python derivation's output is held at its derivation's
+  value (it was held at the CellML's value, or at 0 with none), and a variable with no value is
+  left unset, so the check above names it (#1146).
 - **CVODE_myokit carries a segment shorter than `dt` into the next one** (#1128). Such a segment
   logs only its start, and the next sub-experiment or experiment started from that start, not
   from where the integration ended: 0 to 1.0 s, 1.0 to 1.1 s, 1.1 to 1.4 s at `dt` 0.25 gave
