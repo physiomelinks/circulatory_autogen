@@ -343,21 +343,73 @@ def test_null_on_a_state_is_the_start_the_run_gives_it(backend, tmp_path):
         [[1.0], [1.0]]) == [pytest.approx(changed, rel=1e-6), loaded]
 
 
+@pytest.mark.parametrize('first', [3.0, None])
 @pytest.mark.parametrize('backend', list(MODEL_TYPE))
-def test_null_on_a_state_in_a_later_sub_experiment_carries_it_on(backend, tmp_path):
-    """x set in the first sub-experiment and null in the second runs on from where the first
-    ended, as with no null line, whether or not the run sets x_init (it was refused when it
-    did)."""
+def test_null_on_a_state_the_run_starts_carries_it_on_in_a_later_sub_experiment(
+        backend, first, tmp_path):
+    """x_init calibrated to 3; x is 3 or null (so 3) in the first sub-experiment and null in the
+    second: the run is the one with no line for x, so the second runs on from where the first
+    ended, as the solver runs sub-experiments (it was refused)."""
     _skip_unless_available(backend)
     engine = _engine(tmp_path, backend, ptc={}, sim_times=[[1.0]], values={(0, 0): 1.0},
                      cellml_text=CELLML_X_INIT)
-    first = _run_mean(engine, 3.0, 'tank/x')
-    whole, = _run_protocol_means(engine, {'tank/x': [[3.0]]}, [[2.0]])
-    for ids in ({}, {'id_param_names': ['tank/x_init'], 'id_param_vals': [5.0]}):
-        means = _run_protocol_means(engine, {'tank/x': [[3.0, None]]}, [[1.0, 1.0]], **ids)
-        assert means[0] == pytest.approx(first, rel=1e-6)
-        assert means[1] != pytest.approx(first, rel=1e-2)
-        assert np.mean(means) == pytest.approx(whole, rel=1e-2)
+    ids = {'id_param_names': ['tank/x_init'], 'id_param_vals': [3.0]}
+    no_line = _run_protocol_means(engine, {'tank/u': [[1.0, 1.0]]}, [[1.0, 1.0]], **ids)
+    assert no_line[0] == pytest.approx(_run_mean(engine, 3.0, 'tank/x'), rel=1e-6)
+    assert _run_protocol_means(engine, {'tank/x': [[first, None]]}, [[1.0, 1.0]],
+                               **ids) == pytest.approx(no_line, rel=1e-6)
+
+
+def _toy_x_init_from_a_derivation(folder, backend, stored):
+    """derivation_toy's model, whose python derivation gives x_init = k q = 2 (x_init stored as
+    1, or with no value when not ``stored``), not tau."""
+    from derivation_toy import SOLVERS, toy_model
+    cellml = toy_model(folder, 'myokit', coupled=False)
+    if not stored:
+        text = open(cellml).read()
+        unset = text.replace('<variable name="x_init" units="dimensionless" initial_value="1"/>',
+                             '<variable name="x_init" units="dimensionless"/>')
+        assert unset != text
+        with open(cellml, 'w') as f:
+            f.write(unset)
+    path, model_type = cellml, SOLVERS[backend][1]
+    if model_type != 'cellml':
+        from libcuflynx.generators.PythonGenerator import PythonGenerator
+        path = PythonGenerator(cellml, output_dir=str(folder), module_name='toy',
+                               casadi_compat=model_type == 'casadi_python',
+                               aadc_compat=model_type == 'aadc_python').generate()
+    with open(os.path.join(str(folder), 'f.py'), 'w') as f:
+        f.write('def f(inputs, units):\n    return {"x_init": inputs["k"] * inputs["q"]}\n')
+    with open(os.path.splitext(path)[0] + '_python_derivations.json', 'w') as f:
+        json.dump({'derivations': [{
+            'name': 'x_init_of_k', 'python': 'f.py:f', 'inputs': {'k': 'drv/k', 'q': 'drv/q'},
+            'outputs': {'x_init': 'cell/x_init'},
+            'units': dict.fromkeys(('k', 'q', 'x_init'), 'dimensionless')}]}, f)
+    return path
+
+
+@pytest.mark.parametrize('stored', [True, False], ids=['x_init stored', 'x_init unset'])
+@pytest.mark.parametrize('backend', ['myokit', 'solve_ivp', 'casadi', 'aadc'])
+def test_null_on_a_state_a_derivation_starts_is_its_derived_start(backend, stored, tmp_path):
+    """x(0) = x_init, which a python derivation sets to 2: null on x starts it at 2, as with no
+    null line, also when x_init has no value in the CellML (that was refused)."""
+    from derivation_toy import SOLVERS
+    from libcuflynx.protocol_runners import ProtocolRunner
+    if backend in ('casadi', 'aadc'):
+        pytest.importorskip(backend)
+    solver, model_type, solver_info = SOLVERS[backend]
+    if not stored and model_type != 'cellml':
+        pytest.skip('the python generators refuse a constant with no value')
+    runner = ProtocolRunner(_toy_x_init_from_a_derivation(tmp_path, backend, stored),
+                            solver=solver, model_type=model_type,
+                            inp_data_dict={'dt': 0.01,
+                                           'solver_info': {'solver': solver, **solver_info}})
+    for ptc in ({}, {'cell/x': [[None]]}):
+        with contextlib.redirect_stdout(io.StringIO()):
+            _, results, _ = runner.run_protocols(
+                protocol_info={'pre_times': [0.0], 'sim_times': [[1.0]],
+                               'params_to_change': ptc}, result_variables=[['cell/x']])
+        assert np.ravel(np.asarray(results[0][0], dtype=float))[0] == pytest.approx(2.0)
 
 
 @pytest.mark.parametrize('backend', list(MODEL_TYPE))
