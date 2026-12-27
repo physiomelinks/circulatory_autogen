@@ -39,6 +39,7 @@ import numpy as np
 
 from libcuflynx.errors import CAInputError
 from libcuflynx.generators.cpp import batched
+from libcuflynx.solver_wrappers.experiment_time import ExperimentTimeMixin
 from libcuflynx.solver_wrappers.name_resolver import VariableNameResolver
 from libcuflynx.solver_wrappers.param_grouping import pair_names_with_values, scaled_param_vals
 from libcuflynx.utilities.protocol_shapes import materialise_shapes, validate_trace_references
@@ -53,7 +54,7 @@ STATUS = {1: 'step size below its minimum', 2: 'too many steps (MaximumNumberOfS
           4: 'CVODES failed'}
 
 
-class SimulationHelper:
+class SimulationHelper(ExperimentTimeMixin):
     """BE_batched_c with the SimulationHelper surface of the CellML backends (no sensitivities)."""
 
     SOLVER = 'BE_batched_c'
@@ -143,6 +144,7 @@ class SimulationHelper:
         self.sim_time = sim_time
         self.pre_time = pre_time
         self.start_time = start_time
+        self._track_experiment_start(start_time, pre_time)
         self.stop_time = start_time + pre_time + sim_time
         self.pre_steps = int(pre_time / dt)
         self.n_steps = int(sim_time / dt)
@@ -251,9 +253,6 @@ class SimulationHelper:
             raise ValueError(f'variable {name} not found')
         return kind, index
 
-    def get_time(self, include_pre_time=False):
-        return self.tSim if include_pre_time else self.tSim - self.pre_time
-
     def get_all_variable_names(self):
         """States and algebraic variables, as component.variable (the names CVODE_myokit logs)."""
         names = [n.replace('/', '.', 1) for n in self.state_names]
@@ -264,7 +263,7 @@ class SimulationHelper:
 
     def _extract(self, name):
         if name == 'time':
-            return self.tSim - self.pre_time
+            return self.get_time()
         if self.last_states is None:
             raise RuntimeError('Simulation has not been run yet.')
         kind, index = self._index(name)
@@ -290,7 +289,7 @@ class SimulationHelper:
         return self.get_results(self.get_all_variable_names(), flatten=flatten)
 
     def get_all_results_dict(self):
-        out = {'environment.time': self.tSim - self.pre_time}
+        out = {'environment.time': self.get_time()}
         for name in self.get_all_variable_names():
             out[name] = self._extract(name)
         return out
