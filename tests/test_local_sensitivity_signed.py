@@ -105,6 +105,52 @@ def test_an_item_named_in_two_experiments_keeps_the_sobol_label(tmp_path):
                                                        'y (Exp1, Sub0)']
 
 
+@pytest.mark.unit
+def test_items_sharing_a_label_experiment_and_sub_experiment_keep_their_own_rows(tmp_path):
+    """Two items with one item_name_for_plotting in one experiment and sub-experiment, differing
+    by operation (#1121): each keeps its own row in all three local sensitivity files, with its
+    own coefficients, instead of the second overwriting the first."""
+    obs_info = dict(OBS_INFO, item_names_for_plotting=['x', 'x', 'zero'],
+                    operations=['min', 'max', 'mean'])
+
+    class Engine(_Engine):
+        pass
+    Engine.obs_info = obs_info
+    sa = _analysis(tmp_path)
+    sa._local_engine = SimpleNamespace(param_id=Engine())
+    local = sa.run_local_sensitivity()
+    assert local['output_names'][:2] == ['x [exp 0, sub 0] [min]', 'x [exp 0, sub 0] [max]']
+    for key in ('absolute', 'relative', 'signed'):
+        table = pd.read_csv(os.path.join(tmp_path, f'local_sensitivity_{key}.csv'),
+                            index_col='output')
+        assert len(table) == 3 and table.index.is_unique, key
+    signed = pd.read_csv(os.path.join(tmp_path, LOCAL_SIGNED_FILE), index_col='output')
+    assert list(signed.index[:2]) == ['x (Exp0, Sub0) [min]', 'x (Exp0, Sub0) [max]']
+    assert signed.iloc[0, 0] == pytest.approx(-1.0)  # dec = C / k
+    assert signed.iloc[1].tolist() == pytest.approx([1.0, 1.0])  # inc = -b k
+
+
+@pytest.mark.unit
+def test_a_zero_weight_item_sharing_a_label_gets_its_own_signed_row(tmp_path):
+    """Two items "x" in one experiment and sub-experiment, the second with weight 0, which the
+    Sobol analysis does not report (#1121): the weighted item keeps the Sobol label, and the
+    zero-weight one gets its operation, so no two signed rows share a label."""
+    obs_info = dict(OBS_INFO, item_names_for_plotting=['x', 'x', 'zero'],
+                    operations=['min', 'max', 'mean'], weight_const_vec=[1.0, 0.0, 1.0])
+
+    class Engine(_Engine):
+        pass
+    Engine.obs_info = obs_info
+    sa = _analysis(tmp_path)
+    sa._local_engine = SimpleNamespace(param_id=Engine())
+    local = sa.run_local_sensitivity()
+    assert local['signed_output_names'] == ['x (Exp0, Sub0)', 'x (Exp0, Sub0) [max]',
+                                            'zero (Exp1, Sub0)']
+    signed = pd.read_csv(os.path.join(tmp_path, LOCAL_SIGNED_FILE), index_col='output')
+    assert signed.index.is_unique
+    assert signed.loc['x (Exp0, Sub0)', 'A/k'] == pytest.approx(-1.0)  # dec = C / k, weighted
+
+
 @pytest.mark.integration
 @pytest.mark.solver
 @pytest.mark.parametrize('solver, gradient_method', [

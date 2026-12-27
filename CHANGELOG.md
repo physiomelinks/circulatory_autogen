@@ -34,6 +34,31 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- **CVODE_myokit refuses to run a CellML variable that the model uses but that has no value** (no
+  `initial_value`, no equation), naming it and what uses it (#1124). Myokit only warned, and ran
+  it as 0, or as time in a model with no state: `R = P/Q` with `Q` unset gave R = inf, 120, 60,
+  ... A state's `initial_value` naming such a variable counts as a use, unless a parameter sets
+  that state itself. The check is made when a run starts, so a variable a parameter
+  (`set_param_vals`, `params_to_change`) or a protocol trace sets before the run still works, as
+  before. An `offline_pre_time` warm-up runs before any parameter is set, so there the refusal says
+  to drive the variable with a protocol trace or use `pre_time` instead. A variable with no value that nothing uses still
+  runs. In a model with no state, an unset variable named `t` or `time` in units of time is the
+  model's time (outputs that are functions of time); any other unset variable, in seconds too, is
+  an input.
+- **CVODE_myokit carries a segment shorter than `dt` into the next one** (#1128). Such a segment
+  logs only its start, and the next sub-experiment or experiment started from that start, not
+  from where the integration ended: 0 to 1.0 s, 1.0 to 1.1 s, 1.1 to 1.4 s at `dt` 0.25 gave
+  `x' = -0.5 x` about 5 % high after the short segment, with no warning. The FSA sensitivities
+  carried across it now match the state too.
+- **A local sensitivity analysis keeps a row for every data_item** (#1121). Two items with the
+  same `item_name_for_plotting`, experiment and sub-experiment shared one row, and the second's
+  sensitivities replaced the first's in all three `local_sensitivity_*.csv` files. Such labels
+  now also name the operation (`x [exp 0, sub 0] [min]`), then, if that repeats too, the
+  `data_item_name`. Labels that were unique are unchanged. In `local_sensitivity_signed.csv` an
+  item with weight 0 that shares its label with a weighted one gets its operation, then `#k`, so
+  the weighted item keeps the Sobol label. **Laplace uncertainties change for such studies:** the
+  Fisher information matrix looks its rows up by these labels, so every item sharing one used the
+  last item's sensitivities; it now uses each item's own.
 - **`reset_and_clear` on the batched C solvers puts back the model's constants** (#1115). It put
   back the states only, so a value set before it (by `set_param_vals` or a protocol's
   `params_to_change`) stayed for the next run that did not set it, as #1096 fixed on Myokit and
@@ -101,6 +126,9 @@ next release; add to that section as you land a change.
   warning (and a derived series read the calibrated tau). A `CAInputError` now names both: keep
   the input, with the output derived from it, or the output alone. A modifier of the input
   counts as the input.
+- **A Sobol sensitivity step refuses the same setup** (#1088). It sampled tau and k together
+  and reported tau's indices as 0, with no warning, since the derivation set tau from k on
+  every run. It now stops with the same error before it writes its design.
 - **MCMC runs when a `frequency` item's `weight` or `phase_weight` is a list**, one per
   frequency (#1021). It stopped at its first likelihood evaluation with `ValueError: setting an
   array element with a sequence`. Each entry is now set to 1, and a 0 still leaves its frequency
@@ -116,6 +144,10 @@ next release; add to that section as you land a change.
   the second `modify_params_and_run_and_get_results` after `offline_pre_time`, started cold with
   no warning. It now keeps the warm-up, as the other solvers do. Protocol runs were not affected:
   they call `reset_states` first, which restored the warm-up.
+- **On `CVODE_myokit`, a trace set or ended after an offline warm-up keeps the warm-up** (#1100).
+  Every run after the first started from the model's initial values, with no warning, and
+  `has_offline_default_state()` gave False. Only scripts calling the helper directly were
+  affected: calibrations, Sobol and `ProtocolRunner` run the warm-up after setting the protocol.
 - **A workflow packed on Windows opens on every system** (CUFLynx #765). `pack_workflow` (and
   CUFLynx's workflow export) wrote the names in the packed `calibration_workflow.json` with `\`
   on Windows, as in `inputs\_target\chain_parameters.json`, so macOS and Linux could not find
