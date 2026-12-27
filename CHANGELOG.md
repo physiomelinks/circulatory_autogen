@@ -19,9 +19,9 @@ next release; add to that section as you land a change.
   is no longer refused. null on any other state still starts it at its stored value, also after
   an `offline_pre_time` warm-up or a `set_param_vals` call. This includes #1153's case: null on a
   state beside a constant the protocol sets (`x_start`) now starts it at that constant's value.
-  Which starts a constant moves is found whatever values the model stores (`x0 = x_init` with
-  `x_init` stored at -2, `x0 = a/b` with `a = b`, `x0 = a*b` with both 0 were missed on some
-  backends). On CVODE_libopencor, also without a null line, a constant moves the states whose
+  Which starts a constant moves is read from the model's equations, not from its values: a start
+  that reads the constant directly or through computed constants moves with it (`x0 = a*b` moves
+  with `a` even while `b` is 0, and null then gives the same start as no line for x). On CVODE_libopencor, also without a null line, a constant moves the states whose
   start uses it, whatever its name, as on the other backends; a constant named `x_init` that the
   CellML does not use for x's start no longer moves x (CA-generated models always use it); after an
   `offline_pre_time` warm-up a calibrated initial value keeps the warm-up's end state, and one
