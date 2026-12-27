@@ -12,8 +12,10 @@ next release; add to that section as you land a change.
   sensitivity and cost gradient read 0, and `AD` refused the state. The state now starts at its
   calibrated value in the run and in the AD graph, as on CVODE_myokit, unless params_to_change
   sets it in that experiment.
-- **A constant set by params_to_change no longer moves a calibrated state's start**, on any
-  backend. It did on every backend but CVODE_myokit (on CVODE_libopencor, for some states). On
+- **A constant set by params_to_change or by a python derivation no longer moves a calibrated
+  state's start**, on any backend, also when the state is calibrated in a group or a modifier
+  with constants. It did on every backend but CVODE_myokit (on CVODE_libopencor, for some
+  states). On
   casadi_python a state set by `set_param_vals` starts every later experiment there, until a
   later call sets a constant it starts from, or `reset_and_clear` returns it to the model's
   start or the offline warm-up's end. Redo calibrations, sensitivity and identifiability

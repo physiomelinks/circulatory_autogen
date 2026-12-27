@@ -117,7 +117,8 @@ def test_a_protocol_starts_a_state_at_its_own_entry_in_either_order(
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("entry", ["constant", "constant-null", "state-null"])
+@pytest.mark.parametrize("entry", ["constant", "constant-null", "state-null",
+                                   "group-with-a-constant", "group-member-set-by-protocol"])
 @pytest.mark.parametrize("state,constant", [("m/x", "m/x_start"), ("m/y", "m/y_init")])
 @pytest.mark.parametrize("backend", [
     "aadc_python", "casadi_python", "python", "CVODE_myokit",
@@ -126,14 +127,17 @@ def test_a_calibrated_state_keeps_its_start_when_params_to_change_sets_its_const
         tmp_path, backend, state, constant, entry):
     """A calibrated state starts at its calibrated value, whether params_to_change sets the
     constant it starts from to a number or to null (the model's value), or gives the state
-    itself null (its calibrated value) (#1151)."""
+    itself null (its calibrated value), also when the state is calibrated in a group with
+    another constant, which params_to_change may set (#1151)."""
     from libcuflynx.protocol_runners.protocol_executor import ProtocolExecutor
     changes = {"constant": {constant: [[5.0]]}, "constant-null": {constant: [[None]]},
-               "state-null": {state: [[None]]}}[entry]
+               "state-null": {state: [[None]]}, "group-with-a-constant": {constant: [[5.0]]},
+               "group-member-set-by-protocol": {constant: [[5.0]], "m/k": [[-2.0]]}}[entry]
+    calibrated = [[state, "m/k"]] if entry.startswith("group") else [state]
     protocol = {"pre_times": [0.0], "sim_times": [[0.1]], "num_experiments": 1,
                 "num_sub_total": 1, "num_sub_per_exp": [1], "params_to_change": changes}
     ok, results, _, _ = ProtocolExecutor(_helper(tmp_path, backend)).run_protocol(
-        protocol, id_param_names=[state], id_param_vals=[4.0], result_variables=[state])
+        protocol, id_param_names=calibrated, id_param_vals=[4.0], result_variables=[state])
     assert ok
     assert np.ravel(results[0, 0][0])[0] == pytest.approx(4.0)
 

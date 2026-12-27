@@ -66,11 +66,11 @@ def calibrated_states(sim_helper, id_param_names, id_param_vals, keys):
     taken = {variable_of(sim_helper, k) for k in keys}
     names, vals = [], []
     for entry, val in zip(id_param_names, id_param_vals):
-        group = entry if isinstance(entry, (list, tuple)) else [entry]
-        found = [resolve(n) for n in group]
-        if all(f[0] == 'state' and f not in taken for f in found):
-            names.append(entry)
-            vals.append(val)
+        for name, v in pair_names_with_values(entry, val, 'calibrated states'):
+            found = resolve(name)
+            if found[0] == 'state' and found not in taken:
+                names.append(name)
+                vals.append(v)
     return names, vals
 
 
