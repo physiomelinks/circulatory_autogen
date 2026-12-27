@@ -19,6 +19,7 @@ CasADi is optional. The import is guarded here the same way ``param_id.math_back
 ``solver_wrappers`` guard theirs, so importing this module never fails; ``require_casadi()``
 raises only once a CasADi path is actually taken.
 """
+import contextlib
 import hashlib
 
 import numpy as np
@@ -314,7 +315,23 @@ def _build_functions(pid, param_names, param_vals, get_all_series):
     pid.sim_helper._create_param_subset(flat_names, flat_vals)
 
 
+@contextlib.contextmanager
+def _evaluating(pid):
+    """Evaluate the graph at the helper's values, then reset_and_clear the helper, as a numeric
+    run does: build_functions sets the evaluation point into it, which a later run or offline
+    warm-up would otherwise start from."""
+    try:
+        yield
+    finally:
+        pid.sim_helper.reset_and_clear()
+
+
 def get_jac_cost(pid, param_vals):
+    with _evaluating(pid):
+        return _get_jac_cost(pid, param_vals)
+
+
+def _get_jac_cost(pid, param_vals):
     param_names = pid.param_id_info["param_names"]
     build_functions(pid, param_names, param_vals)
     per_member = np.array(_call_jit(
@@ -325,13 +342,18 @@ def get_jac_cost(pid, param_vals):
 
 
 def get_cost(pid, param_vals):
-    param_names = pid.param_id_info["param_names"]
-    build_functions(pid, param_names, param_vals)
-    cost = pid.cost_func(pid.sim_helper.states, pid.sim_helper.variables)
-    return cost
+    with _evaluating(pid):
+        build_functions(pid, pid.param_id_info["param_names"], param_vals)
+        return pid.cost_func(pid.sim_helper.states, pid.sim_helper.variables)
 
 
 def get_observable_sensitivities(pid, param_vals):
+    """See :func:`_get_observable_sensitivities`."""
+    with _evaluating(pid):
+        return _get_observable_sensitivities(pid, param_vals)
+
+
+def _get_observable_sensitivities(pid, param_vals):
     """d(observable feature)/d(param) for the scalar (const) observables, via the exact CasADi
     jacobian of the symbolic observable vector w.r.t. the parameters.
 
@@ -374,6 +396,13 @@ def get_observable_sensitivities(pid, param_vals):
 
 
 def get_obs(pid, param_vals, get_all_series=False):
+    """The observables at ``param_vals`` from the graph (with every series if
+    ``get_all_series``), in the form the numeric protocol run returns."""
+    with _evaluating(pid):
+        return _get_obs(pid, param_vals, get_all_series)
+
+
+def _get_obs(pid, param_vals, get_all_series=False):
     param_names = pid.param_id_info["param_names"]
     build_functions(pid, param_names, param_vals, get_all_series)
     obs_val = pid.obs_func(pid.sim_helper.states, pid.sim_helper.variables)

@@ -1401,8 +1401,6 @@ class SimulationHelper(ExperimentTimeMixin):
         offline_pre_time = float(offline_pre_time)
         if offline_pre_time <= 0:
             return
-        # at the model's values, not those an AD evaluation (which does not reset) left
-        self._restore_model_values()
         self._start_offline_warm_up()
         self._do_ad = False
         held = {name: value for name, value in first_traced_values(self.protocol_info).items()

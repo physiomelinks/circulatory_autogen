@@ -408,3 +408,34 @@ def test_a_calibration_recovers_the_constant(tmp_path, solver, do_ad):
     with contextlib.redirect_stdout(io.StringIO()):
         engine.run()
     assert float(np.ravel(engine.param_id.best_param_vals)[0]) == pytest.approx(5.0, rel=1e-3)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("backend", ["casadi_python", "python", "CVODE_myokit", "aadc_python"])
+def test_an_offline_warm_up_runs_at_a_value_set_on_the_helper(tmp_path, backend):
+    """k = 2 set with set_param_vals, then a 0.5 s warm-up and a 0.1 s run: x = 2 exp(-2 * 0.6),
+    not the model file's k = 0.5."""
+    helper = _helper(tmp_path, backend)
+    with contextlib.redirect_stdout(io.StringIO()):
+        helper.set_param_vals(["m/k"], [2.0])
+        helper.run_offline_pre_and_set_default_state(0.5)
+        helper.update_times(0.01, 0.0, 0.1, 0.0)
+        assert helper.run()
+    x = np.ravel(helper.get_results(["m/x"])[0][0])
+    assert x[-1] == pytest.approx(2.0 * np.exp(-1.2), rel=1e-3)   # RK45 at its default tolerances
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("do_ad", [False, True])
+def test_a_warm_up_set_by_set_protocol_info_runs_at_a_value_set_on_the_helper(tmp_path, do_ad):
+    """k = 2 set on the solver helper, then a warm-up added with set_protocol_info: CasADi's cost
+    is solve_ivp's, after an AD cost and gradient too."""
+    def costs(solver):
+        engine = _engine(tmp_path / solver, solver, _means(5.0), do_ad=do_ad and solver != "solve_ivp")
+        if do_ad and solver != "solve_ivp":
+            _evaluate(engine, "ad", 7.0)
+            _evaluate(engine, "gradient", 7.0)
+        engine.param_id.sim_helper.set_param_vals(["tank/k"], [2.0])
+        _set_protocol(engine, offline_pre_time=1.0)
+        return _evaluate(engine, "run", 3.0)
+    assert costs("casadi_integrator") == pytest.approx(costs("solve_ivp"), rel=1e-6)
