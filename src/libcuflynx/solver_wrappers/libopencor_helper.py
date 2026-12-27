@@ -448,7 +448,8 @@ class SimulationHelper(ExperimentTimeMixin):
         """Set constants and state values for the next run.
 
         Setting a constant also restarts the states whose start uses it (when ``change_states``),
-        as the other backends do: the next run starts them where libOpenCOR computes them, also
+        except a state set directly, which keeps its value until reset_and_clear, as the other
+        backends do: the next run starts them where libOpenCOR computes them, also
         after an offline warm-up, until reset_states() returns to the warm-up's end state.
         ``change_states=False`` is for mid-protocol updates that keep the state the previous
         sub-experiment ended in; naming a state there is an error.
@@ -484,7 +485,8 @@ class SimulationHelper(ExperimentTimeMixin):
                 continue
             self._constant_values[resolved] = value
             if change_states:
-                for state in self._states_moved_by(resolved):
+                # a state set directly keeps its value until reset_and_clear, as on Myokit
+                for state in self._states_moved_by(resolved) - self._state_values.keys():
                     self._restarted.add(state)
                     self._state_values.pop(state, None)
                     self._carried_state.pop(state, None)

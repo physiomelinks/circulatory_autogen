@@ -85,7 +85,13 @@ def test_an_initial_value_constant_moves_its_state_whatever_its_name(tmp_path, b
     assert _state(h, "m/x") == 6.0
     h.set_param_vals(["m/x_start", "m/x"], [5.0, 6.0])
     assert _state(h, "m/x") == 6.0
+    # a state set keeps its value when its constant is set later, until reset_and_clear, as on
+    # CVODE_myokit
+    h.set_param_vals(["m/x_start"], [4.0])
+    assert _state(h, "m/x") == 6.0
+    h.reset_and_clear()
     h.set_param_vals(["m/x_start"], [5.0])
+    assert _state(h, "m/x") == 5.0
     # and a mid-protocol update leaves the evolved state alone
     h.set_param_vals(["m/x_start"], [9.0], change_states=False)
     assert _state(h, "m/x") == 5.0

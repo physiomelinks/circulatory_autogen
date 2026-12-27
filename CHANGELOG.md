@@ -10,11 +10,15 @@ next release; add to that section as you land a change.
 - **python (solve_ivp) and aadc_python calibrate a state from the value it is given.** A state
   in params_for_id started every experiment at its CellML initial value, so the cost did not
   change with it and its finite-difference sensitivity and cost gradient read 0. It now starts
-  at its calibrated value, as on CVODE_myokit and casadi_python: a state set by
-  `set_param_vals` starts every later experiment there, also after an offline warm-up, until a
-  later call sets a constant it starts from, or `reset_and_clear`. Redo calibrations,
-  sensitivity and identifiability analyses that calibrate a state on these backends (#1154).
-  The AADC gradient (`do_ad`) still refuses a calibrated state.
+  at its calibrated value, as on CVODE_myokit and casadi_python. The AADC gradient (`do_ad`)
+  still refuses a calibrated state (#1154).
+- **A state set by `set_param_vals` keeps its value when a constant is set later**, on every
+  backend, as on CVODE_myokit: every later experiment starts it there, also after an offline
+  warm-up, until `reset_and_clear`. On casadi_python, solve_ivp and aadc_python, setting any
+  constant (such as one params_to_change gives in a first sub-experiment) put back a state whose
+  start is a computed constant (`x0 = a*b`); on those and CVODE_libopencor, setting a constant
+  the start reads moved the state. Redo calibrations, sensitivity and identifiability analyses
+  that calibrate a state on these backends.
 - **null on a state starts it where the run starts it, as with no null line** (Q-0797). When a
   state's initial value uses (directly or through a computed constant such as `x0 = a*b`) a
   calibrated parameter, a constant params_to_change gives a value in
@@ -43,8 +47,8 @@ next release; add to that section as you land a change.
   state's start**, on any backend, also when the state is calibrated in a group or a modifier
   with constants. It did on every backend but CVODE_myokit (on CVODE_libopencor, for some
   states). On
-  casadi_python a state set by `set_param_vals` starts every later experiment there, until a
-  later call sets a constant it starts from, or `reset_and_clear` returns it to the model's
+  casadi_python a state set by `set_param_vals` starts every later experiment there, until
+  `reset_and_clear` returns it to the model's
   start or the offline warm-up's end. Redo calibrations, sensitivity and identifiability
   analyses that calibrate a state: on casadi_python any state, on other backends but
   CVODE_myokit a state whose start a params_to_change constant sets (#1151).

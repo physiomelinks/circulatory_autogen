@@ -46,8 +46,7 @@ class SimulationHelper(ExperimentTimeMixin):
         }
         self._load_model()
         # states set directly (index -> value): every experiment starts them there, also after
-        # an offline warm-up, until a later call sets a constant they start from, or
-        # reset_and_clear
+        # an offline warm-up or when a constant is set, until reset_and_clear (as on Myokit)
         self._state_overrides = {}
         self._init_state()
         self.update_times(dt, 0.0, sim_time, pre_time)
@@ -107,8 +106,6 @@ class SimulationHelper(ExperimentTimeMixin):
                 self.states[idx] = val
                 if hasattr(self, "default_state_inits"):
                     self.default_state_inits[idx] = val
-                if idx in self._state_overrides:
-                    self._state_overrides[idx] = val
 
     def _store_constants_defaults(self):
         self.default_constants = [self.variables[i] for i in self.constant_indices]
@@ -203,7 +200,6 @@ class SimulationHelper(ExperimentTimeMixin):
                     f"given: {', '.join(offenders)}. change_states=False exists for mid-protocol "
                     "updates that must preserve the evolved state.")
         set_states = set()  # states named directly: not refreshed from computed constants
-        moved = set()  # states started from a constant set here
         for idx, name_or_list in enumerate(param_names):
             vals = param_vals[idx]
 
@@ -238,14 +234,13 @@ class SimulationHelper(ExperimentTimeMixin):
                 elif kind == "var":
                     self.variables[idx_res] = val
                     if change_states:
-                        moved |= self._set_states_initialised_by(idx_res, val,
-                                                                 keep_states=set_states)
+                        self._set_states_initialised_by(
+                            idx_res, val, keep_states=set_states | self._state_overrides.keys())
                 else:
                     raise ValueError(f"parameter name {name} not found in states or variables")
         if change_states:
-            self._compute_computed_constants_and_states(keep_states=set_states)
-            for idx in moved & self._state_overrides.keys():
-                self._state_overrides[idx] = self.states[idx]
+            self._compute_computed_constants_and_states(
+                keep_states=set_states | self._state_overrides.keys())
         else:
             self.model.compute_computed_constants(self.variables)
 

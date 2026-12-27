@@ -322,8 +322,7 @@ class SimulationHelper(ExperimentTimeMixin):
         self.loaded_states = list(self.states)  # never rewritten, unlike default_state_inits
         self.default_state_inits = list(self.states)
         # states set directly (index -> value): every experiment starts them there, also after
-        # an offline warm-up, until a later call sets a constant they start from, or
-        # reset_and_clear
+        # an offline warm-up or when a constant is set, until reset_and_clear (as on Myokit)
         self._state_overrides = {}
 
     def _store_variable_defaults(self):
@@ -605,20 +604,17 @@ class SimulationHelper(ExperimentTimeMixin):
                     self.variables[self._var_idx_to_const_pos(idx_res)] = val
                     self.variables_model[idx_res] = val
                     if change_states:
-                        moved |= self._set_states_initialised_by(idx_res, val,
-                                                                 keep_states=set_states)
+                        moved |= self._set_states_initialised_by(
+                            idx_res, val, keep_states=set_states | self._state_overrides.keys())
                 else:
                     raise ValueError(f"parameter name {name} not found in states or variables")
         if change_states:
             # states computed from constants follow them, except those named in this call
+            keep = set_states | self._state_overrides.keys()
             for idx, val in computed_initial_states(self.model, self.variables_model).items():
-                if idx not in set_states:
+                if idx not in keep:
                     self.states[idx] = val
                     self.default_state_inits[idx] = val
-                    if idx in self._state_overrides:
-                        self._state_overrides[idx] = val
-            for idx in moved & self._state_overrides.keys():
-                self._state_overrides[idx] = self.states[idx]
             # The cost graph is evaluated at one set of states for every experiment, so a state
             # named here enters this experiment's start as a number. One started from a constant
             # set here starts at the constant's symbol, also after an offline warm-up: run()

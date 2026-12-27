@@ -2,7 +2,7 @@
 
 The decay model of test_params_to_change_null (dx/dt = u - 2 k x, y = a x) with its state x and
 k calibrated. The data are the closed-form means of y, so the cost is 0 only at the x the data
-were made with.
+were made with. In ``COMPUTED_START`` x starts at the computed constant x0 = c d (= 2).
 """
 import contextlib
 import io
@@ -10,9 +10,21 @@ import io
 import numpy as np
 import pytest
 
-from test_params_to_change_null import MODEL_TYPE, _cost, _engine, _skip_unless_available
+from test_params_to_change_null import (CELLML, MODEL_TYPE, SOLVER_INFO, _cost, _engine, _model,
+                                        _skip_unless_available)
 
 pytestmark = [pytest.mark.integration]
+
+M = 'http://www.w3.org/1998/Math/MathML'
+COMPUTED_START = CELLML.replace(
+    '<variable name="x" units="dimensionless" initial_value="2"/>',
+    '<variable name="c" units="dimensionless" initial_value="1"/>'
+    '<variable name="d" units="dimensionless" initial_value="2"/>'
+    '<variable name="x0" units="dimensionless"/>'
+    '<variable name="x" units="dimensionless" initial_value="x0"/>').replace(
+    f'<math xmlns="{M}">',
+    f'<math xmlns="{M}"><apply><eq/><ci>x0</ci><apply><times/><ci>c</ci><ci>d</ci></apply></apply>')
+assert COMPUTED_START.count('x0') == 3
 
 SIM_TIMES = [[1.0], [1.5]]  # two experiments: each starts x again
 PARAMS = [{'targets': [f'tank/{c}'], 'min': 0.05, 'max': 5, 'name_for_plotting': c,
@@ -20,9 +32,11 @@ PARAMS = [{'targets': [f'tank/{c}'], 'min': 0.05, 'max': 5, 'name_for_plotting':
 
 
 def closed_form_means(x0, k, u=1.0, sim_times=SIM_TIMES):
+    """``u`` is one value, or one per experiment."""
+    us = np.broadcast_to(u, len(sim_times))
     t = {T: np.linspace(0, T, int(round(T / 0.01)) + 1) for (T,) in sim_times}
-    return {(e, 0): float((u / (2 * k) + (x0 - u / (2 * k)) * np.exp(-2 * k * t[T])).mean())
-            for e, (T,) in enumerate(sim_times)}
+    return {(e, 0): float((ue / (2 * k) + (x0 - ue / (2 * k)) * np.exp(-2 * k * t[T])).mean())
+            for e, ((T,), ue) in enumerate(zip(sim_times, us))}
 
 
 @pytest.mark.parametrize('backend', list(MODEL_TYPE))
@@ -34,6 +48,53 @@ def test_a_calibrated_state_starts_at_its_calibrated_value(backend, tmp_path):
     assert _cost(engine, truth) < 1e-4
     assert _cost(engine, [2.0, 0.7]) > 1  # 2 is x's CellML value
     assert _cost(engine, truth) < 1e-4
+
+
+@pytest.mark.parametrize('backend', list(MODEL_TYPE))
+def test_a_calibrated_computed_start_beside_a_protocol_constant(backend, tmp_path):
+    """x starts at x0 = c d; experiment 0 gives u its own value in its first sub-experiment.
+    The calibrated x still starts there, in both experiments."""
+    _skip_unless_available(backend)
+    truth = np.array([3.0, 0.7])
+    engine = _engine(tmp_path, backend, ptc={'tank/u': [[4.0], [None]]}, sim_times=SIM_TIMES,
+                     values=closed_form_means(*truth, u=[4.0, 1.0]), params=PARAMS,
+                     cellml_text=COMPUTED_START)
+    assert _cost(engine, truth) < 1e-4
+    assert _cost(engine, [2.0, 0.7]) > 1
+
+
+@pytest.mark.parametrize('backend', list(MODEL_TYPE))
+def test_a_state_set_keeps_its_value_when_constants_are_set(backend, tmp_path):
+    """As on CVODE_myokit: a state set by set_param_vals starts every later run there when
+    another constant is set, also one its start reads (c in x0 = c d), until reset_and_clear."""
+    _skip_unless_available(backend)
+    from libcuflynx.solver_wrappers import get_simulation_helper
+    model_type = MODEL_TYPE[backend]
+    with contextlib.redirect_stdout(io.StringIO()):
+        helper = get_simulation_helper(
+            model_path=_model(str(tmp_path), model_type, COMPUTED_START), model_type=model_type,
+            solver=backend, dt=0.01, sim_time=1.0, pre_time=0.0,
+            solver_info=dict(SOLVER_INFO[backend], solver=backend))
+
+    def start():
+        helper.update_times(0.01, 0.0, 1.0, 0.0)
+        with contextlib.redirect_stdout(io.StringIO()):
+            assert helper.run() is not False
+        return float(np.ravel(helper.get_results(['tank/x'], flatten=True)[0])[0])
+
+    helper.set_param_vals(['tank/x'], [5.0])
+    helper.reset_states()
+    assert start() == pytest.approx(5.0)
+    for name, value in (('tank/u', 1.5), ('tank/c', 3.0)):
+        helper.reset_states()
+        helper.set_param_vals([name], [value])
+        assert start() == pytest.approx(5.0), name
+        helper.reset_states()
+        assert start() == pytest.approx(5.0), name
+    helper.reset_and_clear()
+    helper.set_param_vals(['tank/c'], [3.0])
+    helper.reset_states()
+    assert start() == pytest.approx(6.0)
 
 
 def test_the_aadc_gradient_refuses_a_calibrated_state(tmp_path):

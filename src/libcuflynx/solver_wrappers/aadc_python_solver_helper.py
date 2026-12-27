@@ -158,8 +158,7 @@ class SimulationHelper(ExperimentTimeMixin):
         self.solver_info = solver_info or {}
         self._load_model()
         # states set directly (index -> value): every experiment starts them there, also after
-        # an offline warm-up, until a later call sets a constant they start from, or
-        # reset_and_clear
+        # an offline warm-up or when a constant is set, until reset_and_clear (as on Myokit)
         self._state_overrides = {}
         self.update_times(dt, 0.0, sim_time, pre_time)
         self._init_state()
@@ -377,16 +376,16 @@ class SimulationHelper(ExperimentTimeMixin):
                     set_vars.add(idx_res)
                     self.variables[self._var_idx_to_const_pos(idx_res)] = val
                     state_idx = self.init_state_index(idx_res) if change_states else None
-                    if state_idx is not None and state_idx not in named_states:
+                    if (state_idx is not None and state_idx not in named_states
+                            and state_idx not in self._state_overrides):
                         self.states[state_idx] = val
                         self.default_state_inits[state_idx] = val
                         set_states.add(state_idx)
-                        if state_idx in self._state_overrides:
-                            self._state_overrides[state_idx] = val
                 else:
                     raise ValueError(f"parameter name {name} not found")
         self._refresh_computed_constants(keep_vars=set_vars,
-                                         keep_states=set_states if change_states else None)
+                                         keep_states=(set_states | self._state_overrides.keys()
+                                                      if change_states else None))
 
     def init_state_index(self, var_idx):
         """The state a ``<state>_init`` constant initialises, or None.
@@ -450,8 +449,6 @@ class SimulationHelper(ExperimentTimeMixin):
                 if idx not in keep_states:
                     self.states[idx] = val
                     self.default_state_inits[idx] = val
-                    if idx in self._state_overrides:
-                        self._state_overrides[idx] = val
 
     # ---- ODE integration ----
     def _integrate_implicit_euler_ift(self, states, variables_all, total_steps, dt):
