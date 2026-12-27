@@ -62,6 +62,10 @@ import hashlib
 import re
 import os
 
+# _init_chain_rule_targets: the constant reaches an initial value in a way the chain rule cannot
+# take, so it falls back to finite differences.
+_FD = object()
+
 
 def compile_simulation(*args, **kwargs):
     """``myokit.Simulation(*args, **kwargs)``, leaving the root logger as it found it.
@@ -1678,6 +1682,7 @@ class SimulationHelper(ExperimentTimeMixin):
 
         cand_specs = []
         cand_names = []
+        forced_fd_names = []         # reach an initial value in a way the chain rule cannot take
         indep_state_qnames = set()
         chain_rule_map = {}          # param name -> [(state_qname, d(init_state)/d(param)), ...]
         chain_state_qnames = []      # extra init(state) independents needed by the chain rule
@@ -1691,10 +1696,12 @@ class SimulationHelper(ExperimentTimeMixin):
                 continue
             # A constant: use it directly unless it feeds a state initial value, in which case
             # route it through the chain rule.
-            targets = self._init_chain_rule_targets(qname, calib_qnames)
+            targets = self._init_chain_rule_targets(qname, calib_qnames, set(dep_qnames))
             if targets is None:
                 cand_specs.append(qname)
                 cand_names.append(name)
+            elif targets is _FD:
+                forced_fd_names.append(name)
             else:
                 chain_rule_map[name] = targets
                 for state_qname, _ in targets:
@@ -1708,6 +1715,7 @@ class SimulationHelper(ExperimentTimeMixin):
 
         eligible_specs, eligible_names, ineligible_names = self._classify_fsa_independents(
             dep_specs, cand_specs, cand_names)
+        ineligible_names = ineligible_names + forced_fd_names
 
         # The init(state) columns the chain rule needs, deduplicated against any state that is
         # already a direct independent (a directly-calibrated state reuses its own column).
@@ -1780,49 +1788,58 @@ class SimulationHelper(ExperimentTimeMixin):
                 ineligible_names.append(name)
         return eligible_specs, eligible_names, ineligible_names
 
-    def _init_chain_rule_targets(self, const_qname, calib_qnames):
-        """Chain-rule targets for a constant that feeds state initial-value expressions.
+    def _init_chain_rule_targets(self, const_qname, calib_qnames, dep_qnames):
+        """How the FSA differentiates a constant that may reach state initial values.
 
-        Returns ``[(state_qname, d(init_state)/d(const)), ...]`` if the constant ``const_qname``
-        can be differentiated through state initial values instead of being a direct CVODES
-        independent, or ``None`` if it should be handled the usual way (direct independent, or
-        FD fallback if Myokit then refuses it).
-
-        Chain-rule handling is used only when it is *exact*:
-          * the constant appears in at least one state's initial-value expression, and
-          * it does not appear in any dynamic equation (``refs_by()`` is empty) -- otherwise the
-            gradient has a component through the dynamics that ``init(state)`` sensitivities do
-            not capture, so we must keep the full-cost FD, and
-          * every ``d(init_state)/d(const)`` is a compile-time constant, i.e. its expression does
-            not reference another calibration parameter (if it did, the factor would vary with
-            those params and a value captured now would go stale between gradient evaluations).
-        Any expression Myokit cannot differentiate/evaluate here drops the constant back to the
-        normal path rather than risk a wrong number.
+        Returns ``None`` when ``const_qname`` reaches no state's initial value, at any depth: it is
+        a direct CVODES independent (or falls back to finite differences if Myokit refuses it).
+        Returns ``[(state_qname, d(init_state)/d(const)), ...]`` when the chain rule
+        d(obs)/d(const) = sum_s d(obs)/d(init s) * d(init s)/d(const) is exact: the constant
+        reaches initial values, directly or through equations, and neither the dynamics nor a
+        dependent uses it (no state or dependent among the variables whose equations reach it).
+        A state that is itself calibrated is set directly, so its initial value is not used:
+        its factor is 0. Returns ``_FD`` when the constant reaches an initial value but the
+        chain rule cannot take it (also used in the dynamics or by a dependent, a factor that
+        depends on another calibrated parameter, or an expression Myokit cannot differentiate):
+        Myokit would accept it as an independent and silently drop the initial-value term, so
+        it falls back to finite differences.
         """
         try:
             const_var = self.model.get(const_qname)
         except Exception:
             return None
-        # Used in the dynamics as well as an initial value -> chain rule would be incomplete.
-        if list(const_var.refs_by()):
-            return None
         const_name = myokit.Name(const_var)
         targets = []
-        for state in self.model.states():
-            init_expr = state.initial_value()
-            if init_expr is None:
-                continue
-            if not any(ref.var().qname() == const_qname for ref in init_expr.references()):
-                continue
-            try:
-                deriv = init_expr.diff(const_name)
+        try:
+            for state in self.model.states():
+                init_expr = state.initial_value()
+                if init_expr is None:
+                    continue
+                # every variable but the calibrated ones replaced by its equation
+                expanded = init_expr.clone(expand=True, retain=[self.model.get(q) for q in calib_qnames])
+                if not any(ref.var().qname() == const_qname for ref in expanded.references()):
+                    continue
+                if state.qname() in calib_qnames:
+                    targets.append((state.qname(), 0.0))
+                    continue
+                deriv = expanded.diff(const_name)
                 # A derivative that depends on another calibration param is not a fixed factor.
                 if any(ref.var().qname() in calib_qnames for ref in deriv.references()):
-                    return None
+                    return _FD
                 targets.append((state.qname(), float(deriv.eval())))
-            except Exception:
-                return None
-        return targets or None
+        except Exception:
+            return _FD
+        if not targets:
+            return None
+        users, todo = set(), [const_var]
+        while todo:
+            for user in todo.pop().refs_by():
+                if user.qname() not in users:
+                    users.add(user.qname())
+                    todo.append(user)
+        if any(self.model.get(u).is_state() for u in users) or users & dep_qnames:
+            return _FD
+        return targets
 
     def get_fsa_ineligible_params(self):
         """Framework names of AD params that fall back to finite differences (or None)."""

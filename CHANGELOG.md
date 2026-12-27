@@ -7,6 +7,15 @@ next release; add to that section as you land a change.
 
 ### Results that change
 
+- **CVODE_myokit's FSA gradient for a parameter in a state's initial value** matches finite
+  differences. A calibrated state that a calibrated parameter also starts (a group `[x, x0]`, or
+  `x` and `x0` as separate entries) no longer adds `x0`'s term through `x`'s initial value, which
+  setting `x` overrides: the cost gradient was twice the true one for the group and nonzero for
+  `x0`. Local sensitivity no longer reads 0 for a parameter the FSA cannot take (such as one
+  in the dynamics as well as an initial value): it takes it by finite differences, as the cost
+  gradient does. A parameter that reaches an initial value through equations (`x` starts at
+  `y = 2 x0`) is taken by the chain rule.
+
 - **Figures spread a recorded series over the whole sub-experiment**, not at its own sample
   times, when the data covered less or more than the run. A shorter recording was stretched: a
   280 ms recording in a 305 ms run ended 9 % late, so a good fit looked mistimed. A longer one was
