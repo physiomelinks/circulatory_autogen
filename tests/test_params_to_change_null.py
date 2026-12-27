@@ -395,15 +395,18 @@ def test_reset_and_clear_after_a_warm_up_restores_the_parameter_and_keeps_the_wa
 
 
 @pytest.mark.parametrize('backend', ['CVODE_myokit', 'CVODE_libopencor'])
-def test_a_factor_on_a_state_after_a_warm_up_scales_the_warm_start_run_after_run(
+def test_a_factor_on_a_state_after_a_warm_up_scales_its_loaded_value_run_after_run(
         backend, tmp_path):
-    """A relative factor on a state multiplies the start the run uses, the warm-up's end state,
-    in every run: reset_and_clear reports the warm start as the state's initial value (#1091)."""
+    """A relative factor on a state multiplies its value as loaded, not the warm-up's end state
+    (#1084), in every run; the other states start warm, and reset_and_clear still reports the
+    warm start as the state's initial value (#1091)."""
     _skip_unless_available(backend)
     engine = _engine(tmp_path, backend, ptc={}, sim_times=[[1.0]], values={(0, 0): 1.0})
     helper = engine.sim_helper
     helper.run_offline_pre_and_set_default_state(3.0)
     warm_x = helper.get_init_param_vals(['tank/x'])[0]
+    loaded_x = helper.get_default_param_vals(['tank/x'])[0]
+    assert loaded_x != pytest.approx(warm_x, rel=1e-3)
 
     def doubled_x_mean():
         with contextlib.redirect_stdout(io.StringIO()):
@@ -412,7 +415,7 @@ def test_a_factor_on_a_state_after_a_warm_up_scales_the_warm_start_run_after_run
         return float(np.mean(y[0]))
 
     with contextlib.redirect_stdout(io.StringIO()):
-        absolute = helper.modify_params_and_run_and_get_results(['tank/x'], [2 * warm_x],
+        absolute = helper.modify_params_and_run_and_get_results(['tank/x'], [2 * loaded_x],
                                                                 ['tank/y'], absolute=True)
     assert doubled_x_mean() == pytest.approx(float(np.mean(absolute[0])), rel=1e-6)
     assert doubled_x_mean() == pytest.approx(float(np.mean(absolute[0])), rel=1e-6)
