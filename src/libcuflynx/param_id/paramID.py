@@ -2201,18 +2201,24 @@ def observable_base_label(obs_info, obs_idx):
 
 
 def observable_labels(obs_info):
-    """One disambiguated label per data_item, in obs_info order. See ``_observable_label``."""
-    bases = [observable_base_label(obs_info, idx) for idx in range(obs_info["num_obs"])]
-    counts = {}
-    for base in bases:
-        counts[base] = counts.get(base, 0) + 1
-    labels = []
-    for idx, base in enumerate(bases):
-        if counts[base] == 1:
-            labels.append(base)
-        else:
-            labels.append(f'{base} [exp {obs_info["experiment_idxs"][idx]}, '
-                          f'sub {obs_info["subexperiment_idxs"][idx]}]')
+    """One unique label per data_item, in obs_info order: the row keys of the local-sensitivity
+    matrices (the keys of ``get_observable_sensitivities``). Each is ``item_name_for_plotting``;
+    a label that repeats gets `` [exp <e>, sub <s>]``, one that still repeats its operation
+    (`` [max]``), and one that repeats even then its ``data_item_name``, which is unique. Only
+    when needed, so every label that was unique keeps its spelling."""
+    labels = [observable_base_label(obs_info, idx) for idx in range(obs_info["num_obs"])]
+    ops = obs_info.get("operations") or []
+    names = obs_item_names(obs_info)
+    suffixes = (
+        lambda i: f'exp {obs_info["experiment_idxs"][i]}, sub {obs_info["subexperiment_idxs"][i]}',
+        lambda i: ops[i] if i < len(ops) and ops[i] else None,
+        lambda i: names[i] if i < len(names) else None)
+    for suffix in suffixes:
+        counts = {}
+        for label in labels:
+            counts[label] = counts.get(label, 0) + 1
+        labels = [f'{label} [{suffix(i)}]' if counts[label] > 1 and suffix(i) else label
+                  for i, label in enumerate(labels)]
     return labels
 
 
@@ -2941,6 +2947,9 @@ class ParamID():
             print('simulation failed with params...')
             print(param_vals)
             return np.inf, [], []
+        # where each segment's samples are, for _align_series_to_ground_truth
+        self._segment_sample_times = {**getattr(self, '_segment_sample_times', {}),
+                                      **self._protocol_executor.segment_times}
 
         # Rebuild flat operands_outputs_list indexed by cumulative subexp_count,
         # preserving None entries for skipped experiments (needed by downstream callers).
@@ -3338,8 +3347,9 @@ class ParamID():
 
         obs_dt = self.obs_info["obs_dt"][series_idx]
         num_sim = series_obj.size1() if is_casadi else series_obj.shape[0]
+        t_sim = ParamID._series_sample_times(self, series_idx, num_sim)
 
-        if obs_dt == self.dt:
+        if obs_dt == self.dt and t_sim is None:
             min_len_series = min(ground_truth.shape[0], num_sim)
             return (series_obj[:min_len_series], ground_truth[:min_len_series],
                     std[:min_len_series])
@@ -3349,11 +3359,13 @@ class ParamID():
                 f'cannot interpolate series observable {series_idx}: the simulation produced '
                 f'{num_sim} sample(s).')
 
-        # Sample k of a series is at time k*dt, so the grids are built with arange. (Note
-        # linspace(0, n*dt, n) has a spacing of n*dt/(n-1), not dt, which stretches the two grids
-        # by different factors and drifts them apart over a long simulation.)
-        t_sim = np.arange(num_sim) * self.dt
+        # Observation k is at k*obs_dt. (Note linspace(0, n*dt, n) has a spacing of n*dt/(n-1),
+        # not dt, which stretches the two grids by different factors and drifts them apart over
+        # a long simulation.)
         t_obs = np.arange(ground_truth.shape[0]) * obs_dt
+        uniform = t_sim is None
+        if uniform:
+            t_sim = np.arange(num_sim) * self.dt
 
         # Only compare where the simulation actually reaches: past its end there is nothing to
         # interpolate between, and clamping to the final value would invent a flat tail.
@@ -3366,8 +3378,12 @@ class ParamID():
 
         # Each observation time sits between simulation samples lower and lower+1, a fraction
         # `frac` of the way along; interpolated[k] = (1-frac)*sim[lower] + frac*sim[lower+1].
-        lower = np.clip(np.floor(t_obs / self.dt).astype(int), 0, num_sim - 2)
-        frac = (t_obs - lower * self.dt) / self.dt
+        if uniform:
+            lower = np.clip(np.floor(t_obs / self.dt).astype(int), 0, num_sim - 2)
+            frac = (t_obs - lower * self.dt) / self.dt
+        else:
+            lower = np.clip(np.searchsorted(t_sim, t_obs, side='right') - 1, 0, num_sim - 2)
+            frac = (t_obs - t_sim[lower]) / (t_sim[lower + 1] - t_sim[lower])
 
         if is_casadi:
             # gathers, so every entry of the symbolic series is preserved and differentiable
@@ -3378,6 +3394,27 @@ class ParamID():
             series_entry = (1.0 - frac) * series_obj[lower] + frac * series_obj[lower + 1]
 
         return series_entry, ground_truth[:num_in_range], std[:num_in_range]
+
+    def _series_sample_times(self, series_idx, num_sim):
+        """The times of a series' ``num_sim`` samples from the start of its sub-experiment, as
+        the solver's last run placed them; None when they are k*dt or not known.
+
+        A solver spans a segment that dt does not divide in its own way: CVODE_myokit, the
+        CasADi helper, the batched C solver and libOpenCOR place their samples sim_time/steps
+        apart, AADC places them dt apart (#1136). The cost reads the times the run recorded
+        (ProtocolExecutor.segment_times) rather than assuming either.
+        """
+        times = getattr(self, '_segment_sample_times', None)
+        if not times:
+            return None
+        obs_idx = self.obs_info['series_idx_to_obs_idx'][series_idx]
+        t = times.get((self.obs_info['experiment_idxs'][obs_idx],
+                       self.obs_info['subexperiment_idxs'][obs_idx]))
+        if t is None or len(t) != num_sim:
+            return None
+        t = np.asarray(t, dtype=float)
+        k_dt = np.arange(num_sim) * self.dt
+        return None if np.allclose(t, k_dt, rtol=0, atol=1e-9 * self.dt) else t
 
     def _cost_kwargs_for(self, obs_idx):
         """The data_item's ``cost_kwargs`` for observable ``obs_idx`` (issue #84).
@@ -4223,44 +4260,15 @@ A caller that steps through the segments in order does so inside
         else:
             raise ValueError(f"Gradient not available for model_type={self.model_type}")
 
-    def _observable_base_label(self, obs_idx):
-        return observable_base_label(self.obs_info, obs_idx)
-
-    def _ambiguous_observable_labels(self):
-        """Base labels shared by more than one observable. Computed once per obs_info."""
-        obs_info = self.obs_info
-        cached = getattr(self, '_ambiguous_labels_cache', None)
-        if cached is not None and cached[0] is obs_info:
-            return cached[1]
-        counts = {}
-        for II in range(obs_info["num_obs"]):
-            base = self._observable_base_label(II)
-            counts[base] = counts.get(base, 0) + 1
-        ambiguous = {base for base, n in counts.items() if n > 1}
-        self._ambiguous_labels_cache = (obs_info, ambiguous)
-        return ambiguous
-
     def _observable_label(self, obs_idx):
-        """Human-readable, disambiguating label for observable ``obs_idx`` (used as the row key
-        of the local-sensitivity matrices). item_names_for_plotting can repeat across observables that
-        share a variable but differ by operation (e.g. mean vs max of the same trace), so the
-        operation and operand are folded in.
-
-        The experiment and sub-experiment are folded in too, but only when even that repeats.
-        A data_item names both, and two experiments measuring the same feature of the same
-        variable is an ordinary obs_data -- SN_simple has exactly that. These labels are the
-        keys of the dict get_observable_sensitivities returns, so without this the two share
-        one key and the second silently overwrites the first: one experiment's local
-        sensitivity reported for both, with nothing to show anything was lost.
-
-        Only when needed, so every unambiguous label -- all of them in a single-experiment
-        study -- keeps the spelling it already had."""
-        base = self._observable_base_label(obs_idx)
-        if base not in self._ambiguous_observable_labels():
-            return base
-        exp = self.obs_info["experiment_idxs"][obs_idx]
-        sub = self.obs_info["subexperiment_idxs"][obs_idx]
-        return f"{base} [exp {exp}, sub {sub}]"
+        """The label of observable ``obs_idx`` (``observable_labels``), unique among the
+        data_items, so no two share a key of the dict get_observable_sensitivities returns.
+        Computed once per obs_info."""
+        obs_info = self.obs_info
+        cached = getattr(self, '_observable_labels_cache', None)
+        if cached is None or cached[0] is not obs_info:
+            cached = self._observable_labels_cache = (obs_info, observable_labels(obs_info))
+        return cached[1][obs_idx]
 
     def get_observable_sensitivities(self, param_vals, gradient_method=None, fd_rel_step=None):
         """d(observable feature)/d(param) for the scalar observables -- the backend-agnostic

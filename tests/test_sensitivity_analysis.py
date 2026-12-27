@@ -775,3 +775,92 @@ def test_sobol_scales_a_modifier_parameter_from_its_model_value(
     assert not np.allclose(scaled[0], scaled[1])
     np.testing.assert_allclose(scaled, expected, rtol=1e-8)
     np.testing.assert_allclose(again, expected, rtol=1e-8)
+
+
+def _local_sa(tmp_path, cellml, replace, params, operand):
+    """Local SA on a derivations test model (with ``replace`` applied to its text) for the
+    params_for_id entries ``params``, observing max(``operand``)."""
+    from libcuflynx.sensitivity_analysis.sensitivityAnalysis import SensitivityAnalysis
+    src = os.path.join(os.path.dirname(__file__), 'test_inputs', 'derivations', 'derivations',
+                       cellml)
+    model = open(src).read()
+    for old, new in replace:
+        assert old in model
+        model = model.replace(old, new)
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    model_path = str(tmp_path / 'm.cellml')
+    open(model_path, 'w').write(model)
+    obs_path, params_path = str(tmp_path / 'obs.json'), str(tmp_path / 'params.json')
+    json.dump({'protocol_info': {'pre_times': [0.0], 'sim_times': [[1.0]],
+                                 'params_to_change': {}},
+               'data_items': [{'data_item_name': 'y', 'data_type': 'constant',
+                               'operation': 'max', 'operands': [operand],
+                               'unit': 'dimensionless', 'weight': 1.0, 'value': 3.0,
+                               'std': 0.1, 'experiment_idx': 0, 'subexperiment_idx': 0}]},
+              open(obs_path, 'w'))
+    json.dump({'version': 1, 'params': params}, open(params_path, 'w'))
+    solver_info = {'solver': 'CVODE_myokit'}
+    sa = SensitivityAnalysis(model_path, 'cellml', 'm',
+                             {'method': 'local', 'output_dir': str(tmp_path / 'sa')},
+                             solver_info=solver_info, dt=0.1, param_id_obs_path=obs_path,
+                             params_for_id_path=params_path)
+    # the config the local engine is built from (init_from_dict sets it from a full config)
+    sa._inp_data_dict = dict(
+        model_path=model_path, model_type='cellml', file_name_prefix='m', file_prefix='m',
+        param_id_method='CMA-ES', solver_info=solver_info, dt=0.1, param_id_obs_path=obs_path,
+        params_for_id_path=params_path, param_id_output_dir=str(tmp_path),
+        resources_dir=str(tmp_path), DEBUG=False, optimiser_options={})
+    return sa.run_local_sensitivity()['absolute']
+
+
+_Q = '<variable name="Q" units="dimensionless"/>'
+_Q_STORED = [(_Q, '<variable name="Q" units="dimensionless" initial_value="4"/>')]
+
+
+@pytest.mark.parametrize("q_in_cellml", [True, False])
+def test_local_sa_refuses_a_parameter_with_no_value_in_the_cellml(tmp_path, q_in_cellml):
+    """#1145: R = P/Q with Q analysed. Local SA is taken at the model's values: with Q = 4 in the
+    CellML, d max(R)/dQ = -P/Q^2 = -0.75; with Q unset it refuses, naming Q, instead of running
+    at Q = 0 and failing to evaluate R."""
+    from libcuflynx.errors import CAInputError
+    run = lambda: _local_sa(tmp_path, 'state_undefined_input.cellml',
+                            _Q_STORED if q_in_cellml else [],
+                            [{'targets': ['c/Q'], 'min': 1.0, 'max': 10.0}], 'c/R')
+    if q_in_cellml:
+        assert run()[0][0] == pytest.approx(-0.75, rel=1e-4)
+    else:
+        with pytest.raises(CAInputError, match=r"c/Q \(uses c/Q\)"):
+            run()
+
+
+def test_local_sa_group_needs_a_value_only_at_its_first_member(tmp_path):
+    """Every member of a group starts at its first member's value: [P, Q] with Q unset runs as
+    with Q stored (both at P = 12); [Q, P] with Q unset is refused."""
+    from libcuflynx.errors import CAInputError
+    group = lambda first, second: [{'targets': [first, second], 'min': 1.0, 'max': 20.0}]
+    stored = _local_sa(tmp_path / 's', 'state_undefined_input.cellml', _Q_STORED,
+                       group('c/P', 'c/Q'), 'c/R')
+    unset = _local_sa(tmp_path / 'u', 'state_undefined_input.cellml', [],
+                      group('c/P', 'c/Q'), 'c/R')
+    np.testing.assert_allclose(unset, stored, rtol=1e-10)
+    with pytest.raises(CAInputError, match=r"c/Q \(uses c/Q\)"):
+        _local_sa(tmp_path / 'r', 'state_undefined_input.cellml', [], group('c/Q', 'c/P'),
+                  'c/R')
+
+
+@pytest.mark.parametrize("cellml, uses", [
+    ('state_initial_value_undefined.cellml', 'c/x0'),
+    ('state_initial_value_undefined_through_y.cellml', 'c/x0'),
+])
+def test_local_sa_refuses_a_state_whose_initial_value_has_no_value(tmp_path, cellml, uses):
+    """x with initial_value x0 (directly, or through y = 2 x0) and x0 unset: analysing x would
+    start it at 0, so local SA refuses, naming x and x0. With x0 = 2 stored, d max(x)/dx = 1
+    (x decays from its start, so its max is the start)."""
+    from libcuflynx.errors import CAInputError
+    params = [{'targets': ['c/x'], 'min': 1.0, 'max': 3.0}]
+    with pytest.raises(CAInputError, match=rf"c/x \(uses {uses}\)"):
+        _local_sa(tmp_path / 'u', cellml, [], params, 'c/x')
+    x0 = '<variable name="x0" units="dimensionless" interface="public"/>'
+    stored = _local_sa(tmp_path / 's', cellml,
+                       [(x0, x0.replace('/>', ' initial_value="2"/>'))], params, 'c/x')
+    assert stored[0][0] == pytest.approx(1.0, rel=1e-4)

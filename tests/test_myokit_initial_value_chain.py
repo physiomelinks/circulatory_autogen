@@ -47,3 +47,26 @@ def test_fsa_with_only_initial_value_constants_leaves_them_to_finite_differences
     t, x = _x(helper)
     np.testing.assert_allclose(x, 20.0 * np.exp(-K * t), rtol=1e-6)
     assert helper.get_sensitivities(['main/x'], ['main/a', 'main/log10_b']) == {'main/x': {}}
+
+
+@pytest.mark.unit
+def test_a_segment_shorter_than_dt_is_integrated(resources_dir):
+    """#1128: segments of 1.0, 0.1 and 0.3 s at dt 0.25. The 0.1 s one logs only its start, and
+    the next segment started from that start instead of its end (x 5 % high). Every segment now
+    follows x0 exp(-k t), and the FSA sensitivity carried across it gives dx/dk = -t x."""
+    helper = get_simulation_helper(
+        model_path=os.path.join(resources_dir, 'initial_value_chain.cellml'),
+        solver='CVODE_myokit', model_type='cellml_only', dt=0.25, sim_time=1.0,
+        solver_info={'solver': 'CVODE_myokit', 'rtol': 1e-9, 'atol': 1e-12})
+    helper.enable_fsa(['main/x'], ['main/k'])
+    helper.reset_states()
+    x0 = None
+    for start, sim_time in [(0.0, 1.0), (1.0, 0.1), (1.1, 0.3)]:
+        helper.update_times(0.25, start, sim_time, 0.0)
+        assert helper.run()
+        t, x = _x(helper)
+        x0 = x[0] if x0 is None else x0
+        np.testing.assert_allclose(x, x0 * np.exp(-K * t), rtol=1e-6)
+    np.testing.assert_allclose(t, [1.1, 1.4])
+    dx_dk = np.asarray(helper.get_sensitivities(['main/x'], ['main/k'])['main/x']['main/k'])
+    np.testing.assert_allclose(dx_dk.ravel(), -t * x, rtol=1e-5)

@@ -2315,6 +2315,277 @@ def test_myokit_runs_a_model_with_no_variable_of_integration():
         assert "environment" not in f.read(), "the model file must not be changed"
 
 
+def _derivation_model_helper(name, sim_time=0.4):
+    cellml_path = os.path.join(os.path.dirname(__file__), "test_inputs", "derivations",
+                               "derivations", f"{name}.cellml")
+    return get_simulation_helper(model_path=cellml_path, model_type="cellml",
+                                 solver="CVODE_myokit", dt=0.1, sim_time=sim_time)
+
+
+@pytest.mark.solver
+@pytest.mark.parametrize("name, unset, user", [
+    ("algebraic_undefined_input", "c.Q", "c.R"),
+    ("state_undefined_input", "c.Q", "c.R"),
+    # no state: an unset input in seconds is not time unless it is named t or time
+    ("seconds_input_undefined", "c.T", "c.R"),
+    ("seconds_input_undefined_and_used_time", "c.T", "c.R"),
+    # a state's initial_value naming an unset variable is a use
+    ("state_initial_value_undefined", "c.x0", "c.x"),
+    # connected with a unit conversion: only the end with no value is named
+    ("connected_input_undefined_unit_conversion", "p.Q", "c.Q"),
+])
+def test_myokit_refuses_to_run_a_used_variable_with_no_value(name, unset, user):
+    """A variable with no initial_value and no equation that the model uses: Myokit's importer
+    only warns, and runs it as 0, or as time in a model with no state. CVODE_myokit refuses the
+    run, naming that variable (not the model's time) and what uses it."""
+    from libcuflynx.errors import CAInputError
+    sim = _derivation_model_helper(name)
+    with pytest.raises(CAInputError, match=rf"no value.*: {re.escape(unset)}, used by "
+                                           rf"{re.escape(user)}\. Give each") as err:
+        sim.run()
+    assert "c.time" not in str(err.value)
+
+
+@pytest.mark.solver
+@pytest.mark.parametrize("name", ["state_undefined_input", "algebraic_undefined_input"])
+def test_myokit_runs_a_variable_with_no_value_once_a_parameter_sets_it(name):
+    """Q with no value in the CellML, set by set_param_vals before the run: the run uses it
+    (R = P/Q = 4). Restoring the loaded constants unsets it again, and the next run is refused."""
+    from libcuflynx.errors import CAInputError
+    sim = _derivation_model_helper(name)
+    sim.set_param_vals(["c/Q"], [3.0])
+    assert sim.run()
+    assert np.asarray(sim.get_results(["c/R"], flatten=True)[0]) == pytest.approx(4.0)
+    sim.reset_and_clear()
+    with pytest.raises(CAInputError, match=r"c\.Q, used by c\.R"):
+        sim.run()
+
+
+@pytest.mark.solver
+def test_myokit_names_a_variable_it_cannot_evaluate_rather_than_calling_it_missing():
+    """Q has no value in the CellML (unset_inputs_of finds it); set to 0, the run goes ahead,
+    and R = P/Q, a constant, cannot be evaluated: the error says so, not that the model has no
+    c/R (#1145)."""
+    sim = _derivation_model_helper("state_undefined_input")
+    assert [sim.unset_inputs_of(n) for n in ["c/Q", "c/P"]] == [["c.Q"], []]
+    sim.set_param_vals(["c/Q"], [0.0])
+    assert sim.run()
+    with pytest.raises(ValueError, match=r"c/R cannot be evaluated at the current parameter "
+                                         r"values") as err:
+        sim.get_results(["c/R"])
+    assert "not found" not in str(err.value)
+
+
+@pytest.mark.solver
+def test_myokit_runs_a_state_set_directly_whose_initial_value_has_no_value():
+    """x starts at x0, which has no value; set_param_vals sets x itself, so x0 is not used and
+    the run goes ahead (x = 5 exp(-t)). If x's own equation also uses x0 (x' = k (x - x0)), the
+    run is still refused, naming x0."""
+    from libcuflynx.errors import CAInputError
+    sim = _derivation_model_helper("state_initial_value_undefined", sim_time=1.0)
+    sim.set_param_vals(["c/x"], [5.0])
+    assert sim.run()
+    t = np.asarray(sim.tSim)
+    x = np.asarray(sim.get_results(["c/x"], flatten=True)[0])
+    assert x == pytest.approx(5.0 * np.exp(-(t - t[0])), rel=1e-5)
+    sim = _derivation_model_helper("state_initial_value_undefined_in_rate", sim_time=1.0)
+    sim.set_param_vals(["c/x"], [5.0])
+    with pytest.raises(CAInputError, match=r"c\.x0, used by c\.x\. Give each"):
+        sim.run()
+
+
+@pytest.mark.solver
+@pytest.mark.parametrize("name, unset, set_state", [
+    ("state_undefined_input", r"c\.Q, used by c\.R", False),
+    # the warm-up starts from the model's initial values, so x0 is used though x is set
+    ("state_initial_value_undefined", r"c\.x0, used by c\.x", True),
+])
+def test_myokit_offline_warm_up_refuses_a_variable_with_no_value(name, unset, set_state):
+    """An offline warm-up runs before the calibration or the protocol sets parameters: its
+    refusal says to drive the variable with a trace or use pre_time, not to set a parameter."""
+    from libcuflynx.errors import CAInputError
+    sim = _derivation_model_helper(name, sim_time=1.0)
+    if set_state:
+        sim.set_param_vals(["c/x"], [5.0])
+    with pytest.raises(CAInputError, match=unset + r"\. Give each an initial_value or an "
+                       r"equation in the CellML, or drive it with a protocol trace, or use "
+                       r"pre_time instead of offline_pre_time") as err:
+        sim.run_offline_pre_and_set_default_state(0.5)
+    assert "set it as a parameter" not in str(err.value)
+
+
+@pytest.mark.solver
+def test_myokit_runs_a_variable_with_no_value_that_the_protocol_drives():
+    """Q with no value in the CellML, driven by a protocol trace: the run uses the trace."""
+    sim = _derivation_model_helper("state_undefined_input", sim_time=1.0)
+    sim.set_protocol_info({"pre_times": [0.0], "sim_times": [[1.0]],
+                           "params_to_change": {"c/Q": [["q"]]},
+                           "protocol_traces": {"q": {"t": [0.0, 1.0], "values": [3.0, 6.0]}}})
+    sim.set_param_vals(["c/Q"], ["q"])
+    assert sim.run()
+    t = np.asarray(sim.tSim)
+    r = np.asarray(sim.get_results(["c/R"], flatten=True)[0])
+    assert r == pytest.approx(12.0 / (3.0 + 3.0 * (t - t[0])))
+
+
+_NULL_NO_VALUE = r"params_to_change gives null \(the model's value\) to c/Q, but the CellML model"
+
+
+@pytest.mark.solver
+@pytest.mark.parametrize("q, sim_times, offline_pre_time, message", [
+    ([["q", None]], [[1.0, 0.5]], None, _NULL_NO_VALUE),
+    ([["q"], [None]], [[1.0], [0.5]], None, _NULL_NO_VALUE),
+    ([[None], ["q"]], [[1.0], [0.5]], None, _NULL_NO_VALUE),
+    # the offline warm-up holds experiment 0's first value, null here: Q stays unset
+    ([[None], ["q"]], [[1.0], [0.5]], 0.5,
+     r"no value .*: c\.Q, used by .*drive it with a protocol trace"),
+])
+def test_myokit_protocol_refuses_null_for_a_variable_with_no_value(q, sim_times,
+                                                                  offline_pre_time, message):
+    """null in params_to_change is the model's value; for Q, which has none in the CellML, a
+    protocol run is refused rather than running Q as 0 (R = P/Q = inf)."""
+    from libcuflynx.errors import CAInputError
+    from libcuflynx.protocol_runners.protocol_runner import ProtocolRunner
+    path = os.path.join(os.path.dirname(__file__), "test_inputs", "derivations", "derivations",
+                        "state_undefined_input.cellml")
+    info = {"pre_times": [0.0] * len(sim_times), "sim_times": sim_times,
+            "params_to_change": {"c/Q": q},
+            "protocol_traces": {"q": {"t": [0.0, 1.0], "values": [3.0, 6.0]}}}
+    if offline_pre_time:
+        info["offline_pre_time"] = offline_pre_time
+    runner = ProtocolRunner(path, inp_data_dict={"dt": 0.1, "solver_info": {"MaximumStep": 0.01}})
+    with pytest.raises(CAInputError, match=message):
+        runner.run_protocols(path, info)
+
+
+@pytest.mark.solver
+def test_a_calibrated_parameter_gives_null_a_value_for_a_variable_with_no_value():
+    """null stands for the calibrated value of a calibrated parameter, so a variable with no
+    value in the CellML that calibration sets is not refused; uncalibrated, it is."""
+    from libcuflynx.errors import CAInputError
+    from libcuflynx.protocol_runners.protocol_executor import refuse_nulls_without_value
+    sim = _derivation_model_helper("state_undefined_input")
+    p2c = {"c/Q": [[None]]}
+    refuse_nulls_without_value(sim, ["c/Q"], p2c, 0, [["c/Q"]], [4.0])
+    with pytest.raises(CAInputError, match=_NULL_NO_VALUE):
+        refuse_nulls_without_value(sim, ["c/Q"], p2c, 0, [["c/P"]], [12.0])
+
+
+def _x_after_null_protocol(params_to_change, id_names=None, id_vals=None,
+                           model="state_initial_value_undefined"):
+    """x over one 1 s run of ``model`` (x' = -x, x starts at x0, which has no value, by
+    default) with ``params_to_change``."""
+    from libcuflynx.protocol_runners.protocol_runner import ProtocolRunner
+    path = os.path.join(os.path.dirname(__file__), "test_inputs", "derivations", "derivations",
+                        f"{model}.cellml")
+    runner = ProtocolRunner(path, inp_data_dict={"dt": 0.1, "solver_info": {"MaximumStep": 0.01}})
+    info = {"pre_times": [0.0], "sim_times": [[1.0]], "params_to_change": params_to_change}
+    out = runner.run_protocols(path, info, id_names, id_vals, result_variables=["c/x"])
+    return np.ravel(out[1][0][0])
+
+
+@pytest.mark.solver
+@pytest.mark.parametrize("model, x_start", [
+    ("state_initial_value_undefined", 2.0),
+    # x' = k (x - x0): x0 is also in the rate, so x stays at x0
+    ("state_initial_value_undefined_in_rate", 2.0),
+    # x starts at y = 2 x0: x0 reached through y's equation
+    ("state_initial_value_undefined_through_y", 4.0),
+])
+def test_null_for_a_state_whose_initial_value_has_no_value(model, x_start):
+    """null for x, whose initial value uses x0, which has no value: refused, naming x0, not run
+    from 0, also with x0 given a number in params_to_change; with x0 calibrated to 2, x starts at
+    its initial value from x0's calibrated value."""
+    from libcuflynx.errors import CAInputError
+    for p2c in ({"c/x": [[None]]}, {"c/x": [[None]], "c/x0": [[2.0]]}):
+        with pytest.raises(CAInputError, match=r"to the state c/x \(its initial value uses "
+                                               r"c\.x0\)"):
+            _x_after_null_protocol(p2c, model=model)
+    x = _x_after_null_protocol({"c/x": [[None]]}, [["c/x0"]], [2.0], model=model)
+    assert x[0] == pytest.approx(x_start)
+
+
+@pytest.mark.solver
+@pytest.mark.parametrize("params_to_change, id_names", [
+    ({"c/x0": [[None]], "c/x": [[2.0]]}, None),
+    ({"c/x0": [[None]]}, [["c/x"]]),
+])
+def test_null_for_an_unset_initial_value_of_a_state_given_a_value_runs(params_to_change,
+                                                                      id_names):
+    """null for x0, which has no value, while x is set in params_to_change or calibrated: x0 is
+    not used, so the run goes ahead from x = 2."""
+    x = _x_after_null_protocol(params_to_change, id_names, [2.0] if id_names else None)
+    assert x[0] == pytest.approx(2.0)
+    assert x[-1] == pytest.approx(2.0 * np.exp(-1.0), rel=1e-4)
+
+
+@pytest.mark.solver
+@pytest.mark.parametrize("stored", [None, "7"])
+def test_offline_warm_up_holds_a_derived_null_at_its_derivation(tmp_path, stored):
+    """Q, set by a python derivation Q = P/6 = 2, given null then a trace, with an offline
+    warm-up: the warm-up holds Q at 2, from the derivation, not at 0 (Q with no value in the
+    CellML) or at the CellML's value: x = 2 - exp(-0.5) after it (x' = -(x - Q), x(0) = 1)."""
+    import json
+    from libcuflynx.protocol_runners.protocol_runner import ProtocolRunner
+    model = open(os.path.join(os.path.dirname(__file__), "test_inputs", "derivations",
+                              "derivations", "relax_to_undefined_input.cellml")).read()
+    if stored:
+        model = model.replace('<variable name="Q" units="dimensionless"/>',
+                              f'<variable name="Q" units="dimensionless" initial_value="{stored}"/>')
+    path = str(tmp_path / "m.cellml")
+    open(path, "w").write(model)
+    (tmp_path / "f.py").write_text('def f(inputs, units):\n    return {"Q": inputs["P"] / 6}\n')
+    json.dump({"derivations": [{"name": "q", "python": "f.py:f", "inputs": {"P": "c/P"},
+                                "outputs": {"Q": "c/Q"},
+                                "units": {"P": "dimensionless", "Q": "dimensionless"}}]},
+              open(tmp_path / "m_python_derivations.json", "w"))
+    runner = ProtocolRunner(path, inp_data_dict={"dt": 0.1, "solver_info": {"MaximumStep": 0.01}})
+    info = {"pre_times": [0.0], "sim_times": [[0.5, 1.0]], "offline_pre_time": 0.5,
+            "params_to_change": {"c/Q": [[None, "q"]]},
+            "protocol_traces": {"q": {"t": [0.0, 1.0], "values": [3.0, 6.0]}}}
+    out = runner.run_protocols(path, info, result_variables=["c/x"])
+    x0 = float(np.ravel(out[1][0][0])[0])
+    assert x0 == pytest.approx(2.0 - np.exp(-0.5), rel=1e-4)
+
+
+@pytest.mark.solver
+def test_myokit_runs_an_algebraic_model_with_an_unused_input_before_its_time():
+    """An unset variable in seconds that nothing uses, declared before the model's time: the
+    model runs against its time (y = sin(time))."""
+    sim = _derivation_model_helper("unused_seconds_then_used_time")
+    assert sim.run()
+    t = np.asarray(sim.tSim)
+    y = np.asarray(sim.get_results(["c/y"], flatten=True)[0])
+    assert len(t) > 1 and y == pytest.approx(np.sin(t))
+
+
+@pytest.mark.solver
+def test_myokit_runs_an_algebraic_model_declaring_a_time_it_does_not_use():
+    """A variable with no value that nothing uses is harmless: the model runs."""
+    cellml_path = os.path.join(os.path.dirname(__file__), "test_inputs", "derivations",
+                               "derivations", "systemic_resistance_unused_time.cellml")
+    sim = get_simulation_helper(model_path=cellml_path, model_type="cellml",
+                                solver="CVODE_myokit", dt=0.1, sim_time=1.0)
+    sim.set_param_vals(["derivation/MAP", "derivation/CVP", "derivation/Q"], [12000.0, 600.0, 1e-4])
+    assert sim.run()
+    assert np.asarray(sim.get_results(["derivation/R"], flatten=True)[0]) == pytest.approx(
+        (12000.0 - 600.0) / 1e-4)
+
+
+@pytest.mark.solver
+def test_myokit_runs_an_algebraic_model_whose_outputs_are_functions_of_time():
+    """y = sin(time) with no derivative: Myokit binds the unset time (in seconds) as time, which
+    is what the model means, so it runs (CA's generated library models are like this)."""
+    cellml_path = os.path.join(os.path.dirname(__file__), "test_inputs", "derivations",
+                               "derivations", "algebraic_uses_time.cellml")
+    sim = get_simulation_helper(model_path=cellml_path, model_type="cellml",
+                                solver="CVODE_myokit", dt=0.1, sim_time=0.4)
+    assert sim.run()
+    t = np.asarray(sim.tSim)
+    y = np.asarray(sim.get_results(["c/y"], flatten=True)[0])
+    assert len(t) > 1 and y == pytest.approx(np.sin(t))
+
+
 def test_python_generator_names_the_missing_variable_of_integration(tmp_path):
     """The Python/CasADi generators cannot integrate an algebraic model: they say so and name
     the solver that runs one, rather than a generic "not a valid ODE model"."""
