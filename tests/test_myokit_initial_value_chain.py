@@ -92,3 +92,19 @@ def test_a_segment_at_a_large_protocol_time_logs_its_end(helper, start):
         helper.update_times(dt, start + a, b, 0.0)
         assert helper.run()
         np.testing.assert_allclose(_x(helper)[1][0], x[0] * np.exp(-K * a), rtol=1e-6)
+
+
+@pytest.mark.unit
+def test_a_refused_trace_of_a_start_constant_leaves_later_protocols_running(helper):
+    """Myokit refuses to trace ``a``, which only sets x's start; the bindings it was given
+    are undone, so a later trace of ``k`` runs on the same helper (#1188)."""
+    import myokit
+    with pytest.raises(Exception, match='not constant'):
+        helper._bind_trace_inputs(['main.a'])
+    assert helper.trace_labels == {} and helper.qname_to_var['main.a'].binding() is None
+    helper._bind_trace_inputs(['main.k'])
+    helper._set_trace_protocol('main.k', myokit.TimeSeriesProtocol([0.0, 2.0], [K, K]))
+    helper.reset_and_clear()
+    assert helper.run()
+    t, x = _x(helper)
+    np.testing.assert_allclose(x, np.exp(-K * t), rtol=1e-6)

@@ -1542,12 +1542,14 @@ class SimulationHelper(ExperimentTimeMixin):
                     f"Cannot bind a trace to '{qname}': variable not found in model."
                 )
         used = {v.binding() for v in self.all_vars if v.binding() is not None}
+        labels_before, bound = dict(self.trace_labels), []
         for qname in qnames:
             var = self.qname_to_var[qname]
             label = var.binding()
             if label is None:
                 label = next(lbl for lbl in _trace_label_candidates() if lbl not in used)
                 var.set_binding(label)
+                bound.append(var)
                 used.add(label)
                 rebuild = True
             self.trace_labels[qname] = label
@@ -1558,8 +1560,16 @@ class SimulationHelper(ExperimentTimeMixin):
         current_time = self.simulation.time()
         warm = self._offline_default_state
         # Myokit Simulation clones the model at construction time, so recreate it to
-        # pick up the new bindings.
-        self._recreate_simulation()
+        # pick up the new bindings. One it refuses (a traced constant that sets a state's
+        # start) is undone, so the Simulation it keeps still runs later protocols.
+        try:
+            self._recreate_simulation()
+        except Exception:
+            for var in bound:
+                var.set_binding(None)
+            self.trace_labels.clear()
+            self.trace_labels.update(labels_before)
+            raise
         self._restore_offline_default_state(warm)
         self.simulation.set_state(current_state)
         self.simulation.set_time(current_time)
