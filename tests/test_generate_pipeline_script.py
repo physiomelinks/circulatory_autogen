@@ -232,14 +232,18 @@ def test_generated_script_finds_its_own_config(tmp_path):
 def test_bundle_is_runnable_end_to_end_with_every_stage_off(study, tmp_path):
     """With no stage enabled the script should still load its config and exit clean --
     that is the check that the yaml it wrote is the yaml it can read."""
-    import subprocess
-    import sys
-
     for key in list(study):
         if key.startswith("do_"):
             study[key] = False
     out = tmp_path / "bundle"
     gps.write_pipeline_bundle(study, str(out))
+    run_bundle(out)
+
+
+def run_bundle(out):
+    """Run the bundle's run_pipeline.py and check it finishes."""
+    import subprocess
+    import sys
 
     env = launcher_environment(os.environ)
     src_dir = os.path.join(
@@ -252,6 +256,58 @@ def test_bundle_is_runnable_end_to_end_with_every_stage_off(study, tmp_path):
     )
     assert result.returncode == 0, result.stdout
     assert "Done." in result.stdout, result.stdout
+
+
+def python_model_study(resources_dir, model_type, solver, simulate):
+    """A bundle config for initial_value_chain.cellml run as a generated Python model."""
+    return {
+        "file_prefix": "initial_value_chain",
+        "model_type": model_type,
+        "model_path": os.path.join(resources_dir, "initial_value_chain.cellml"),
+        "solver": solver,
+        "solver_info": {"solver": solver},
+        "dt": 0.01,
+        "pre_time": 0.0,
+        "sim_time": 1.0,
+        "do_simulation": simulate,
+    }
+
+
+@pytest.mark.unit
+def test_an_aadc_bundle_generates_its_python_model(resources_dir, tmp_path):
+    """run_pipeline.py builds the AADC Python model from the bundled CellML (#1059).
+
+    It gave the AADC helper the CellML before, which stopped every stage at the start.
+    Generating needs no aadc, so this runs without a licence.
+    """
+    out = tmp_path / "bundle"
+    gps.write_pipeline_bundle(
+        python_model_study(resources_dir, "aadc_python", "aadc_semi_implicit", False), str(out))
+    run_bundle(out)
+    model = out / "generated_models" / "initial_value_chain" / "initial_value_chain.py"
+    assert "import aadc" in model.read_text()
+
+
+@pytest.mark.unit
+def test_a_python_model_path_that_is_not_python_is_named(resources_dir):
+    """Every generated-model helper loads through load_generated_model, which names a CellML
+    or missing path given as the model instead of failing on a None import spec (#1059)."""
+    from libcuflynx.errors import CAInputError
+    from libcuflynx.solver_wrappers.generated_module import load_generated_model
+
+    for path in (os.path.join(resources_dir, "initial_value_chain.cellml"),
+                 os.path.join(resources_dir, "no_such_model.py")):
+        with pytest.raises(CAInputError, match=os.path.basename(path)):
+            load_generated_model(path)
+
+
+def test_an_aadc_bundle_simulates(resources_dir, tmp_path, aadc_licensed):
+    """The AADC bundle runs its simulation and saves the outputs (#1059)."""
+    out = tmp_path / "bundle"
+    gps.write_pipeline_bundle(
+        python_model_study(resources_dir, "aadc_python", "aadc_semi_implicit", True), str(out))
+    run_bundle(out)
+    assert (out / "all_outputs_exp_0.npz").is_file()
 
 
 # --- the plotting scripts -----------------------------------------------------------

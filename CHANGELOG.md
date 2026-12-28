@@ -73,6 +73,11 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- **A pipeline bundle with `model_type: aadc_python` runs.** Its `run_pipeline.py` generated the
+  Python model only for python and casadi_python, so AADC was given the CellML and every stage
+  stopped at the start with `'NoneType' object has no attribute 'loader'`. A python,
+  casadi_python or aadc_python model path that is not an existing `.py` file is now refused with
+  an error that names it (#1059).
 - **solve_ivp runs a sub-experiment shorter than `dt`, and ends every segment at its stop time**
   (#1122). A segment shorter than `dt` failed with an indexing error. One that `dt` does not divide
   stopped at its last whole step, so the next segment started early. The output times are now
