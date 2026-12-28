@@ -38,6 +38,7 @@ import shutil
 
 from libcuflynx.calibration_workflow.resolve import resolve_workflow
 from libcuflynx.utilities.paths import forward_slashes
+from libcuflynx.utilities.module_library import walk_library
 from libcuflynx.calibration_workflow.spec import (PATH_SETTINGS, WORKFLOW_FILE_NAME,
                                                   load_workflow)
 
@@ -196,19 +197,20 @@ def _library_of(path, library_dirs):
     return None
 
 
-def _visible_files(directory):
-    found = []
-    for root, dirs, names in os.walk(directory):
-        dirs[:] = sorted(d for d in dirs if not d.startswith('.'))
-        found += [os.path.join(root, n) for n in sorted(names) if not n.startswith('.')]
-    return found
+def _visible_files(directory, leave_out=()):
+    """The visible files of the library folder ``directory``, without the runs' working dirs
+    and copies of libraries in it, or the folders ``leave_out`` (``walk_library``): a workflow
+    stored in its library would otherwise pack its runs, packs included (#1182)."""
+    return [os.path.join(root, n) for root, _, names
+            in walk_library(directory, skip_runs=True, leave_out=leave_out)
+            for n in sorted(names) if not n.startswith('.')]
 
 
-def _version_files(version_dir):
+def _version_files(version_dir, leave_out=()):
     '''The files of a module version: its visible files without its test output
     (``VERSION_OUTPUT_DIRS``, ``VERSION_OUTPUT_SUFFIXES``).'''
     found = []
-    for path in _visible_files(version_dir):
+    for path in _visible_files(version_dir, leave_out):
         relative = os.path.relpath(path, version_dir)
         top = relative.split(os.sep)[0]
         if top in VERSION_OUTPUT_DIRS and top != relative:
@@ -219,7 +221,7 @@ def _version_files(version_dir):
     return found
 
 
-def module_version_files(config_paths, library_dirs):
+def module_version_files(config_paths, library_dirs, leave_out=()):
     '''The files that hold the module versions whose config files are ``config_paths``, laid
     out as their libraries ``library_dirs`` lay them out.
 
@@ -228,7 +230,7 @@ def module_version_files(config_paths, library_dirs):
     ``files`` ``{path relative to the copy: source file}`` -- every file of each version
     directory but its test output (``_version_files``), and every units file of each library,
     since units are looked up across the whole library. A config outside ``library_dirs`` (a built-in or external_modules_dir
-    module) is left out. ``pack_workflow`` and the study manifest's ``inputs/system/``
+    module) is left out, and so are the folders ``leave_out``. ``pack_workflow`` and the study manifest's ``inputs/system/``
     (``utilities/cuflynx_study.py``) both copy these files.
     '''
     libraries = list(library_dirs or [])
@@ -244,16 +246,16 @@ def module_version_files(config_paths, library_dirs):
         relative = posixpath.join(homes[i], _slashes(os.path.relpath(
             version_dir, os.path.realpath(libraries[i]))))
         packed_versions.append(relative)
-        for path in _version_files(version_dir):
+        for path in _version_files(version_dir, leave_out):
             files[posixpath.join(relative, _slashes(os.path.relpath(path, version_dir)))] = path
     for i, library in enumerate(libraries):
-        for path in _visible_files(library):
+        for path in _visible_files(library, leave_out):
             if path.endswith('units.cellml'):
                 files[posixpath.join(homes[i], _slashes(os.path.relpath(path, library)))] = path
     return homes, packed_versions, files
 
 
-def pack_workflow(source, dest_dir, module_library_dirs=None, overwrite=False):
+def pack_workflow(source, dest_dir, module_library_dirs=None, overwrite=False, leave_out=()):
     '''Copy what the calibration workflow ``source`` (a calibration_workflow.json path) needs to
     run into ``dest_dir`` (see the module docstring), checking it first as a run would.
 
@@ -268,7 +270,8 @@ def pack_workflow(source, dest_dir, module_library_dirs=None, overwrite=False):
 
     A calibration workflow run packs its workflow into
     ``<output_dir>/inputs/workflows/<name>/<first used>/`` (``runner.packed_inputs``), so its
-    working dir holds every input it was run from.
+    working dir holds every input it was run from; it passes that dir as ``leave_out``, the
+    folders no module library file is copied from, as it may be inside the library.
     '''
     workflow = load_workflow(source, module_library_dirs)
     resolved = resolve_workflow(workflow)
@@ -352,7 +355,7 @@ def pack_workflow(source, dest_dir, module_library_dirs=None, overwrite=False):
         if step.model is not None:
             configs |= set(resolved.steps[step.id].model.config_paths(
                 resolved.components, resolved.supermodules))
-    homes, packed_versions, module_files = module_version_files(configs, libraries)
+    homes, packed_versions, module_files = module_version_files(configs, libraries, leave_out)
     for relative, path in module_files.items():
         packer._copy(path, relative)
     if libraries:

@@ -73,6 +73,14 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- **A calibration workflow kept in its module library runs again** (#1182). Its first run copied
+  the library into its output directory (`workflow_output/<name>/` beside the workflow, inside the
+  library): the packed workflow's `modules/` and the study's `inputs/system/`. The next run, or a
+  plan, read those copies as the library's own and stopped with "(module) is defined 2 times".
+  Scanning a library now skips the folders a run's `inputs/index.json` lists and the libraries a
+  `calibration_workflow.json` below the library root names inside its own folder. A pack also
+  leaves runs' output directories out: each run's pack would otherwise take every earlier run's
+  output and packs, growing the output eightfold a run.
 - **solve_ivp runs a sub-experiment shorter than `dt`, and ends every segment at its stop time**
   (#1122). A segment shorter than `dt` failed with an indexing error. One that `dt` does not divide
   stopped at its last whole step, so the next segment started early. The output times are now

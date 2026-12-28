@@ -65,12 +65,56 @@ def _list_flat(directory, predicate):
             if not _is_hidden(f) and predicate(f)]
 
 
-def _list_recursive(directory, predicate):
-    found = []
+def _inside(folder, paths):
+    """The realpaths of ``paths`` (relative to ``folder``) strictly inside ``folder``."""
+    folder = os.path.realpath(folder)
+    found = {os.path.realpath(os.path.join(folder, p)) for p in paths if isinstance(p, str)}
+    return {p for p in found if p.startswith(folder + os.sep)}
+
+
+def _copies_held(folder, files, dirs, is_scan_root):
+    """The folders under ``folder`` holding copies of module libraries made for a run, which
+    belong to that run and are not the library being scanned (#1182): the folders a run's
+    ``inputs/index.json`` lists (the system inputs and packed workflows it copied), and the
+    module libraries a calibration workflow file (not one at the scan root) names inside its
+    folder, as a packed workflow names its copy. ``.``, a folder outside and a release
+    ``{"url", "sha256"}`` name none."""
+    held = set()
+    if 'inputs' in dirs:
+        from libcuflynx.utilities.cuflynx_study import read_index
+        held |= _inside(folder, [v.get('folder') for v in read_index(folder)
+                                 if isinstance(v, dict)])
+    # calibration_workflow.spec.WORKFLOW_FILE_NAME, not imported: that package imports this one
+    if not is_scan_root and 'calibration_workflow.json' in files:
+        try:
+            with open(os.path.join(folder, 'calibration_workflow.json')) as f:
+                entries = json.load(f).get('module_library_dirs')
+        except (OSError, ValueError, AttributeError):
+            entries = None
+        held |= _inside(folder, entries if isinstance(entries, list) else [])
+    return held
+
+
+def walk_library(directory, skip_runs=False, leave_out=()):
+    """``os.walk`` of the module library ``directory``, top down, leaving out hidden folders and
+    the copies of module libraries made for runs (:func:`_copies_held`); with ``skip_runs`` also
+    every run's working dir below ``directory`` (a folder holding ``inputs/index.json``), whose
+    outputs are no part of a module version, and the folders ``leave_out``."""
+    skip = {os.path.realpath(d) for d in leave_out}
     for root, dirs, files in os.walk(directory):
-        dirs[:] = sorted(d for d in dirs if not _is_hidden(d))
-        found += [os.path.join(root, f) for f in sorted(files) if not _is_hidden(f) and predicate(f)]
-    return found
+        skip |= _copies_held(root, files, dirs, root == directory)
+        dirs[:] = sorted(d for d in dirs if not _is_hidden(d)
+                         and not (skip and os.path.realpath(os.path.join(root, d)) in skip)
+                         and not (skip_runs and os.path.isfile(
+                             os.path.join(root, d, 'inputs', 'index.json'))))
+        yield root, dirs, files
+
+
+def _list_recursive(directory, predicate):
+    """The files under ``directory`` that ``predicate`` takes, as :func:`walk_library` finds
+    them, leaving out hidden ones."""
+    return [os.path.join(root, f) for root, _, files in walk_library(directory)
+            for f in sorted(files) if not _is_hidden(f) and predicate(f)]
 
 
 #: What has been read from downloaded releases, which never change (#854): listings by
