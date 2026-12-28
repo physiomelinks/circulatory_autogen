@@ -2331,7 +2331,8 @@ class _Run:
             target_dir = os.path.join(self.output_dir, TARGET_DIR)
             reason = run_folders.fresh(target_dir, run_folders.target_made_by_old_run)
             if reason:
-                raise WorkflowError(run_folders.refusal(target_dir, 'the target model', reason))
+                raise WorkflowError(run_folders.refusal(target_dir, 'the target model', reason,
+                                                        TARGET_INSTEAD))
             generated = generate_model(
                 self.workflow.target, os.path.join(target_dir, 'model'), TARGET_PREFIX, overrides,
                 library_inputs=self.resolved.library_inputs,
@@ -2665,21 +2666,28 @@ def _write_params_for_id_with_priors(source_path, out_path, priors, step_id, mod
 # the public entry points
 # --------------------------------------------------------------------------------------------
 
-def _folders_in_the_way(workflow, output_dir):
+#: What a run refused the target model's folder can do instead.
+TARGET_INSTEAD = 'Run into another output directory.'
+
+
+def _folders_in_the_way(workflow, output_dir, steps=None):
     """The folders of ``output_dir`` a run of ``workflow`` would clear but may not, because no
-    run made them (:mod:`run_folders`): each step's and the target model's, as ``{folder,
-    step, message}`` (``step`` None for the target), ``message`` what the run stops with."""
+    run made them (:mod:`run_folders`): the folders of ``steps`` (default every step) and the
+    target model's, which every run makes again, as ``{folder, step, message}`` (``step`` None
+    for the target), ``message`` what the run stops with."""
     found, seen = [], set()
     folders = [(s.id.partition(PART_SEP)[0], run_folders.step_made_by_old_run)
-               for s in workflow.topological_order()]
+               for s in (workflow.topological_order() if steps is None else steps)]
     for name, old_sign in folders + [(TARGET_DIR, run_folders.target_made_by_old_run)]:
         path = os.path.join(output_dir, name)
         reason = None if name in seen else run_folders.why_not_cleared(path, old_sign)
         seen.add(name)
         if reason:
-            what = 'the target model' if name == TARGET_DIR else f'step "{name}"'
-            found.append({'folder': path, 'step': None if name == TARGET_DIR else name,
-                          'message': run_folders.refusal(path, what, reason)})
+            target = name == TARGET_DIR
+            found.append({'folder': path, 'step': None if target else name,
+                          'message': run_folders.refusal(path, 'the target model', reason,
+                                                         TARGET_INSTEAD) if target
+                          else run_folders.refusal(path, f'step "{name}"', reason)})
     return found
 
 
@@ -2691,14 +2699,14 @@ def plan_workflow(source, module_library_dirs=None, output_dir=None):
     here), else None. A step's ``overwritten_by`` lists the parameters it gives that a later
     step replaces (``overwrites.overwrites``); ``value_differences`` the parameters two steps
     on one serial path use with different values (``overwrites.value_differences``, also a
-    UserWarning here). ``folders_in_the_way`` lists the folders of ``output_dir`` (default
-    :func:`default_output_dir`) a run would have to clear but may not, as
-    :func:`_folders_in_the_way` (each also a UserWarning here); a run stops on them before it
-    writes anything.'''
+    UserWarning here). ``folders_in_the_way`` lists the folders of ``output_dir`` a run would
+    have to clear but may not, as :func:`_folders_in_the_way` (each also a UserWarning here);
+    a run stops on them before it writes anything. Without ``output_dir`` nothing is checked
+    and the list is empty, as the run may go anywhere.'''
     workflow = source if hasattr(source, 'steps') else load_workflow(source, module_library_dirs)
     resolved = resolve_workflow(workflow)
-    in_the_way = _folders_in_the_way(
-        workflow, os.path.abspath(output_dir or default_output_dir(workflow)))
+    in_the_way = _folders_in_the_way(workflow, os.path.abspath(output_dir)) \
+        if output_dir else []
     for folder in in_the_way:
         warnings.warn(folder['message'], UserWarning, stacklevel=2)
     replaced = overwrites.overwrites(resolved)
@@ -3083,7 +3091,7 @@ def run_calibration_workflow(source, *, output_dir=None, module_library_dirs=Non
         if name:
             workflow.step(name)  # raises for an unknown id
     if dry_run:
-        return plan_workflow(workflow, output_dir=output_dir)
+        return plan_workflow(workflow, output_dir=output_dir or default_output_dir(workflow))
 
     comm = _get_comm(comm)
     # Steps that do not take from each other giving the target one parameter are refused where
@@ -3112,7 +3120,9 @@ def run_calibration_workflow(source, *, output_dir=None, module_library_dirs=Non
     forced = [s for s in figure_steps if s.id == only]
     to_run = [s for s in to_run if s.kind != 'figure']
 
-    in_the_way = run.on_root(lambda: _folders_in_the_way(workflow, output_dir))
+    # only the folders this run clears: its steps', its figure steps' and the target's
+    in_the_way = run.on_root(
+        lambda: _folders_in_the_way(workflow, output_dir, to_run + figure_steps))
     if in_the_way:
         raise WorkflowError(' '.join(folder['message'] for folder in in_the_way))
 
@@ -3394,10 +3404,12 @@ def workflow_model(source, view, *, output_dir, work_dir, module_library_dirs=No
     # a shared fit part's view is a folder and a file name of its own, not one in its shared fit step's
     view_name = view.replace(SHARED_FIT_PART, '__')
     view_dir = os.path.join(os.path.abspath(work_dir), view_name)
-    reason = run_folders.fresh(view_dir, lambda path: os.path.dirname(path) == os.path.join(
-        os.path.abspath(output_dir), MODELS_DIR))
+    # a view folder is a run's only by its marker: its place proves nothing
+    reason = run_folders.fresh(view_dir, run_folders.no_old_sign)
     if reason:
-        raise WorkflowError(run_folders.refusal(view_dir, f'the model of view "{view}"', reason))
+        raise WorkflowError(run_folders.refusal(
+            view_dir, f'the model of view "{view}"', reason,
+            'Generate the view into another work_dir.'))
     settings = workflow.step_settings(own_step) if kind == 'step' else workflow.settings
     has_own = own_step is not None
     obs_data = own_step.obs_data if has_own else None
