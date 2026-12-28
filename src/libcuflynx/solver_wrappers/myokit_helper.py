@@ -520,14 +520,18 @@ class SimulationHelper(ExperimentTimeMixin):
             return
 
         # Labels left on variables this protocol does not trace would pin them to 0.
-        unbound = set()
-        for var in self.all_vars:
-            if var.qname() not in qnames and _is_trace_label(var.binding()):
-                self._trace_protocols.pop(var.binding(), None)
-                var.set_binding(None)
-                self.trace_labels.pop(var.qname(), None)
-                unbound.add(var.qname())
-        self._bind_trace_inputs(qnames, rebuild=bool(unbound))
+        unbound, kept = set(), self._trace_bindings()
+        try:
+            for var in self.all_vars:
+                if var.qname() not in qnames and _is_trace_label(var.binding()):
+                    self._trace_protocols.pop(var.binding(), None)
+                    var.set_binding(None)
+                    self.trace_labels.pop(var.qname(), None)
+                    unbound.add(var.qname())
+            self._bind_trace_inputs(qnames, rebuild=bool(unbound))
+        except Exception:
+            self._restore_trace_bindings(kept)
+            raise
         # an unbound constant set_param_vals wrote before its trace goes back to the model's value
         if unbound & self._written_constants:
             self._restore_loaded_constants(unbound)
@@ -1542,6 +1546,7 @@ class SimulationHelper(ExperimentTimeMixin):
                     f"Cannot bind a trace to '{qname}': variable not found in model."
                 )
         used = {v.binding() for v in self.all_vars if v.binding() is not None}
+        kept = self._trace_bindings()
         for qname in qnames:
             var = self.qname_to_var[qname]
             label = var.binding()
@@ -1558,11 +1563,36 @@ class SimulationHelper(ExperimentTimeMixin):
         current_time = self.simulation.time()
         warm = self._offline_default_state
         # Myokit Simulation clones the model at construction time, so recreate it to
-        # pick up the new bindings.
-        self._recreate_simulation()
+        # pick up the new bindings. One it refuses (a traced constant that sets a state's
+        # start) is undone, so the model matches the Simulation it keeps.
+        try:
+            self._recreate_simulation()
+        except Exception:
+            self._restore_trace_bindings(kept)
+            raise
         self._restore_offline_default_state(warm)
         self.simulation.set_state(current_state)
         self.simulation.set_time(current_time)
+
+    def _trace_bindings(self):
+        """The trace labels on the model's variables, ``trace_labels`` and the protocols on
+        them, as the current Simulation was built with them; see _restore_trace_bindings."""
+        return ([(v, v.binding()) for v in self.all_vars if _is_trace_label(v.binding())],
+                dict(self.trace_labels), dict(self._trace_protocols))
+
+    def _restore_trace_bindings(self, kept):
+        """Put back what _trace_bindings returned, after the Simulation refused a rebuild,
+        so the model, ``trace_labels`` and the protocols match the Simulation still kept."""
+        bindings, labels, protocols = kept
+        for var in self.all_vars:
+            if _is_trace_label(var.binding()):
+                var.set_binding(None)
+        for var, label in bindings:
+            var.set_binding(label)
+        self.trace_labels.clear()
+        self.trace_labels.update(labels)
+        self._trace_protocols.clear()
+        self._trace_protocols.update(protocols)
 
     def _restore_offline_default_state(self, warm):
         """After a Simulation rebuild, make *warm* (an offline warm-up's end state, or None)

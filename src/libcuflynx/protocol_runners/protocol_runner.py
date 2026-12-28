@@ -144,6 +144,9 @@ class ProtocolRunner:
         if hasattr(self.sim_helper, 'set_protocol_info'):
             if getattr(self, '_applied_protocol_info', None) is not protocol_info:
                 self._executor.undo_earlier_runs()
+                # none is applied until the helper takes this one: after a refusal, the next
+                # call hands its protocol over again, the one applied before included
+                self._applied_protocol_info = None
                 self.sim_helper.set_protocol_info(protocol_info)
                 self._applied_protocol_info = protocol_info
                 self.variable_names = self.sim_helper.get_all_variable_names()
