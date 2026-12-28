@@ -1013,6 +1013,57 @@ def test_a_file_called_from_another_files_function_keeps_none_of_its_path(tmp_pa
     finally:
         sys.path[:] = path
 
+
+@pytest.mark.unit
+def test_a_function_that_adds_to_sys_path_on_each_call_does_not_grow_it(tmp_path):
+    '''#1180: a function of a file with a helper that runs ``sys.path.insert(0, X)`` on each call
+    sees sys.path the same length on every call (it kept a duplicate a call, slowing each one).'''
+    import sys
+    from libcuflynx.derivations.python_method import derivation_function
+    lib, own = tmp_path / 'lib', tmp_path / 'f'
+    lib.mkdir(), own.mkdir()
+    (own / 'hlp_1180g.py').write_text('X = 1\n')
+    (own / 'f.py').write_text(f'import sys\nimport hlp_1180g\n\n\ndef f(inputs, units):\n'
+                              f'    sys.path.insert(0, {str(lib)!r})\n'
+                              f'    return {{"y": float(len(sys.path))}}\n')
+    path = list(sys.path)
+    try:
+        func = derivation_function('f.py:f', str(own))
+        lengths = [func({}, {})['y'] for _ in range(20)]
+        assert len(set(lengths[1:])) == 1 and sys.path == path
+    finally:
+        sys.path[:] = path
+
+
+@pytest.mark.unit
+def test_a_file_loaded_by_another_keeps_the_folder_both_add(tmp_path):
+    '''#1180: file A adds a folder and loads file B at its top, B adding the same folder; B's
+    function, importing from it inside the function, runs called directly after.'''
+    import sys
+    from libcuflynx.derivations.python_method import derivation_function
+    lib, a, b = tmp_path / 'lib', tmp_path / 'a', tmp_path / 'b'
+    for folder in (lib, a, b):
+        folder.mkdir()
+    (lib / 'shared_1180n.py').write_text('def g(k):\n    return 7 * k\n')
+    add = f'import sys\nsys.path.insert(0, {str(lib)!r})\n'
+    (b / 'b.py').write_text(add + 'def f(inputs, units):\n    import shared_1180n\n'
+                                  '    return {"y": shared_1180n.g(inputs["k"])}\n')
+    (a / 'a.py').write_text(
+        'from libcuflynx.derivations.python_method import derivation_function\n' + add
+        + f'B = derivation_function("b.py:f", {str(b)!r})\n\n\n'
+        'def f(inputs, units):\n    return B(inputs, units)\n')
+    path = list(sys.path)
+    try:
+        func_a = derivation_function('a.py:f', str(a))
+        assert func_a({'k': 1.0}, {}) == {'y': 7.0}
+        func_b = getattr(func_a, '__wrapped__', func_a).__globals__['B']
+        sys.modules.pop('shared_1180n', None)
+        assert func_b({'k': 1.0}, {}) == {'y': 7.0}
+        assert sys.path == path
+    finally:
+        sys.modules.pop('shared_1180n', None)
+        sys.path[:] = path
+
 def _copy_function(files, copy):
     '''Copy a function's files (python_files) into the folder ``copy``, as generation does,
     after checking the copy.'''

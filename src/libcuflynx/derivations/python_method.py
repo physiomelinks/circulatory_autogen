@@ -125,7 +125,9 @@ class _Beside:
         if self.depth == 1:
             _Beside.entered_scopes.remove(self)
             if sys.path != self.given:
-                self.own_path = [p for p in sys.path if p not in self.enclosing]
+                self.own_path = list(dict.fromkeys(
+                    p for p in sys.path if p == self.folder or p not in self.enclosing
+                    or sys.path.count(p) > self.given.count(p)))
             sys.path[:] = self.path
             sys.dont_write_bytecode = self.bytecode
             try:
