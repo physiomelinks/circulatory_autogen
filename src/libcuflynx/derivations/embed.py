@@ -216,15 +216,18 @@ class EmbeddingPlan:
         library's too, for the simulation helper (:mod:`.runtime`). A file with nothing to list
         is not written (and an old one removed).'''
         copies = os.path.join(output_dir, GENERATED_DIR)
+        python = [(p, p.derivation.files()) for p in self.python]
+        # every copy is checked before the first is written, so a refused one changes nothing
+        for p, files in python:
+            if files:
+                check_copied_helpers(files, os.path.join(copies, p.folder))
         entries = []
         # a library's derivations are read from the library again
         for e in (e for e in self.embedded if e.entry is not None):
             relative = _copy_files(e.derivation.files(), os.path.join(copies, e.derivation.name))
             entries.append(dict(e.entry, cellml=f'{GENERATED_DIR}/{e.derivation.name}/{relative}'))
-        for p in self.python:
-            files = p.derivation.files()
+        for p, files in python:
             if files:
-                check_copied_helpers(files, os.path.join(copies, p.folder))
                 _copy_files(files, os.path.join(copies, p.folder))
             if p.entry is not None:
                 entries.append(dict(p.entry, python=p.runtime_entry()['python']))

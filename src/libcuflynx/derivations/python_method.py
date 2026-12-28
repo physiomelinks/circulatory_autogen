@@ -49,9 +49,12 @@ class _Beside:
     module or package in that folder, only what this file imported from there (a call-time import
     too). Another file's helpers of one name are hidden then and come back after, and every load
     of the file imports its helpers afresh. ``sys.path`` and ``sys.modules`` are put back after,
-    whatever the file did to them or raised. One process-wide lock is held throughout for a file
-    with helpers, so threads calling two files' same-named helpers cannot mix them. A helper
-    named as a standard library or installed module is refused.'''
+    whatever the file did to them or raised, except that what the file adds to ``sys.path`` (a
+    ``sys.path.insert`` at its top) is kept for it and is on ``sys.path`` again, at the same
+    end, on every call of its functions. Modules imported from such a folder are not kept
+    separate: like installed modules, they stay in ``sys.modules``, shared by every file. One
+    process-wide lock is held throughout, so threads calling two files' same-named helpers
+    cannot mix them. A helper named as a standard library or installed module is refused.'''
 
     #: held from enter to exit by a file with helpers
     lock = threading.RLock()
@@ -71,8 +74,15 @@ class _Beside:
                 raise DerivationFunctionError(
                     f"{file} imports {helper}, whose name '{name}' is also the module {installed}; "
                     f"rename the helper.")
-        self.modules, self.depth = {}, 0
+        # sys.path entries the file added, before and after the rest of sys.path
+        self.modules, self.depth, self.front, self.back = {}, 0, [], []
         _Beside.names.update(self.local)
+
+    @property
+    def scoped(self):
+        '''Whether calls of the file's functions need this scope: it has helpers, or added to
+        ``sys.path``.'''
+        return bool(self.local or self.front or self.back)
 
     def _take(self, changed):
         '''Pop from ``sys.modules`` the modules named as this file's helpers. Unless ``changed``
@@ -85,8 +95,7 @@ class _Beside:
         return taken
 
     def __enter__(self):
-        if self.local:
-            _Beside.lock.acquire()
+        _Beside.lock.acquire()
         self.depth += 1
         if self.depth > 1:
             return
@@ -95,7 +104,9 @@ class _Beside:
             self.hidden = self._take(len(sys.modules) != _Beside.size)
             sys.modules.update(self.modules)
             self.entered = len(sys.modules)
-            sys.path.insert(0, self.folder)
+            mine = {self.folder, *self.front, *self.back}
+            sys.path[:] = (self.front + [self.folder] + [p for p in sys.path if p not in mine]
+                           + self.back)
             # no .pyc beside the user's files: an edited helper is read again, and regenerating
             # leaves no __pycache__ in the model's folder
             self.bytecode, sys.dont_write_bytecode = sys.dont_write_bytecode, True
@@ -105,6 +116,7 @@ class _Beside:
 
     def __exit__(self, *exc):
         if self.depth == 1:
+            self._keep_added()
             sys.path[:] = self.path
             sys.dont_write_bytecode = self.bytecode
             try:
@@ -114,10 +126,18 @@ class _Beside:
                 _Beside.size = len(sys.modules)
         self._release()
 
+    def _keep_added(self):
+        '''Keep the entries the file put on ``sys.path``, other than its folder, before and
+        after the rest, to put them back on at the next enter.'''
+        old = {*self.path, self.folder}
+        rest = [i for i, p in enumerate(sys.path) if p in old]
+        first = rest[0] if rest else len(sys.path)
+        self.front = list(dict.fromkeys(p for p in sys.path[:first] if p not in old))
+        self.back = list(dict.fromkeys(p for p in sys.path[first:] if p not in old))
+
     def _release(self):
         self.depth -= 1
-        if self.local:
-            _Beside.lock.release()
+        _Beside.lock.release()
 
     def wrap(self, func):
         @functools.wraps(func)
@@ -140,7 +160,7 @@ def build_derivation_funcs_dict(external_path=None):
         before, beside = dict(registry), _Beside(external_path)
         with beside:
             register_funcs_from_file(external_path, registry, make_math_backend('numpy'))
-        if beside.local:
+        if beside.scoped:
             registry.update({name: beside.wrap(func) for name, func in registry.items()
                              if before.get(name) is not func})
     return registry
@@ -218,6 +238,61 @@ def check_copied_helpers(files, copy):
                 f"{copy}, and 'import {name}' there would take it instead of "
                 f"{original if original is not None else f'the installed module {name}'}; "
                 f"remove it.")
+    # inside a helper package, each module its files import (relative imports too, and one in
+    # a try with a fallback) is checked the same way
+    for parts in sorted(set().union(*(_imported_paths(f, folder) for f in files
+                                      if f.endswith('.py')))):
+        package, name = os.path.join(*parts[:-1]), parts[-1]
+        inside, original = os.path.join(copy, package), os.path.join(folder, package)
+        if _sub_rank(inside, name) > _sub_rank(original, name):
+            original = os.path.join(original, name)
+            if not _sub_rank(os.path.dirname(original), name):
+                original = f'nothing ({original} is not there)'
+            raise DerivationFunctionError(
+                f"{os.path.join(inside, name)} is left over in the copy of {files[0]} in "
+                f"{copy}, and 'import {'.'.join(parts)}' there would take it instead of "
+                f"{original}; remove it.")
+
+
+def _imported_paths(file, folder):
+    '''The modules below the top level that ``file`` (in ``folder``, or in a package there)
+    imports, as tuples of names (``('hlp', 'm')``), relative imports made absolute; for
+    ``from a import b`` both ``a`` and ``a.b``.'''
+    try:
+        with open(file, 'rb') as f:
+            tree = ast.parse(f.read(), filename=file)
+    except (SyntaxError, ValueError, OSError):
+        return set()
+    here = os.path.relpath(os.path.dirname(file), folder).split(os.sep)
+    here = [] if here == ['.'] else here
+    found = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            modules = [alias.name.split('.') for alias in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            if node.level and node.level - 1 > len(here):
+                continue
+            base = here[:len(here) - node.level + 1] if node.level else []
+            module = base + (node.module.split('.') if node.module else [])
+            modules = [module + [alias.name] for alias in node.names if alias.name != '*']
+            modules.append(module)
+        else:
+            continue
+        for module in modules:
+            found.update(tuple(module[:n]) for n in range(2, len(module) + 1))
+    return found
+
+
+def _sub_rank(folder, name):
+    ''':func:`_rank` inside a package: a folder without ``__init__.py`` counts only when it holds
+    Python files (a namespace package; a data folder does not).'''
+    path = os.path.join(folder, name)
+    if os.path.isfile(os.path.join(path, '__init__.py')):
+        return 3
+    if os.path.isfile(path + '.py'):
+        return 2
+    return 1 if os.path.isdir(path) and any(
+        f.endswith('.py') for _, _, fs in os.walk(path) for f in fs) else 0
 
 
 def split_python_spec(spec, base_dir):

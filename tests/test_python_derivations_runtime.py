@@ -916,3 +916,119 @@ def test_a_module_or_package_named_as_an_installed_module_is_refused(tmp_path, h
                                    '    return {"y": colorsys.X}\n')
     with pytest.raises(DerivationFunctionError, match="whose name 'colorsys' is also"):
         derivation_function('d.py:f', str(tmp_path))
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize('helper', [False, True], ids=['no_helper', 'helper'])
+@pytest.mark.parametrize('where', ['lib_beside', 'elsewhere'])
+def test_a_folder_the_file_adds_to_sys_path_is_there_on_every_call(tmp_path, where, helper):
+    '''#1180: a file that puts a folder on sys.path at its top and imports from it inside its
+    function runs, with or without helpers; the folder is not left on sys.path for others.'''
+    import sys
+    from libcuflynx.derivations.python_method import derivation_function
+    shared = tmp_path / 'f' / 'lib' if where == 'lib_beside' else tmp_path / 'shared'
+    shared.mkdir(parents=True)
+    (tmp_path / 'f').mkdir(exist_ok=True)
+    name = f'shared_1180_{where}_{helper}'
+    (shared / f'{name}.py').write_text('def g(k):\n    return 7 * k\n')
+    head = (f'import sys\nsys.path.insert(0, {str(shared)!r})\n'
+            + ('import hlp_1180s\n' if helper else ''))
+    (tmp_path / 'f' / 'hlp_1180s.py').write_text('X = 1\n')
+    (tmp_path / 'f' / 'f.py').write_text(
+        head + f'def f(inputs, units):\n    import {name}\n    return {{"y": {name}.g(inputs["k"])}}\n')
+    path = list(sys.path)
+    try:
+        func = derivation_function('f.py:f', str(tmp_path / 'f'))
+        assert sys.path == path
+        for _ in range(2):
+            assert func({'k': 1.0}, {}) == {'y': 7.0}
+            assert sys.path == path
+    finally:
+        sys.modules.pop(name, None)
+        sys.path[:] = path
+
+
+def _copy_function(files, copy):
+    '''Copy a function's files (python_files) into the folder ``copy``, as generation does,
+    after checking the copy.'''
+    from libcuflynx.derivations.python_method import check_copied_helpers
+    check_copied_helpers(files, str(copy))
+    for f in files:
+        target = os.path.join(copy, os.path.relpath(f, os.path.dirname(files[0])))
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        shutil.copyfile(f, target)
+
+
+INNER = {  # case: (files before, files after, the leftover the copy keeps, or None)
+    'sub_pkg_to_mod': ({'m/__init__.py': 'def g(k):\n    return 10 * k\n'},
+                       {'m.py': 'def g(k):\n    return k\n'}, 'm'),
+    'deep': ({'a/__init__.py': '', 'a/m/__init__.py': 'def g(k):\n    return 10 * k\n'},
+             {'a/__init__.py': '', 'a/m.py': 'def g(k):\n    return k\n'}, os.path.join('a', 'm')),
+    'optional_gone': ({'fast.py': 'def g(k):\n    return 10 * k\n'}, {}, 'fast'),
+    'mod_to_sub_pkg': ({'m.py': 'def g(k):\n    return 10 * k\n'},
+                       {'m/__init__.py': 'def g(k):\n    return k\n'}, None),
+}
+INIT = {'sub_pkg_to_mod': 'from .m import g\n', 'deep': 'from .a.m import g\n',
+        'mod_to_sub_pkg': 'from .m import g\n',
+        'optional_gone': 'try:\n    from .fast import g\nexcept ImportError:\n'
+                         '    def g(k):\n        return k\n'}
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize('case', INNER)
+def test_a_leftover_inside_a_helper_package_is_refused(tmp_path, case):
+    '''#1180: a module inside a helper package that changed kind (package to module), or was
+    deleted, leaves its old copy, which the copy would import: copying again stops, naming it.
+    A change the copy imports right (module to package) gives the new value.'''
+    import sys
+    from libcuflynx.derivations.python_method import (DerivationFunctionError, derivation_function,
+                                                      python_files)
+    source, copy = tmp_path / 'src', tmp_path / 'copy'
+    before, after, leftover = INNER[case]
+    for files in (before, after):
+        if source.exists():
+            shutil.rmtree(source)
+        (source / 'hlp_1180i').mkdir(parents=True)
+        (source / 'f.py').write_text('import hlp_1180i\n\n\ndef f(inputs, units):\n'
+                                     '    return {"y": hlp_1180i.g(inputs["k"])}\n')
+        (source / 'hlp_1180i' / '__init__.py').write_text(INIT[case])
+        for rel, text in files.items():
+            (source / 'hlp_1180i' / rel).parent.mkdir(parents=True, exist_ok=True)
+            (source / 'hlp_1180i' / rel).write_text(text)
+        if files is before:
+            _copy_function(python_files(str(source / 'f.py')), copy)
+    assert derivation_function('f.py:f', str(source))({'k': 1.0}, {}) == {'y': 1.0}
+    if leftover is None:
+        _copy_function(python_files(str(source / 'f.py')), copy)
+        assert derivation_function('f.py:f', str(copy))({'k': 1.0}, {}) == {'y': 1.0}
+    else:
+        with pytest.raises(DerivationFunctionError, match=re.escape(
+                os.path.join(str(copy), 'hlp_1180i', leftover)) + ' is left over.*remove it'):
+            _copy_function(python_files(str(source / 'f.py')), copy)
+    assert not any(n.startswith('hlp_1180i') for n in sys.modules)
+
+
+@pytest.mark.unit
+def test_a_refused_derivation_copy_leaves_every_copy_as_it_was(tmp_path):
+    '''#1180: with two python derivations, a leftover in the second's copy stops generation
+    before the first's copy is written.'''
+    from libcuflynx.derivations.embed import EmbeddingPlan
+    from libcuflynx.derivations.python_method import DerivationFunctionError, python_files
+    plans = []
+    for n in 'ab':
+        (tmp_path / 'src' / n).mkdir(parents=True)
+        (tmp_path / 'src' / n / 'f.py').write_text('import hlp_1180w\n# new\n')
+        (tmp_path / 'src' / n / 'hlp_1180w.py').write_text('V = 2\n')
+        (tmp_path / 'gen' / 'derivations' / n).mkdir(parents=True)
+        (tmp_path / 'gen' / 'derivations' / n / 'f.py').write_text('import hlp_1180w\n# old\n')
+        plans.append(SimpleNamespace(
+            derivation=SimpleNamespace(files=lambda n=n: python_files(str(tmp_path / 'src' / n / 'f.py'))),
+            folder=n, entry=None,
+            runtime_entry=lambda n=n: {'name': n, 'python': f'derivations/{n}/f.py:f'}))
+    (tmp_path / 'gen' / 'derivations' / 'b' / 'hlp_1180w').mkdir()
+    (tmp_path / 'gen' / 'derivations' / 'b' / 'hlp_1180w' / '__init__.py').write_text('V = 1\n')
+    with pytest.raises(DerivationFunctionError, match='left over'):
+        EmbeddingPlan.write_generated(SimpleNamespace(embedded=[], python=plans),
+                                      str(tmp_path / 'gen'), 'm')
+    assert (tmp_path / 'gen' / 'derivations' / 'a' / 'f.py').read_text().endswith('# old\n')
+    assert not (tmp_path / 'gen' / 'derivations' / 'a' / 'hlp_1180w.py').exists()
