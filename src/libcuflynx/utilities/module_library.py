@@ -44,6 +44,7 @@ import xml.etree.ElementTree as ET
 from libcuflynx.errors import CAInputError
 from libcuflynx.utilities.package_resources import generator_resource_path
 from libcuflynx.utilities.paths import default_module_config_user_dir
+from libcuflynx.utilities import run_folders
 
 logger = logging.getLogger(__name__)
 
@@ -75,9 +76,9 @@ def _inside(folder, paths):
 def _copies_held(folder, files, dirs, is_scan_root):
     """The folders under ``folder`` holding what a run made, which belong to that run and are
     not the library being scanned (#1182): the folders a run's ``inputs/index.json`` lists (the
-    system inputs and packed workflows it copied); in a run's output folder (``inputs/workflows/``
-    beside the workflow's snapshot) each step's folder and the target model's, whose generated models
-    hold units files; and the module libraries a calibration workflow file (not one at the scan
+    system inputs and packed workflows it copied); in a run's output folder (``inputs/`` beside
+    the workflow's snapshot) each step's folder and the target model's that a run made
+    (:func:`run_folders.made_by_run`), whose generated models hold units files; and the module libraries a calibration workflow file (not one at the scan
     root) names inside its folder, as a packed workflow names its copy. The run folders and the
     named libraries are recorded in ``_HELD_FOLDERS``. ``.``, a folder outside and a release
     ``{"url", "sha256"}`` name none."""
@@ -96,10 +97,13 @@ def _copies_held(folder, files, dirs, is_scan_root):
         held |= _inside(folder, [v.get('folder') for v in read_index(folder)
                                  if isinstance(v, dict)])
         steps = workflow.get('steps')
-        if isinstance(steps, list) and os.path.isdir(os.path.join(folder, 'inputs', 'workflows')):
-            # a run's output folder: runner.TARGET_DIR and one folder per step
-            run = _inside(folder, ['_target'] + [s.get('id') for s in steps
-                                                 if isinstance(s, dict)])
+        if isinstance(steps, list):
+            # a run's output folder: the step folders and runner.TARGET_DIR a run made
+            run = {p for p in _inside(folder, [s.get('id') for s in steps if isinstance(s, dict)])
+                   if run_folders.made_by_run(p)}
+            target = os.path.join(folder, '_target')
+            if run_folders.made_by_run(target, run_folders.target_made_by_old_run):
+                run.add(os.path.realpath(target))
             for path in run:
                 _HELD_FOLDERS[path] = (
                     f'it is a folder of the calibration run in {folder}, whose models are that '
