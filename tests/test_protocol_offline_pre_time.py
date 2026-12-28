@@ -315,3 +315,23 @@ def test_a_refused_trace_of_a_start_constant_does_not_stop_later_protocols(runne
     with pytest.raises(Exception, match='not constant'):
         x_of(runner, start)
     np.testing.assert_allclose(x_of(runner, protocol())[0], cold_x, rtol=1e-6)
+
+
+@pytest.mark.parametrize('backend', ['myokit'], indirect=True)
+def test_a_refusal_leaves_the_model_bound_as_the_kept_simulation(runner):
+    """After a protocol tracing u, a refused trace of x_init leaves u bound and traced as the
+    Simulation still kept has it, so a later protocol that only sets u runs as when cold
+    (#1190: the refused protocol had unbound u, and the next one stopped on 'not a literal')."""
+    set_u = protocol(params_to_change={'cell/u': [[2.5]]})
+    cold, = x_of(runner, set_u)
+    x_of(runner, traced('cell/u', 5.0, 6.0))
+    helper = runner.sim_helper
+    labels = dict(helper.trace_labels)
+    start = protocol(params_to_change={'cell/x_init': [['trace']]},
+                     protocol_traces={'trace': {'t': [0.0, 1.0], 'values': [2.0, 3.0]}})
+    with pytest.raises(Exception, match='not constant'):
+        x_of(runner, start)
+    kept = {v.qname(): v.binding() for v in helper._get_simulation_model().variables(deep=True)}
+    assert {v.qname(): v.binding() for v in helper.all_vars} == kept
+    assert helper.trace_labels == labels and set(helper._trace_protocols) == set(labels.values())
+    np.testing.assert_allclose(x_of(runner, set_u)[0], cold, rtol=1e-6)
