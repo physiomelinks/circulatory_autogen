@@ -85,6 +85,13 @@ next release; add to that section as you land a change.
   reads, also with the output dir on a module's folder, and leaves runs' output directories out:
   each run's pack would otherwise take every earlier run's output and packs, growing the output
   eightfold a run.
+- **A calibration workflow run deletes only the folders a run made** (#1187). A rerun cleared
+  `<output dir>/<step id>` and `_target/` whatever they held, so with the output directory set to
+  the module library and a step named like a module, the run deleted that module's files. A run
+  now marks each folder it makes and clears only marked folders, or those an earlier release left
+  with a step's `step_result.json` (the target model `workflow_result.json` names); anything else,
+  a symbolic link included, stops the run before it writes anything, and the plan lists it as
+  `folders_in_the_way`. A view (`workflow_model`) clears its folder the same way.
 - **solve_ivp runs a sub-experiment shorter than `dt`, and ends every segment at its stop time**
   (#1122). A segment shorter than `dt` failed with an indexing error. One that `dt` does not divide
   stopped at its last whole step, so the next segment started early. The output times are now

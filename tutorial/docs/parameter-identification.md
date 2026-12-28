@@ -2329,6 +2329,16 @@ updated as each step finishes, so CUFLynx can follow a running workflow. Each st
 manifest, in `<step_id>/param_id/`, links back to it. `"write_cuflynx_study": false` in the
 settings turns both off.
 
+A rerun into the same output directory clears each step's folder, `_target/` and a view's
+folder before writing them again, but only a folder a run made: each holds the hidden file
+`.made_by_calibration_run`, or, from a release before 0.9.4, the step's `step_result.json` (for
+`_target/`, the target model `workflow_result.json` names). Anything else at those paths (a
+module folder named like a step, when the output directory is the module library; a folder of
+your own; a symbolic link) stops the run before it writes anything, naming the folder; the plan
+lists them as **`folders_in_the_way`**. Run into another output directory or rename the step; if
+the folder is an earlier run's (one stopped before its step finished, from an older release),
+delete it yourself.
+
 The output directory is the workflow's working dir (see
 [The study working dir](#the-study-working-dir)): the run packs the workflow into
 `inputs/workflows/<workflow_name>/<yyyy-mm-dd_HHMMSS>/` (a new dated folder only when the
