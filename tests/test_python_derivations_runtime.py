@@ -580,9 +580,7 @@ def test_python_files_takes_the_helper_python_would_import(tmp_path):
         'mod_first.py', os.path.join('ns', 'part.py')]
 
 
-HELPED = '''import os, sys
-sys.path.insert(0, os.path.dirname(__file__))
-import ca1060_share
+HELPED = '''import ca1060_share
 from ca1060_units import MMHG
 
 
@@ -627,3 +625,129 @@ def test_a_copied_model_takes_the_modules_its_function_imports(tmp_path):
     with open(os.path.join(target.parent, 'derivations', 'C_T', 'ca1060_share.py'), 'a') as f:
         f.write('# edited\n')
     assert cellml_digest(str(target)) != before
+
+
+def _two_helpers(tmp_path, where, path_line):
+    '''Two derivation files a/f.py and b/f.py, each importing its own hlp_1180 (at the top, or
+    inside the function); a's gives 2 k, b's 3 k.'''
+    head = 'import os, sys\nsys.path.insert(0, os.path.dirname(__file__))\n' if path_line else ''
+    body = {'top': ('import hlp_1180\n', ''), 'call': ('', '    import hlp_1180\n')}[where]
+    files = {}
+    for folder, factor in (('a', 2), ('b', 3)):
+        (tmp_path / folder).mkdir()
+        (tmp_path / folder / 'hlp_1180.py').write_text(f'def g(k):\n    return {factor} * k\n')
+        (tmp_path / folder / 'f.py').write_text(
+            head + body[0] + 'def f(inputs, units):\n' + body[1]
+            + '    return {"y": hlp_1180.g(inputs["k"])}\n')
+        files[folder] = str(tmp_path / folder / 'f.py')
+    return files
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize('path_line', [False, True], ids=['plain', 'sys_path_line'])
+@pytest.mark.parametrize('where', ['top', 'call'])
+def test_each_derivation_file_runs_its_own_helper(tmp_path, where, path_line):
+    '''#1060: two derivation files' helpers of one name never share a module, whichever loads
+    first, for an import at the top or at call time, with or without the file's own sys.path
+    line; loading leaves sys.path and sys.modules as they were.'''
+    import sys
+    from libcuflynx.derivations.python_method import derivation_function
+    files = _two_helpers(tmp_path, where, path_line)
+    path = list(sys.path)
+    for order in (('a', 'b'), ('b', 'a')):
+        funcs = {x: derivation_function(f'{os.path.basename(files[x])}:f',
+                                        os.path.dirname(files[x])) for x in order}
+        for _ in range(2):
+            assert funcs['a']({'k': 1.0}, {}) == {'y': 2.0}
+            assert funcs['b']({'k': 1.0}, {}) == {'y': 3.0}
+    assert 'hlp_1180' not in sys.modules
+    if not path_line:
+        assert sys.path == path
+    sys.path[:] = path
+
+
+@pytest.mark.unit
+def test_an_edited_helper_is_read_again_when_the_file_loads(tmp_path):
+    from libcuflynx.derivations.python_method import derivation_function
+    files = _two_helpers(tmp_path, 'top', False)
+    assert derivation_function('f.py:f', str(tmp_path / 'a'))({'k': 1.0}, {}) == {'y': 2.0}
+    (tmp_path / 'a' / 'hlp_1180.py').write_text('def g(k):\n    return 5 * k\n')
+    assert derivation_function('f.py:f', str(tmp_path / 'a'))({'k': 1.0}, {}) == {'y': 5.0}
+    assert files
+
+
+@pytest.mark.unit
+def test_a_helper_named_as_an_installed_module_is_refused(tmp_path):
+    from libcuflynx.derivations.python_method import DerivationFunctionError, derivation_function
+    (tmp_path / 'f.py').write_text('import colorsys\ndef f(inputs, units):\n    return {}\n')
+    (tmp_path / 'colorsys.py').write_text('')
+    with pytest.raises(DerivationFunctionError, match="colorsys.py, whose name 'colorsys' is also"):
+        derivation_function('f.py:f', str(tmp_path))
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize('encoding, prefix', [
+    ('utf-8-sig', ''), ('latin-1', '# -*- coding: latin-1 -*-\n# Größe\n')])
+def test_python_files_reads_a_file_in_its_declared_encoding(tmp_path, encoding, prefix):
+    from libcuflynx.derivations.python_method import python_files
+    (tmp_path / 'f.py').write_bytes((prefix + 'import hlp\n').encode(encoding))
+    (tmp_path / 'hlp.py').write_text('')
+    assert [os.path.basename(f) for f in python_files(str(tmp_path / 'f.py'))] == ['f.py', 'hlp.py']
+
+
+@pytest.mark.unit
+def test_python_files_takes_a_packages_data_files(tmp_path):
+    from libcuflynx.derivations.python_method import python_files
+    (tmp_path / 'f.py').write_text('import pkg\n')
+    (tmp_path / 'pkg' / '__pycache__').mkdir(parents=True)
+    for name in ('__init__.py', 'one.txt', os.path.join('__pycache__', 'x.pyc')):
+        (tmp_path / 'pkg' / name).write_text('')
+    assert [os.path.relpath(f, tmp_path) for f in python_files(str(tmp_path / 'f.py'))] == [
+        'f.py', os.path.join('pkg', '__init__.py'), os.path.join('pkg', 'one.txt')]
+
+
+@pytest.mark.unit
+def test_a_copy_runs_its_own_helper_in_a_fresh_process(tmp_path):
+    '''The copy of b/ under a/'s folder name: a fresh process loading both gets each its own.'''
+    import subprocess
+    import sys
+    files = _two_helpers(tmp_path, 'call', False)
+    shutil.copytree(tmp_path / 'b', tmp_path / 'copy')
+    (tmp_path / 'copy' / 'hlp_1180.py').write_text('def g(k):\n    return 7 * k\n')
+    script = ('import sys\nfrom libcuflynx.derivations.python_method import derivation_function\n'
+              'for d in sys.argv[1:]:\n'
+              '    print(derivation_function("f.py:f", d)({"k": 1.0}, {})["y"])\n')
+    src = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'src')
+    out = subprocess.run([sys.executable, '-c', script, os.path.dirname(files['b']),
+                          str(tmp_path / 'copy'), os.path.dirname(files['b'])],
+                         capture_output=True, text=True,
+                         env=dict(os.environ, PYTHONPATH=src), check=True).stdout
+    assert out.split() == ['3.0', '7.0', '3.0']
+
+
+@pytest.mark.integration
+def test_generating_again_removes_the_helper_copies_the_function_no_longer_imports(tmp_path):
+    '''#1060: a helper package that became a module leaves no copy behind for the model to run;
+    a file generation did not write stays.'''
+    resources, obs_path = _resources(tmp_path, {'derivations': [
+        dict(DERIVATIONS['derivations'][0], python='derivations/helped.py:capacitance')]})
+    folder = resources / 'derivations'
+    (folder / 'helped.py').write_text(HELPED)
+    (folder / 'ca1060_share').mkdir()
+    (folder / 'ca1060_share' / '__init__.py').write_text(
+        'def k(inputs):\n    return 10 * inputs["k"]\n')
+    (folder / 'ca1060_units.py').write_text('MMHG = 133.32\n')
+    config = _config(resources, obs_path, tmp_path / 'generated')
+    generated = _generate(config)
+    copies = os.path.join(generated, 'derivations', 'C_T')
+    open(os.path.join(copies, 'notes.txt'), 'w').close()
+    shutil.rmtree(folder / 'ca1060_share')
+    (folder / 'ca1060_share.py').write_text('def k(inputs):\n    return inputs["k"]\n')
+    _generate(config)
+    assert sorted(os.listdir(copies)) == [
+        'ca1060_share.py', 'ca1060_units.py', 'helped.py', 'notes.txt']
+    from libcuflynx.solver_wrappers import get_simulation_helper
+    helper = get_simulation_helper(os.path.join(generated, f'{PREFIX}_flat.cellml'),
+                                   'CVODE_myokit', model_type='cellml', dt=0.01, sim_time=0.1)
+    helper.set_param_vals(['derivation_C_T/k'], [0.25])
+    assert helper.python_derivations.values['C_T_systemic_T'] == pytest.approx(_c_t(k=0.25))

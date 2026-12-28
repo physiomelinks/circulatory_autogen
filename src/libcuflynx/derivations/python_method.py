@@ -11,18 +11,80 @@ A function is called ``f(inputs, units)``: ``inputs`` maps each input symbol to 
 source's units, ``units`` maps every input and output symbol to its units. It returns
 ``{output symbol: value}`` in the output parameters' units.
 
-The file may import modules beside it (a ``helper.py``, or a package folder) after putting its
-own folder on ``sys.path``; :func:`python_files` finds them, so every copy of the model has them.
+The file may import modules beside it (a ``helper.py``, or a package folder), at its top level or
+in a function: its folder comes first on ``sys.path`` while it loads and runs, and each derivation
+file gets its own copy of them, imported afresh with the file (:class:`_Beside`).
+:func:`python_files` finds them, so every copy of the model has them.
 '''
 
 import ast
+import functools
 import math
 import os
+import sys
 
 
 class DerivationFunctionError(ValueError):
     '''A derivation function that cannot be found, or returns something other than its
     outputs.'''
+
+
+def _installed_module(name):
+    '''Where the standard library or an installed package has a module ``name``; None if not.'''
+    import importlib.machinery
+    import site
+    import sysconfig
+    if name in sys.builtin_module_names:
+        return f'{name} (built in)'
+    paths = set(sysconfig.get_paths().values()) | set(site.getsitepackages())
+    paths.add(site.getusersitepackages())
+    spec = importlib.machinery.PathFinder.find_spec(name, sorted(p for p in paths if p))
+    return spec.origin if spec is not None and spec.origin not in (None, 'namespace') else None
+
+
+class _Beside:
+    '''The modules beside a derivation file, its own: while it loads, and on every call of its
+    functions, its folder is first on ``sys.path`` and ``sys.modules`` holds, for each name of a
+    module or package in that folder, only what this file imported from there (a call-time import
+    too). Another file's helpers of one name are hidden then and come back after, and every load
+    of the file imports its helpers afresh. A helper named as a standard library or installed
+    module is refused.'''
+
+    def __init__(self, file):
+        file = os.path.abspath(file)
+        self.folder = os.path.dirname(file)
+        self.local = {}
+        for helper in python_files(file)[1:]:
+            self.local.setdefault(
+                os.path.splitext(os.path.relpath(helper, self.folder).split(os.sep)[0])[0], helper)
+        for name, helper in self.local.items():
+            installed = _installed_module(name)
+            if installed:
+                raise DerivationFunctionError(
+                    f"{file} imports {helper}, whose name '{name}' is also the module {installed}; "
+                    f"rename the helper.")
+        self.modules = {}
+
+    def _take(self):
+        return {name: sys.modules.pop(name) for name in list(sys.modules)
+                if name.split('.')[0] in self.local}
+
+    def __enter__(self):
+        self.hidden = self._take()
+        sys.modules.update(self.modules)
+        sys.path.insert(0, self.folder)
+
+    def __exit__(self, *exc):
+        sys.path.remove(self.folder)
+        self.modules = self._take()
+        sys.modules.update(self.hidden)
+
+    def wrap(self, func):
+        @functools.wraps(func)
+        def scoped(*args, **kwargs):
+            with self:
+                return func(*args, **kwargs)
+        return scoped
 
 
 def build_derivation_funcs_dict(external_path=None):
@@ -35,7 +97,11 @@ def build_derivation_funcs_dict(external_path=None):
                 if not name.startswith('_') and callable(obj) and not isinstance(obj, type)
                 and getattr(obj, '__module__', None) == shipped.__name__}
     if external_path:
-        register_funcs_from_file(external_path, registry, make_math_backend('numpy'))
+        before, beside = dict(registry), _Beside(external_path)
+        with beside:
+            register_funcs_from_file(external_path, registry, make_math_backend('numpy'))
+        registry.update({name: beside.wrap(func) for name, func in registry.items()
+                         if before.get(name) is not func})
     return registry
 
 
@@ -43,9 +109,9 @@ def _imported_names(file):
     '''The top-level names of the modules ``file`` imports, anywhere in it; none for a file that
     does not parse (loading it reports that).'''
     try:
-        with open(file, encoding='utf-8') as f:
+        with open(file, 'rb') as f:
             tree = ast.parse(f.read(), filename=file)
-    except (SyntaxError, ValueError, OSError):
+    except (SyntaxError, ValueError, OSError):  # ast reads the file's encoding
         return set()
     names = set()
     for node in ast.walk(tree):
@@ -58,20 +124,22 @@ def _imported_names(file):
 
 
 def python_files(file):
-    '''``file`` (absolute) first, then the Python files in its folder that it imports, directly
-    or through another of them, chosen as Python's import does: a package folder ``<name>/`` with
-    an ``__init__.py``, else a module ``<name>.py``, else a folder ``<name>/`` without one (a
-    namespace package); every ``.py`` of a package. A copy of the function needs them all at the
-    same relative paths.'''
+    '''``file`` (absolute) first, then the helpers in its folder that it imports, directly or
+    through another of them, chosen as Python's import does: a package folder ``<name>/`` with an
+    ``__init__.py``, else a module ``<name>.py``, else a folder ``<name>/`` without one (a
+    namespace package); every file of a package, its data too. Only ``import`` statements are
+    read (not ``importlib`` by name, nor a ``sys.path`` the file changes). A copy of the function
+    needs them all at the same relative paths.'''
     folder, files, i = os.path.dirname(file), [file], 0
     while i < len(files):
-        for name in sorted(_imported_names(files[i])):
+        for name in sorted(_imported_names(files[i]) if files[i].endswith('.py') else ()):
             module, package = os.path.join(folder, name + '.py'), os.path.join(folder, name)
             if os.path.isfile(module) and not os.path.isfile(os.path.join(package, '__init__.py')):
                 found = [module]
             elif os.path.isdir(package):
                 found = sorted(os.path.join(root, f) for root, _, names in os.walk(package)
-                               for f in names if f.endswith('.py'))
+                               if '__pycache__' not in root.split(os.sep)
+                               for f in names if not f.endswith('.pyc'))
             else:
                 continue
             files += [f for f in found if f not in files]

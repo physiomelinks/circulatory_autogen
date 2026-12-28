@@ -175,18 +175,21 @@ It is called with `inputs` (`{symbol: value}`, in each source's units) and `unit
 units}` for the inputs and outputs), and returns `{output symbol: value}` in the output parameters'
 units: it converts units itself. A template is in `funcs_user/derivation_funcs_example.py`.
 
-The file may import a module or package kept in its own folder, after putting that folder on
-`sys.path`:
+The file may import a module or package kept in its own folder:
 
 ```python
-import os, sys
-sys.path.insert(0, os.path.dirname(__file__))
 import bed_helpers                  # bed_helpers.py, or a package bed_helpers/, beside this file
 ```
 
-Every copy of the model (the generated folder, a packed workflow, a pipeline bundle) takes those
-modules with it, and editing one makes the workflow steps that use the model stale, as editing the
-function's file does. Keep anything else the function reads (a data file) inside the model.
+Import it with an `import` statement naming it: a helper loaded another way (`importlib` by
+name, or from another folder) works where it is, but copies of the model leave it out.
+
+Each derivation file gets its own copy of its helpers, imported again whenever the file is
+loaded, so two derivations may each have a helper of the same name. A helper named as a standard
+library or installed module (`json.py`, `numpy/`) is refused: rename it. Every copy of the model
+(the generated folder, a packed workflow, a pipeline bundle) takes the helpers with it, and editing
+one makes the workflow steps that use the model stale, as editing the function's file does.
+Keep anything else the function reads (a data file) inside the model.
 
 A series input's value is `{"t": ndarray, "value": ndarray}`: the sample times in seconds from the
 start of the item's sub-experiment (`k * obs_dt`, as a calibration places them) and the samples,
