@@ -197,7 +197,7 @@ in place of a module the package imports, or be found where the original has non
 new `helper/m.py`, or a deleted `helper/fast.py`): remove that file. With several derivations,
 every copy is checked before any is written. A workflow step copying the
 model into a folder that holds such a leftover stops the same way, before copying anything.
-A folder the file adds to `sys.path` at its top (`sys.path.insert(0, ...)`) is on `sys.path`
+A folder the file adds to Python's module search path at its top is on that search path
 again on every call of its functions, and only then; the modules imported from it are not kept
 apart per file, as helpers are: like installed modules, every file shares them. Every copy of the model
 (the generated folder, a packed workflow, a pipeline bundle) takes the helpers with it, and editing
