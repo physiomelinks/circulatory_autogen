@@ -73,6 +73,11 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- **CVODE_myokit no longer compiles the model again when a ProtocolRunner goes back to a set of
+  traced inputs it has run before**: switching between a protocol with a trace and one without
+  took 1.3 to 2 s a switch; each set of bindings now compiles once, and later switches build
+  the simulation from that compiled module in milliseconds (#1063).
+
 - **solve_ivp runs a sub-experiment shorter than `dt`, and ends every segment at its stop time**
   (#1122). A segment shorter than `dt` failed with an indexing error. One that `dt` does not divide
   stopped at its last whole step, so the next segment started early. The output times are now

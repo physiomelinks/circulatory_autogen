@@ -31,12 +31,17 @@ def backend(request):
     return request.param
 
 
-@pytest.fixture
-def runner(backend, tmp_path):
+def new_runner(backend, folder):
+    folder.mkdir(exist_ok=True)
     solver, model_type, solver_info = SOLVERS[backend]
-    return ProtocolRunner(toy_model(tmp_path, backend, coupled=True), solver=solver,
+    return ProtocolRunner(toy_model(folder, backend, coupled=True), solver=solver,
                           inp_data_dict={'dt': 0.01, 'solver_info': {'solver': solver, **solver_info}},
                           model_type=model_type)
+
+
+@pytest.fixture
+def runner(backend, tmp_path):
+    return new_runner(backend, tmp_path)
 
 
 def x_of(runner, protocol_info, **kwargs):
@@ -296,3 +301,46 @@ def test_a_calibration_with_a_warm_up_and_a_trace_has_one_cost_on_myokit_and_cas
     low, high = costs(engine['myokit'], [3.0 - h], [3.0 + h])
     gradient = np.ravel(engine['casadi'].get_gradient(np.array([3.0])))[0]
     assert gradient == pytest.approx((high - low) / (2 * h), rel=1e-2)
+
+
+@pytest.mark.parametrize('backend', ['myokit'], indirect=True)
+def test_switching_traces_compiles_each_set_of_bindings_once(backend, runner, tmp_path, monkeypatch):
+    """Going back to bindings compiled before reuses their module, and each run is still the
+    run of a new runner (#1063)."""
+    from libcuflynx.solver_wrappers import myokit_helper
+    runs = [(TRACE_Q, {}), (protocol(offline_pre_time=1.0), {}),
+            (protocol(params_to_change={'cell/u': [['trace']]}, **TRACES), X_INIT)] * 2
+    expected = [x_of(new_runner(backend, tmp_path / f'new{i}'), copy.deepcopy(info), **values)[0]
+                for i, (info, values) in enumerate(runs[:3])]
+    compiles = []
+    compile_simulation = myokit_helper.compile_simulation
+    monkeypatch.setattr(myokit_helper, 'compile_simulation',
+                        lambda *a, **k: compiles.append(1) or compile_simulation(*a, **k))
+    for i, (info, values) in enumerate(runs):
+        np.testing.assert_allclose(x_of(runner, copy.deepcopy(info), **values)[0],
+                                   expected[i % 3], rtol=1e-6)
+    assert len(compiles) == 2  # drv/q traced, cell/u traced; the model's own bindings were built
+
+
+@pytest.mark.parametrize('backend', ['myokit'], indirect=True)
+def test_going_back_to_several_traces_keeps_each_trace_on_its_input(backend, runner, tmp_path,
+                                                                     monkeypatch):
+    """Myokit compiles each traced input's slot by its label's position: a runner that goes back
+    to three traces after one of them alone gives each input its own trace again, and reuses
+    the module compiled for the three (#1063)."""
+    from libcuflynx.solver_wrappers import myokit_helper
+    traces = {'protocol_traces': {'tk': {'t': [0.0, 1.0], 'values': [1.0, 1.5]},
+                                  'tq': {'t': [0.0, 1.0], 'values': [2.0, 4.0]},
+                                  'tu': {'t': [0.0, 1.0], 'values': [10.0, 20.0]}}}
+    three = protocol(params_to_change={'drv/k': [['tk']], 'drv/q': [['tq']],
+                                       'cell/u': [['tu']]}, **traces)
+    u_only = protocol(params_to_change={'cell/u': [['tu']]}, **traces)
+    expected = x_of(new_runner(backend, tmp_path / 'new'), copy.deepcopy(three))[0]
+    compiles = []
+    compile_simulation = myokit_helper.compile_simulation
+    monkeypatch.setattr(myokit_helper, 'compile_simulation',
+                        lambda *a, **k: compiles.append(1) or compile_simulation(*a, **k))
+    for info in (three, u_only, three):
+        x = x_of(runner, copy.deepcopy(info))[0]
+    np.testing.assert_allclose(x, expected, rtol=1e-6)
+    assert len(compiles) == 2  # the three traces, then cell/u alone
