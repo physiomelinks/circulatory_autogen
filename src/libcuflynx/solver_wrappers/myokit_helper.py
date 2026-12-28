@@ -448,6 +448,9 @@ class SimulationHelper(ExperimentTimeMixin):
         # on each label (re-applied when the Simulation is rebuilt).
         self.trace_labels = {}
         self._trace_protocols = {}
+        # Compiled Myokit C modules by model structure (see _structure_key), so switching back
+        # to bindings compiled before builds a Simulation without compiling again (#1063).
+        self._compiled = {}
         self.solver_info = solver_info or {}
 
         # Forward sensitivity analysis (FSA / CVODES) config. Populated by enable_fsa();
@@ -709,18 +712,23 @@ class SimulationHelper(ExperimentTimeMixin):
         for label, protocol in self._trace_protocols.items():
             if label in protocols:
                 protocols[label] = protocol
-        if self._fsa_enabled:
-            # CVODES forward sensitivity: sensitivities=(dependents, independents) makes
-            # run() return (log, sensitivities), where sensitivities[time][dep][indep] is
-            # d(dependent)/d(independent). Only FSA-eligible params are independents; params
-            # that appear in a state's initial-value expression raise NotImplementedError in
-            # Myokit and are handled by finite differences instead (see enable_fsa).
-            self.simulation = compile_simulation(
-                self.model, protocols,
-                sensitivities=(self._fsa_dependent_specs, self._fsa_independent_specs),
-            )
+        # CVODES forward sensitivity: sensitivities=(dependents, independents) makes
+        # run() return (log, sensitivities), where sensitivities[time][dep][indep] is
+        # d(dependent)/d(independent). Only FSA-eligible params are independents; params
+        # that appear in a state's initial-value expression raise NotImplementedError in
+        # Myokit and are handled by finite differences instead (see enable_fsa).
+        sensitivities = ((self._fsa_dependent_specs, self._fsa_independent_specs)
+                         if self._fsa_enabled else None)
+        key = self._structure_key()
+        module = self._compiled.get(key)
+        if module is not None:
+            # A new Simulation from the current model around the module already compiled
+            # for this structure: the form Myokit's Simulation.from_path loads with.
+            self.simulation = myokit.Simulation(self.model, protocols, sensitivities,
+                                                (None, module))
         else:
-            self.simulation = compile_simulation(self.model, protocols)
+            self.simulation = compile_simulation(self.model, protocols, sensitivities)
+            self._compiled[key] = self.simulation._sim
         # Store baseline initial state used before any pre-simulation.
         self.original_state = self._get_simulation_model().initial_values(as_floats=True)
 
@@ -736,6 +744,14 @@ class SimulationHelper(ExperimentTimeMixin):
         self.last_log = None
         if hasattr(self, "all_vars"):
             self._init_defaults()
+
+    def _structure_key(self):
+        """What Myokit's generated C code depends on: the bindings, which variables are
+        literal constants (their values are passed in at run time) and the sensitivities."""
+        return (tuple(sorted((label, var.qname()) for label, var in self.model.bindings())),
+                tuple(v.qname() for v in self.model.variables(deep=True) if v.is_literal()),
+                (tuple(self._fsa_dependent_specs), tuple(self._fsa_independent_specs))
+                if self._fsa_enabled else None)
 
     def _get_simulation_model(self):
         # Myokit API differs across versions: prefer public model() when present.
