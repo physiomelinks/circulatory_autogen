@@ -80,8 +80,11 @@ next release; add to that section as you land a change.
   function's folder is importable while it loads and runs, each derivation file gets its own copy
   of its helpers (two derivations' `helper.py` no longer share one module, and an edited helper is
   read again), and the copies take each module (`helper.py`) or package (`helper/`) the function
-  imports, chosen as Python's import chooses. Generating again removes a helper copy the function
-  no longer imports. A helper named as a standard library or installed module is refused.
+  imports, chosen as Python's import chooses. Generating again deletes nothing; it stops, naming
+  the file, when a copy left from an earlier generation would be imported in place of a helper
+  (an old `helper/` beside a new `helper.py`). A helper named as a standard library or installed
+  module (`json.py`, `test/`, `tests/`) is refused, so a file that ran before can stop, depending on
+  what is installed.
 - **solve_ivp runs a sub-experiment shorter than `dt`, and ends every segment at its stop time**
   (#1122). A segment shorter than `dt` failed with an indexing error. One that `dt` does not divide
   stopped at its last whole step, so the next segment started early. The output times are now

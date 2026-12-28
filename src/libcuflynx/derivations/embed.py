@@ -52,8 +52,8 @@ from libcuflynx.derivations.core import (DERIVATIONS_SUFFIX, OWN_PREFIX, Derivat
                                          derivations_file_for, is_kept, is_series,
                                          load_derivations, load_obs_items, order_derivations,
                                          parameter_path, read_parameters, resolve_inputs)
-from libcuflynx.derivations.python_method import (derivation_function, evaluate_python,
-                                                  python_files, split_python_spec)
+from libcuflynx.derivations.python_method import (check_copied_helpers, derivation_function,
+                                                  evaluate_python, split_python_spec)
 from libcuflynx.errors import CAInputError
 from libcuflynx.generators.naming import make_identifier
 from libcuflynx.utilities import parameters_file as pf
@@ -133,15 +133,12 @@ class PythonDerivation:
         return entry
 
 
-def _copy_files(files, target_dir, written=None):
+def _copy_files(files, target_dir):
     '''Copy ``files`` (absolute) into ``target_dir`` at their paths relative to their common
-    folder, adding each copy to the set ``written`` if given; the first one's relative path,
-    with ``/``.'''
+    folder; the first one's relative path, with ``/``.'''
     root = os.path.commonpath([os.path.dirname(f) for f in files])
     for file in files:
         target = os.path.join(target_dir, os.path.relpath(file, root))
-        if written is not None:
-            written.add(os.path.realpath(target))
         os.makedirs(os.path.dirname(target), exist_ok=True)
         if not (os.path.exists(target) and os.path.samefile(file, target)):
             shutil.copyfile(file, target)
@@ -219,7 +216,7 @@ class EmbeddingPlan:
         library's too, for the simulation helper (:mod:`.runtime`). A file with nothing to list
         is not written (and an old one removed).'''
         copies = os.path.join(output_dir, GENERATED_DIR)
-        entries, previous, written = [], _previous_python_copies(output_dir, prefix), set()
+        entries = []
         # a library's derivations are read from the library again
         for e in (e for e in self.embedded if e.entry is not None):
             relative = _copy_files(e.derivation.files(), os.path.join(copies, e.derivation.name))
@@ -227,10 +224,11 @@ class EmbeddingPlan:
         for p in self.python:
             files = p.derivation.files()
             if files:
-                _copy_files(files, os.path.join(copies, p.folder), written)
+                relative = _copy_files(files, os.path.join(copies, p.folder))
+                check_copied_helpers(files, os.path.dirname(
+                    os.path.join(copies, p.folder, relative)))
             if p.entry is not None:
                 entries.append(dict(p.entry, python=p.runtime_entry()['python']))
-        _remove_copies(previous - written, copies)
         remove_generated(output_dir, prefix)
         for suffix, listed in ((DERIVATIONS_SUFFIX, entries),
                                (RUNTIME_SUFFIX, [p.runtime_entry() for p in self.python])):
@@ -278,37 +276,6 @@ def unembedded_accepted(derivations_path):
     for d in load_derivations(derivations_path):
         _accept_derivation(accepted, d, flat_name((COMPONENT_PREFIX + d.name,)))
     return accepted
-
-
-def _previous_python_copies(output_dir, prefix):
-    '''The Python files, as real paths, that the generated model's last generation copied into
-    ``output_dir`` for its python derivations (as its ``<prefix>_python_derivations.json``
-    lists them): each function's copy and the helpers it imports.'''
-    path = os.path.join(output_dir, prefix + RUNTIME_SUFFIX)
-    if not os.path.isfile(path):
-        return set()
-    with open(path, encoding='utf-8') as f:
-        entries = json.load(f).get('derivations', [])
-    files = set()
-    for entry in entries:
-        file, _ = split_python_spec(entry['python'], output_dir)
-        if file is not None and os.path.isfile(file):
-            files.update(os.path.realpath(f) for f in python_files(file))
-    return files
-
-
-def _remove_copies(files, copies):
-    '''Remove ``files`` that are in the folder ``copies``, and the folders they leave empty;
-    never a file outside it.'''
-    copies = os.path.realpath(copies)
-    for file in files:
-        if not (file.startswith(copies + os.sep) and os.path.isfile(file)):
-            continue
-        os.remove(file)
-        folder = os.path.dirname(file)
-        while folder != copies and not os.listdir(folder):
-            os.rmdir(folder)
-            folder = os.path.dirname(folder)
 
 
 def remove_generated(output_dir, prefix):

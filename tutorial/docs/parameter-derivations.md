@@ -181,12 +181,17 @@ The file may import a module or package kept in its own folder:
 import bed_helpers                  # bed_helpers.py, or a package bed_helpers/, beside this file
 ```
 
-Import it with an `import` statement naming it: a helper loaded another way (`importlib` by
-name, or from another folder) works where it is, but copies of the model leave it out.
+Import it with an `import` statement naming it. Copies of the model leave out a helper loaded
+another way (`importlib` by name, or from another folder), and one loaded by `importlib` inside the
+function is found only if the function's file also imports a helper with an `import` statement.
 
 Each derivation file gets its own copy of its helpers, imported again whenever the file is
 loaded, so two derivations may each have a helper of the same name. A helper named as a standard
-library or installed module (`json.py`, `numpy/`) is refused: rename it. Every copy of the model
+library or installed module (`json.py`, `numpy/`, and also `test/` or `tests/`, which worked
+before) is refused: rename it. What is installed differs between machines, so a name can pass on
+one and be refused on another. Generating the model again deletes nothing in its copies; it stops,
+naming the file, when a copy left from an earlier generation would be imported in place of a
+helper (an old `helper/` beside a new `helper.py`): remove that file. Every copy of the model
 (the generated folder, a packed workflow, a pipeline bundle) takes the helpers with it, and editing
 one makes the workflow steps that use the model stale, as editing the function's file does.
 Keep anything else the function reads (a data file) inside the model.

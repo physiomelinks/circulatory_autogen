@@ -728,9 +728,43 @@ def test_a_copy_runs_its_own_helper_in_a_fresh_process(tmp_path):
 
 
 @pytest.mark.integration
-def test_generating_again_removes_the_helper_copies_the_function_no_longer_imports(tmp_path):
-    '''#1060: a helper package that became a module leaves no copy behind for the model to run;
-    a file generation did not write stays.'''
+@pytest.mark.parametrize('case', ['unchanged', 'renamed', 'source in the copy'])
+def test_generating_again_keeps_every_file_in_the_copies_folder(tmp_path, case):
+    '''#1060: generation deletes nothing: a user's files in a copied helper package, and the
+    copies of a renamed derivation (also when it runs from them), stay.'''
+    resources, obs_path = _resources(tmp_path, {'derivations': [
+        dict(DERIVATIONS['derivations'][0], python='derivations/helped.py:capacitance')]})
+    folder = resources / 'derivations'
+    (folder / 'helped.py').write_text(HELPED)
+    (folder / 'ca1060_share').mkdir()
+    (folder / 'ca1060_share' / '__init__.py').write_text(
+        'def k(inputs):\n    return inputs["k"]\n')
+    (folder / 'ca1060_units.py').write_text('MMHG = 133.32\n')
+    config = _config(resources, obs_path, tmp_path / 'generated')
+    copies = os.path.join(_generate(config), 'derivations')
+    package = os.path.join(copies, 'C_T', 'ca1060_share')
+    os.makedirs(os.path.join(package, 'sub'))
+    for name in ('my_notes.txt', 'my_extra.py', os.path.join('sub', 'table.csv')):
+        open(os.path.join(package, name), 'w').close()
+    if case != 'unchanged':
+        path = next(resources.glob('*derivations.json'))
+        doc = json.loads(path.read_text())
+        doc['derivations'][0]['name'] = 'C_T2'
+        if case == 'source in the copy':
+            doc['derivations'][0]['python'] = os.path.relpath(
+                os.path.join(copies, 'C_T', 'helped.py'), str(resources)) + ':capacitance'
+        path.write_text(json.dumps(doc))
+    listed = lambda: {os.path.relpath(os.path.join(r, f), copies)
+                      for r, _, names in os.walk(copies) for f in names}
+    before = listed()
+    _generate(config)
+    assert before <= listed()
+
+
+@pytest.mark.integration
+def test_a_leftover_copy_that_would_take_a_helpers_place_is_refused(tmp_path):
+    '''#1060: a helper package that became a module leaves the old package in the copies, which
+    the copy would import instead: generating again stops, naming it.'''
     resources, obs_path = _resources(tmp_path, {'derivations': [
         dict(DERIVATIONS['derivations'][0], python='derivations/helped.py:capacitance')]})
     folder = resources / 'derivations'
@@ -741,15 +775,83 @@ def test_generating_again_removes_the_helper_copies_the_function_no_longer_impor
     (folder / 'ca1060_units.py').write_text('MMHG = 133.32\n')
     config = _config(resources, obs_path, tmp_path / 'generated')
     generated = _generate(config)
-    copies = os.path.join(generated, 'derivations', 'C_T')
-    open(os.path.join(copies, 'notes.txt'), 'w').close()
     shutil.rmtree(folder / 'ca1060_share')
     (folder / 'ca1060_share.py').write_text('def k(inputs):\n    return inputs["k"]\n')
-    _generate(config)
-    assert sorted(os.listdir(copies)) == [
-        'ca1060_share.py', 'ca1060_units.py', 'helped.py', 'notes.txt']
-    from libcuflynx.solver_wrappers import get_simulation_helper
-    helper = get_simulation_helper(os.path.join(generated, f'{PREFIX}_flat.cellml'),
-                                   'CVODE_myokit', model_type='cellml', dt=0.01, sim_time=0.1)
-    helper.set_param_vals(['derivation_C_T/k'], [0.25])
-    assert helper.python_derivations.values['C_T_systemic_T'] == pytest.approx(_c_t(k=0.25))
+    leftover = os.path.join(generated, 'derivations', 'C_T', 'ca1060_share')
+    from libcuflynx.derivations.python_method import DerivationFunctionError
+    with pytest.raises(DerivationFunctionError,
+                       match=re.escape(leftover) + ' is left over.*remove it'):
+        _generate(config)
+
+
+OFF_PATH = '''import os, sys
+d = os.path.dirname(os.path.abspath(__file__))
+if d not in sys.path:
+    sys.path.insert(0, d)
+import hlp_1180p
+sys.path.remove(d)
+
+
+def f(inputs, units):
+    if d in sys.path:
+        sys.path.remove(d)
+    import hlp_1180p
+    if inputs["k"] < 0:
+        raise ValueError("negative k")
+    return {"y": hlp_1180p.g(inputs["k"])}
+'''
+
+
+@pytest.mark.unit
+def test_sys_path_and_modules_come_back_whatever_the_file_did(tmp_path):
+    '''#1060: a file that takes its folder off sys.path itself, at its top and in its function,
+    runs; after loading, a call, and a call that raises, sys.path is as it was and another module
+    of the helper's name is back.'''
+    import sys
+    from libcuflynx.derivations.python_method import derivation_function
+    (tmp_path / 'f.py').write_text(OFF_PATH)
+    (tmp_path / 'hlp_1180p.py').write_text('def g(k):\n    return 3 * k\n')
+    path, other = list(sys.path), SimpleNamespace()
+    sys.modules['hlp_1180p'] = other
+    try:
+        func = derivation_function('f.py:f', str(tmp_path))
+        assert sys.path == path and sys.modules['hlp_1180p'] is other
+        assert func({'k': 2.0}, {})['y'] == 6.0
+        assert sys.path == path and sys.modules['hlp_1180p'] is other
+        with pytest.raises(ValueError, match='negative k'):
+            func({'k': -1.0}, {})
+        assert sys.path == path and sys.modules['hlp_1180p'] is other
+    finally:
+        sys.modules.pop('hlp_1180p', None)
+
+
+@pytest.mark.unit
+def test_threads_calling_two_files_same_named_helpers_keep_them_apart(tmp_path):
+    '''#1060: two files whose same-named helper is imported inside the function, called from
+    several threads at once, each run their own helper, and still do after.'''
+    import threading
+    from libcuflynx.derivations.python_method import derivation_function
+    funcs = {}
+    for value in (1, 2):
+        folder = tmp_path / str(value)
+        folder.mkdir()
+        (folder / 'f.py').write_text(
+            'import time\n\n\ndef f(inputs, units):\n    import hlp_1180t\n'
+            '    time.sleep(0.0005)\n    import hlp_1180t as again\n'
+            '    return {"y": hlp_1180t.V + 10 * again.V}\n')
+        (folder / 'hlp_1180t.py').write_text(f'V = {value}\n')
+        funcs[value] = derivation_function('f.py:f', str(folder))
+    wrong = []
+
+    def run(value):
+        for _ in range(40):
+            y = funcs[value]({'k': 1.0}, {})['y']
+            if y != 11 * value:
+                wrong.append((value, y))
+    threads = [threading.Thread(target=run, args=(1 + i % 2,)) for i in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert not wrong, wrong[:5]
+    assert [funcs[v]({'k': 1.0}, {})['y'] for v in (1, 2)] == [11, 22]

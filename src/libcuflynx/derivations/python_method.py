@@ -22,6 +22,7 @@ import functools
 import math
 import os
 import sys
+import threading
 
 
 class DerivationFunctionError(ValueError):
@@ -47,8 +48,15 @@ class _Beside:
     functions, its folder is first on ``sys.path`` and ``sys.modules`` holds, for each name of a
     module or package in that folder, only what this file imported from there (a call-time import
     too). Another file's helpers of one name are hidden then and come back after, and every load
-    of the file imports its helpers afresh. A helper named as a standard library or installed
-    module is refused.'''
+    of the file imports its helpers afresh. ``sys.path`` and ``sys.modules`` are put back after,
+    whatever the file did to them or raised. One process-wide lock is held throughout for a file
+    with helpers, so threads calling two files' same-named helpers cannot mix them. A helper
+    named as a standard library or installed module is refused.'''
+
+    #: held from enter to exit by a file with helpers
+    lock = threading.RLock()
+    #: every helper module name seen in sys.modules, and len(sys.modules) after the last exit
+    names, size = set(), -1
 
     def __init__(self, file):
         file = os.path.abspath(file)
@@ -63,31 +71,52 @@ class _Beside:
                 raise DerivationFunctionError(
                     f"{file} imports {helper}, whose name '{name}' is also the module {installed}; "
                     f"rename the helper.")
-        self.modules = {}
+        self.modules, self.depth = {}, 0
 
-    def _take(self):
-        return {name: sys.modules.pop(name) for name in list(sys.modules)
-                if name.split('.')[0] in self.local}
+    def _take(self, changed):
+        '''Pop from ``sys.modules`` the modules named as this file's helpers. Unless ``changed``
+        (``sys.modules`` grew or shrank since it was last seen), only names seen before can be
+        there.'''
+        where = list(sys.modules) if changed else [n for n in _Beside.names if n in sys.modules]
+        taken = {name: sys.modules.pop(name) for name in where
+                 if name.split('.')[0] in self.local}
+        _Beside.names.update(taken)
+        return taken
 
     def __enter__(self):
-        self.depth = getattr(self, 'depth', 0) + 1
+        if self.local:
+            _Beside.lock.acquire()
+        self.depth += 1
         if self.depth > 1:
             return
-        self.hidden = self._take()
-        sys.modules.update(self.modules)
-        sys.path.insert(0, self.folder)
-        # no .pyc beside the user's files: an edited helper is read again, and regenerating
-        # leaves no __pycache__ in the model's folder
-        self.bytecode, sys.dont_write_bytecode = sys.dont_write_bytecode, True
+        try:
+            self.path = list(sys.path)
+            self.hidden = self._take(len(sys.modules) != _Beside.size)
+            sys.modules.update(self.modules)
+            self.entered = len(sys.modules)
+            sys.path.insert(0, self.folder)
+            # no .pyc beside the user's files: an edited helper is read again, and regenerating
+            # leaves no __pycache__ in the model's folder
+            self.bytecode, sys.dont_write_bytecode = sys.dont_write_bytecode, True
+        except BaseException:
+            self._release()
+            raise
 
     def __exit__(self, *exc):
+        if self.depth == 1:
+            sys.path[:] = self.path
+            sys.dont_write_bytecode = self.bytecode
+            try:
+                self.modules = self._take(len(sys.modules) != self.entered)
+            finally:
+                sys.modules.update(self.hidden)
+                _Beside.size = len(sys.modules)
+        self._release()
+
+    def _release(self):
         self.depth -= 1
-        if self.depth:
-            return
-        sys.dont_write_bytecode = self.bytecode
-        sys.path.remove(self.folder)
-        self.modules = self._take()
-        sys.modules.update(self.hidden)
+        if self.local:
+            _Beside.lock.release()
 
     def wrap(self, func):
         @functools.wraps(func)
@@ -134,28 +163,53 @@ def _imported_names(file):
     return names
 
 
+def imported_helper(folder, name):
+    '''What ``import name`` takes from ``folder``, as Python's import chooses: a package folder
+    ``<name>/`` with an ``__init__.py``, else a module ``<name>.py``, else a folder ``<name>/``
+    without one (a namespace package); None when there is none.'''
+    module, package = os.path.join(folder, name + '.py'), os.path.join(folder, name)
+    if os.path.isfile(os.path.join(package, '__init__.py')):
+        return package
+    if os.path.isfile(module):
+        return module
+    return package if os.path.isdir(package) else None
+
+
 def python_files(file):
     '''``file`` (absolute) first, then the helpers in its folder that it imports, directly or
-    through another of them, chosen as Python's import does: a package folder ``<name>/`` with an
-    ``__init__.py``, else a module ``<name>.py``, else a folder ``<name>/`` without one (a
-    namespace package); every file of a package, its data too. Only ``import`` statements are
+    through another of them, chosen as Python's import does (:func:`imported_helper`); every file
+    of a package, its data too. Only ``import`` statements are
     read (not ``importlib`` by name, nor a ``sys.path`` the file changes). A copy of the function
     needs them all at the same relative paths.'''
     folder, files, i = os.path.dirname(file), [file], 0
     while i < len(files):
         for name in sorted(_imported_names(files[i]) if files[i].endswith('.py') else ()):
-            module, package = os.path.join(folder, name + '.py'), os.path.join(folder, name)
-            if os.path.isfile(module) and not os.path.isfile(os.path.join(package, '__init__.py')):
-                found = [module]
-            elif os.path.isdir(package):
-                found = sorted(os.path.join(root, f) for root, _, names in os.walk(package)
-                               if '__pycache__' not in root.split(os.sep)
-                               for f in names if not f.endswith('.pyc'))
-            else:
+            chosen = imported_helper(folder, name)
+            if chosen is None:
                 continue
+            found = [chosen] if os.path.isfile(chosen) else sorted(
+                os.path.join(root, f) for root, _, names in os.walk(chosen)
+                if '__pycache__' not in root.split(os.sep) for f in names if not f.endswith('.pyc'))
             files += [f for f in found if f not in files]
         i += 1
     return files
+
+
+def check_copied_helpers(files, copy):
+    '''Raise DerivationFunctionError when the copy, in the folder ``copy``, of a function's
+    ``files`` (:func:`python_files`) would import another module than the original does: a
+    leftover in ``copy`` (an old ``hlp/`` beside a new ``hlp.py``) taking the place of a helper or
+    of an installed module. Other files in ``copy`` are left alone.'''
+    folder = os.path.dirname(files[0])
+    for name in sorted(set().union(*(_imported_names(f) for f in files if f.endswith('.py')))):
+        original, copied = imported_helper(folder, name), imported_helper(copy, name)
+        if copied is not None and (original is None or os.path.relpath(original, folder)
+                                   != os.path.relpath(copied, copy)):
+            raise DerivationFunctionError(
+                f"{copied} is left over in the copy of {files[0]} in {copy}, and 'import {name}' "
+                f"there would take it instead of "
+                f"{original if original is not None else f'the installed module {name}'}; "
+                f"remove it.")
 
 
 def split_python_spec(spec, base_dir):
