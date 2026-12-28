@@ -73,6 +73,9 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- **CVODE_myokit runs later protocols after refusing a protocol trace** (#1188). A trace on a
+  constant that sets a state's start is refused; the refused trace's input bindings stayed on
+  the model, so every later protocol on the same helper failed too. The refusal now undoes them.
 - **solve_ivp runs a sub-experiment shorter than `dt`, and ends every segment at its stop time**
   (#1122). A segment shorter than `dt` failed with an indexing error. One that `dt` does not divide
   stopped at its last whole step, so the next segment started early. The output times are now
