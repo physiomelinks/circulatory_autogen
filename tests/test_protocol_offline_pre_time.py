@@ -298,7 +298,6 @@ def test_a_calibration_with_a_warm_up_and_a_trace_has_one_cost_on_myokit_and_cas
     assert gradient == pytest.approx((high - low) / (2 * h), rel=1e-2)
 
 
-
 @pytest.mark.parametrize('backend', ['myokit'], indirect=True)
 def test_a_refused_trace_of_a_start_constant_does_not_stop_later_protocols(runner):
     """Myokit refuses a trace of x_init, which only sets x's start; the same runner then runs
