@@ -70,11 +70,21 @@ class _Beside:
                 if name.split('.')[0] in self.local}
 
     def __enter__(self):
+        self.depth = getattr(self, 'depth', 0) + 1
+        if self.depth > 1:
+            return
         self.hidden = self._take()
         sys.modules.update(self.modules)
         sys.path.insert(0, self.folder)
+        # no .pyc beside the user's files: an edited helper is read again, and regenerating
+        # leaves no __pycache__ in the model's folder
+        self.bytecode, sys.dont_write_bytecode = sys.dont_write_bytecode, True
 
     def __exit__(self, *exc):
+        self.depth -= 1
+        if self.depth:
+            return
+        sys.dont_write_bytecode = self.bytecode
         sys.path.remove(self.folder)
         self.modules = self._take()
         sys.modules.update(self.hidden)
@@ -100,8 +110,9 @@ def build_derivation_funcs_dict(external_path=None):
         before, beside = dict(registry), _Beside(external_path)
         with beside:
             register_funcs_from_file(external_path, registry, make_math_backend('numpy'))
-        registry.update({name: beside.wrap(func) for name, func in registry.items()
-                         if before.get(name) is not func})
+        if beside.local:
+            registry.update({name: beside.wrap(func) for name, func in registry.items()
+                             if before.get(name) is not func})
     return registry
 
 
