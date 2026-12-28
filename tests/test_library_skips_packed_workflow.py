@@ -271,3 +271,27 @@ def test_each_scan_forgets_the_folders_an_earlier_scan_left_out(library, tmp_pat
     os.remove(os.path.join(held, run_folders.MARKER))
     ModuleSources({'module_library_dirs': [library['modules']]})
     assert hidden_module_note('lin_a', 'v1') == ''
+
+
+
+@pytest.mark.integration
+def test_an_earlier_releases_output_dir_moved_into_the_library_is_left_out(library, tmp_path):
+    """An output dir from before the marker, moved into the library, is still a run's: its
+    target folder is recognised by the model's path from _target/ on, not the absolute path
+    workflow_result.json stored, so a unit changed in the library afterwards is not 'defined
+    differently' in its generated models."""
+    units = os.path.join(library['modules'], 'shared', 'shared_units.cellml')
+    os.makedirs(os.path.dirname(units))
+    with open(units, 'w') as f:
+        f.write(UNITS % 'milli')
+    _use_foo(library, 'lin_a')
+    first = str(tmp_path / 'first')
+    assert run_calibration_workflow(library['twin_split'], output_dir=first)['complete']
+    for root, _, names in os.walk(first):
+        if run_folders.MARKER in names:
+            os.remove(os.path.join(root, run_folders.MARKER))
+    shutil.move(first, os.path.join(library['modules'], 'moved'))
+    with open(units, 'w') as f:
+        f.write(UNITS % 'micro')
+    assert run_calibration_workflow(library['chain_rest'],
+                                    output_dir=str(tmp_path / 'other'))['complete']
