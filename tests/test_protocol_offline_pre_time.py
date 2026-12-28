@@ -320,3 +320,27 @@ def test_switching_traces_compiles_each_set_of_bindings_once(backend, runner, tm
         np.testing.assert_allclose(x_of(runner, copy.deepcopy(info), **values)[0],
                                    expected[i % 3], rtol=1e-6)
     assert len(compiles) == 2  # drv/q traced, cell/u traced; the model's own bindings were built
+
+
+@pytest.mark.parametrize('backend', ['myokit'], indirect=True)
+def test_going_back_to_several_traces_keeps_each_trace_on_its_input(backend, runner, tmp_path,
+                                                                     monkeypatch):
+    """Myokit compiles each traced input's slot by its label's position: a runner that goes back
+    to three traces after one of them alone gives each input its own trace again, and reuses
+    the module compiled for the three (#1063)."""
+    from libcuflynx.solver_wrappers import myokit_helper
+    traces = {'protocol_traces': {'tk': {'t': [0.0, 1.0], 'values': [1.0, 1.5]},
+                                  'tq': {'t': [0.0, 1.0], 'values': [2.0, 4.0]},
+                                  'tu': {'t': [0.0, 1.0], 'values': [10.0, 20.0]}}}
+    three = protocol(params_to_change={'drv/k': [['tk']], 'drv/q': [['tq']],
+                                       'cell/u': [['tu']]}, **traces)
+    u_only = protocol(params_to_change={'cell/u': [['tu']]}, **traces)
+    expected = x_of(new_runner(backend, tmp_path / 'new'), copy.deepcopy(three))[0]
+    compiles = []
+    compile_simulation = myokit_helper.compile_simulation
+    monkeypatch.setattr(myokit_helper, 'compile_simulation',
+                        lambda *a, **k: compiles.append(1) or compile_simulation(*a, **k))
+    for info in (three, u_only, three):
+        x = x_of(runner, copy.deepcopy(info))[0]
+    np.testing.assert_allclose(x, expected, rtol=1e-6)
+    assert len(compiles) == 2  # the three traces, then cell/u alone

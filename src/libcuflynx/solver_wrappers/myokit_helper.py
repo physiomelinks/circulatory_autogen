@@ -448,8 +448,9 @@ class SimulationHelper(ExperimentTimeMixin):
         # on each label (re-applied when the Simulation is rebuilt).
         self.trace_labels = {}
         self._trace_protocols = {}
-        # Compiled Myokit C modules by model structure (see _structure_key), so switching back
-        # to bindings compiled before builds a Simulation without compiling again (#1063).
+        # Compiled Myokit C modules by what their C code is generated from (_structure_key), so
+        # switching back to bindings compiled before builds a Simulation without compiling
+        # again (#1063).
         self._compiled = {}
         self.solver_info = solver_info or {}
 
@@ -705,9 +706,10 @@ class SimulationHelper(ExperimentTimeMixin):
 
     def _recreate_simulation(self):
         # A Simulation accepts protocols only for the labels it was built with: 'pace', plus
-        # one per traced input, each with the protocol last set on it.
+        # one per traced input, each with the protocol last set on it. The labels go in one
+        # fixed order, as Myokit compiles each label's input slot by its position.
         protocols = {"pace": None}
-        for label in self.trace_labels.values():
+        for label in sorted(self.trace_labels.values()):
             protocols[label] = None
         for label, protocol in self._trace_protocols.items():
             if label in protocols:
@@ -719,7 +721,7 @@ class SimulationHelper(ExperimentTimeMixin):
         # Myokit and are handled by finite differences instead (see enable_fsa).
         sensitivities = ((self._fsa_dependent_specs, self._fsa_independent_specs)
                          if self._fsa_enabled else None)
-        key = self._structure_key()
+        key = self._structure_key(protocols, sensitivities)
         module = self._compiled.get(key)
         if module is not None:
             # A new Simulation from the current model around the module already compiled
@@ -745,13 +747,18 @@ class SimulationHelper(ExperimentTimeMixin):
         if hasattr(self, "all_vars"):
             self._init_defaults()
 
-    def _structure_key(self):
-        """What Myokit's generated C code depends on: the bindings, which variables are
-        literal constants (their values are passed in at run time) and the sensitivities."""
-        return (tuple(sorted((label, var.qname()) for label, var in self.model.bindings())),
-                tuple(v.qname() for v in self.model.variables(deep=True) if v.is_literal()),
-                (tuple(self._fsa_dependent_specs), tuple(self._fsa_independent_specs))
-                if self._fsa_enabled else None)
+    def _structure_key(self, labels, sensitivities):
+        """Everything Myokit's CModel generates C code from: the pacing labels in order (each
+        compiles to its input slot by position), and each variable's binding, equation (a
+        literal's value is passed in at run time instead) and initial value, and the
+        sensitivities. Generating the code itself to compare would cost as much again as the
+        CModel Myokit builds for every Simulation (about 1.4 s on a 600-state model)."""
+        variables = tuple(
+            (v.qname(), v.binding(), None if v.is_literal() else v.rhs().code(),
+             str(v.initial_value()) if v.is_state() else None)
+            for v in self.model.variables(deep=True))
+        return (tuple(labels), variables,
+                None if sensitivities is None else tuple(map(tuple, sensitivities)))
 
     def _get_simulation_model(self):
         # Myokit API differs across versions: prefer public model() when present.
