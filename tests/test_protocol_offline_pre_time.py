@@ -296,3 +296,23 @@ def test_a_calibration_with_a_warm_up_and_a_trace_has_one_cost_on_myokit_and_cas
     low, high = costs(engine['myokit'], [3.0 - h], [3.0 + h])
     gradient = np.ravel(engine['casadi'].get_gradient(np.array([3.0])))[0]
     assert gradient == pytest.approx((high - low) / (2 * h), rel=1e-2)
+
+
+
+@pytest.mark.parametrize('backend', ['myokit'], indirect=True)
+def test_a_refused_trace_of_a_start_constant_does_not_stop_later_protocols(runner):
+    """Myokit refuses a trace of x_init, which only sets x's start; the same runner then runs
+    a protocol with no trace, and the trace protocol it ran before, as before (#1188: every
+    later one failed with 'Unknown pacing label', and the earlier protocol, handed over again,
+    ran the refused one's trace)."""
+    info, cold = traced('cell/u', 5.0, 6.0), protocol()
+    cold_x, = x_of(runner, cold)
+    first, = x_of(runner, info)
+    start = protocol(params_to_change={'cell/x_init': [['trace']]},
+                     protocol_traces={'trace': {'t': [0.0, 1.0], 'values': [2.0, 3.0]}})
+    with pytest.raises(Exception, match='not constant'):
+        x_of(runner, start)
+    np.testing.assert_allclose(x_of(runner, info)[0], first, rtol=1e-6)
+    with pytest.raises(Exception, match='not constant'):
+        x_of(runner, start)
+    np.testing.assert_allclose(x_of(runner, protocol())[0], cold_x, rtol=1e-6)
