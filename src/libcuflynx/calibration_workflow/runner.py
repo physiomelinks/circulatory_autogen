@@ -2664,13 +2664,14 @@ def _write_params_for_id_with_priors(source_path, out_path, priors, step_id, mod
 # the public entry points
 # --------------------------------------------------------------------------------------------
 
-def _folders_in_the_way(workflow, output_dir):
+def _folders_in_the_way(workflow, output_dir, steps=None):
     """The folders of ``output_dir`` a run of ``workflow`` would clear but may not, because no
-    run made them (:mod:`run_folders`): each step's and the target model's, as ``{folder,
-    step, message}`` (``step`` None for the target), ``message`` what the run stops with."""
+    run made them (:mod:`run_folders`): the folders of ``steps`` (default every step) and the
+    target model's, which every run makes again, as ``{folder, step, message}`` (``step`` None
+    for the target), ``message`` what the run stops with."""
     found, seen = [], set()
     folders = [(s.id.partition(PART_SEP)[0], run_folders.step_made_by_old_run)
-               for s in workflow.topological_order()]
+               for s in (workflow.topological_order() if steps is None else steps)]
     for name, old_sign in folders + [(TARGET_DIR, run_folders.target_made_by_old_run)]:
         path = os.path.join(output_dir, name)
         reason = None if name in seen else run_folders.why_not_cleared(path, old_sign)
@@ -3111,7 +3112,9 @@ def run_calibration_workflow(source, *, output_dir=None, module_library_dirs=Non
     forced = [s for s in figure_steps if s.id == only]
     to_run = [s for s in to_run if s.kind != 'figure']
 
-    in_the_way = run.on_root(lambda: _folders_in_the_way(workflow, output_dir))
+    # only the folders this run clears: its steps', its figure steps' and the target's
+    in_the_way = run.on_root(
+        lambda: _folders_in_the_way(workflow, output_dir, to_run + figure_steps))
     if in_the_way:
         raise WorkflowError(' '.join(folder['message'] for folder in in_the_way))
 

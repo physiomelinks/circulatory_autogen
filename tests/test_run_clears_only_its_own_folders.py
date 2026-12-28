@@ -135,3 +135,19 @@ def test_a_view_never_deletes_a_folder_no_run_made(library, tmp_path):
         view = workflow_model(library['twin_split'], 'fit_a', output_dir=out, work_dir=work,
                               validate=False)
         assert os.path.isfile(view['model_path'])
+
+
+def test_a_run_of_one_step_is_not_stopped_by_another_steps_folder(library, tmp_path):
+    """Only the folders a run clears stop it: ``only`` runs past another step's folder that no
+    run made (an earlier release's cancelled step), which the plan still lists."""
+    out = str(tmp_path / 'out')
+    assert run_calibration_workflow(library['twin_split'], output_dir=out)['complete']
+    for name in (run_folders.MARKER, run_folders.STEP_RESULT):
+        os.remove(os.path.join(out, 'fit_b', name))
+    with pytest.warns(UserWarning, match='fit_b is a folder no calibration run made'):
+        plan = plan_workflow(library['twin_split'], output_dir=out)
+    assert [f['step'] for f in plan['folders_in_the_way']] == ['fit_b']
+    run_calibration_workflow(library['twin_split'], output_dir=out, only='fit_a')
+    assert os.path.isdir(os.path.join(out, 'fit_b'))
+    with pytest.raises(WorkflowError, match='fit_b is a folder no calibration run made'):
+        run_calibration_workflow(library['twin_split'], output_dir=out, only='fit_b')
