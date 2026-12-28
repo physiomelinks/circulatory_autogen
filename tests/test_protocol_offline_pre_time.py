@@ -328,3 +328,31 @@ def test_forward_sensitivities_start_at_zero_after_a_warm_up_and_after_its_proto
     cold = _dx_dk(reused, protocol())
     assert cold[0] == 0.0 and abs(cold[-1]) > 1e-3
     np.testing.assert_allclose(cold, _dx_dk(fsa_runner('b'), protocol()), atol=1e-8)
+
+
+@pytest.mark.parametrize('backend', ['myokit'], indirect=True)
+@pytest.mark.parametrize('fsa_first', [True, False])
+def test_forward_sensitivities_after_a_warm_up_equal_finite_differences(backend, tmp_path, fsa_first):
+    """Each evaluation starts from the frozen warm state; a value the protocol sets moves only
+    what follows it: k's sensitivity starts at 0, x_init's at 1, as finite differences of new
+    runners give, with sensitivities switched on before or after the warm-up (#1191)."""
+    def set_to(name, value):
+        return protocol(offline_pre_time=1.0, params_to_change={name: [[value]]})
+    h, folders = 1e-5, iter(range(100))
+
+    def new_runner():
+        folder = tmp_path / str(next(folders))
+        folder.mkdir()
+        return make_runner(backend, folder)
+    for name, sens in (('drv/k', lambda r: r.sim_helper.get_sensitivities(
+            ['cell/x'], ['drv/k'])['cell/x']['drv/k']),
+                       ('cell/x_init', lambda r: r.sim_helper.get_init_state_sensitivities(
+            ['cell/x'], ['cell.x'])['cell/x']['cell.x'])):
+        fd = (x_of(new_runner(), set_to(name, 1.0 + h))[0]
+              - x_of(new_runner(), set_to(name, 1.0 - h))[0]) / (2 * h)
+        r = new_runner()
+        if not fsa_first:
+            x_of(r, set_to(name, 1.0))
+        r.sim_helper.enable_fsa(['cell/x'], [name])
+        x_of(r, set_to(name, 1.0))
+        np.testing.assert_allclose(np.ravel(sens(r)), fd, atol=1e-5)
