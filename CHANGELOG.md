@@ -73,6 +73,12 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- **A pipeline bundle of a CellML model that imports other files runs** (#1179). The bundle
+  copied only the model file, so the default bundle of a generated cellml model (`<prefix>.cellml`,
+  which imports its `_modules`, `_units` and `_parameters` files) stopped at any stage that loads
+  the model with `'NoneType' object has no attribute 'componentCount'`. The bundle now copies
+  every file the model imports, recursively, at its path relative to the model, and refuses a
+  model with an import that is missing or outside the model's folder.
 - **solve_ivp runs a sub-experiment shorter than `dt`, and ends every segment at its stop time**
   (#1122). A segment shorter than `dt` failed with an indexing error. One that `dt` does not divide
   stopped at its last whole step, so the next segment started early. The output times are now

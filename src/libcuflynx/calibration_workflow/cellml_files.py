@@ -78,8 +78,10 @@ def write_cellml_with_values(source, values, output_path, where='', keep=()):
     return output_path
 
 
-def cellml_imports(path):
-    '''The files the CellML file at ``path`` imports, and those they import, as real paths.'''
+def cellml_imports(path, missing=None):
+    '''The files the CellML file at ``path`` imports, and those they import, as real paths. An
+    import whose file does not exist is left out; given a list ``missing``, it is appended there
+    as ``(importing file, href)``.'''
     found, todo = [], [os.path.realpath(path)]
     seen = set(todo)
     while todo:
@@ -90,7 +92,10 @@ def cellml_imports(path):
             if '://' in href:
                 continue
             imported = os.path.realpath(os.path.join(os.path.dirname(current), href))
-            if imported not in seen and os.path.isfile(imported):
+            if not os.path.isfile(imported):
+                if missing is not None:
+                    missing.append((current, href))
+            elif imported not in seen:
                 seen.add(imported)
                 found.append(imported)
                 todo.append(imported)
