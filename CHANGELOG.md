@@ -79,7 +79,8 @@ next release; add to that section as you land a change.
   own file, so a copy whose original folder was gone stopped with `ModuleNotFoundError`. Now the
   function's folder is importable while it loads and runs, each derivation file gets its own copy
   of its helpers (two derivations' `helper.py` no longer share one module, and an edited helper is
-  read again), and the copies take each module (`helper.py`) or package (`helper/`) the function
+  read again; a folder the file adds to `sys.path` at its top is there again, in the place it
+  put it, on each call of its functions), and the copies take each module (`helper.py`) or package (`helper/`) the function
   imports, chosen as Python's import chooses. Generating again deletes nothing; it stops, naming
   the file, when a copy left from an earlier generation would be imported in place of a helper
   (an old `helper/` beside a new `helper.py`, at any level inside a helper package), checking every

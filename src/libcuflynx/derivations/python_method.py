@@ -49,9 +49,10 @@ class _Beside:
     module or package in that folder, only what this file imported from there (a call-time import
     too). Another file's helpers of one name are hidden then and come back after, and every load
     of the file imports its helpers afresh. ``sys.path`` and ``sys.modules`` are put back after,
-    whatever the file did to them or raised, except that what the file adds to ``sys.path`` (a
-    ``sys.path.insert`` at its top) is kept for it and is on ``sys.path`` again, at the same
-    end, on every call of its functions. Modules imported from such a folder are not kept
+    whatever the file did to them or raised, except that ``sys.path`` as the file left it, when
+    it changed it (a ``sys.path.insert`` at its top), is kept for it and put first again, in
+    that order, on every call of its functions; it leaves out what the scopes of other files
+    whose functions called this one had put there. Modules imported from such a folder are not kept
     separate: like installed modules, they stay in ``sys.modules``, shared by every file. One
     process-wide lock is held throughout, so threads calling two files' same-named helpers
     cannot mix them. A helper named as a standard library or installed module is refused.'''
@@ -60,6 +61,8 @@ class _Beside:
     lock = threading.RLock()
     #: every helper module name seen in sys.modules, and len(sys.modules) after the last exit
     names, size = set(), -1
+    #: the files' scopes entered, outermost first
+    entered_scopes = []
 
     def __init__(self, file):
         file = os.path.abspath(file)
@@ -74,15 +77,15 @@ class _Beside:
                 raise DerivationFunctionError(
                     f"{file} imports {helper}, whose name '{name}' is also the module {installed}; "
                     f"rename the helper.")
-        # sys.path entries the file added, before and after the rest of sys.path
-        self.modules, self.depth, self.front, self.back = {}, 0, [], []
+        # sys.path as the file left it, when it changed it (None: it did not)
+        self.modules, self.depth, self.own_path = {}, 0, None
         _Beside.names.update(self.local)
 
     @property
     def scoped(self):
         '''Whether calls of the file's functions need this scope: it has helpers, or added to
         ``sys.path``.'''
-        return bool(self.local or self.front or self.back)
+        return bool(self.local or self.own_path)
 
     def _take(self, changed):
         '''Pop from ``sys.modules`` the modules named as this file's helpers. Unless ``changed``
@@ -104,9 +107,13 @@ class _Beside:
             self.hidden = self._take(len(sys.modules) != _Beside.size)
             sys.modules.update(self.modules)
             self.entered = len(sys.modules)
-            mine = {self.folder, *self.front, *self.back}
-            sys.path[:] = (self.front + [self.folder] + [p for p in sys.path if p not in mine]
-                           + self.back)
+            # what enclosing scopes added, not this file's to keep
+            outer = _Beside.entered_scopes[0].path if _Beside.entered_scopes else self.path
+            self.enclosing = set(self.path) - set(outer)
+            own = self.own_path or [self.folder]
+            sys.path[:] = own + [p for p in sys.path if p not in own]
+            self.given = list(sys.path)
+            _Beside.entered_scopes.append(self)
             # no .pyc beside the user's files: an edited helper is read again, and regenerating
             # leaves no __pycache__ in the model's folder
             self.bytecode, sys.dont_write_bytecode = sys.dont_write_bytecode, True
@@ -116,7 +123,9 @@ class _Beside:
 
     def __exit__(self, *exc):
         if self.depth == 1:
-            self._keep_added()
+            _Beside.entered_scopes.remove(self)
+            if sys.path != self.given:
+                self.own_path = [p for p in sys.path if p not in self.enclosing]
             sys.path[:] = self.path
             sys.dont_write_bytecode = self.bytecode
             try:
@@ -125,15 +134,6 @@ class _Beside:
                 sys.modules.update(self.hidden)
                 _Beside.size = len(sys.modules)
         self._release()
-
-    def _keep_added(self):
-        '''Keep the entries the file put on ``sys.path``, other than its folder, before and
-        after the rest, to put them back on at the next enter.'''
-        old = {*self.path, self.folder}
-        rest = [i for i, p in enumerate(sys.path) if p in old]
-        first = rest[0] if rest else len(sys.path)
-        self.front = list(dict.fromkeys(p for p in sys.path[:first] if p not in old))
-        self.back = list(dict.fromkeys(p for p in sys.path[first:] if p not in old))
 
     def _release(self):
         self.depth -= 1
@@ -245,11 +245,10 @@ def check_copied_helpers(files, copy):
         package, name = os.path.join(*parts[:-1]), parts[-1]
         inside, original = os.path.join(copy, package), os.path.join(folder, package)
         if _sub_rank(inside, name) > _sub_rank(original, name):
-            original = os.path.join(original, name)
-            if not _sub_rank(os.path.dirname(original), name):
-                original = f'nothing ({original} is not there)'
+            original = (_sub_helper(original, name)
+                        or f'nothing ({os.path.join(original, name)} is not there)')
             raise DerivationFunctionError(
-                f"{os.path.join(inside, name)} is left over in the copy of {files[0]} in "
+                f"{_sub_helper(inside, name)} is left over in the copy of {files[0]} in "
                 f"{copy}, and 'import {'.'.join(parts)}' there would take it instead of "
                 f"{original}; remove it.")
 
@@ -293,6 +292,13 @@ def _sub_rank(folder, name):
         return 2
     return 1 if os.path.isdir(path) and any(
         f.endswith('.py') for _, _, fs in os.walk(path) for f in fs) else 0
+
+
+def _sub_helper(folder, name):
+    '''What ``import name`` takes inside the package ``folder`` (:func:`_sub_rank`): a package
+    folder, a module file, a namespace folder, or None.'''
+    path = os.path.join(folder, name)
+    return {3: path, 2: path + '.py', 1: path}.get(_sub_rank(folder, name))
 
 
 def split_python_spec(spec, base_dir):

@@ -948,6 +948,71 @@ def test_a_folder_the_file_adds_to_sys_path_is_there_on_every_call(tmp_path, whe
         sys.path[:] = path
 
 
+
+@pytest.mark.unit
+@pytest.mark.parametrize('imp', ['top', 'call'])
+@pytest.mark.parametrize('how', ['insert_1', 'insert_0_already_behind'])
+def test_a_folder_the_file_adds_keeps_its_place_on_sys_path(tmp_path, how, imp):
+    '''#1180: a folder the file puts on sys.path keeps the place it put it on every call, ahead
+    of another folder on sys.path with a module of the same name: ``insert(1, X)``, and
+    ``insert(0, X)`` with X already on sys.path behind that folder.'''
+    import sys
+    from libcuflynx.derivations.python_method import derivation_function
+    lib, other, own = tmp_path / 'lib', tmp_path / 'other', tmp_path / 'f'
+    name = f'shadow_1180_{how}_{imp}'
+    for folder, value in ((lib, 7), (other, 70)):
+        folder.mkdir()
+        (folder / f'{name}.py').write_text(f'V = {value}\n')
+    own.mkdir()
+    index = 1 if how == 'insert_1' else 0
+    top = f'import sys\nsys.path.insert({index}, {str(lib)!r})\n' + (
+        f'import {name}\n' if imp == 'top' else '')
+    body = '' if imp == 'top' else f'    import {name}\n'
+    (own / 'f.py').write_text(top + f'def f(inputs, units):\n{body}    return {{"y": float({name}.V)}}\n')
+    path = list(sys.path)
+    try:
+        sys.path.insert(0, str(other))
+        if how != 'insert_1':
+            sys.path.append(str(lib))
+        before = list(sys.path)
+        func = derivation_function('f.py:f', str(own))
+        for _ in range(2):
+            sys.modules.pop(name, None)
+            assert func({}, {}) == {'y': 7.0}
+            assert sys.path == before
+    finally:
+        sys.modules.pop(name, None)
+        sys.path[:] = path
+
+
+@pytest.mark.unit
+def test_a_file_called_from_another_files_function_keeps_none_of_its_path(tmp_path):
+    '''#1180: a file whose function changes sys.path, called from another file's function, keeps
+    sys.path as it left it without the folders the calling file's scope put there: called alone
+    after, the caller's folder (first on sys.path for its calls, as it has a helper) is not on
+    sys.path.'''
+    import sys
+    from libcuflynx.derivations.python_method import derivation_function
+    outer, inner, lib = tmp_path / 'outer', tmp_path / 'inner', tmp_path / 'lib'
+    for folder in (outer, inner, lib):
+        folder.mkdir()
+    for folder, helper in ((outer, 'hlp_1180o'), (inner, 'hlp_1180n')):
+        (folder / f'{helper}.py').write_text('X = 1\n')
+    (inner / 'i.py').write_text(
+        f'import sys\nimport hlp_1180n\n\n\ndef f(inputs, units):\n'
+        f'    if {str(lib)!r} not in sys.path:\n        sys.path.insert(0, {str(lib)!r})\n'
+        f'    return {{"y": float({str(outer)!r} in sys.path)}}\n')
+    (outer / 'o.py').write_text('import hlp_1180o\n\n\ndef f(inputs, units):\n'
+                                '    return inputs["inner"]({}, units)\n')
+    path = list(sys.path)
+    try:
+        inner_f = derivation_function('i.py:f', str(inner))
+        assert derivation_function('o.py:f', str(outer))({'inner': inner_f}, {}) == {'y': 1.0}
+        assert inner_f({}, {}) == {'y': 0.0}
+        assert sys.path == path
+    finally:
+        sys.path[:] = path
+
 def _copy_function(files, copy):
     '''Copy a function's files (python_files) into the folder ``copy``, as generation does,
     after checking the copy.'''
@@ -964,7 +1029,7 @@ INNER = {  # case: (files before, files after, the leftover the copy keeps, or N
                        {'m.py': 'def g(k):\n    return k\n'}, 'm'),
     'deep': ({'a/__init__.py': '', 'a/m/__init__.py': 'def g(k):\n    return 10 * k\n'},
              {'a/__init__.py': '', 'a/m.py': 'def g(k):\n    return k\n'}, os.path.join('a', 'm')),
-    'optional_gone': ({'fast.py': 'def g(k):\n    return 10 * k\n'}, {}, 'fast'),
+    'optional_gone': ({'fast.py': 'def g(k):\n    return 10 * k\n'}, {}, 'fast.py'),
     'mod_to_sub_pkg': ({'m.py': 'def g(k):\n    return 10 * k\n'},
                        {'m/__init__.py': 'def g(k):\n    return k\n'}, None),
 }
