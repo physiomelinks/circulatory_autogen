@@ -224,9 +224,8 @@ class EmbeddingPlan:
         for p in self.python:
             files = p.derivation.files()
             if files:
-                relative = _copy_files(files, os.path.join(copies, p.folder))
-                check_copied_helpers(files, os.path.dirname(
-                    os.path.join(copies, p.folder, relative)))
+                check_copied_helpers(files, os.path.join(copies, p.folder))
+                _copy_files(files, os.path.join(copies, p.folder))
             if p.entry is not None:
                 entries.append(dict(p.entry, python=p.runtime_entry()['python']))
         remove_generated(output_dir, prefix)

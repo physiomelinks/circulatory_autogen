@@ -187,11 +187,13 @@ function is found only if the function's file also imports a helper with an `imp
 
 Each derivation file gets its own copy of its helpers, imported again whenever the file is
 loaded, so two derivations may each have a helper of the same name. A helper named as a standard
-library or installed module (`json.py`, `numpy/`, and also `test/` or `tests/`, which worked
-before) is refused: rename it. What is installed differs between machines, so a name can pass on
+library or installed module (`json.py`, or a package `numpy/` with an `__init__.py`; also `test` or
+`tests`, which worked before) is refused; a plain folder of that name without one (`numpy/` holding
+data files) is not a helper, as Python then imports the installed module: rename it. What is installed differs between machines, so a name can pass on
 one and be refused on another. Generating the model again deletes nothing in its copies; it stops,
 naming the file, when a copy left from an earlier generation would be imported in place of a
-helper (an old `helper/` beside a new `helper.py`): remove that file. Every copy of the model
+helper (an old `helper/` beside a new `helper.py`): remove that file. A workflow step copying the
+model into a folder that holds such a leftover stops the same way, before copying anything. Every copy of the model
 (the generated folder, a packed workflow, a pipeline bundle) takes the helpers with it, and editing
 one makes the workflow steps that use the model stale, as editing the function's file does.
 Keep anything else the function reads (a data file) inside the model.

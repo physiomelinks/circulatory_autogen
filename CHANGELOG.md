@@ -82,8 +82,10 @@ next release; add to that section as you land a change.
   read again), and the copies take each module (`helper.py`) or package (`helper/`) the function
   imports, chosen as Python's import chooses. Generating again deletes nothing; it stops, naming
   the file, when a copy left from an earlier generation would be imported in place of a helper
-  (an old `helper/` beside a new `helper.py`). A helper named as a standard library or installed
-  module (`json.py`, `test/`, `tests/`) is refused, so a file that ran before can stop, depending on
+  (an old `helper/` beside a new `helper.py`); so does a workflow step, a bundle or an OMEX archive
+  copying the model into a folder that holds one, before copying anything. A helper module or
+  package named as a standard library or installed module (`json.py`, `test/`, `tests/`) is refused
+  (a plain folder of that name without `__init__.py` is not a helper), so a file that ran before can stop, depending on
   what is installed.
 - **solve_ivp runs a sub-experiment shorter than `dt`, and ends every segment at its stop time**
   (#1122). A segment shorter than `dt` failed with an indexing error. One that `dt` does not divide

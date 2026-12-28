@@ -855,3 +855,64 @@ def test_threads_calling_two_files_same_named_helpers_keep_them_apart(tmp_path):
         t.join()
     assert not wrong, wrong[:5]
     assert [funcs[v]({'k': 1.0}, {})['y'] for v in (1, 2)] == [11, 22]
+
+
+@pytest.mark.integration
+def test_a_leftover_in_a_copys_folder_is_refused_before_copying(tmp_path):
+    '''#1060: a model copied again into the same folder (a workflow step run again) after its
+    helper package became a module stops, naming the old package, and copies nothing.'''
+    from libcuflynx.derivations.python_method import DerivationFunctionError
+    from libcuflynx.derivations.runtime import copy_python_derivations
+    resources, obs_path = _resources(tmp_path, {'derivations': [
+        dict(DERIVATIONS['derivations'][0], python='derivations/helped.py:capacitance')]})
+    folder = resources / 'derivations'
+    (folder / 'helped.py').write_text(HELPED)
+    (folder / 'ca1060_share').mkdir()
+    (folder / 'ca1060_share' / '__init__.py').write_text(
+        'def k(inputs):\n    return 10 * inputs["k"]\n')
+    (folder / 'ca1060_units.py').write_text('MMHG = 133.32\n')
+    config = _config(resources, obs_path, tmp_path / 'generated')
+    model = os.path.join(_generate(config), f'{PREFIX}_flat.cellml')
+    out = tmp_path / 'out'
+    out.mkdir()
+    copy_python_derivations(model, str(out / 'fit.cellml'))
+    shutil.rmtree(folder / 'ca1060_share')
+    shutil.rmtree(os.path.join(os.path.dirname(model), 'derivations', 'C_T', 'ca1060_share'))
+    (folder / 'ca1060_share.py').write_text('def k(inputs):\n    return inputs["k"]\n')
+    _generate(config)
+    before = sorted(str(p) for p in out.rglob('*'))
+    leftover = os.path.join(str(out), 'derivations', 'C_T', 'ca1060_share')
+    with pytest.raises(DerivationFunctionError,
+                       match=re.escape(leftover) + ' is left over.*remove it'):
+        copy_python_derivations(model, str(out / 'fit.cellml'))
+    assert sorted(str(p) for p in out.rglob('*')) == before
+
+
+@pytest.mark.unit
+def test_a_plain_folder_named_as_an_installed_module_is_not_a_helper(tmp_path):
+    '''#1060: Python takes a folder without __init__.py only when no module of its name is
+    installed, so ``numpy/`` holding a data file beside ``import numpy`` is neither refused nor
+    copied, in the original or in a copy's folder.'''
+    from libcuflynx.derivations.python_method import (check_copied_helpers,
+                                                      derivation_function, python_files)
+    for where in ('m', 'copy'):
+        (tmp_path / where / 'numpy').mkdir(parents=True)
+        (tmp_path / where / 'numpy' / 'out.csv').write_text('1\n')
+    (tmp_path / 'm' / 'd.py').write_text(
+        'import numpy as np\n\n\ndef f(inputs, units):\n    return {"y": float(np.sum([1, 2]))}\n')
+    files = python_files(str(tmp_path / 'm' / 'd.py'))
+    assert files == [str(tmp_path / 'm' / 'd.py')]
+    assert derivation_function('d.py:f', str(tmp_path / 'm'))({}, {})['y'] == 3.0
+    check_copied_helpers(files, str(tmp_path / 'copy'))
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize('helper', ['colorsys.py', 'colorsys/__init__.py'])
+def test_a_module_or_package_named_as_an_installed_module_is_refused(tmp_path, helper):
+    from libcuflynx.derivations.python_method import DerivationFunctionError, derivation_function
+    (tmp_path / helper).parent.mkdir(exist_ok=True)
+    (tmp_path / helper).write_text('X = 1\n')
+    (tmp_path / 'd.py').write_text('import colorsys\n\n\ndef f(inputs, units):\n'
+                                   '    return {"y": colorsys.X}\n')
+    with pytest.raises(DerivationFunctionError, match="whose name 'colorsys' is also"):
+        derivation_function('d.py:f', str(tmp_path))
