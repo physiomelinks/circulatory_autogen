@@ -283,9 +283,10 @@ class OMEXArchiveParser:
         with zipfile.ZipFile(self.archive_path) as archive, \
                 tempfile.TemporaryDirectory() as tmp:
             source = archive.extract(member, tmp)  # in tmp, whatever the member's name
+            # every file beside the model: copy_python_derivations takes the ones it needs
+            # (a helper package's data files too)
             for name in self.members:
-                if (name.startswith(folder and folder + "/")
-                        and name.endswith((RUNTIME_SUFFIX, ".py"))):
+                if name.startswith(folder and folder + "/") and not name.endswith("/"):
                     archive.extract(name, tmp)
             if os.path.isfile(runtime_file_for(source)):
                 copies = copy_python_derivations(source, model_path)

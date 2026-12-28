@@ -33,8 +33,9 @@ import shutil
 
 from libcuflynx.derivations.embed import (GENERATED_DIR, RUNTIME_MARK, RUNTIME_SUFFIX,
                                          read_only)
-from libcuflynx.derivations.python_method import (DerivationFunctionError,
-                                                  derivation_function, split_python_spec)
+from libcuflynx.derivations.python_method import (DerivationFunctionError, check_copied_helpers,
+                                                  derivation_function, python_files,
+                                                  split_python_spec)
 from libcuflynx.errors import CAInputError
 from libcuflynx.schemas import PYTHON_DERIVATIONS_SCHEMA
 from libcuflynx.schemas.validation import validate
@@ -77,10 +78,22 @@ def marked_derivations(model_path):
 
 def python_derivation_files(model_path):
     '''The files the generated model ``model_path`` needs beside it to run its python
+    derivations (:func:`_python_derivation_groups`), each once.'''
+    return _each_once(_python_derivation_groups(model_path))
+
+
+def _each_once(groups):
+    return list(dict.fromkeys(f for group in groups for f in group))
+
+
+def _python_derivation_groups(model_path):
+    '''The files the generated model ``model_path`` needs beside it to run its python
     derivations, as absolute paths: ``<prefix>_python_derivations.json`` first, then each
-    function's file. A copy of the model needs them at the same paths relative to the model, the
-    first named for the copy (:func:`copy_python_derivations` does both). Empty for a model
-    without python derivations; CAInputError when one of the files is missing.'''
+    function's file with the modules beside it that it imports (``python_files``). A copy of the
+    model needs them at the same paths relative to the model, the first named for the copy
+    (:func:`copy_python_derivations` does both). Empty for a model without python derivations;
+    CAInputError when one of the files is missing. Given in groups: the runtime file alone, then
+    each function's ``python_files``.'''
     path = os.path.abspath(runtime_file_for(model_path))
     if not os.path.isfile(path):
         names = marked_derivations(model_path)
@@ -95,7 +108,7 @@ def python_derivation_files(model_path):
         doc = json.load(f)
     validate(PYTHON_DERIVATIONS_SCHEMA, doc, source=path, what='python derivations file')
     folder = os.path.dirname(path)
-    files = [path]
+    files, groups = [path], [[path]]
     for entry in doc['derivations']:
         file, _ = split_python_spec(entry['python'], folder)
         if file is None or file in files:
@@ -106,8 +119,9 @@ def python_derivation_files(model_path):
         if not os.path.isfile(file):
             raise CAInputError(f"{path}: the python derivation '{entry['name']}' runs {file}, "
                                f"which is missing. Put it back, or generate the model again.")
+        groups.append(python_files(file))
         files.append(file)
-    return files
+    return groups
 
 
 def copy_python_derivations(model_path, new_model_path, keep=()):
@@ -117,7 +131,8 @@ def copy_python_derivations(model_path, new_model_path, keep=()):
     A model without python derivations leaves none for the copy. ``keep`` names the constants
     (``component/variable``) of the CellML copy that keep the value written in it: a derivation
     no longer sets them (``kept_outputs``).'''
-    files = python_derivation_files(model_path)
+    groups = _python_derivation_groups(model_path)
+    files = _each_once(groups)
     target = os.path.splitext(os.path.abspath(new_model_path))[0] + RUNTIME_SUFFIX
     if not files:
         if os.path.isfile(target):
@@ -125,6 +140,9 @@ def copy_python_derivations(model_path, new_model_path, keep=()):
         return []
     source, folder = os.path.dirname(files[0]), os.path.dirname(target)
     copies = [target] + [os.path.join(folder, os.path.relpath(f, source)) for f in files[1:]]
+    for group in groups[1:]:
+        check_copied_helpers(group, os.path.dirname(
+            os.path.join(folder, os.path.relpath(group[0], source))))
     for file, copy_ in zip(files, copies):
         os.makedirs(os.path.dirname(copy_), exist_ok=True)
         if not (os.path.exists(copy_) and os.path.samefile(file, copy_)):

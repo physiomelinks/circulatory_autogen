@@ -52,8 +52,8 @@ from libcuflynx.derivations.core import (DERIVATIONS_SUFFIX, OWN_PREFIX, Derivat
                                          derivations_file_for, is_kept, is_series,
                                          load_derivations, load_obs_items, order_derivations,
                                          parameter_path, read_parameters, resolve_inputs)
-from libcuflynx.derivations.python_method import (derivation_function, evaluate_python,
-                                                  split_python_spec)
+from libcuflynx.derivations.python_method import (check_copied_helpers, derivation_function,
+                                                  evaluate_python, split_python_spec)
 from libcuflynx.errors import CAInputError
 from libcuflynx.generators.naming import make_identifier
 from libcuflynx.utilities import parameters_file as pf
@@ -216,13 +216,17 @@ class EmbeddingPlan:
         library's too, for the simulation helper (:mod:`.runtime`). A file with nothing to list
         is not written (and an old one removed).'''
         copies = os.path.join(output_dir, GENERATED_DIR)
+        python = [(p, p.derivation.files()) for p in self.python]
+        # every copy is checked before the first is written, so a refused one changes nothing
+        for p, files in python:
+            if files:
+                check_copied_helpers(files, os.path.join(copies, p.folder))
         entries = []
         # a library's derivations are read from the library again
         for e in (e for e in self.embedded if e.entry is not None):
             relative = _copy_files(e.derivation.files(), os.path.join(copies, e.derivation.name))
             entries.append(dict(e.entry, cellml=f'{GENERATED_DIR}/{e.derivation.name}/{relative}'))
-        for p in self.python:
-            files = p.derivation.files()
+        for p, files in python:
             if files:
                 _copy_files(files, os.path.join(copies, p.folder))
             if p.entry is not None:

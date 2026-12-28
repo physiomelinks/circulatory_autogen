@@ -175,6 +175,37 @@ It is called with `inputs` (`{symbol: value}`, in each source's units) and `unit
 units}` for the inputs and outputs), and returns `{output symbol: value}` in the output parameters'
 units: it converts units itself. A template is in `funcs_user/derivation_funcs_example.py`.
 
+The file may import a module or package kept in its own folder:
+
+```python
+import bed_helpers                  # bed_helpers.py, or a package bed_helpers/, beside this file
+```
+
+Import it with an `import` statement naming it. Copies of the model leave out a helper loaded
+another way (`importlib` by name, or from another folder), and one loaded by `importlib` inside the
+function is found only if the function's file also imports a helper with an `import` statement.
+
+Each derivation file gets its own copy of its helpers, imported again whenever the file is
+loaded, so two derivations may each have a helper of the same name. A helper named as a standard
+library or installed module (`json.py`, or a package `numpy/` with an `__init__.py`; also `test` or
+`tests`, which worked before) is refused; a plain folder of that name without one (`numpy/` holding
+data files) is not a helper, as Python then imports the installed module: rename it. What is installed differs between machines, so a name can pass on
+one and be refused on another. Generating the model again deletes nothing in its copies; it stops,
+naming the file, when a copy left from an earlier generation would be imported in place of a
+helper (an old `helper/` beside a new `helper.py`), or inside a helper package would be imported
+in place of a module the package imports, or be found where the original has none (an old `helper/m/` beside a
+new `helper/m.py`, or a deleted `helper/fast.py`): remove that file. With several derivations,
+every copy is checked before any is written. A workflow step copying the
+model into a folder that holds such a leftover stops the same way, before copying anything.
+A folder the file adds to Python's module search path at its top is there again, where the file put it,
+on every call of its functions, and only then; the modules imported from it are not kept
+apart per file, as helpers are: like installed modules, every file shares them. Such a folder
+is not copied with the model: a generated model, a bundle or an OMEX archive used where that
+folder is missing stops with "No module named ...", so put helpers beside the file instead. Every copy of the model
+(the generated folder, a packed workflow, a pipeline bundle) takes the helpers with it, and editing
+one makes the workflow steps that use the model stale, as editing the function's file does.
+Keep anything else the function reads (a data file) inside the model.
+
 A series input's value is `{"t": ndarray, "value": ndarray}`: the sample times in seconds from the
 start of the item's sub-experiment (`k * obs_dt`, as a calibration places them) and the samples,
 in the item's unit (`units[symbol]`). The arrays are read-only. A `cellml` derivation that names a
@@ -305,7 +336,7 @@ simulation, and sets them. Its obs_data inputs and fixed constants are parameter
 calibrated. It may not read a parameter an embedded `cellml` derivation sets, which is not a
 parameter of the model; make that derivation `python` too. The generated folder lists the
 model's python derivations in `<prefix>_python_derivations.json`, with a copy of each function's
-file under `derivations/<name>/`.
+file, and the modules beside it that it imports, under `derivations/<name>/`.
 
 The model needs those files to run. Its `.cellml` (and generated `.py`) names its python
 derivations, in a component `cuflynx_python_derivations`, and `get_simulation_helper` refuses the
