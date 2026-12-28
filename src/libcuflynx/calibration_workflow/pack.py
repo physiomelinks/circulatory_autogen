@@ -38,7 +38,7 @@ import shutil
 
 from libcuflynx.calibration_workflow.resolve import resolve_workflow
 from libcuflynx.utilities.paths import forward_slashes
-from libcuflynx.utilities.module_library import walk_library
+from libcuflynx.utilities.module_library import _is_units_cellml, _list_recursive, walk_library
 from libcuflynx.calibration_workflow.spec import (PATH_SETTINGS, WORKFLOW_FILE_NAME,
                                                   load_workflow)
 
@@ -249,9 +249,9 @@ def module_version_files(config_paths, library_dirs, leave_out=()):
         for path in _version_files(version_dir, leave_out):
             files[posixpath.join(relative, _slashes(os.path.relpath(path, version_dir)))] = path
     for i, library in enumerate(libraries):
-        for path in _visible_files(library, leave_out):
-            if path.endswith('units.cellml'):
-                files[posixpath.join(homes[i], _slashes(os.path.relpath(path, library)))] = path
+        # every units file the library's scan reads, also in a run's working dir
+        for path in _list_recursive(library, _is_units_cellml):
+            files[posixpath.join(homes[i], _slashes(os.path.relpath(path, library)))] = path
     return homes, packed_versions, files
 
 
