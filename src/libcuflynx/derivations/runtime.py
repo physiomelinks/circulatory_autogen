@@ -78,9 +78,10 @@ def marked_derivations(model_path):
 def python_derivation_files(model_path):
     '''The files the generated model ``model_path`` needs beside it to run its python
     derivations, as absolute paths: ``<prefix>_python_derivations.json`` first, then each
-    function's file with the modules beside it that it imports (``python_files``). A copy of the model needs them at the same paths relative to the model, the
-    first named for the copy (:func:`copy_python_derivations` does both). Empty for a model
-    without python derivations; CAInputError when one of the files is missing.'''
+    function's file with the modules beside it that it imports (``python_files``). A copy of the
+    model needs them at the same paths relative to the model, the first named for the copy
+    (:func:`copy_python_derivations` does both). Empty for a model without python derivations;
+    CAInputError when one of the files is missing.'''
     path = os.path.abspath(runtime_file_for(model_path))
     if not os.path.isfile(path):
         names = marked_derivations(model_path)

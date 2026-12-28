@@ -563,6 +563,23 @@ def test_python_files_lists_the_modules_beside_a_function_that_it_imports(tmp_pa
     assert python_files(str(tmp_path / 'broken.py')) == [str(tmp_path / 'broken.py')]
 
 
+@pytest.mark.unit
+def test_python_files_takes_the_helper_python_would_import(tmp_path):
+    '''A package with __init__.py before a module of its name, a module before a folder without
+    one (a namespace package), as Python's import chooses.'''
+    from libcuflynx.derivations.python_method import python_files
+    (tmp_path / 'f.py').write_text('import both, mod_first, ns\n')
+    for name in ('both', 'mod_first', 'ns'):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / 'part.py').write_text('')
+    (tmp_path / 'both' / '__init__.py').write_text('')
+    (tmp_path / 'both.py').write_text('')
+    (tmp_path / 'mod_first.py').write_text('')
+    assert [os.path.relpath(f, tmp_path) for f in python_files(str(tmp_path / 'f.py'))] == [
+        'f.py', os.path.join('both', '__init__.py'), os.path.join('both', 'part.py'),
+        'mod_first.py', os.path.join('ns', 'part.py')]
+
+
 HELPED = '''import os, sys
 sys.path.insert(0, os.path.dirname(__file__))
 import ca1060_share

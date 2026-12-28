@@ -59,15 +59,17 @@ def _imported_names(file):
 
 def python_files(file):
     '''``file`` (absolute) first, then the Python files in its folder that it imports, directly
-    or through another of them: a module ``<name>.py``, or every ``.py`` of a package folder
-    ``<name>/``. A copy of the function needs them all at the same relative paths.'''
+    or through another of them, chosen as Python's import does: a package folder ``<name>/`` with
+    an ``__init__.py``, else a module ``<name>.py``, else a folder ``<name>/`` without one (a
+    namespace package); every ``.py`` of a package. A copy of the function needs them all at the
+    same relative paths.'''
     folder, files, i = os.path.dirname(file), [file], 0
     while i < len(files):
         for name in sorted(_imported_names(files[i])):
             module, package = os.path.join(folder, name + '.py'), os.path.join(folder, name)
-            if os.path.isfile(module):
+            if os.path.isfile(module) and not os.path.isfile(os.path.join(package, '__init__.py')):
                 found = [module]
-            elif os.path.isfile(os.path.join(package, '__init__.py')):
+            elif os.path.isdir(package):
                 found = sorted(os.path.join(root, f) for root, _, names in os.walk(package)
                                for f in names if f.endswith('.py'))
             else:
