@@ -1085,7 +1085,15 @@ class SimulationHelper(ExperimentTimeMixin):
         # call (a protocol set again) gives the state the first one did.
         self.clear_offline_default_state()
         self.simulation.reset()
+        # pre() makes the warm-up's end sensitivities the default ones; the warm state is frozen,
+        # so the parameters move nothing at its start (see apply_offline_pre_time): put back the
+        # ones before it (zero, the identity for initial values), which a cold start uses too
+        start = getattr(self.simulation, '_s_default_state', None) if self._fsa_enabled else None
+        start = None if start is None else [list(row) for row in start]
         self.simulation.pre(offline_pre_time)
+        if start is not None:
+            self.simulation._s_default_state = [list(row) for row in start]
+            self.simulation._s_state = [list(row) for row in start]
         new_state = list(self.simulation.state())
         self._offline_default_state = new_state
         self.simulation.set_default_state(new_state)
@@ -1151,13 +1159,9 @@ class SimulationHelper(ExperimentTimeMixin):
         # New experiment: start a fresh per-sub sensitivity history (each experiment is
         # independent; sensitivities do not carry across experiment boundaries).
         self._fsa_sensitivities_history = []
-        # reset() restores _s_state from _s_default_state. Nothing mutates _s_default_state any
-        # more -- the warm-up in run() uses run(log=LOG_NONE), not pre(), precisely so the
-        # initial-value sensitivity rows survive it -- so the default reset() restores is
-        # already the pristine one built at construction. The explicit pristine save/restore
-        # that used to live here existed only to undo pre()'s pollution and is now redundant.
-        # NOTE: if an offline warm-up using pre() is ever reinstated, that pollution returns and
-        # this restore must come back with it (see run_offline_pre_and_set_default_state).
+        # reset() restores _s_state from _s_default_state, which stays the one built with the
+        # Simulation: run()'s warm-up uses run(log=LOG_NONE), not pre(), and the offline warm-up
+        # puts back what pre() changed (run_offline_pre_and_set_default_state).
         self.simulation.reset()
         # Same refresh set_param_vals(change_states=True) performs -- kept in one place so the
         # two paths cannot drift (offline warm-up precedence, state overrides, default_state).

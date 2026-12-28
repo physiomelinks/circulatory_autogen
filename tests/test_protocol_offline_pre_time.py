@@ -33,8 +33,12 @@ def backend(request):
 
 @pytest.fixture
 def runner(backend, tmp_path):
+    return make_runner(backend, tmp_path)
+
+
+def make_runner(backend, folder):
     solver, model_type, solver_info = SOLVERS[backend]
-    return ProtocolRunner(toy_model(tmp_path, backend, coupled=True), solver=solver,
+    return ProtocolRunner(toy_model(folder, backend, coupled=True), solver=solver,
                           inp_data_dict={'dt': 0.01, 'solver_info': {'solver': solver, **solver_info}},
                           model_type=model_type)
 
@@ -296,3 +300,31 @@ def test_a_calibration_with_a_warm_up_and_a_trace_has_one_cost_on_myokit_and_cas
     low, high = costs(engine['myokit'], [3.0 - h], [3.0 + h])
     gradient = np.ravel(engine['casadi'].get_gradient(np.array([3.0])))[0]
     assert gradient == pytest.approx((high - low) / (2 * h), rel=1e-2)
+
+
+def _dx_dk(runner, protocol_info):
+    """d cell/x / d drv/k over the run, with forward sensitivities on."""
+    x_of(runner, protocol_info)
+    return np.ravel(runner.sim_helper.get_sensitivities(['cell/x'], ['drv/k'])['cell/x']['drv/k'])
+
+
+@pytest.mark.parametrize('backend', ['myokit'], indirect=True)
+def test_forward_sensitivities_start_at_zero_after_a_warm_up_and_after_its_protocol(
+        backend, tmp_path):
+    """The warm state is frozen, so k moves nothing at a warm start; a cold start after it
+    starts from the model's values, so neither does it (#1191: both started at the warm-up's
+    end d x/d k when forward sensitivities were on during the warm-up)."""
+    def fsa_runner(name):
+        (tmp_path / name).mkdir()
+        r = make_runner(backend, tmp_path / name)
+        r.sim_helper.enable_fsa(['cell/x'], ['drv/k'])
+        return r
+    reused, warm = fsa_runner('a'), protocol(offline_pre_time=1.0)
+    (tmp_path / 'c').mkdir()
+    after_warm_up = make_runner(backend, tmp_path / 'c')
+    x_of(after_warm_up, warm)
+    after_warm_up.sim_helper.enable_fsa(['cell/x'], ['drv/k'])
+    np.testing.assert_allclose(_dx_dk(reused, warm), _dx_dk(after_warm_up, warm), atol=1e-8)
+    cold = _dx_dk(reused, protocol())
+    assert cold[0] == 0.0 and abs(cold[-1]) > 1e-3
+    np.testing.assert_allclose(cold, _dx_dk(fsa_runner('b'), protocol()), atol=1e-8)

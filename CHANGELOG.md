@@ -73,6 +73,11 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- **CVODE_myokit forward sensitivities start at zero after an offline warm-up, and after its
+  protocol** (#1191). With sensitivities on during an `offline_pre_time` warm-up, every run started
+  them at the warm-up's end values: a warm protocol's runs, and those of a later protocol without
+  a warm-up on the same helper. Gradients were wrong; the results were right. A calibration was
+  not affected: it switches sensitivities on after the warm-up.
 - **solve_ivp runs a sub-experiment shorter than `dt`, and ends every segment at its stop time**
   (#1122). A segment shorter than `dt` failed with an indexing error. One that `dt` does not divide
   stopped at its last whole step, so the next segment started early. The output times are now
