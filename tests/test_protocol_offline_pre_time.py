@@ -33,8 +33,12 @@ def backend(request):
 
 @pytest.fixture
 def runner(backend, tmp_path):
+    return make_runner(backend, tmp_path)
+
+
+def make_runner(backend, folder):
     solver, model_type, solver_info = SOLVERS[backend]
-    return ProtocolRunner(toy_model(tmp_path, backend, coupled=True), solver=solver,
+    return ProtocolRunner(toy_model(folder, backend, coupled=True), solver=solver,
                           inp_data_dict={'dt': 0.01, 'solver_info': {'solver': solver, **solver_info}},
                           model_type=model_type)
 
@@ -296,3 +300,56 @@ def test_a_calibration_with_a_warm_up_and_a_trace_has_one_cost_on_myokit_and_cas
     low, high = costs(engine['myokit'], [3.0 - h], [3.0 + h])
     gradient = np.ravel(engine['casadi'].get_gradient(np.array([3.0])))[0]
     assert gradient == pytest.approx((high - low) / (2 * h), rel=1e-2)
+
+
+def _dx_dk(runner, protocol_info):
+    """d cell/x / d drv/k over the run, with forward sensitivities on."""
+    x_of(runner, protocol_info)
+    return np.ravel(runner.sim_helper.get_sensitivities(['cell/x'], ['drv/k'])['cell/x']['drv/k'])
+
+
+@pytest.mark.parametrize('backend', ['myokit'], indirect=True)
+def test_forward_sensitivities_start_at_zero_after_a_warm_up_and_after_its_protocol(
+        backend, tmp_path):
+    """The warm state is frozen, so k moves nothing at a warm start; a cold start after it
+    starts from the model's values, so neither does it (#1191: both started at the warm-up's
+    end d x/d k when forward sensitivities were on during the warm-up)."""
+    def fsa_runner(name):
+        (tmp_path / name).mkdir()
+        r = make_runner(backend, tmp_path / name)
+        r.sim_helper.enable_fsa(['cell/x'], ['drv/k'])
+        return r
+    reused, warm = fsa_runner('a'), protocol(offline_pre_time=1.0)
+    (tmp_path / 'c').mkdir()
+    after_warm_up = make_runner(backend, tmp_path / 'c')
+    x_of(after_warm_up, warm)
+    after_warm_up.sim_helper.enable_fsa(['cell/x'], ['drv/k'])
+    np.testing.assert_allclose(_dx_dk(reused, warm), _dx_dk(after_warm_up, warm), atol=1e-8)
+    cold = _dx_dk(reused, protocol())
+    assert cold[0] == 0.0 and abs(cold[-1]) > 1e-3
+    np.testing.assert_allclose(cold, _dx_dk(fsa_runner('b'), protocol()), atol=1e-8)
+
+
+@pytest.mark.parametrize('backend', ['myokit'], indirect=True)
+@pytest.mark.parametrize('fsa_first', [True, False])
+def test_forward_sensitivities_after_a_warm_up_equal_the_exact_solution(backend, tmp_path, fsa_first):
+    """Each evaluation starts from the frozen warm state; a value the protocol sets moves only
+    what follows it: k's sensitivity starts at 0, x_init's at 1, as the exact solution
+    x = 2k + (WARM - 2k) exp(-t/2k) gives, with sensitivities switched on before or after the
+    warm-up (#1191)."""
+    exact = {'drv/k': lambda t: 2 * (1 - np.exp(-t / 2) - (2 - WARM) * np.exp(-t / 2) * t / 4),
+             'cell/x_init': lambda t: np.exp(-t / 2)}
+    for name, sens in (('drv/k', lambda r: r.sim_helper.get_sensitivities(
+            ['cell/x'], ['drv/k'])['cell/x']['drv/k']),
+                       ('cell/x_init', lambda r: r.sim_helper.get_init_state_sensitivities(
+            ['cell/x'], ['cell.x'])['cell/x']['cell.x'])):
+        info = protocol(offline_pre_time=1.0, params_to_change={name: [[1.0]]})
+        (tmp_path / name.replace('/', '_')).mkdir()
+        r = make_runner(backend, tmp_path / name.replace('/', '_'))
+        if not fsa_first:
+            x_of(r, info)
+        r.sim_helper.enable_fsa(['cell/x'], [name])
+        x_of(r, info)
+        found = np.ravel(sens(r))
+        np.testing.assert_allclose(found, exact[name](np.linspace(0.0, 1.0, found.size)),
+                                   atol=1e-5)
