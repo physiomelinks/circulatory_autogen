@@ -14,6 +14,7 @@ import numpy as np
 import pytest
 
 from test_embedded_derivations import MMHG, PREFIX, _config, _generate, _resources
+from libcuflynx.utilities.mpi_utils import launcher_environment
 
 Q_US = 0.00245  # systemic_T/q_us in resources/3compartment_parameters.json
 MAP = 93.0      # the MAP input item of test_embedded_derivations
@@ -721,7 +722,8 @@ def test_a_copy_runs_its_own_helper_in_a_fresh_process(tmp_path):
     out = subprocess.run([sys.executable, '-c', script, os.path.dirname(files['b']),
                           str(tmp_path / 'copy'), os.path.dirname(files['b'])],
                          capture_output=True, text=True,
-                         env=dict(os.environ, PYTHONPATH=src), check=True).stdout
+                         env=dict(launcher_environment(os.environ), PYTHONPATH=src),
+                         check=True).stdout
     assert out.split() == ['3.0', '7.0', '3.0']
 
 
