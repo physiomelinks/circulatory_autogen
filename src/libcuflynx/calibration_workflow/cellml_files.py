@@ -5,12 +5,24 @@ runs a copy with its values written in (flattened when the file has imports).
 '''
 
 import os
-import re
+import xml.etree.ElementTree as ET
 
 from libcuflynx.calibration_workflow.spec import WorkflowError
 
-#: an import's href in a CellML file
-_HREF = re.compile(r'''xlink:href\s*=\s*["']([^"']+)["']''')
+_XLINK_HREF = '{http://www.w3.org/1999/xlink}href'
+
+
+def _import_hrefs(path):
+    '''The hrefs of the ``<import>`` elements of the CellML file at ``path``, in document order;
+    comments, other elements' links and ``#`` fragments are not imports. A file that is not XML
+    has none.'''
+    try:
+        tree = ET.parse(path)
+    except (ET.ParseError, OSError):
+        return []
+    return [href for element in tree.iter()
+            if isinstance(element.tag, str) and element.tag.rsplit('}', 1)[-1] == 'import'
+            for href in [element.get(_XLINK_HREF)] if href and not href.startswith('#')]
 
 
 def _flat_model(path, where):
@@ -86,9 +98,7 @@ def cellml_imports(path, missing=None):
     seen = set(todo)
     while todo:
         current = todo.pop()
-        with open(current, encoding='utf-8') as f:
-            text = f.read()
-        for href in _HREF.findall(text):
+        for href in _import_hrefs(current):
             if '://' in href:
                 continue
             imported = os.path.realpath(os.path.join(os.path.dirname(current), href))

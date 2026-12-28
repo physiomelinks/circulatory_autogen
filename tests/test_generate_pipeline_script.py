@@ -510,3 +510,25 @@ def test_a_cellml_import_the_bundle_cannot_carry_is_refused(study, tmp_path, hre
     model.write_text(model.read_text().replace('"3compartment_units.cellml"', '"%s"' % href, 1))
     with pytest.raises(gps.PipelineBundleError, match=refused):
         gps.write_pipeline_bundle(study, str(tmp_path / "bundle"))
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("extra", [
+    '<!-- <import xlink:href="old.cellml"/> -->',
+    '<documentation xmlns:xlink="http://www.w3.org/1999/xlink">'
+    '<a xlink:href="figs/model.png"/></documentation>',
+    '<documentation xmlns:xlink="http://www.w3.org/1999/xlink">'
+    '<a xlink:href="#sec1"/></documentation>',
+], ids=["commented-out import", "documentation link", "fragment link"])
+def test_only_import_elements_are_imports(study, tmp_path, extra):
+    """A comment or another element's xlink:href is not an import: the bundle neither refuses
+    it nor copies it, and the real imports come back in the same order."""
+    from libcuflynx.calibration_workflow.cellml_files import cellml_imports
+    model_dir = _unflattened(study, tmp_path)
+    model = model_dir / "3compartment.cellml"
+    before = cellml_imports(str(model))
+    model.write_text(model.read_text().replace("</model>", extra + "</model>", 1))
+    assert cellml_imports(str(model)) == before
+    assert len(before) == 3
+    written = gps.write_pipeline_bundle(study, str(tmp_path / "bundle"))
+    assert not [p for p in written if "old.cellml" in p or "figs" in p or "#" in p], written
