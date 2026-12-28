@@ -175,6 +175,19 @@ It is called with `inputs` (`{symbol: value}`, in each source's units) and `unit
 units}` for the inputs and outputs), and returns `{output symbol: value}` in the output parameters'
 units: it converts units itself. A template is in `funcs_user/derivation_funcs_example.py`.
 
+The file may import a module or package kept in its own folder, after putting that folder on
+`sys.path`:
+
+```python
+import os, sys
+sys.path.insert(0, os.path.dirname(__file__))
+import bed_helpers                  # bed_helpers.py, or a package bed_helpers/, beside this file
+```
+
+Every copy of the model (the generated folder, a packed workflow, a pipeline bundle) takes those
+modules with it, and editing one makes the workflow steps that use the model stale, as editing the
+function's file does. Keep anything else the function reads (a data file) inside the model.
+
 A series input's value is `{"t": ndarray, "value": ndarray}`: the sample times in seconds from the
 start of the item's sub-experiment (`k * obs_dt`, as a calibration places them) and the samples,
 in the item's unit (`units[symbol]`). The arrays are read-only. A `cellml` derivation that names a
@@ -305,7 +318,7 @@ simulation, and sets them. Its obs_data inputs and fixed constants are parameter
 calibrated. It may not read a parameter an embedded `cellml` derivation sets, which is not a
 parameter of the model; make that derivation `python` too. The generated folder lists the
 model's python derivations in `<prefix>_python_derivations.json`, with a copy of each function's
-file under `derivations/<name>/`.
+file, and the modules beside it that it imports, under `derivations/<name>/`.
 
 The model needs those files to run. Its `.cellml` (and generated `.py`) names its python
 derivations, in a component `cuflynx_python_derivations`, and `get_simulation_helper` refuses the

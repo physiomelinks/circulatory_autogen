@@ -10,8 +10,12 @@ shipped functions, then every top-level function of the external file, which may
 A function is called ``f(inputs, units)``: ``inputs`` maps each input symbol to its value in its
 source's units, ``units`` maps every input and output symbol to its units. It returns
 ``{output symbol: value}`` in the output parameters' units.
+
+The file may import modules beside it (a ``helper.py``, or a package folder) after putting its
+own folder on ``sys.path``; :func:`python_files` finds them, so every copy of the model has them.
 '''
 
+import ast
 import math
 import os
 
@@ -33,6 +37,44 @@ def build_derivation_funcs_dict(external_path=None):
     if external_path:
         register_funcs_from_file(external_path, registry, make_math_backend('numpy'))
     return registry
+
+
+def _imported_names(file):
+    '''The top-level names of the modules ``file`` imports, anywhere in it; none for a file that
+    does not parse (loading it reports that).'''
+    try:
+        with open(file, encoding='utf-8') as f:
+            tree = ast.parse(f.read(), filename=file)
+    except (SyntaxError, ValueError, OSError):
+        return set()
+    names = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names.update(alias.name.split('.')[0] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            names.update([node.module.split('.')[0]] if node.module else
+                         [alias.name for alias in node.names])
+    return names
+
+
+def python_files(file):
+    '''``file`` (absolute) first, then the Python files in its folder that it imports, directly
+    or through another of them: a module ``<name>.py``, or every ``.py`` of a package folder
+    ``<name>/``. A copy of the function needs them all at the same relative paths.'''
+    folder, files, i = os.path.dirname(file), [file], 0
+    while i < len(files):
+        for name in sorted(_imported_names(files[i])):
+            module, package = os.path.join(folder, name + '.py'), os.path.join(folder, name)
+            if os.path.isfile(module):
+                found = [module]
+            elif os.path.isfile(os.path.join(package, '__init__.py')):
+                found = sorted(os.path.join(root, f) for root, _, names in os.walk(package)
+                               for f in names if f.endswith('.py'))
+            else:
+                continue
+            files += [f for f in found if f not in files]
+        i += 1
+    return files
 
 
 def split_python_spec(spec, base_dir):

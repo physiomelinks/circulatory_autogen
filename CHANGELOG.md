@@ -73,6 +73,12 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- **A python derivation function that imports a module beside it runs in every copy of the
+  model** (#1060). Generation, a packed workflow, a pipeline bundle and an OMEX archive copied only
+  the function's own file, so a copy whose original folder was gone stopped with
+  `ModuleNotFoundError`. They now copy each module (`helper.py`) or package (`helper/`) in the
+  function's folder that the function imports, directly or through another of them, and editing
+  one makes the steps that use the model stale.
 - **solve_ivp runs a sub-experiment shorter than `dt`, and ends every segment at its stop time**
   (#1122). A segment shorter than `dt` failed with an indexing error. One that `dt` does not divide
   stopped at its last whole step, so the next segment started early. The output times are now

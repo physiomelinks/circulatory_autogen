@@ -33,7 +33,7 @@ import shutil
 
 from libcuflynx.derivations.embed import (GENERATED_DIR, RUNTIME_MARK, RUNTIME_SUFFIX,
                                          read_only)
-from libcuflynx.derivations.python_method import (DerivationFunctionError,
+from libcuflynx.derivations.python_method import (DerivationFunctionError, python_files,
                                                   derivation_function, split_python_spec)
 from libcuflynx.errors import CAInputError
 from libcuflynx.schemas import PYTHON_DERIVATIONS_SCHEMA
@@ -78,7 +78,7 @@ def marked_derivations(model_path):
 def python_derivation_files(model_path):
     '''The files the generated model ``model_path`` needs beside it to run its python
     derivations, as absolute paths: ``<prefix>_python_derivations.json`` first, then each
-    function's file. A copy of the model needs them at the same paths relative to the model, the
+    function's file with the modules beside it that it imports (``python_files``). A copy of the model needs them at the same paths relative to the model, the
     first named for the copy (:func:`copy_python_derivations` does both). Empty for a model
     without python derivations; CAInputError when one of the files is missing.'''
     path = os.path.abspath(runtime_file_for(model_path))
@@ -106,7 +106,7 @@ def python_derivation_files(model_path):
         if not os.path.isfile(file):
             raise CAInputError(f"{path}: the python derivation '{entry['name']}' runs {file}, "
                                f"which is missing. Put it back, or generate the model again.")
-        files.append(file)
+        files += [f for f in python_files(file) if f not in files]
     return files
 
 

@@ -543,3 +543,70 @@ def test_a_derivation_reading_a_computed_variable_is_told_to_be_a_module(tmp_pat
     resources, obs_path = _resources(tmp_path, derivations)
     with pytest.raises((CAInputError, SystemExit), match='write the equations as a module'):
         _generate(_config(resources, obs_path, tmp_path / 'generated'))
+
+
+@pytest.mark.unit
+def test_python_files_lists_the_modules_beside_a_function_that_it_imports(tmp_path):
+    from libcuflynx.derivations.python_method import python_files
+    (tmp_path / 'f.py').write_text('import os, sys\nimport numpy as np\nimport hlp\n'
+                                   'def f(inputs, units):\n    from pkg.sub import g\n')
+    (tmp_path / 'hlp.py').write_text('from deep import x\n')
+    (tmp_path / 'deep.py').write_text('x = 1\n')
+    (tmp_path / 'pkg' / 'inner').mkdir(parents=True)
+    for name in ('__init__.py', 'sub.py', os.path.join('inner', 'more.py')):
+        (tmp_path / 'pkg' / name).write_text('')
+    (tmp_path / 'unused.py').write_text('')
+    (tmp_path / 'broken.py').write_text('import hlp\ndef (')
+    assert [os.path.relpath(f, tmp_path) for f in python_files(str(tmp_path / 'f.py'))] == [
+        'f.py', 'hlp.py', os.path.join('pkg', '__init__.py'),
+        os.path.join('pkg', 'inner', 'more.py'), os.path.join('pkg', 'sub.py'), 'deep.py']
+    assert python_files(str(tmp_path / 'broken.py')) == [str(tmp_path / 'broken.py')]
+
+
+HELPED = '''import os, sys
+sys.path.insert(0, os.path.dirname(__file__))
+import ca1060_share
+from ca1060_units import MMHG
+
+
+def capacitance(inputs, units):
+    return {"C": ca1060_share.k(inputs) * inputs["q"] / (inputs["P"] * MMHG)}
+'''
+
+
+@pytest.mark.integration
+def test_a_copied_model_takes_the_modules_its_function_imports(tmp_path):
+    '''#1060: a function that imports a helper beside it runs in a copy of the model whose
+    original folder is gone.'''
+    import sys
+    from libcuflynx.derivations.runtime import copy_python_derivations
+    from libcuflynx.solver_wrappers import get_simulation_helper
+    resources, obs_path = _resources(tmp_path, {'derivations': [
+        dict(DERIVATIONS['derivations'][0], python='derivations/helped.py:capacitance')]})
+    (resources / 'derivations' / 'helped.py').write_text(HELPED)
+    (resources / 'derivations' / 'ca1060_share.py').write_text(
+        'def k(inputs):\n    return inputs["k"]\n')
+    (resources / 'derivations' / 'ca1060_units').mkdir()
+    (resources / 'derivations' / 'ca1060_units' / '__init__.py').write_text('MMHG = 133.32\n')
+    generated = _generate(_config(resources, obs_path, tmp_path / 'generated'))
+    target = tmp_path / 'elsewhere' / 'uploaded.cellml'
+    target.parent.mkdir()
+    shutil.copyfile(os.path.join(generated, f'{PREFIX}_flat.cellml'), target)
+    copies = copy_python_derivations(os.path.join(generated, f'{PREFIX}_flat.cellml'), target)
+    assert sorted(os.path.relpath(f, target.parent) for f in copies[1:]) == [
+        os.path.join('derivations', 'C_T', name) for name in
+        ('ca1060_share.py', os.path.join('ca1060_units', '__init__.py'), 'helped.py')]
+    shutil.rmtree(resources)
+    shutil.rmtree(tmp_path / 'generated')
+    for name in ('ca1060_share', 'ca1060_units'):
+        sys.modules.pop(name, None)
+    helper = get_simulation_helper(str(target), 'CVODE_myokit', model_type='cellml', dt=0.01,
+                                   sim_time=0.1)
+    helper.set_param_vals(['derivation_C_T/k'], [0.25])
+    assert helper.python_derivations.values['C_T_systemic_T'] == pytest.approx(_c_t(k=0.25))
+    # editing a module the function imports makes the steps that use the model stale
+    from libcuflynx.calibration_workflow.runner import cellml_digest
+    before = cellml_digest(str(target))
+    with open(os.path.join(target.parent, 'derivations', 'C_T', 'ca1060_share.py'), 'a') as f:
+        f.write('# edited\n')
+    assert cellml_digest(str(target)) != before

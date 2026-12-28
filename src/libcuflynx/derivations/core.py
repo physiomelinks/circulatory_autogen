@@ -60,15 +60,16 @@ class Derivation:
 
     def files(self):
         '''The files the method reads, absolute: the CellML model with the local CellML files it
-        imports (recursively), or the Python file (none for a shipped function).'''
+        imports (recursively), or the Python file with the modules beside it that it imports
+        (none for a shipped function).'''
         if self.method == 'cellml':
             from libcuflynx.utilities.cuflynx_study import _cellml_imports
             files = [os.path.normpath(os.path.join(self.base_dir, self.spec))]
             _cellml_imports(files[0], files)
             return files
-        from libcuflynx.derivations.python_method import split_python_spec
+        from libcuflynx.derivations.python_method import python_files, split_python_spec
         file, _ = split_python_spec(self.spec, self.base_dir)
-        return [file] if file else []
+        return python_files(file) if file else []
 
 
 def load_derivations(source, base_dir=None):
