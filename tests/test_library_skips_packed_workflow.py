@@ -12,7 +12,7 @@ from libcuflynx.calibration_workflow import plan_workflow, run_calibration_workf
 from libcuflynx.external_testing.workflow_library import build_workflow_library
 from libcuflynx.calibration_workflow.pack import pack_workflow
 from libcuflynx.calibration_workflow.spec import WorkflowError
-from libcuflynx.utilities.module_library import ModuleSources
+from libcuflynx.utilities.module_library import ModuleSources, hidden_module_note
 
 
 @pytest.fixture
@@ -219,3 +219,41 @@ def test_a_runs_step_folders_are_left_out_but_a_real_duplicate_beside_them_is_no
     shutil.copytree(lin_a, os.path.join(out, 'mine', 'lin_a'))
     with pytest.raises(ValueError, match=r'defined 2 times in module_library_dirs\[0\]'):
         ModuleSources({'module_library_dirs': [library['modules']]}).component_registry()
+
+
+def _module_in_a_run_folder(modules):
+    """Move lin_a into the folder of step ``lin_a`` of a run in ``modules/out``; return that."""
+    out = os.path.join(modules, 'out')
+    os.makedirs(os.path.join(out, 'inputs'))
+    with open(os.path.join(out, 'calibration_workflow.json'), 'w') as f:
+        json.dump({'steps': [{'id': 'lin_a'}]}, f)
+    held = os.path.join(out, 'lin_a')
+    shutil.move(os.path.join(modules, 'lin_a'), held)
+    return out, held
+
+
+@pytest.mark.unit
+def test_a_module_in_a_runs_step_folder_is_named_in_the_error(library):
+    """A module whose folder a run's step folder takes the name of is left out of the scan;
+    the error says where it is and why (#1182)."""
+    out, held = _module_in_a_run_folder(library['modules'])
+    sources = ModuleSources({'module_library_dirs': [library['modules']]})
+    assert ('lin_a', 'v1') not in sources.component_registry()
+    note = hidden_module_note('lin_a', 'v1')
+    assert held in note and f'calibration run in {out}' in note
+
+
+@pytest.mark.unit
+def test_each_scan_forgets_the_folders_an_earlier_scan_left_out(library, tmp_path):
+    """In a long-lived process (CUFLynx's server) a scan of another library, or of the same one
+    once the run is gone, no longer names the folder an earlier scan left out (#1182)."""
+    _, held = _module_in_a_run_folder(library['modules'])
+    ModuleSources({'module_library_dirs': [library['modules']]})
+    assert hidden_module_note('lin_a', 'v1')
+    other = build_workflow_library(str(tmp_path / 'other'))['modules']
+    ModuleSources({'module_library_dirs': [other]})
+    assert hidden_module_note('lin_a', 'v1') == ''
+    ModuleSources({'module_library_dirs': [library['modules']]})
+    shutil.rmtree(os.path.join(library['modules'], 'out', 'inputs'))
+    ModuleSources({'module_library_dirs': [library['modules']]})
+    assert hidden_module_note('lin_a', 'v1') == ''

@@ -78,9 +78,9 @@ def _copies_held(folder, files, dirs, is_scan_root):
     system inputs and packed workflows it copied); in a run's output folder (``inputs/`` beside
     the workflow's snapshot) each step's folder and the target model's, whose generated models
     hold units files; and the module libraries a calibration workflow file (not one at the scan
-    root) names inside its folder, as a packed workflow names its copy (recorded in
-    ``_HIDDEN_BY_WORKFLOW``). ``.``, a folder outside and a release ``{"url", "sha256"}`` name
-    none."""
+    root) names inside its folder, as a packed workflow names its copy. The run folders and the
+    named libraries are recorded in ``_HELD_FOLDERS``. ``.``, a folder outside and a release
+    ``{"url", "sha256"}`` name none."""
     held = set()
     # calibration_workflow.spec.WORKFLOW_FILE_NAME, not imported: that package imports this one
     workflow = None
@@ -98,27 +98,38 @@ def _copies_held(folder, files, dirs, is_scan_root):
         steps = workflow.get('steps')
         if isinstance(steps, list):
             # a run's output folder: runner.TARGET_DIR and one folder per step
-            held |= _inside(folder, ['_target'] + [s.get('id') for s in steps
-                                                   if isinstance(s, dict)])
+            run = _inside(folder, ['_target'] + [s.get('id') for s in steps
+                                                 if isinstance(s, dict)])
+            for path in run:
+                _HELD_FOLDERS[path] = (
+                    f'it is a folder of the calibration run in {folder}, whose models are that '
+                    f'run\'s outputs. Move the module out of that folder.')
+            held |= run
     if not is_scan_root:
         entries = workflow.get('module_library_dirs')
         named = _inside(folder, entries if isinstance(entries, list) else [])
+        workflow_file = os.path.join(folder, 'calibration_workflow.json')
         for path in named:
-            _HIDDEN_BY_WORKFLOW[path] = os.path.join(folder, 'calibration_workflow.json')
+            _HELD_FOLDERS[path] = (
+                f'{workflow_file} names it as its own module library, as a packed workflow '
+                f'names its copy. Move the module out of that folder, or take the folder out '
+                f'of that file\'s module_library_dirs.')
         held |= named
     return held
 
 
-#: The folders library scans left out because a calibration workflow file below the scan root
-#: names them as its own module library, each with that file, for :func:`hidden_module_note`.
-_HIDDEN_BY_WORKFLOW = {}
+#: The folders the current library scan leaves out as a run's folders or a calibration
+#: workflow's own module library, each with the reason, for :func:`hidden_module_note`.
+#: ``ModuleSources`` empties it before it scans.
+_HELD_FOLDERS = {}
 
 
 def hidden_module_note(module_type, module_subtype):
     """For an error saying no module ``module_type`` version ``module_subtype`` was found: a
     sentence naming the folder holding it that library scans leave out because a workflow
-    file names that folder as its own module library, or '' when no such folder holds it."""
-    for folder, workflow_file in sorted(_HIDDEN_BY_WORKFLOW.items()):
+    file names that folder as its own module library or it is a run's folder, or '' when no
+    such folder holds it."""
+    for folder, reason in sorted(_HELD_FOLDERS.items()):
         for root, _, files in os.walk(folder):
             for name in files:
                 if not _is_any_json(name):
@@ -129,10 +140,7 @@ def hidden_module_note(module_type, module_subtype):
                     continue
                 if any((e.get('module_type'), e.get('module_subtype')) ==
                        (module_type, module_subtype) for e in entries):
-                    return (f' {folder} defines it, but the scan leaves that folder out: '
-                            f'{workflow_file} names it as its own module library, as a packed '
-                            f'workflow names its copy. Move the module out of that folder, or '
-                            f'take the folder out of that file\'s module_library_dirs.')
+                    return f' {folder} defines it, but the scan leaves that folder out: {reason}'
     return ''
 
 
@@ -410,6 +418,7 @@ class ModuleSources(object):
 
     def __init__(self, inp_data_dict):
         refuse_use_builtin_modules(inp_data_dict)
+        _HELD_FOLDERS.clear()
         from libcuflynx.utilities.library_download import pinned_library_dir
         external_dir = inp_data_dict.get('external_modules_dir')
         library_dirs = as_dir_list(inp_data_dict.get('module_library_dirs'))
