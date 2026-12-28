@@ -204,12 +204,12 @@ def test_a_module_hidden_by_a_workflows_own_library_is_named_in_the_error(librar
 
 @pytest.mark.unit
 def test_a_runs_step_folders_are_left_out_but_a_real_duplicate_beside_them_is_not(library):
-    """In a run's output folder (``inputs/`` beside the workflow's snapshot) only the steps'
+    """In a run's output folder (``inputs/workflows/`` beside the workflow's snapshot) only the steps'
     folders and the target's are the run's own; a module copied anywhere else is still refused
     as defined twice (#1182)."""
     before = ModuleSources({'module_library_dirs': [library['modules']]}).config_files
     out = os.path.join(library['modules'], 'out')
-    os.makedirs(os.path.join(out, 'inputs'))
+    os.makedirs(os.path.join(out, 'inputs', 'workflows'))
     with open(os.path.join(out, 'calibration_workflow.json'), 'w') as f:
         json.dump({'steps': [{'id': 'fit_a'}]}, f)
     lin_a = os.path.join(library['modules'], 'lin_a')
@@ -224,7 +224,7 @@ def test_a_runs_step_folders_are_left_out_but_a_real_duplicate_beside_them_is_no
 def _module_in_a_run_folder(modules):
     """Move lin_a into the folder of step ``lin_a`` of a run in ``modules/out``; return that."""
     out = os.path.join(modules, 'out')
-    os.makedirs(os.path.join(out, 'inputs'))
+    os.makedirs(os.path.join(out, 'inputs', 'workflows'))
     with open(os.path.join(out, 'calibration_workflow.json'), 'w') as f:
         json.dump({'steps': [{'id': 'lin_a'}]}, f)
     held = os.path.join(out, 'lin_a')
@@ -254,6 +254,17 @@ def test_each_scan_forgets_the_folders_an_earlier_scan_left_out(library, tmp_pat
     ModuleSources({'module_library_dirs': [other]})
     assert hidden_module_note('lin_a', 'v1') == ''
     ModuleSources({'module_library_dirs': [library['modules']]})
-    shutil.rmtree(os.path.join(library['modules'], 'out', 'inputs'))
+    shutil.rmtree(os.path.join(library['modules'], 'out', 'inputs', 'workflows'))
     ModuleSources({'module_library_dirs': [library['modules']]})
     assert hidden_module_note('lin_a', 'v1') == ''
+
+
+@pytest.mark.unit
+def test_a_module_named_like_a_step_beside_a_workflow_that_is_no_run_is_read(library):
+    """A folder with a workflow file and an ``inputs/`` folder but no ``inputs/workflows/`` is
+    no run's output folder: a module folder named like one of its steps is still read
+    (#1182)."""
+    out, _ = _module_in_a_run_folder(library['modules'])
+    os.rmdir(os.path.join(out, 'inputs', 'workflows'))
+    sources = ModuleSources({'module_library_dirs': [library['modules']]})
+    assert ('lin_a', 'v1') in sources.component_registry()

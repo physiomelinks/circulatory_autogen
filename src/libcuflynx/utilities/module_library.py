@@ -75,8 +75,8 @@ def _inside(folder, paths):
 def _copies_held(folder, files, dirs, is_scan_root):
     """The folders under ``folder`` holding what a run made, which belong to that run and are
     not the library being scanned (#1182): the folders a run's ``inputs/index.json`` lists (the
-    system inputs and packed workflows it copied); in a run's output folder (``inputs/`` beside
-    the workflow's snapshot) each step's folder and the target model's, whose generated models
+    system inputs and packed workflows it copied); in a run's output folder (``inputs/workflows/``
+    beside the workflow's snapshot) each step's folder and the target model's, whose generated models
     hold units files; and the module libraries a calibration workflow file (not one at the scan
     root) names inside its folder, as a packed workflow names its copy. The run folders and the
     named libraries are recorded in ``_HELD_FOLDERS``. ``.``, a folder outside and a release
@@ -96,7 +96,7 @@ def _copies_held(folder, files, dirs, is_scan_root):
         held |= _inside(folder, [v.get('folder') for v in read_index(folder)
                                  if isinstance(v, dict)])
         steps = workflow.get('steps')
-        if isinstance(steps, list):
+        if isinstance(steps, list) and os.path.isdir(os.path.join(folder, 'inputs', 'workflows')):
             # a run's output folder: runner.TARGET_DIR and one folder per step
             run = _inside(folder, ['_target'] + [s.get('id') for s in steps
                                                  if isinstance(s, dict)])
@@ -105,7 +105,7 @@ def _copies_held(folder, files, dirs, is_scan_root):
                     f'it is a folder of the calibration run in {folder}, whose models are that '
                     f'run\'s outputs. Move the module out of that folder.')
             held |= run
-    if not is_scan_root:
+    if not is_scan_root and workflow:
         entries = workflow.get('module_library_dirs')
         named = _inside(folder, entries if isinstance(entries, list) else [])
         workflow_file = os.path.join(folder, 'calibration_workflow.json')
