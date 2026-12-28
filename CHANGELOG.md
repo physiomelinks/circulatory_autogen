@@ -73,7 +73,7 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
-- **A calibration workflow run deletes only the folders a run made** (#ISSUE). A rerun cleared
+- **A calibration workflow run deletes only the folders a run made** (#1187). A rerun cleared
   `<output dir>/<step id>` and `_target/` whatever they held, so with the output directory set to
   the module library and a step named like a module, the run deleted that module's files. A run
   now marks each folder it makes and clears only marked folders, or those an earlier release left
