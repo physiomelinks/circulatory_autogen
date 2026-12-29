@@ -325,9 +325,9 @@ class IdentifiabilityAnalysis():
         covariance (with a logged warning), as the plain inverse always did (issue #293); a
         calibration workflow refuses to store such a covariance as a distribution (#915).
 
-        With the ``parabola_fit`` sub_method, a parameter on a direction whose curvature is not
-        clearly above the fit's own error (``fit_curvature``) is not identified: its rows and
-        columns of the covariance are NaN.
+        With the ``parabola_fit`` sub_method, a parameter whose marginal precision is not clearly
+        above the fit's own error, or depends on such a parameter (``CurvatureFit``), is not
+        identified: its rows and columns of the covariance are NaN.
 
         Args:
             ia_options: Options dict; ``gradient_source`` ('FD'|'AD'|'FSA', default 'FD') and,
@@ -358,7 +358,7 @@ class IdentifiabilityAnalysis():
         # Invert in Jacobi-normalised space so a wide spread of parameter magnitudes does not, on
         # its own, make the matrix look non-invertible; only genuine parameter correlations do
         # (issue #293).
-        if fit is None or fit.resolved.all():
+        if fit is None or fit.identified.all():
             covariance_matrix, cond = self._invert_precision_normalised(precision,
                                                                         gradient_source)
         else:
@@ -366,9 +366,9 @@ class IdentifiabilityAnalysis():
             cond = np.inf
             if unidentified:
                 print(f"warning: the parameters at index(es) {unidentified} are not identified: "
-                      "the cost has no positive curvature the fit can tell from zero along a "
-                      "direction they lie on (the data do not constrain them, or the best fit "
-                      "is not a minimum). Their variances and covariances are NaN. Fix some of "
+                      "the fit cannot tell the curvature that gives their variance from zero "
+                      "(the data do not constrain them, the best fit is not a minimum, or the "
+                      "cost is not smooth around it). Their variances and covariances are NaN. Fix some of "
                       "them, add data, calibrate further, or run a profile likelihood.")
         mean = self.best_param_vals
         print("Laplace Approximation Results:")

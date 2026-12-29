@@ -9,11 +9,11 @@ next release; add to that section as you land a change.
 
 - **The Laplace approximation gives no standard deviation for a parameter the data cannot
   identify.** With the default `parabola_fit` Hessian, a direction with no real curvature could
-  get a finite, seed-dependent sd that looked like an identified fit. The fit now compares each
-  curvature with its own error, refits in smaller boxes when it cannot tell, and gives NaN for the
-  parameters still not resolved (null in a workflow's `step_result.json`; a `uq` step stops and
-  names them). Results are unchanged when the first fit resolves every direction, except that a
-  model with five or more calibrated parameters is sampled at more points (#944).
+  get a finite, seed-dependent sd that looked like an identified fit. The fit now compares the
+  curvature behind each sd with its own error, refits in smaller boxes when it cannot tell, and
+  gives NaN for the parameters still not identified (null in a workflow's `step_result.json`; a
+  `uq` step stops and names them). Results are unchanged when the first fit identifies every
+  parameter, except that a model with five or more calibrated parameters is sampled at more points (#944).
 - **casadi_python's AD cost follows a protocol changed with `set_protocol_info`** after a cost
   was evaluated. An `offline_pre_time` added or removed, or new values under a protocol trace's
   name, left the AD cost and gradient on the graph built before, and a warm-up set after an AD

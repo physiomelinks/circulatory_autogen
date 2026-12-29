@@ -304,7 +304,53 @@ def test_laplace_resolves_a_weak_curvature_in_a_smaller_box(tmp_path, seed):
     assert np.sqrt(np.diag(cov)) == pytest.approx(np.sqrt(np.diag(exact)), rel=0.1)
 
 
-def test_laplace_samples_once_when_the_first_fit_resolves_every_direction(tmp_path):
+class _Residuals(_LogPosterior):
+    """Gaussian data with unit sds on ``residuals(p)``, and noise in the log-posterior."""
+
+    def __init__(self, output_dir, residuals, best, upper, noise=0.0):
+        super().__init__(output_dir)
+        self.best_param_vals = np.array(best, dtype=float)
+        self.param_id_info = {'param_mins': np.zeros(len(best)),
+                              'param_maxs': np.array(upper, dtype=float)}
+        self.residuals, self.noise = residuals, noise
+
+    def get_lnlikelihood_lnprior_from_params(self, p):
+        return -0.5 * np.sum(self.residuals(p) ** 2) + self.noise * np.random.normal()
+
+    def exact_sds(self):
+        J = np.array([(self.residuals(self.best_param_vals + e)
+                       - self.residuals(self.best_param_vals - e)) / 2e-5
+                      for e in 1e-5 * np.eye(len(self.best_param_vals))])
+        return np.sqrt(np.diag(np.linalg.inv(J @ J.T)))
+
+
+@pytest.mark.parametrize('noise', [0.0, 1e-4, 1e-2])
+def test_an_unused_parameter_leaves_the_sd_of_the_other_alone(tmp_path, noise):
+    posterior = _Residuals(str(tmp_path), lambda p: np.array([(p[0] - 4) / 0.05]), [4, 2],
+                           [10, 10], noise)
+    for seed in range(20):
+        _, cov = _laplace_covariance(posterior, tmp_path, seed)
+        assert np.sqrt(cov[0, 0]) == pytest.approx(0.05, rel=0.1), seed
+        assert np.isnan(cov[1, 1]), seed
+
+
+def test_no_sd_is_reported_when_it_depends_on_parameters_not_identified(tmp_path):
+    # two decays and an offset: the sd of one amplitude alone would be 0.75 of the exact one
+    t = np.linspace(0.1, 4, 12)
+
+    def output(p):
+        return p[0] * np.exp(-p[1] * t) + p[2] * np.exp(-p[3] * t) + p[4]
+    best = [3, 2, 2, 0.3, 0.5]
+    posterior = _Residuals(str(tmp_path), lambda p: (output(p) - output(best)) / 0.02, best,
+                           [10, 10, 10, 2, 2])
+    exact = posterior.exact_sds()
+    for seed in range(20):
+        _, cov = _laplace_covariance(posterior, tmp_path, seed)
+        sds = np.sqrt(np.diag(cov))
+        assert np.all(np.isnan(sds) | (np.abs(sds / exact - 1) < 0.1)), seed
+
+
+def test_laplace_samples_once_when_the_first_fit_identifies_every_parameter(tmp_path):
     posterior = _LogPosterior(str(tmp_path), k_sd=0.002)
     _laplace_covariance(posterior, tmp_path, 0)
     assert posterior.calls == 30

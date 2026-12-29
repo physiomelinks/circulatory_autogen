@@ -493,44 +493,75 @@ class CurvatureFit:
     """The curvature of the log-posterior at the best fit, with the fit's own error.
 
     ``fitted`` is the Hessian in coordinates ``z = (params - best) / scale`` and ``error(u)`` the
-    error of the curvature ``u^T fitted u`` along a direction ``u``. The precision ``-fitted``,
-    scaled to a unit-magnitude diagonal, is split into its eigenvectors; one is ``resolved`` when
-    its curvature exceeds ``margin`` times its error. Along the others the fit cannot tell the
-    curvature from zero, or it is negative.
+    error of the curvature ``u^T fitted u`` along a direction ``u``.
+
+    A parameter's marginal precision (one over its variance) is the precision ``-fitted`` along
+    the direction ``u`` in which the other parameters follow it to their best values, so its
+    error is ``error(u)``. The parameter is ``identified`` when its marginal precision exceeds
+    ``margin`` times that error, and leaving out the parameters that are not identified changes
+    it by less than ``tolerance``: otherwise its variance depends on what the fit cannot tell.
     """
 
-    def __init__(self, fitted, error, scale, margin):
-        self.scale, self.margin = scale, margin
+    def __init__(self, fitted, error, scale, margin, tolerance=0.1):
+        self.scale = scale
         self.hessian = fitted / np.outer(scale, scale)
-        unit = np.sqrt(np.abs(np.diag(fitted)))
+        self._precision, self._error = -fitted, error
+        full, errors = self._marginal(np.arange(len(scale)))
+        ratio = full / errors
+        kept = np.flatnonzero(ratio > margin)
+        while len(kept):
+            values, vectors = self._eigen(kept)
+            if values[0] <= 1e-12 * values[-1]:  # a saddle, or flat to roundoff
+                kept = np.delete(kept, np.argmax(np.abs(vectors[:, 0])))
+                continue
+            alone, errors = self._marginal(kept)
+            good = ((np.abs(alone - full[kept]) <= tolerance * alone)
+                    & (alone > margin * errors))
+            if good.all():
+                ratio[kept] = alone / errors
+                break
+            kept = kept[good]
+        self.identified = np.isin(np.arange(len(scale)), kept)
+        self._certainty = float(ratio[kept].min()) if len(kept) else 0.0
+
+    def _eigen(self, kept):
+        """Eigenvalues and vectors of the precision of ``kept``, with a unit diagonal."""
+        block = self._precision[np.ix_(kept, kept)]
+        unit = np.sqrt(np.abs(np.diag(block)))
         unit[unit == 0] = 1.0
-        self._unit = unit
-        self.values, self.vectors = np.linalg.eigh(-fitted / np.outer(unit, unit))
-        self.errors = np.array([error(v / unit) for v in self.vectors.T])
-        # the last term is the roundoff of the eigenvalues
-        self.resolved = self.values > np.maximum(margin * self.errors,
-                                                 1e-12 * np.abs(self.values).max())
+        return np.linalg.eigh(block / np.outer(unit, unit))
+
+    def _inverse(self, kept):
+        block = self._precision[np.ix_(kept, kept)]
+        unit = np.sqrt(np.abs(np.diag(block)))
+        unit[unit == 0] = 1.0
+        return np.linalg.pinv(block / np.outer(unit, unit), rcond=1e-14) / np.outer(unit, unit)
+
+    def _marginal(self, kept):
+        """The marginal precision of each parameter of ``kept``, with the others of ``kept`` free,
+        and its error."""
+        precision, errors = np.full(len(kept), -np.inf), np.ones(len(kept))
+        for i, column in enumerate(self._inverse(kept).T):
+            if column[i] != 0:
+                u = np.zeros(len(self.scale))
+                u[kept] = column / column[i]
+                precision[i] = u @ self._precision @ u
+                errors[i] = max(self._error(u), np.finfo(float).tiny)
+        return precision, errors
 
     def quality(self):
-        """Sorts fits: more directions resolved, then the least certain of them more certain."""
-        errors = np.maximum(self.errors[self.resolved], np.finfo(float).tiny)
-        return (int(self.resolved.sum()),
-                float((self.values[self.resolved] / errors).min()) if self.resolved.any() else 0.0)
+        """Sorts fits: more parameters identified, then the least certain of them more certain."""
+        return int(self.identified.sum()), self._certainty
 
-    def covariance(self, tolerance=0.1):
-        """``(covariance, unidentified)``: the inverse of the precision over the resolved
-        directions, and the indices of the parameters the unresolved ones could add more than
-        ``tolerance`` of their variance to; those rows and columns are NaN."""
-        good, bad = self.vectors[:, self.resolved], self.vectors[:, ~self.resolved]
-        covariance = (good / self.values[self.resolved]) @ good.T
-        # the largest curvature an unresolved direction can have gives the least variance it adds
-        largest = (np.abs(self.values) + self.margin * self.errors)[~self.resolved]
-        added = (bad ** 2 / np.maximum(largest, 1e-12)).sum(axis=1)
-        unidentified = np.flatnonzero(added > tolerance * np.diag(covariance))
-        to_raw = self.scale / self._unit
-        covariance = covariance * np.outer(to_raw, to_raw)
-        covariance[unidentified, :] = covariance[:, unidentified] = np.nan
-        return covariance, [int(i) for i in unidentified]
+    def covariance(self):
+        """``(covariance, unidentified)``: the covariance of the identified parameters, and the
+        indices of the others, whose rows and columns are NaN."""
+        kept = np.flatnonzero(self.identified)
+        covariance = np.full(self._precision.shape, np.nan)
+        if len(kept):
+            covariance[np.ix_(kept, kept)] = (self._inverse(kept)
+                                              * np.outer(self.scale[kept], self.scale[kept]))
+        return covariance, [int(i) for i in np.flatnonzero(~self.identified)]
 
 
 #: half widths of the boxes ``fit_curvature`` samples, as fractions of each parameter's range
@@ -547,11 +578,11 @@ def fit_curvature(param_id):
     Samples are clipped to the bounds, outside which the uniform prior is -inf.
 
     The first fit is to a Latin hypercube in the largest box, and its error is the standard error
-    of its coefficients. When that leaves a direction unresolved, the box may be too large for a
+    of its coefficients. When that leaves a parameter unidentified, the box may be too large for a
     quadratic, so smaller boxes are sampled at pairs of points mirrored through the best fit
     (which cancel the odd terms), and the error also counts how much the curvature changed from
     the previous box: a curvature that comes only from higher-order terms shrinks with the box.
-    It stops when every direction is resolved, or returns the fit that resolves the most.
+    It stops when every parameter is identified, or returns the fit that identifies the most.
     """
     best = np.asarray(param_id.best_param_vals, dtype=float)
     n_params = len(best)
@@ -579,9 +610,9 @@ def fit_curvature(param_id):
 
     fitted, error = fit(CURVATURE_BOXES[0], paired=False)
     result = CurvatureFit(fitted, error, scale, margin=5)
-    if result.resolved.all():
+    if result.identified.all():
         return result
-    print('The curvature of the cost is not resolved in every direction: refitting it in smaller '
+    print('The curvature of the cost does not identify every parameter: refitting it in smaller '
           'boxes around the best fit.')
     previous = None
     for half_width in CURVATURE_BOXES:
@@ -591,7 +622,7 @@ def fit_curvature(param_id):
             change = fitted - previous
             refit = CurvatureFit(fitted, lambda u: error(u) + abs(u @ change @ u), scale, margin=3)
             result = max(result, refit, key=CurvatureFit.quality)
-            if refit.resolved.all():
+            if refit.identified.all():
                 break
         previous = fitted
     return result
@@ -618,6 +649,7 @@ def _fit_quadratic(samples, values, linear=True):
     hessian = np.zeros((n_params, n_params))
     hessian[rows, columns] = model.coef_[-len(rows):]
     hessian = hessian + hessian.T
+    roundoff = 4 * np.finfo(float).eps * float(np.max(np.abs(values)))
 
     def error(u):
         dof = len(X) - X.shape[1]
@@ -628,7 +660,9 @@ def _fit_quadratic(samples, values, linear=True):
         gradient = np.zeros(X.shape[1])
         gradient[-len(rows):] = 2 * u[rows] * u[columns]
         spread = np.linalg.pinv(X).T @ gradient
-        return float(np.sqrt(residual @ residual / dof * (spread @ spread)))
+        # the residual of an exact fit is less than the roundoff of the values
+        noise = max(np.sqrt(residual @ residual / dof), roundoff)
+        return float(noise * np.sqrt(spread @ spread))
 
     return hessian, error
 
