@@ -37,7 +37,7 @@ from _params_for_id import params_for_id_entries, write_params_for_id
 from libcuflynx.calibration_workflow import (StoredDistribution, WorkflowError,
                                              generate_parameterisation, load_workflow,
                                              load_workflow_run, plan_workflow, resolve_workflow,
-                                             run_calibration_workflow)
+                                             run_calibration_workflow, workflow_model)
 from libcuflynx.calibration_workflow import naming
 from libcuflynx.calibration_workflow.distributions import (DistributionParameter,
                                                            transform_for_bounds)
@@ -1397,6 +1397,110 @@ TWICE_CELLML = '''<?xml version="1.0" encoding="UTF-8"?>
   </component>
 </model>
 '''
+
+
+@pytest.fixture
+def derived_chain(library, tmp_path):
+    """``run(how, later=..., steps=..., calibrates=...)``: a workflow whose step ``derives`` fits C/q
+    to z = Z_C in a chain that derives C/k = 2 C/q (a ``how`` derivation), and whose step ``later``
+    fits A/p to z = 2 Z_C, by default in the target, a chain that stores k = 1. Returns the
+    result, ``later``'s step result and its workflow file."""
+    arrays = library['arrays']
+    for name in ('module_array', 'parameters'):
+        shutil.copy(os.path.join(arrays, f'chain_{name}.json'),
+                    os.path.join(arrays, f'derived_{name}.json'))
+    with open(os.path.join(arrays, 'twice.cellml'), 'w') as f:
+        f.write(TWICE_CELLML)
+    with open(os.path.join(arrays, 'twice.py'), 'w') as f:
+        f.write("def twice(inputs, units):\n    return {'q': 2 * inputs['a']}\n")
+    obs = _read_json(os.path.join(arrays, 'data', 'chain_obs.json'))
+    for item in obs['data_items']:
+        item['value'] = 2 * Z_C
+    _write_json(os.path.join(arrays, 'data', 'later_obs.json'), obs)
+
+    def run(how, later=None, steps=(), calibrates='A/p'):
+        _write_json(os.path.join(arrays, 'derived_derivations.json'), {'derivations': [
+            {'name': 'k_C', 'inputs': {'a': {'parameter': 'C/q'}}, 'outputs': {'q': 'C/k'},
+             how: {'cellml': 'twice.cellml', 'python': 'twice.py:twice'}[how]}]})
+        _write_json(os.path.join(arrays, 'data', 'later_params.json'), {'version': 1, 'params': [
+            {'targets': [calibrates], 'min': 0.1, 'max': 20.0, 'name_for_plotting': 'v'}]})
+        raw = _read_json(library['chain_array'])
+        raw['steps'] = [
+            {'id': 'derives', 'model': 'derived_module_array.json',
+             'obs_data': 'data/chain_obs.json', 'params_for_id': 'data/chain_params.json'},
+            *steps,
+            {'id': 'later', 'model': 'chain_module_array.json', 'obs_data': 'data/later_obs.json',
+             'params_for_id': 'data/later_params.json', 'fixed_from': ['derives'], **(later or {})}]
+        raw['steps'][-1] = {k: v for k, v in raw['steps'][-1].items() if v is not None}
+        path = os.path.join(arrays, 'derived_chain.json')
+        _write_json(path, raw)
+        result = run_calibration_workflow(path, output_dir=str(tmp_path / 'run'))
+        return result, _read_json(str(tmp_path / 'run' / 'later' / 'step_result.json')), path
+    return run
+
+
+def _generated_values(generated):
+    """``{(module, parameter): value}`` of A/p, C/q and C/k in a generated model's parameters."""
+    from libcuflynx.utilities.parameters_file import read_parameter_rows
+    rows = {r['variable_name']: float(r['value'])
+            for r in read_parameter_rows(generated['parameters_path'])}
+    return rows['A/p'], rows['C/q'], rows['C/k']
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize('how', ['cellml', 'python'])
+def test_a_derived_value_reaches_a_later_step_whose_model_does_not_derive_it(
+        derived_chain, tmp_path, how):
+    """The later step is fitted at the k the first derived at its fit, as the target is: the
+    target then gives the z the later step fitted (#957)."""
+    result, step, path = derived_chain(how)
+    p, q, k = _generated_values(result['target_model'])
+    assert k == pytest.approx(2 * q, rel=1e-6) and k != pytest.approx(1.0, rel=0.1)
+    assert 2 * p ** 2 + k * q ** 2 == pytest.approx(2 * Z_C, rel=1e-3)
+    fixed = {r['model_name']: r for r in step['fixed']}
+    assert fixed['k_C']['value'] == pytest.approx(k)
+    assert (fixed['k_C']['origin'], fixed['k_C']['from_step']) == ('derived', 'derives')
+    # the views show the models the steps ran and the target
+    for view, listed in (('later', 'fixed'), ('target', 'calibrated')):
+        shown = workflow_model(path, view, output_dir=str(tmp_path / 'run'),
+                               work_dir=str(tmp_path / 'views'))
+        assert _generated_values(shown) == pytest.approx((p, q, k)), view
+        row, = [r for r in shown[listed] if r['model_name'] == 'k_C']
+        assert row['value'] == pytest.approx(k) and row['origin'] == 'derived'
+
+
+@pytest.mark.integration
+def test_an_on_target_step_is_given_the_targets_derived_value(derived_chain):
+    result, step, _ = derived_chain('python', {'kind': 'simulate', 'on_target': True,
+                                               'simulate': {'outputs': ['C/z']},
+                                               'params_for_id': None, 'model': None,
+                                               'fixed_from': None})
+    assert _generated_values(step['generated']) == pytest.approx(
+        _generated_values(result['target_model']))
+    assert {r['model_name']: r.get('origin') for r in step['fixed']} == {
+        'q_C': None, 'k_C': 'derived'}
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize('case, how', [('own_derivation', 'cellml'), ('own_derivation', 'python'),
+                                       ('set_by_hand', 'python'), ('calibrates_it', 'python'),
+                                       ('subset', 'python')])
+def test_a_derived_value_gives_way(derived_chain, case, how):
+    """To the later model's own derivation, a value set by hand (whichever source comes first),
+    the later step's own calibration, and a ``fixed_from`` that names what to fix."""
+    hand = {'id': 'hand', 'kind': 'set', 'set': [
+        {'parameter': 'C/k', 'value': 5.0, 'reason': 'a test'}]}
+    _, step, _ = {
+        'own_derivation': lambda: derived_chain(how, {'model': 'derived_module_array.json'}),
+        'set_by_hand': lambda: derived_chain(how, {'fixed_from': ['hand', 'derives']}, [hand]),
+        'calibrates_it': lambda: derived_chain(how, calibrates='C/k'),
+        'subset': lambda: derived_chain(
+            how, {'fixed_from': [{'step': 'derives', 'parameters': ['q_C']}]})}[case]()
+    fixed = {r['model_name']: r for r in step['fixed']}
+    assert 'q_C' in fixed
+    assert fixed.get('k_C', {}).get('origin') == ('set_by_hand' if case == 'set_by_hand' else None)
+    if case in ('set_by_hand', 'subset'):
+        assert _generated_values(step['generated'])[2] == (5.0 if case == 'set_by_hand' else 1.0)
 
 
 SHADOW_CELLML = '''<?xml version="1.0" encoding="UTF-8"?>
