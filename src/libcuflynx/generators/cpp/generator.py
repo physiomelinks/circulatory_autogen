@@ -346,6 +346,7 @@ class CVS0DCppGenerator(object):
         model = cellml.parse_model(self.generated_model_file_path, False)
         importer = cellml.resolve_imports(model, os.path.dirname(self.generated_model_file_path), False)
         flat_model = cellml.flatten_model(model, importer)
+        cellml.scale_state_starts(flat_model)
         self._numeric_initial_values(flat_model)
         with open(os.path.join(self.generated_model_subdir, self.file_prefix + '_flat.cellml'), 'w') as f:
             f.write(cellml.print_model(flat_model))

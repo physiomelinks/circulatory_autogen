@@ -741,6 +741,7 @@ def analyse_cellml(path, external_variables=()):
     model = cellml.parse_model(path, False)
     importer = cellml.resolve_imports(model, os.path.dirname(os.path.abspath(path)), False)
     flat = cellml.flatten_model(model, importer)
+    cellml.scale_state_starts(flat)
     analyser = lc.Analyser()
     for component, name in external_variables:
         c = flat.component(component, True)

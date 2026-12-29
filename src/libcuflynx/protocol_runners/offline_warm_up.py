@@ -65,8 +65,8 @@ def apply_offline_pre_time(sim_helper, protocol_info, param_id_info, warm_up=Tru
     The one place this happens, so every route applies it the same way: the constructors, the
     setters that change the protocol or the parameters afterwards (``warm_up=False`` when only
     the parameters changed: the guard is rechecked, the warm-up is not rerun), and Sobol SA.
-    Call it after ``sim_helper.set_protocol_info``: that binds the traced inputs the warm-up
-    holds at their first value, and the rebuild it does would discard the warm-up's state.
+    Call it after ``sim_helper.set_protocol_info``: that binds the traced inputs, which the
+    warm-up holds at their first value.
 
     The warm-up runs ONCE and its end state is the initial condition of every evaluation's
     pre_time + sim_time -- the speed-up offline_pre_time exists for. It is only sound because
