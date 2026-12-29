@@ -242,6 +242,11 @@ next release; add to that section as you land a change.
   On other systems, pruning such a study keeps the inputs it names, a rerun updates its
   entries rather than adding a second one, and its runs are listed and exported in full. A zip
   exported on Windows holds the hash of each yaml it rewrote.
+- **A units name that is celsius in one library file and kelvin in another is refused again**
+  (#911). Since 0.9.0 (#908) the two were taken as one unit and the first definition kept, so a
+  temperature read by modules of both files was 273.15 off in one of them, with no message. Units
+  made from them, such as joule per celsius and joule per kelvin, are refused too: give both files
+  the same definition.
 
 ## 0.9.3 — 2026-12-26
 
