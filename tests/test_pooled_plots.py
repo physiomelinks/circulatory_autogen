@@ -1,5 +1,8 @@
 """utilities.pooled_plots: which points a pooled figure holds and where they go (Q-0383)."""
+import json
+
 import matplotlib
+import numpy as np
 import pytest
 
 from libcuflynx.utilities.obs_data_helpers import VALID_PLOT_TYPES
@@ -14,7 +17,7 @@ def _points(*exp_subs):
             for n, (e, s) in enumerate(exp_subs)]
 
 
-def _no_model(key, exp):
+def _no_model(key, exp, sub):
     raise AssertionError(f"the model's value of {key} was read")
 
 
@@ -34,12 +37,19 @@ def test_dose_response_a_null_dose_is_the_models_value_marked():
     """Example 1: one dose per experiment; the control leaves it null."""
     ptc = {"drug/dose": [[None], [1.0], [3.0]]}
     layout = pooled_layout("pooled", _points((0, 0), (1, 0), (2, 0)), ptc,
-                           lambda key, e: 0.0)
+                           lambda key, e, sub: 0.0)
     assert layout["xs"] == [0.0, 1.0, 3.0]
     assert layout["xlabel"] == "drug/dose"
     assert layout["from_model"] == [True, False, False]
     assert layout["series"] is None and layout["ticks"] is None
     assert layout["step"] == 1.0
+
+
+def test_a_null_differs_between_the_subexperiments_of_one_experiment():
+    """A python derivation's output does, when an input of it is set in each."""
+    layout = pooled_layout("pooled", _points((0, 0), (0, 1), (1, 0)),
+                           {"m/tau": [[None, None], [None]]}, lambda key, e, sub: 10.0 * e + sub)
+    assert layout["xs"] == [0.0, 1.0, 10.0]
 
 
 def test_factorial_the_second_varying_key_is_the_series():
@@ -86,7 +96,7 @@ def test_an_unreadable_model_value_leaves_the_point_out_with_a_warning():
     ptc = {"drug/dose": [[None], [1.0], [3.0]]}
     with pytest.warns(UserWarning, match="left out"):
         layout = pooled_layout("pooled", _points((0, 0), (1, 0), (2, 0)), ptc,
-                               lambda key, e: None)
+                               lambda key, e, sub: None)
     assert layout["xs"] == [None, 1.0, 3.0]
 
 
@@ -100,7 +110,7 @@ def test_vs_exp_name_ticks_one_per_experiment_or_per_subexperiment():
 def test_draw_pooled_marks_model_values_and_offsets_data_and_model():
     import matplotlib.pyplot as plt
     points = _points((0, 0), (1, 0))
-    layout = pooled_layout("pooled", points, {"d": [[None], [2.0]]}, lambda key, e: 0.0)
+    layout = pooled_layout("pooled", points, {"d": [[None], [2.0]]}, lambda key, e, sub: 0.0)
     fig, ax = plt.subplots()
     assert draw_pooled(ax, points, layout, "b")
     assert [t.get_text() for t in ax.texts] == ["model value"]
@@ -201,3 +211,67 @@ def test_draw_pooled_names_the_bars_it_draws(bars, bar_label, expected):
     assert draw_pooled(ax, points, layout, "b", bar_label=bar_label)
     assert [t.get_text() for t in ax.get_legend().get_texts()] == [expected, "model"]
     plt.close(fig)
+
+
+def _workflow_xs(folder, monkeypatch, backend, plot_vs, params_to_change):
+    """The xs of the pooled figure a calibration workflow draws of the toy model's best fit,
+    one experiment of two sub-experiments, with drv/k calibrated to 1.5."""
+    from derivation_toy import toy_param_id
+
+    from libcuflynx.calibration_workflow import figures, standard_figures
+    from libcuflynx.utilities import pooled_plots
+
+    engine = toy_param_id(folder, backend, False, ["drv/k"], ((1.0, 1.0),),
+                          params_to_change=params_to_change)
+    engine.output_dir = str(folder / "python")
+    engine.save_all_outputs_per_experiment(np.array([1.5]))
+    obs = json.loads((folder / "python" / "obs.json").read_text())
+    for item in obs["data_items"]:
+        item.update(item_name_for_plotting="x", plot_type="pooled", plot_vs=plot_vs)
+    (folder / "obs.json").write_text(json.dumps(obs))
+    monkeypatch.setattr(figures, "_step_result", lambda run_dir, step_id: {
+        "kind": "calibration", "param_id_output_dir": engine.output_dir,
+        "inputs": {"obs_data": {"path": str(folder / "obs.json")}}})
+    fit = figures.load_inputs(str(folder), {"f": {"kind": "best_fit", "step": "fit"}})["f"]
+    layouts = []
+    monkeypatch.setattr(pooled_plots, "pooled_layout",
+                        lambda *args, **kwargs: layouts.append(pooled_layout(*args, **kwargs))
+                        or layouts[-1])
+    standard_figures._pooled(fit["items"], fit, str(folder))
+    return layouts[0]["xs"]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("backend", ["solve_ivp", "casadi"])
+@pytest.mark.parametrize("plot_vs, params_to_change, xs", [
+    ("cell/u", {"cell/u": [[5.0, None]]}, [5.0, 1.0]),
+    ("cell/u", {"cell/u": [[None, 5.0]]}, [1.0, 5.0]),
+    # a python derivation's output, tau = k q
+    ("cell/tau", {"cell/tau": [[None, None]], "drv/q": [[2.0, 3.0]]}, [3.0, 4.5]),
+], ids=["number_then_null", "null_then_number", "derived_output"])
+def test_a_workflows_pooled_figure_puts_a_null_at_its_own_subexperiments_value(
+        tmp_path, monkeypatch, backend, plot_vs, params_to_change, xs):
+    """A null in a later sub-experiment is at the value simulated there. CasADi's outputs hold
+    a constant in the first one only, so there the point is left out with a warning."""
+    if backend == "casadi":
+        pytest.importorskip("casadi")
+    if backend == "casadi" and params_to_change[plot_vs][0][1] is None:
+        with pytest.warns(UserWarning, match=r"could not be read, so 1 point\(s\) are left out"):
+            found = _workflow_xs(tmp_path, monkeypatch, backend, plot_vs, params_to_change)
+        assert found == [pytest.approx(xs[0]), None]
+    else:
+        found = _workflow_xs(tmp_path, monkeypatch, backend, plot_vs, params_to_change)
+        assert found == pytest.approx(xs)
+
+
+@pytest.mark.unit
+def test_a_parameters_value_per_subexperiment_is_read_where_it_is_held():
+    """The point at a join is the earlier sub-experiment's; a trace that varies in a later
+    sub-experiment (a state) has no one value there."""
+    from libcuflynx.calibration_workflow.figures import _value_per_sub
+    times = np.linspace(0.0, 3.0, 7)
+    held = np.array([2.0, 2.0, 2.0, 4.0, 4.0, 7.0, 7.0])
+    assert _value_per_sub(held, times, [1, 1, 1]) == [2.0, 4.0, 7.0]
+    assert _value_per_sub(times + 1, times, [1, 1, 1]) == [1.0, None, None]
+    assert _value_per_sub(held[:3], times, [1, 1, 1]) == [2.0, None, None]
+    assert _value_per_sub(held, None, [3]) == [2.0]

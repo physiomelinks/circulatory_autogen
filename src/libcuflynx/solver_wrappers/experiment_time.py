@@ -7,6 +7,7 @@ So ``tSim`` is always on one clock that starts at the beginning of the warm-up, 
 user sees is ``tSim`` minus *the experiment's* warm-up -- not the current sub-experiment's, which
 is 0 after the first. That is the same axis as the executor's ``t_by_exp``.
 """
+from libcuflynx.solver_wrappers.computed_states import initial_value_links
 
 
 class ExperimentTimeMixin:
@@ -27,6 +28,26 @@ class ExperimentTimeMixin:
     # the others define clear_offline_default_state themselves.
 
     _pre_offline_state_inits = None
+    _initial_value_links = None
+
+    def _set_states_initialised_by(self, var_idx, val, keep_states=()):
+        """Start every state the model initialises from constant ``var_idx`` at ``val``, except
+        those indexed in ``keep_states``, and return the indices of the states set. After an
+        offline warm-up reset_states() still returns to the warm-up's end state, as in Myokit's
+        helper."""
+        if self._initial_value_links is None:
+            self._initial_value_links = initial_value_links(self.model)
+        moved = {state_idx for state_idx, source_idx in self._initial_value_links.items()
+                 if source_idx == var_idx and state_idx not in keep_states}
+        for state_idx in moved:
+            self.states[state_idx] = float(val)
+            if self._pre_offline_state_inits is None:
+                self.default_state_inits[state_idx] = float(val)
+        return moved
+
+    def has_offline_default_state(self):
+        """Whether reset_states() returns to an offline warm-up's end state."""
+        return self._pre_offline_state_inits is not None
 
     def clear_offline_default_state(self):
         """Forget an offline warm-up: reset_states() returns to the model's initial values."""
@@ -37,8 +58,19 @@ class ExperimentTimeMixin:
         self.default_state_inits = list(saved)
         self.reset_states()
 
+    #: called when the helper has put every parameter back at the model's stored value
+    #: (``derivations.runtime`` sets the outputs of the model's python derivations again)
+    after_restoring_model_values = None
+
+    def _restore_model_values(self):
+        """``_init_state()``: every state and constant at the model's stored value, then
+        ``after_restoring_model_values``."""
+        self._init_state()
+        if self.after_restoring_model_values is not None:
+            self.after_restoring_model_values()
+
     def _reset_keeping_offline_warm_state(self):
-        """``_init_state()`` for reset_and_clear, keeping an offline warm-up's end state as the
+        """``_restore_model_values()`` for reset_and_clear, keeping an offline warm-up's end state as the
         state reset_states() returns to.
 
         _init_state() rebuilds ``default_state_inits`` from the model's initial values, so
@@ -49,7 +81,7 @@ class ExperimentTimeMixin:
         this is the same for the helpers that keep it in ``default_state_inits``.
         """
         warm = None if self._pre_offline_state_inits is None else list(self.default_state_inits)
-        self._init_state()
+        self._restore_model_values()
         if warm is not None:
             self.default_state_inits = list(warm)
             self.states = list(warm)

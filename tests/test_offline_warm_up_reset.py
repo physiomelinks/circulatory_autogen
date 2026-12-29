@@ -87,3 +87,26 @@ def test_clearing_the_warm_up_returns_to_the_initial_values(helper_factory, back
     np.testing.assert_array_equal(_run(helper), cold)
     helper.clear_offline_default_state()  # nothing to clear: no change
     np.testing.assert_array_equal(_run(helper), cold)
+
+
+@pytest.mark.integration
+@pytest.mark.solver
+@pytest.mark.parametrize('backend', BACKENDS)
+def test_reset_and_clear_puts_back_the_values_a_run_set(helper_factory, backend):
+    """After reset_and_clear, a run that no longer sets a parameter, and a warm-up run again,
+    both use the model's value, not the last run's (#1096)."""
+    alpha = 'Lotka_Volterra_module/alpha'
+    helper = helper_factory(backend)
+    helper.run_offline_pre_and_set_default_state(1.0)
+    fresh = _run(helper)
+
+    def run_with_another_alpha():
+        helper.set_param_vals([alpha], [1.7 * helper.get_default_param_vals([alpha])[0]])
+        assert np.max(np.abs(_run(helper) - fresh)) > 1e-6
+        helper.reset_and_clear()
+
+    run_with_another_alpha()
+    np.testing.assert_array_equal(_run(helper), fresh)
+    run_with_another_alpha()
+    helper.run_offline_pre_and_set_default_state(1.0)
+    np.testing.assert_array_equal(_run(helper), fresh)

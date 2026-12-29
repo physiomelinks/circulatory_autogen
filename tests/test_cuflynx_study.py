@@ -5,6 +5,7 @@ So what is checked here is what a reader would get wrong if it drifted -- which 
 first, which paths are relative, that a second analysis does not erase the first, and
 that a broken write never fails the run it describes.
 """
+import hashlib
 import json
 import os
 import re
@@ -338,6 +339,178 @@ def _assert_resolves_inside(read, root):
     for path in paths:
         assert os.path.commonpath([path, root]) == root, path
         assert os.path.exists(path), path
+
+
+
+def _windows_names(value):
+    """``value`` with each relative path in it written with ``\\``, as 0.9.3 wrote a manifest or
+    an index on Windows."""
+    if isinstance(value, dict):
+        return {_windows_names(k): _windows_names(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_windows_names(v) for v in value]
+    if isinstance(value, str) and '/' in value and not os.path.isabs(value):
+        return value.replace('/', '\\')
+    return value
+
+
+def _stored_names(root):
+    """The manifest and the index of the working dir ``root``, as stored."""
+    names = [os.path.join(root, n) for n in os.listdir(root) if n.endswith('_cuflynx_study.json')]
+    return names + [os.path.join(root, 'inputs', 'index.json')]
+
+
+def test_a_study_written_on_windows_names_its_paths_with_forward_slashes(study, monkeypatch):
+    """The manifest and inputs/index.json written on Windows name every file with ``/``, so the
+    working dir opens on every system (CA #1102)."""
+    from _windows_os import WindowsOs
+    out = study['param_id_output_dir']
+    nested = os.path.join(os.path.dirname(study['model_path']), 'system', 'sub')
+    os.makedirs(nested)
+    with open(os.path.join(nested, 'a.json'), 'w') as f:
+        f.write('{}')
+    monkeypatch.setattr(cuflynx_study, 'os', WindowsOs())
+    cuflynx_study.update_study(study)
+    stored = cuflynx_study.store_input(out, 'workflows/wf', os.path.dirname(nested))
+    monkeypatch.undo()
+
+    assert '\\' not in stored
+    for path in _stored_names(out):
+        with open(path) as f:
+            assert '\\\\' not in f.read(), path
+    assert any('sub/a.json' in v['files'] for v in cuflynx_study.read_index(out))
+    _assert_resolves_inside(cuflynx_study.read_study(out), out)
+
+
+def test_a_study_written_on_windows_by_0_9_3_opens_on_every_system(study, clock):
+    """A manifest and an index 0.9.3 wrote on Windows, with ``\\`` names, resolve elsewhere, and
+    their inputs are reused rather than stored again; a name that is a file as written is read
+    as written."""
+    out = study['param_id_output_dir']
+    clock(datetime(2026, 10, 31, 9, 0, 0))
+    cuflynx_study.update_study(study)
+    before = cuflynx_study.read_index(out)
+    for path in _stored_names(out):
+        with open(path) as f:
+            raw = json.load(f)
+        with open(path, 'w') as f:
+            json.dump(_windows_names(raw), f)
+
+    _assert_resolves_inside(cuflynx_study.read_study(out), out)
+    assert cuflynx_study.read_index(out) == before
+    clock(datetime(2026, 10, 31, 9, 5, 0))
+    cuflynx_study.update_study(study)
+    assert [v['folder'] for v in cuflynx_study.read_index(out)] == [v['folder'] for v in before]
+
+    if os.sep == '/':
+        model = _raw(cuflynx_study.manifest_path(study))['model']
+        literal = model.replace('/', '\\')
+        shutil.copyfile(os.path.join(out, model), os.path.join(out, literal))
+        with open(cuflynx_study.manifest_path(study)) as f:
+            raw = json.load(f)
+        raw['model'] = literal
+        with open(cuflynx_study.manifest_path(study), 'w') as f:
+            json.dump(raw, f)
+        assert cuflynx_study.read_study(out)['model'] == os.path.join(out, literal)
+
+
+def _old_windows_study(study):
+    """``study``'s working dir with a run and a Sobol analysis in ``sensitivity/sobol``, its
+    manifest and index then rewritten with ``\\`` names as 0.9.3 wrote them on Windows."""
+    out = study['param_id_output_dir']
+    with open(study['user_inputs_path'], 'w') as f:
+        f.write('{}')
+    for name in ('CMA-ES_demo', os.path.join('sensitivity', 'sobol')):
+        os.makedirs(os.path.join(out, name))
+        with open(os.path.join(out, name, 'r.csv'), 'w') as f:
+            f.write('1')
+    cuflynx_study.update_study(study, 'runs', {'dir': os.path.join(out, 'CMA-ES_demo'),
+                                               'method': 'CMA-ES', 'status': 'finished'})
+    cuflynx_study.update_study(study, 'sensitivity', _sobol_entry(out))
+    for path in _stored_names(out):
+        with open(path) as f:
+            raw = json.load(f)
+        with open(path, 'w') as f:
+            json.dump(_windows_names(raw), f)
+    return out
+
+
+def _sobol_entry(out):
+    return {'dir': os.path.join(out, 'sensitivity', 'sobol'), 'method': 'sobol',
+            'status': 'finished'}
+
+
+def test_a_stored_manifest_read_on_any_system_keeps_what_is_not_a_path(tmp_path):
+    """The raw manifest update_study writes back has only its ``\\`` names changed."""
+    raw = {'model': 'inputs\\model\\m.cellml', 'note': 'a\\b', 'user_funcs': {'cost': None},
+           'system': {'use_builtin_modules': True, 'module_array': ['inputs\\v.json']},
+           'runs': [{'method': 'x'}, 'odd', {'dir': 'sensitivity\\sobol', 'label': 'p\\q'}],
+           'yaml_inputs': {'inputs\\user_inputs\\u.yaml': {'obs_data': 'inputs\\o.json'}}}
+    out = cuflynx_study._portable_manifest_names(raw, str(tmp_path / 'demo_cuflynx_study.json'))
+    assert out == {'model': 'inputs/model/m.cellml', 'note': 'a\\b', 'user_funcs': {'cost': None},
+                   'system': {'use_builtin_modules': True, 'module_array': ['inputs/v.json']},
+                   'runs': [{'method': 'x'}, 'odd', {'dir': 'sensitivity/sobol', 'label': 'p\\q'}],
+                   'yaml_inputs': {'inputs/user_inputs/u.yaml': {'obs_data': 'inputs/o.json'}}}
+
+
+def test_pruning_every_run_of_an_old_windows_study_keeps_the_inputs_it_names(study):
+    """Pruning reads the manifest's ``\\`` names, so the inputs the study names stay (CA #1103)."""
+    out = _old_windows_study(study)
+    assert sorted((r['id'], r['kind']) for r in cuflynx_study.working_dir_runs(out)) == [
+        ('CMA-ES_demo', 'run'), ('sensitivity/sobol', 'sensitivity')]
+    said = cuflynx_study.prune_working_dir(out, [])
+    assert said['inputs'] == []
+    read = cuflynx_study.read_study(out)
+    for key in ('model', 'obs_data', 'params_for_id', 'user_inputs'):
+        assert os.path.isfile(read[key]), key
+    assert all(os.path.isfile(p) for p in read['user_funcs'].values())
+
+
+def test_a_rerun_of_an_old_windows_study_updates_its_entries(study):
+    """A rerun merges into the entry and the ``yaml_inputs`` key 0.9.3 wrote with ``\\``, rather
+    than adding a second one beside it."""
+    out = _old_windows_study(study)
+    cuflynx_study.update_study(study, 'sensitivity', _sobol_entry(out))
+    raw = _raw(cuflynx_study.manifest_path(study))
+    assert [e['dir'] for e in raw['sensitivity']] == ['sensitivity/sobol']
+    assert [e['dir'] for e in raw['runs']] == ['CMA-ES_demo']
+    assert len(raw['yaml_inputs']) == 1 and '\\' not in next(iter(raw['yaml_inputs']))
+
+
+def test_the_zip_of_an_old_windows_study_names_the_yamls_inputs(study, tmp_path):
+    """The exported yaml points at the stored inputs that the manifest's ``\\`` names give."""
+    out = _old_windows_study(study)
+    target = str(tmp_path / 'study.zip')
+    cuflynx_study.export_working_dir(out, target)
+    with zipfile.ZipFile(target) as archive:
+        name = next(n for n in archive.namelist() if n.endswith('.yaml'))
+        text = archive.read(name)
+        index = json.loads(archive.read('inputs/index.json'))
+    data = yaml.safe_load(text)
+    for key in ('generated_model_path', 'param_id_obs_path', 'operation_funcs_external_path',
+                'params_for_id_file', 'resources_dir'):
+        assert key in data, key
+    assert '\\' not in json.dumps(index)
+    version = next(v for v in index['versions'] if v['kind'] == 'user_inputs')
+    assert version['files'][version['file']] == hashlib.sha256(text).hexdigest()
+
+
+def test_a_zip_made_on_windows_holds_the_rewritten_yamls_hash(study, tmp_path, monkeypatch):
+    """Export on Windows finds the yaml it rewrote under the index's ``/`` names, so the zip's
+    index holds the hash of the yaml it zipped."""
+    from _windows_os import WindowsOs
+    with open(study['user_inputs_path'], 'w') as f:
+        f.write('{}')
+    target = str(tmp_path / 'study.zip')
+    monkeypatch.setattr(cuflynx_study, 'os', WindowsOs())
+    cuflynx_study.update_study(study)
+    cuflynx_study.export_working_dir(study['param_id_output_dir'], target)
+    monkeypatch.undo()
+    with zipfile.ZipFile(target) as archive:
+        index = json.loads(archive.read('inputs/index.json'))
+        version = next(v for v in index['versions'] if v['kind'] == 'user_inputs')
+        text = archive.read(f"{version['folder']}/{version['file']}".replace('\\', '/'))
+    assert version['files'][version['file']] == hashlib.sha256(text).hexdigest()
 
 
 # -- export_working_dir ---------------------------------------------------------------------

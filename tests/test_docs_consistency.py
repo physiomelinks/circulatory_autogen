@@ -225,6 +225,7 @@ _BACKEND_DOC_NAMES = {
     "aadc_python_solver_helper": "aadc_python",
     "external_simulation_helper": "external_python",
     "emulator_solver_helper": "emulator",
+    "batched_c_helper": "BE_batched_c",
 }
 
 
@@ -239,7 +240,7 @@ def _offline_pre_time_support():
         body = re.sub(r'"""(.*?)"""', "", match.group(0), flags=re.S)
         code = [line.strip() for line in body.strip().splitlines()[1:]
                 if line.strip() and not line.strip().startswith("#")]
-        if code and code[0].startswith("raise NotImplementedError"):
+        if code and code[0].startswith(("raise NotImplementedError", "raise CAInputError")):
             support[doc_name] = "raises"
         elif code in (["return None"], ["return"], ["pass"]):
             support[doc_name] = "ignores"

@@ -757,3 +757,25 @@ def test_figures_survive_the_reset_the_protocol_executor_does_after_each_experim
 
     sim.reset_and_clear()
     assert len(sim.get_extra_figures()) == 1, 'the reset destroyed the figures'
+
+
+@pytest.mark.integration
+def test_a_protocol_run_does_not_keep_what_an_earlier_one_set(tmp_path):
+    """A ProtocolRunner's second run has the model's own values, a = 2 and b = 3 (#1053)."""
+    from libcuflynx.protocol_runners import ProtocolRunner
+    runner = ProtocolRunner(_write_model(tmp_path, _MINIMAL_MODEL), solver='external',
+                            model_type='external_python',
+                            inp_data_dict={'dt': 0.1, 'solver_info': dict(_SOLVER_INFO)})
+
+    def y_of(params_to_change, **values):
+        _, results, _ = runner.run_protocols(
+            protocol_info={'pre_times': [0.0], 'sim_times': [[1.0]],
+                           'params_to_change': params_to_change},
+            result_variables=[['tiny/y']], **values)
+        return np.ravel(results[0][0])
+
+    own = 2.0 * np.linspace(0.0, 1.0, 11) + 3.0
+    np.testing.assert_allclose(y_of({}), own)
+    changed = y_of({'tiny/a': [[7.0]]}, id_param_names=[['tiny/b']], id_param_vals=[5.0])
+    np.testing.assert_allclose(changed, 7.0 * np.linspace(0.0, 1.0, 11) + 5.0)
+    np.testing.assert_allclose(y_of({}), own)

@@ -30,7 +30,7 @@ from libcuflynx.utilities.module_library import ModuleSources
 from libcuflynx.utilities.parameterisations import SOURCE_ROW_KEY, reissue_warnings
 from libcuflynx.errors import CAInputError
 from libcuflynx.utilities.vessel_bc import is_vessel_bc
-from libcuflynx.derivations.embed import library_sources, plan_embedding
+from libcuflynx.derivations.embed import library_sources, plan_embedding, unembedded_accepted
 
 # The keys every parameter row has. They are looked up by name, so a parameter may carry other
 # keys (FTU_wCVS_parameters.json has a 'comp_env', for instance) without shifting the ones that
@@ -132,6 +132,8 @@ class CSV0DModelParser(object):
         self.parameter_filename = inp_data_dict['parameters_csv_abs_path']
         # the obs_data whose items set the inputs of embedded derivations (derivations/embed.py)
         self.obs_data_path = inp_data_dict.get('param_id_obs_path')
+        # the derivations file of a model generated without it (calibration_workflow/generate.py)
+        self.unembedded_derivations = inp_data_dict.get('unembedded_derivations')
         if self.obs_data_path and not os.path.exists(self.obs_data_path):
             self.obs_data_path = None
         self.external_modules_dir = inp_data_dict['external_modules_dir']
@@ -580,9 +582,13 @@ class CSV0DModelParser(object):
         embedding = plan_embedding(self.parameter_filename, self.obs_data_path, library)
         # A parameter may be written <vessel>/<variable> (utilities/parameter_names.py); from
         # here on every name is the model's {variable}_{vessel}.
+        accepted = dict(embedding.accepted) if embedding else {}
+        if self.unembedded_derivations:
+            # a model generated without its derivations file still accepts what it names
+            for vessel, variables in unembedded_accepted(self.unembedded_derivations).items():
+                accepted[vessel] = {**variables, **accepted.get(vessel, {})}
         parameters_array_orig = _with_model_names(parameters_array_orig, vessels_df,
-                                                  self.parameter_filename,
-                                                  embedding and embedding.accepted)
+                                                  self.parameter_filename, accepted)
         if embedding:
             parameters_array_orig = merge_default_parameters(parameters_array_orig,
                                                              embedding.rows)
@@ -693,8 +699,14 @@ class CSV0DModelParser(object):
             for name, const_type in embedding.required.items():
                 if name not in names:
                     rows = parameters_array_orig[parameters_array_orig['variable_name'] == name]
-                    required_params.append((name, rows[0]['units'] if len(rows) else '',
-                                            const_type))
+                    if not len(rows):
+                        raise CAInputError(
+                            f"{self.parameter_filename}: a derivation reads the parameter "
+                            f"'{embedding.file_names.get(name, name)}', which is not a parameter of "
+                            f"any module of the model and the parameters file does not give. "
+                            f"A derivation reads constants only: if this is time, a state or a "
+                            f"computed variable, write the equations as a module.")
+                    required_params.append((name, rows[0]['units'], const_type))
         required_params_unique = []
         for entry in required_params:
             if entry not in required_params_unique:

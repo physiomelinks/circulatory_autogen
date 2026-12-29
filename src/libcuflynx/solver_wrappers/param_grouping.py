@@ -54,3 +54,14 @@ def pair_names_with_values(name_or_list, value_or_list, context=''):
             f'per name.')
 
     return list(zip(names, values))
+
+
+def scaled_param_vals(helper, param_names, mod_factors):
+    """Each params_for_id entry's value as the model loaded it, times its factor: what
+    ``modify_params_and_run_and_get_results`` sets for relative factors. A grouped entry scales
+    each of its names' values. Values set since loading are not what is scaled, so repeated
+    calls on one helper agree."""
+    if len(param_names) != len(mod_factors):
+        raise ValueError(f'{len(param_names)} parameter entries but {len(mod_factors)} factors')
+    return [[v * f for v in vals] if isinstance(vals, (list, tuple)) else vals * f
+            for vals, f in zip(helper.get_default_param_vals(param_names), mod_factors)]

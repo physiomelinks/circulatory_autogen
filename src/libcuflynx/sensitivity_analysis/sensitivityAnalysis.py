@@ -420,6 +420,23 @@ class SensitivityAnalysis():
         param_names = param_entry_labels(engine.param_id_info)
         first_member_names = [n[0] if isinstance(n, list) else n
                               for n in engine.param_id_info["param_names"]]
+        # The nominal is the model's value at each first member (every member of a group gets
+        # it) and at every target of a modifier (its baselines): one with no value in the
+        # CellML would be analysed at 0.
+        unset_inputs_of = getattr(engine.sim_helper, 'unset_inputs_of', None)
+        if unset_inputs_of is not None:
+            checked = list(first_member_names)
+            for mod in engine.param_id_info.get("modifiers") or []:
+                checked += mod["targets"]
+            without_value = {n: unset_inputs_of(n) for n in dict.fromkeys(checked)}
+            without_value = {n: u for n, u in without_value.items() if u}
+            if without_value:
+                raise CAInputError(
+                    'local sensitivity is taken at the model\'s parameter values, and these have '
+                    'no value in the CellML (no initial_value and no equation): '
+                    + '; '.join(f'{n} (uses {", ".join(q.replace(".", "/") for q in u)})' for n, u in without_value.items())
+                    + '. Give each an initial_value in the CellML, or use the sobol method, '
+                    'which samples between the bounds.')
         nominal = engine.sim_helper.get_init_param_vals(first_member_names)
         nominal = np.asarray(
             [float(v[0]) if isinstance(v, (list, tuple, np.ndarray)) else float(v)
@@ -594,16 +611,19 @@ class SensitivityAnalysis():
                 for i in view.obs_info['const_idx_to_obs_idx']}
 
     def _nominal_feature_values(self, engine, nominal):
-        """Each feature at the nominal params, keyed by observable label, for the relative
-        coefficients; empty when the nominal run fails (the coefficients are then 0.0 in the
-        unsigned file and NaN in the signed one)."""
+        """Each feature at the nominal params, from its own experiment and sub-experiment,
+        keyed by observable label, for the relative coefficients; empty when the nominal run
+        fails (the coefficients are then 0.0 in the unsigned file and NaN in the signed one)."""
         try:
-            _, operands_list, _ = engine.get_cost_obs_and_pred_from_params(
-                nominal, reset=True, only_one_exp=0)
-            const = np.asarray(engine.get_obs_output_dict(operands_list[0])['const'], dtype=float)
-            c2o = engine.obs_info["const_idx_to_obs_idx"]
-            return {engine._observable_label(obs_i): float(const[k])
-                    for k, obs_i in enumerate(c2o)}
+            _, operands_list, _ = engine.get_cost_obs_and_pred_from_params(nominal)
+            obs_info, num_sub = engine.obs_info, engine.protocol_info['num_sub_per_exp']
+            segments = engine.obs_output_dicts_per_segment(operands_list)
+            values = {}
+            for k, obs_i in enumerate(obs_info['const_idx_to_obs_idx']):
+                exp = int(obs_info['experiment_idxs'][obs_i])
+                flat = sum(num_sub[:exp]) + int(obs_info['subexperiment_idxs'][obs_i])
+                values[engine._observable_label(obs_i)] = float(segments[flat]['const'][k])
+            return values
         except Exception:
             return {}
 
@@ -630,15 +650,24 @@ class SensitivityAnalysis():
                                                    zip(labels, sources)
                                                    if kind == 'prediction_item']))
         by_local = {engine._observable_label(i): i for i in obs_info['const_idx_to_obs_idx']}
-        out = []
+        out, taken = [], set(labels)
         for name in output_names:
             if name in by_prediction:
                 out.append(by_prediction[name])
             elif name in by_local and by_local[name] in by_obs:
                 out.append(by_obs[by_local[name]])
             elif name in by_local:
-                # an item the Sobol analysis does not report (zero weight): the same form
-                out.append(output_labels(obs_info, [by_local[name]])[0][0])
+                # an item the Sobol analysis does not report (zero weight): the same form,
+                # made unique against the other rows
+                base = label = output_labels(obs_info, [by_local[name]])[0][0]
+                ops = obs_info.get('operations') or []
+                if label in taken and by_local[name] < len(ops) and ops[by_local[name]]:
+                    base = label = f'{base} [{ops[by_local[name]]}]'
+                k = 2
+                while label in taken:
+                    label, k = f'{base} #{k}', k + 1
+                taken.add(label)
+                out.append(label)
             else:
                 out.append(name)
         return out

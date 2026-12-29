@@ -4,7 +4,8 @@ directory, so the workflow can be run again anywhere (CUFLynx zips it into an OM
 
 Layout of the packed directory::
 
-    calibration_workflow.json     the workflow, its paths rewritten to the files below
+    calibration_workflow.json     the workflow, its paths rewritten to the files below (with
+                                  ``/`` on every system, so a pack opens anywhere)
     inputs/<step_id>/             each step's obs_data, params_for_id, and module array with
                                   its parameters file (a file several steps share is packed
                                   once, under the first), and the parameters file's
@@ -32,9 +33,12 @@ Built-in modules are not packed: they come with libcuflynx.
 import copy
 import json
 import os
+import posixpath
 import shutil
 
 from libcuflynx.calibration_workflow.resolve import resolve_workflow
+from libcuflynx.utilities.paths import forward_slashes
+from libcuflynx.utilities.module_library import _is_units_cellml, _list_recursive, walk_library
 from libcuflynx.calibration_workflow.spec import (PATH_SETTINGS, WORKFLOW_FILE_NAME,
                                                   load_workflow)
 
@@ -55,6 +59,11 @@ def _ignore_hidden(directory, names):
     return [n for n in names if n.startswith('.')]
 
 
+def _slashes(relative):
+    '''A name in the pack: with ``/`` on every system.'''
+    return forward_slashes(relative, os.sep)
+
+
 class _Packer:
     def __init__(self, dest_dir):
         self.dest_dir = os.path.abspath(dest_dir)
@@ -68,10 +77,10 @@ class _Packer:
         if real in self.packed:
             return self.packed[real]
         stem, ext = os.path.splitext(os.path.basename(source))
-        relative, n = os.path.join(INPUTS_DIR, owner, stem + ext), 1
+        relative, n = posixpath.join(INPUTS_DIR, owner, stem + ext), 1
         while relative in self.files:
             n += 1
-            relative = os.path.join(INPUTS_DIR, owner, f'{stem}_{n}{ext}')
+            relative = posixpath.join(INPUTS_DIR, owner, f'{stem}_{n}{ext}')
         self._copy(source, relative)
         self.packed[real] = relative
         return relative
@@ -81,11 +90,11 @@ class _Packer:
         real = os.path.realpath(source)
         if real in self.packed:
             return self.packed[real]
-        relative = os.path.join(SETTINGS_DIR, key, os.path.basename(os.path.normpath(source)))
+        relative = posixpath.join(SETTINGS_DIR, key, os.path.basename(os.path.normpath(source)))
         if os.path.isdir(source):
             shutil.copytree(source, os.path.join(self.dest_dir, relative),
                             ignore=_ignore_hidden, dirs_exist_ok=True)
-            self.files |= {os.path.relpath(os.path.join(root, f), self.dest_dir)
+            self.files |= {_slashes(os.path.relpath(os.path.join(root, f), self.dest_dir))
                            for root, _, names in os.walk(os.path.join(self.dest_dir, relative))
                            for f in names}
         else:
@@ -102,33 +111,36 @@ class _Packer:
         if real in self.packed:
             return self.packed[real]
         directory = os.path.dirname(real)
-        home = os.path.join(INPUTS_DIR, TARGET_OWNER, os.path.basename(directory))
+        home = posixpath.join(INPUTS_DIR, TARGET_OWNER, os.path.basename(directory))
         for name in sorted(os.listdir(directory)):
             path = os.path.join(directory, name)
             if name.startswith('.') or not os.path.isfile(path):
                 continue
-            relative = os.path.join(home, name)
+            relative = posixpath.join(home, name)
             self._copy(path, relative)
             self.packed.setdefault(os.path.realpath(path), relative)
         return self.packed[real]
 
     def cellml(self, source):
-        '''Copy a CellML model, and the files it imports at their paths relative to it, into
+        '''Copy a CellML model, and the files it imports and its python derivations' files at
+        their paths relative to it, into
         ``inputs/_target/`` (a CellML target is every step's model, so it is the pack's one
         CellML model); the CellML's path in the pack.'''
         from libcuflynx.calibration_workflow.cellml_files import cellml_imports
+        from libcuflynx.derivations.runtime import python_derivation_files
         real = os.path.realpath(source)
         if real in self.packed:
             return self.packed[real]
         directory = os.path.dirname(real)
-        home = os.path.join(INPUTS_DIR, TARGET_OWNER)
-        for path in [real] + cellml_imports(real):
+        home = posixpath.join(INPUTS_DIR, TARGET_OWNER)
+        for path in [real] + cellml_imports(real) + python_derivation_files(real):
             relative = os.path.relpath(path, directory)
             if relative.startswith(os.pardir):
                 raise ValueError(f'{source} imports {path}, outside its directory; keep the '
                                  f'files a CellML model imports in its directory or below.')
-            self._copy(path, os.path.join(home, relative))
-            self.packed.setdefault(path, os.path.join(home, relative))
+            relative = posixpath.join(home, _slashes(relative))
+            self._copy(path, relative)
+            self.packed.setdefault(path, relative)
         return self.packed[real]
 
     def directory(self, source, owner):
@@ -137,9 +149,9 @@ class _Packer:
         real = os.path.realpath(source)
         if real in self.packed:
             return self.packed[real]
-        relative = os.path.join(INPUTS_DIR, owner, os.path.basename(os.path.normpath(source)))
+        relative = posixpath.join(INPUTS_DIR, owner, os.path.basename(os.path.normpath(source)))
         for path in _visible_files(source):
-            self._copy(path, os.path.join(relative, os.path.relpath(path, source)))
+            self._copy(path, posixpath.join(relative, _slashes(os.path.relpath(path, source))))
         self.packed[real] = relative
         return relative
     def figure(self, step):
@@ -149,8 +161,8 @@ class _Packer:
         base = os.path.commonpath([os.path.dirname(os.path.abspath(p)) for p in sources])
         packed = []
         for source in sources:
-            relative = os.path.join(FIGURES_DIR, step.id,
-                                    os.path.relpath(os.path.abspath(source), base))
+            relative = posixpath.join(FIGURES_DIR, step.id, _slashes(
+                os.path.relpath(os.path.abspath(source), base)))
             self._copy(source, relative)
             self.packed.setdefault(os.path.realpath(source), relative)
             packed.append(relative)
@@ -163,6 +175,7 @@ class _Packer:
         copy_derivations(parameters_source, packed_parameters, self._copy)
 
     def _copy(self, source, relative):
+        relative = _slashes(relative)
         real = os.path.realpath(source)
         if self.origins.get(relative, real) != real:
             raise ValueError(f'{source} and {self.origins[relative]} would both be packed as '
@@ -184,19 +197,20 @@ def _library_of(path, library_dirs):
     return None
 
 
-def _visible_files(directory):
-    found = []
-    for root, dirs, names in os.walk(directory):
-        dirs[:] = sorted(d for d in dirs if not d.startswith('.'))
-        found += [os.path.join(root, n) for n in sorted(names) if not n.startswith('.')]
-    return found
+def _visible_files(directory, leave_out=()):
+    """The visible files of the library folder ``directory``, without the runs' working dirs
+    and copies of libraries in it, or the folders ``leave_out`` (``walk_library``): a workflow
+    stored in its library would otherwise pack its runs, packs included (#1182)."""
+    return [os.path.join(root, n) for root, _, names
+            in walk_library(directory, skip_runs=True, leave_out=leave_out)
+            for n in sorted(names) if not n.startswith('.')]
 
 
-def _version_files(version_dir):
+def _version_files(version_dir, leave_out=()):
     '''The files of a module version: its visible files without its test output
     (``VERSION_OUTPUT_DIRS``, ``VERSION_OUTPUT_SUFFIXES``).'''
     found = []
-    for path in _visible_files(version_dir):
+    for path in _visible_files(version_dir, leave_out):
         relative = os.path.relpath(path, version_dir)
         top = relative.split(os.sep)[0]
         if top in VERSION_OUTPUT_DIRS and top != relative:
@@ -207,7 +221,7 @@ def _version_files(version_dir):
     return found
 
 
-def module_version_files(config_paths, library_dirs):
+def module_version_files(config_paths, library_dirs, leave_out=()):
     '''The files that hold the module versions whose config files are ``config_paths``, laid
     out as their libraries ``library_dirs`` lay them out.
 
@@ -216,12 +230,12 @@ def module_version_files(config_paths, library_dirs):
     ``files`` ``{path relative to the copy: source file}`` -- every file of each version
     directory but its test output (``_version_files``), and every units file of each library,
     since units are looked up across the whole library. A config outside ``library_dirs`` (a built-in or external_modules_dir
-    module) is left out. ``pack_workflow`` and the study manifest's ``inputs/system/``
+    module) is left out, and so are the folders ``leave_out``. ``pack_workflow`` and the study manifest's ``inputs/system/``
     (``utilities/cuflynx_study.py``) both copy these files.
     '''
     libraries = list(library_dirs or [])
     homes = ([MODULES_DIR] if len(libraries) == 1 else
-             [os.path.join(MODULES_DIR, str(i)) for i in range(len(libraries))])
+             [posixpath.join(MODULES_DIR, str(i)) for i in range(len(libraries))])
     versions = set()
     for config in config_paths:
         i = _library_of(config, libraries)
@@ -229,19 +243,19 @@ def module_version_files(config_paths, library_dirs):
             versions.add((i, os.path.dirname(os.path.realpath(config))))
     files, packed_versions = {}, []
     for i, version_dir in sorted(versions):
-        relative = os.path.join(homes[i], os.path.relpath(
-            version_dir, os.path.realpath(libraries[i])))
+        relative = posixpath.join(homes[i], _slashes(os.path.relpath(
+            version_dir, os.path.realpath(libraries[i]))))
         packed_versions.append(relative)
-        for path in _version_files(version_dir):
-            files[os.path.join(relative, os.path.relpath(path, version_dir))] = path
+        for path in _version_files(version_dir, leave_out):
+            files[posixpath.join(relative, _slashes(os.path.relpath(path, version_dir)))] = path
     for i, library in enumerate(libraries):
-        for path in _visible_files(library):
-            if path.endswith('units.cellml'):
-                files[os.path.join(homes[i], os.path.relpath(path, library))] = path
+        # every units file the library's scan reads, also in a run's working dir
+        for path in _list_recursive(library, _is_units_cellml):
+            files[posixpath.join(homes[i], _slashes(os.path.relpath(path, library)))] = path
     return homes, packed_versions, files
 
 
-def pack_workflow(source, dest_dir, module_library_dirs=None, overwrite=False):
+def pack_workflow(source, dest_dir, module_library_dirs=None, overwrite=False, leave_out=()):
     '''Copy what the calibration workflow ``source`` (a calibration_workflow.json path) needs to
     run into ``dest_dir`` (see the module docstring), checking it first as a run would.
 
@@ -256,7 +270,8 @@ def pack_workflow(source, dest_dir, module_library_dirs=None, overwrite=False):
 
     A calibration workflow run packs its workflow into
     ``<output_dir>/inputs/workflows/<name>/<first used>/`` (``runner.packed_inputs``), so its
-    working dir holds every input it was run from.
+    working dir holds every input it was run from; it passes that dir as ``leave_out``, the
+    folders no module library file is copied from, as it may be inside the library.
     '''
     workflow = load_workflow(source, module_library_dirs)
     resolved = resolve_workflow(workflow)
@@ -340,7 +355,7 @@ def pack_workflow(source, dest_dir, module_library_dirs=None, overwrite=False):
         if step.model is not None:
             configs |= set(resolved.steps[step.id].model.config_paths(
                 resolved.components, resolved.supermodules))
-    homes, packed_versions, module_files = module_version_files(configs, libraries)
+    homes, packed_versions, module_files = module_version_files(configs, libraries, leave_out)
     for relative, path in module_files.items():
         packer._copy(path, relative)
     if libraries:

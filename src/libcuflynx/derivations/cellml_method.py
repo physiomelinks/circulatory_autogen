@@ -116,6 +116,46 @@ def _generated(path):
     return model, namespace, constants, computed, algebraic
 
 
+def _equivalents(variable):
+    '''``variable`` and every variable connected to it, directly or not.'''
+    found, todo = [], [variable]
+    while todo:
+        v = todo.pop()
+        if not any(v is f or (v.name() == f.name() and v.parent().name() == f.parent().name())
+                   for f in found):
+            found.append(v)
+            todo.extend(v.equivalentVariable(i) for i in range(v.equivalentVariableCount()))
+    return found
+
+
+def model_values(path, wanted):
+    '''``{name: (value, units)}`` of each parameter of ``wanted`` (``{name: [(component,
+    variable), ...]}``, the places it may be in) that the flat CellML model at ``path`` (an ODE
+    model too) holds as a constant or a computed constant, at the model's values: the first place
+    the model has, in that variable's units. A name the model has nowhere, or holds as a state or
+    an algebraic variable, is left out. Myokit evaluates the model, which needs no use of time.'''
+    import warnings
+    import myokit.formats
+    with open(path, encoding='utf-8') as f:
+        model = lc.Parser(False).parseModel(f.read())
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore')
+        evaluated = myokit.formats.importer('cellml').model(path)
+    values = {}
+    for name, places in wanted.items():
+        found = [model.component(c, True).variable(v) for c, v in places
+                 if model.component(c, True) is not None
+                 and model.component(c, True).variable(v) is not None]
+        # myokit keeps one variable of each connected set
+        held = [(v, evaluated.get(f'{v.parent().name()}.{v.name()}'))
+                for v in (_equivalents(found[0]) if found else [])
+                if evaluated.has_component(v.parent().name())
+                and evaluated.get(v.parent().name()).has_variable(v.name())]
+        if held and held[0][1].is_constant():
+            values[name] = (float(held[0][1].eval()), held[0][0].units().name())
+    return values
+
+
 def _fixed(path, namespace, constants, fixed_constants, inputs):
     '''``{name: (value, units)}`` of ``fixed_constants``, each a constant of the model and not
     an input; its value is the CellML file's initial value.'''
@@ -149,7 +189,8 @@ def evaluate_cellml(path, inputs, output_units, fixed_constants=()):
 
     ``inputs``: ``{symbol: (value, units)}``, each a constant of the model; the value is
     converted to the variable's units. ``output_units``: ``{symbol: units}`` of the outputs,
-    each a computed constant of the model; ``None`` takes the variable's units.
+    each a computed constant of the model; ``None`` takes the variable's units, and is replaced
+    in ``output_units`` by their name.
     ``fixed_constants``: names of the other constants, which keep their initial value from the
     CellML file (:func:`fixed_constant_values`); every constant is an input or one of these.
     Returns ``{symbol: value}`` in ``output_units``.
@@ -206,6 +247,8 @@ def evaluate_cellml(path, inputs, output_units, fixed_constants=()):
             raise DerivationModelError(f"{path}: output '{symbol}' is in '{from_units}' and its "
                                        f"parameter in '{units}': {e}") from None
         results[symbol] = float(computed[i]) * factor
+        if units is None:
+            output_units[symbol] = from_units
         if not math.isfinite(results[symbol]):
             raise DerivationModelError(f"{path}: output '{symbol}' is {results[symbol]}.")
     return results

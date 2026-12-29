@@ -31,7 +31,8 @@ from SALib.analyze import sobol
 import numpy as np
 import matplotlib.pyplot as plt
 import seaborn as sns
-from libcuflynx.parsers.PrimitiveParsers import expand_modifier_param_vals
+from libcuflynx.parsers.PrimitiveParsers import (expand_modifier_param_vals,
+                                                 resolve_modifier_baselines)
 from libcuflynx.parsers.PrimitiveParsers import scriptFunctionParser
 from libcuflynx.param_id.operation_funcs import resolve_operation_kwargs, validate_operation_kwargs
 # Not `from mpi4py import MPI`: that import initialises MPI and registers an
@@ -310,7 +311,7 @@ class sobol_SA():
         )
         if self._sim_helper is not None:
             self._sim_helper.set_protocol_info(self.protocol_info)
-            self._apply_offline_pre_time(self._sim_helper)
+            self._prepare_helper(self._sim_helper)
         if self.rank == 0:
             print(f'Ground truth data set: {self.obs_info}')
     
@@ -322,9 +323,10 @@ class sobol_SA():
                 modifier_funcs_external_path=getattr(self, 'modifier_funcs_external_path', None))
         self.param_id_info = self.obs_and_param_parser.get_param_id_info_from_entries(params_for_id_dict)
         self.obs_and_param_parser.save_param_names(self.param_id_info, self.output_dir)
-        self._create_SA_info(self.sample_type, self.SA_info["num_samples"])
+        self.SA_info = self._create_SA_info(self.sample_type, self.SA_info["num_samples"])
         if self._sim_helper is not None:
-            self._apply_offline_pre_time(self._sim_helper, warm_up=False)
+            self._refuse_input_and_output(self._sim_helper)
+            self._prepare_helper(self._sim_helper, warm_up=False)
         if self.rank == 0:
             print(f'Params for id set: {self.param_id_info["param_names"]}')
 
@@ -424,7 +426,8 @@ class sobol_SA():
         construction did, so a caller cannot tell the difference.
         """
         if self._sim_helper is None:
-            self._sim_helper = self.initialise_sim_helper()
+            helper = self.initialise_sim_helper()
+            self._refuse_input_and_output(helper)
             # The helper needs the protocol to run one: a params_to_change entry may name a
             # protocol trace by string, and resolving that name is the helper's job. Without
             # this, an obs_data whose protocol drives a variable from a measured waveform --
@@ -433,19 +436,31 @@ class sobol_SA():
             # protocol_info", after the whole design has been generated. param_id and
             # ProtocolRunner have always set it; sensitivity analysis was the one path that
             # did not.
-            self._sim_helper.set_protocol_info(self.protocol_info)
-            self._apply_offline_pre_time(self._sim_helper)
+            helper.set_protocol_info(self.protocol_info)
+            self._prepare_helper(helper)
             if self.sim_time is not None and self.pre_time is not None:
-                self._sim_helper.update_times(self.dt, 0.0, self.sim_time, self.pre_time)
-            if getattr(self._sim_helper, 'emulates_features', False):
-                self._configure_emulator(self._sim_helper)
+                helper.update_times(self.dt, 0.0, self.sim_time, self.pre_time)
+            if getattr(helper, 'emulates_features', False):
+                self._configure_emulator(helper)
+            self._sim_helper = helper
         return self._sim_helper
 
-    def _apply_offline_pre_time(self, helper, warm_up=True):
-        """The protocol's offline_pre_time and its guard, applied as param_id applies them."""
-        from libcuflynx.param_id.paramID import apply_offline_pre_time
-        apply_offline_pre_time(helper, self.protocol_info, getattr(self, 'param_id_info', None),
-                               warm_up=warm_up)
+    def _refuse_input_and_output(self, helper):
+        """CAInputError when params_for_id samples a python derivation's output together with
+        an input it is derived from: the derivation sets the output again on every run, so its
+        indices would read 0 (as a calibration refuses it, #1088)."""
+        from libcuflynx.derivations.runtime import refuse_input_and_output
+        refuse_input_and_output(getattr(self, 'param_id_info', None),
+                                getattr(helper, 'python_derivations', None))
+
+    def _prepare_helper(self, helper, warm_up=True):
+        """Resolve the modifiers' baselines, then apply the protocol's offline_pre_time and its
+        guard, as param_id does. The baselines come from the model's defaults, so a modifier
+        scales the model's own value even after samples have written parameters."""
+        from libcuflynx.protocol_runners.offline_warm_up import apply_offline_pre_time
+        param_id_info = getattr(self, 'param_id_info', None)
+        resolve_modifier_baselines(param_id_info, helper)
+        apply_offline_pre_time(helper, self.protocol_info, param_id_info, warm_up=warm_up)
 
     def _configure_emulator(self, helper):
         """Validate the emulator against this analysis, and map its outputs to the data_items.
@@ -562,6 +577,7 @@ class sobol_SA():
         success = self.sim_helper.run()
         if not success:
             print(f"[MPI Rank {self.rank}] Failed to converge for params: {param_vals}")
+            self.sim_helper.reset_and_clear()  # the next sample starts from the model's values
             return None
 
         operands = self.sim_helper.get_results(self.obs_info["operands"])
@@ -1381,6 +1397,10 @@ class sobol_SA():
         state is ``done`` when this returns; a caller that writes the results afterwards
         passes ``finish_progress=False`` and calls ``self.progress.finish()`` once they are
         written (``finish('failed')`` if that fails), so ``done`` means the files are there."""
+        # Every rank builds its helper to run its samples, and checks the parameters on every
+        # run, not only when the helper is built: a refused setup (#1088) stops here, before
+        # the design or the progress file is written, however often run() is called.
+        self._refuse_input_and_output(self.sim_helper)
         samples = self.generate_samples()
         self.samples = samples
         self.progress = progress = ProgressFile(getattr(self, 'output_dir', None), 'sobol',
