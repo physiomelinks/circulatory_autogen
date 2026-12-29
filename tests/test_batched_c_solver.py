@@ -169,6 +169,42 @@ def test_model_with_no_variable_of_integration_is_refused_naming_cvode_myokit():
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize('name', [
+    'systemic_resistance_unused_time',
+    # time connected to a component whose maths does not use it either
+    'algebraic_connected_unused_time',
+])
+def test_algebraic_model_declaring_an_unused_time_is_refused_naming_cvode_myokit(name):
+    # libCellML's analyser fails on the unused time ("type ... unknown"); the cause is that nothing
+    # is integrated, which the error says
+    path = os.path.join(os.path.dirname(__file__), 'test_inputs', 'derivations', 'derivations',
+                        f'{name}.cellml')
+    with pytest.raises(kernel_ir.KernelIRError, match='no variable of integration.*CVODE_myokit'):
+        kernel_ir.analyse_cellml(path)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize('name, message', [
+    # an input the equation uses but nothing sets: CVODE_myokit would take it as time
+    ('algebraic_undefined_input', "type of variable 'Q' in component 'c' is unknown"),
+    # the same input connected to another component, alone and beside an unused time
+    ('algebraic_connected_undefined_input', "type of variable 'Q' in component 'p' is unknown"),
+    ('algebraic_connected_time_and_undefined_input', "type of variable 'Q' in component 'c' is unknown"),
+    # time connected to a component whose maths uses it
+    ('algebraic_connected_time_used', "type of variable 'y' in component 'u' is unknown"),
+    # a variable with no value that only another variable's initial value names
+    ('algebraic_unset_initial_value', "type of variable 'Q0' in component 'c' is unknown"),
+    # units the model does not define: flattening gives no model
+    ('state_with_undeclared_units', 'The model is null'),
+])
+def test_other_analyser_faults_keep_libcellmls_errors(name, message):
+    path = os.path.join(os.path.dirname(__file__), 'test_inputs', 'derivations', 'derivations',
+                        f'{name}.cellml')
+    with pytest.raises(kernel_ir.KernelIRError, match=f'(?s)libCellML analyser errors:.*{message}'):
+        kernel_ir.analyse_cellml(path)
+
+
+@pytest.mark.unit
 def test_derivative_rules_of_the_intermediate_form():
     tangent = lambda name, j: None                                # noqa: E731
     x = ('y', 0)
