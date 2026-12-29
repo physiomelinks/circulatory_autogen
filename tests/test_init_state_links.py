@@ -116,6 +116,32 @@ def test_a_protocol_starts_a_state_at_its_own_entry_in_either_order(
             loaded if state_value is None else state_value)
 
 
+@pytest.mark.integration
+@pytest.mark.parametrize("entry", ["constant", "constant-null", "state-null",
+                                   "group-with-a-constant", "group-member-set-by-protocol"])
+@pytest.mark.parametrize("state,constant", [("m/x", "m/x_start"), ("m/y", "m/y_init")])
+@pytest.mark.parametrize("backend", [
+    "aadc_python", "casadi_python", "python", "CVODE_myokit",
+    pytest.param("CVODE_libopencor", marks=pytest.mark.need_libopencor)])
+def test_a_calibrated_state_keeps_its_start_when_params_to_change_sets_its_constant(
+        tmp_path, backend, state, constant, entry):
+    """A calibrated state starts at its calibrated value, whether params_to_change sets the
+    constant it starts from to a number or to null (the model's value), or gives the state
+    itself null (its calibrated value), also when the state is calibrated in a group with
+    another constant, which params_to_change may set (#1151)."""
+    from libcuflynx.protocol_runners.protocol_executor import ProtocolExecutor
+    changes = {"constant": {constant: [[5.0]]}, "constant-null": {constant: [[None]]},
+               "state-null": {state: [[None]]}, "group-with-a-constant": {constant: [[5.0]]},
+               "group-member-set-by-protocol": {constant: [[5.0]], "m/k": [[-2.0]]}}[entry]
+    calibrated = [[state, "m/k"]] if entry.startswith("group") else [state]
+    protocol = {"pre_times": [0.0], "sim_times": [[0.1]], "num_experiments": 1,
+                "num_sub_total": 1, "num_sub_per_exp": [1], "params_to_change": changes}
+    ok, results, _, _ = ProtocolExecutor(_helper(tmp_path, backend)).run_protocol(
+        protocol, id_param_names=calibrated, id_param_vals=[4.0], result_variables=[state])
+    assert ok
+    assert np.ravel(results[0, 0][0])[0] == pytest.approx(4.0)
+
+
 @pytest.mark.unit
 def test_aadc_init_state_index_reads_the_model(tmp_path):
     """The AADC vbdf driver differentiates through the same link (init_state_index)."""
@@ -256,6 +282,57 @@ def test_params_to_change_moves_the_states_only_at_the_start_of_an_experiment(tm
     assert _cost(engine, 3.0) < 1e-8
 
 
+def _set_protocol(engine, **changes):
+    with contextlib.redirect_stdout(io.StringIO()):
+        engine.param_id.set_protocol_info({**engine.param_id.protocol_info, **changes})
+
+
+def _evaluate(engine, what, x0):
+    """``run``: get_cost_from_params; ``ad``: CasADi's graph cost; ``gradient``: its gradient."""
+    pid, x = engine.param_id, np.array([x0])
+    call = {"run": pid.get_cost_from_params, "ad": pid.get_cost, "gradient": pid.get_gradient}
+    with contextlib.redirect_stdout(io.StringIO()):
+        return float(np.ravel(call[what](x))[0])
+
+
+def _assert_same_costs(used, new, x0=3.0):
+    """AD cost, gradient and run cost of an engine used before are a new engine's."""
+    for what in ("ad", "gradient", "run"):
+        assert _evaluate(used, what, x0) == pytest.approx(_evaluate(new, what, x0), rel=1e-8), what
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("before", ["run", "ad", "gradient"])
+def test_a_warm_up_set_on_a_used_engine_gives_a_new_engines_costs(tmp_path, before):
+    """A warm-up added with set_protocol_info after an evaluation at another x0, with k set by
+    params_to_change, then taken away again, gives the costs of an engine built that way."""
+    case = dict(values=_means(5.0), params_to_change={"tank/k": [[1.5, 0.5]]}, do_ad=True)
+    used = _engine(tmp_path / "used", "casadi_integrator", **case)
+    _evaluate(used, before, 7.0)
+    _set_protocol(used, offline_pre_time=1.0)
+    warm = _engine(tmp_path / "warm", "casadi_integrator", offline_pre_time=1.0, **case)
+    assert _evaluate(warm, "run", 3.0) != pytest.approx(_evaluate(used, "run", 7.0), rel=1e-3)
+    _assert_same_costs(used, warm)
+    _set_protocol(used, offline_pre_time=None)
+    _assert_same_costs(used, _engine(tmp_path / "cold", "casadi_integrator", **case))
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("offline_pre_time", [None, 1.0])
+def test_the_ad_graph_follows_new_values_of_a_protocol_trace(tmp_path, offline_pre_time):
+    """set_protocol_info with other values under the same trace name gives a new engine's costs."""
+    def traced(path, values):
+        engine = _engine(path, "casadi_integrator", _means(5.0), do_ad=True)
+        _set_protocol(engine, offline_pre_time=offline_pre_time,
+                      params_to_change={"tank/k": [["k_trace", "k_trace"]]},
+                      protocol_traces={"k_trace": {"t": [0.0, 2.0], "values": values}})
+        return engine
+    used = traced(tmp_path / "used", [1.0, 3.0])
+    _evaluate(used, "gradient", 3.0)
+    _set_protocol(used, protocol_traces={"k_trace": {"t": [0.0, 2.0], "values": [2.0, 9.0]}})
+    _assert_same_costs(used, traced(tmp_path / "new", [2.0, 9.0]))
+
+
 @pytest.mark.integration
 @pytest.mark.parametrize("do_ad", [False, True])
 @pytest.mark.parametrize("solver", list(_SOLVERS))
@@ -331,3 +408,34 @@ def test_a_calibration_recovers_the_constant(tmp_path, solver, do_ad):
     with contextlib.redirect_stdout(io.StringIO()):
         engine.run()
     assert float(np.ravel(engine.param_id.best_param_vals)[0]) == pytest.approx(5.0, rel=1e-3)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("backend", ["casadi_python", "python", "CVODE_myokit", "aadc_python"])
+def test_an_offline_warm_up_runs_at_a_value_set_on_the_helper(tmp_path, backend):
+    """k = 2 set with set_param_vals, then a 0.5 s warm-up and a 0.1 s run: x = 2 exp(-2 * 0.6),
+    not the model file's k = 0.5."""
+    helper = _helper(tmp_path, backend)
+    with contextlib.redirect_stdout(io.StringIO()):
+        helper.set_param_vals(["m/k"], [2.0])
+        helper.run_offline_pre_and_set_default_state(0.5)
+        helper.update_times(0.01, 0.0, 0.1, 0.0)
+        assert helper.run()
+    x = np.ravel(helper.get_results(["m/x"])[0][0])
+    assert x[-1] == pytest.approx(2.0 * np.exp(-1.2), rel=1e-3)   # RK45 at its default tolerances
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("do_ad", [False, True])
+def test_a_warm_up_set_by_set_protocol_info_runs_at_a_value_set_on_the_helper(tmp_path, do_ad):
+    """k = 2 set on the solver helper, then a warm-up added with set_protocol_info: CasADi's cost
+    is solve_ivp's, after an AD cost and gradient too."""
+    def costs(solver):
+        engine = _engine(tmp_path / solver, solver, _means(5.0), do_ad=do_ad and solver != "solve_ivp")
+        if do_ad and solver != "solve_ivp":
+            _evaluate(engine, "ad", 7.0)
+            _evaluate(engine, "gradient", 7.0)
+        engine.param_id.sim_helper.set_param_vals(["tank/k"], [2.0])
+        _set_protocol(engine, offline_pre_time=1.0)
+        return _evaluate(engine, "run", 3.0)
+    assert costs("casadi_integrator") == pytest.approx(costs("solve_ivp"), rel=1e-6)

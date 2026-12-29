@@ -33,6 +33,7 @@ where ``c`` holds, else ``b``) and by logic.
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass, field
 
 import libcellml as lc
@@ -43,6 +44,56 @@ T = lc.AnalyserEquationAst.Type
 NO_VARIABLE_OF_INTEGRATION = (
     'the model has no variable of integration (it is algebraic: no state has a derivative), so there '
     'is nothing to integrate; simulate it with the CVODE_myokit solver, which evaluates its outputs')
+
+
+def _takes_a_derivative(component):
+    return re.search(r'<(\w+:)?diff\b', component.math()) is not None or any(
+        _takes_a_derivative(component.component(i)) for i in range(component.componentCount()))
+
+
+def has_no_variable_of_integration(flat, analyser):
+    """Whether ``analyser`` failed on a flat model whose maths takes no derivative only because a
+    variable no equation uses, such as a declared ``time``, has no type. The cause is then that the
+    model is algebraic: raise NO_VARIABLE_OF_INTEGRATION instead of libCellML's errors. Any other
+    error (an input with no value, a model that did not flatten) is libCellML's to report."""
+    errors = [analyser.error(i) for i in range(analyser.errorCount())]
+    return (flat is not None and bool(errors) and all(_names_a_variable_no_equation_uses(e) for e in errors)
+            and not any(_takes_a_derivative(flat.component(i)) for i in range(flat.componentCount())))
+
+
+def _names_a_variable_no_equation_uses(issue):
+    """Whether ``issue`` is libCellML's "type of variable ... is unknown" for a variable that no
+    equation or initial value uses, in its own component or in any component it connects to.
+    libCellML gives the same rule to an input that an equation uses but nothing sets, which is a
+    real fault."""
+    if issue.referenceRule() != lc.Issue.ReferenceRule.ANALYSER_VARIABLE_UNUSED:
+        return False
+    variable = issue.item().variable()
+    return variable is not None and not any(map(_is_used_in_its_component, _connected_set(variable)))
+
+
+def _connected_set(variable):
+    """``variable`` and every variable connected to it, directly or through others."""
+    found = {(variable.parent().name(), variable.name()): variable}
+    pending = [variable]
+    while pending:
+        current = pending.pop()
+        for i in range(current.equivalentVariableCount()):
+            other = current.equivalentVariable(i)
+            key = (other.parent().name(), other.name())
+            if key not in found:
+                found[key] = other
+                pending.append(other)
+    return found.values()
+
+
+def _is_used_in_its_component(variable):
+    """Whether ``variable`` is a ``<ci>`` in its component's maths or another variable's initial value."""
+    component = variable.parent()
+    name = re.escape(variable.name())
+    return (re.search(rf'<(\w+:)?ci>\s*{name}\s*</(\w+:)?ci>', component.math()) is not None
+            or any(component.variable(i).initialValue() == variable.name()
+                   for i in range(component.variableCount())))
 VT = lc.AnalyserVariable.Type
 ET = lc.AnalyserEquation.Type
 
@@ -723,6 +774,7 @@ def analyse_cellml(path, external_variables=()):
     model = cellml.parse_model(path, False)
     importer = cellml.resolve_imports(model, os.path.dirname(os.path.abspath(path)), False)
     flat = cellml.flatten_model(model, importer)
+    cellml.scale_state_starts(flat)
     analyser = lc.Analyser()
     for component, name in external_variables:
         c = flat.component(component, True)
@@ -730,6 +782,8 @@ def analyse_cellml(path, external_variables=()):
             raise KernelIRError(f'no variable {component}.{name} to make external')
         analyser.addExternalVariable(lc.AnalyserExternalVariable(c.variable(name)))
     analyser.analyseModel(flat)
+    if has_no_variable_of_integration(flat, analyser):
+        raise KernelIRError(NO_VARIABLE_OF_INTEGRATION)
     if analyser.errorCount():
         raise KernelIRError('libCellML analyser errors:\n  ' + '\n  '.join(
             analyser.error(i).description() for i in range(analyser.errorCount())))

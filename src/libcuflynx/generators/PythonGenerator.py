@@ -9,7 +9,7 @@ import copy
 import os
 import re
 
-from libcuflynx.generators.kernel_ir import NO_VARIABLE_OF_INTEGRATION
+from libcuflynx.generators.kernel_ir import NO_VARIABLE_OF_INTEGRATION, has_no_variable_of_integration
 from libcuflynx.generators.naming import make_identifier, build_symbols
 from typing import Optional
 
@@ -867,6 +867,7 @@ class PythonGenerator:
         if cellml_utils is not None:
             importer = cellml_utils.resolve_imports(model, os.path.dirname(self.cellml_path), False)
             flat_model = cellml_utils.flatten_model(model, importer)
+            cellml_utils.scale_state_starts(flat_model)
             return flat_model
 
         importer = lc.Importer()
@@ -876,6 +877,8 @@ class PythonGenerator:
     def _analyse(self, flat_model):
         analyser = lc.Analyser()
         analyser.analyseModel(flat_model)
+        if has_no_variable_of_integration(flat_model, analyser):
+            raise ValueError(f'Python generation: {NO_VARIABLE_OF_INTEGRATION}')
         libcellml_utils.print_issues(analyser)
         analysed_model = cellml_utils.get_analysed_model(analyser)
         if analysed_model.type() == lc.AnalyserModel.Type.ALGEBRAIC:

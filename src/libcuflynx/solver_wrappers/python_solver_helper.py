@@ -4,10 +4,12 @@ import numpy as np
 from libcuflynx.solver_wrappers.param_grouping import pair_names_with_values
 from scipy.integrate import solve_ivp
 import copy
+from types import SimpleNamespace
 import sys
 from .name_resolver import VariableNameResolver
 from libcuflynx.solver_wrappers.computed_states import computed_initial_states
 from libcuflynx.solver_wrappers.experiment_time import ExperimentTimeMixin
+from libcuflynx.utilities.step_count import step_count
 DEBUG = False
 
 
@@ -131,9 +133,16 @@ class SimulationHelper(ExperimentTimeMixin):
         self.start_time = start_time
         self._track_experiment_start(start_time, pre_time)
         self.stop_time = start_time + pre_time + sim_time
-        self.pre_steps = int(pre_time/dt)
-        self.n_steps = int(sim_time/dt)
-        self.t_eval = np.arange(start_time, self.stop_time + dt/2, dt)
+        # step_count(sim_time, dt) steps spanning exactly sim_time, after pre_time in
+        # step_count(pre_time, dt) steps (at least one): the grid of CVODE_myokit and the CasADi
+        # helper, except that those two still lose a step to rounding in some segments (#982).
+        # A sim_time shorter than dt has one output, at its start; run() still integrates to
+        # stop_time.
+        self.pre_steps = max(step_count(pre_time, dt), 1) if pre_time > 0 else 0
+        self.n_steps = step_count(sim_time, dt)
+        self.t_eval = np.concatenate([
+            np.linspace(start_time, start_time + pre_time, self.pre_steps + 1),
+            np.linspace(start_time + pre_time, self.stop_time, self.n_steps + 1)[1:]])
         # stored portion excludes pre_time
         self.tSim = self.t_eval[self.pre_steps:]
 
@@ -221,8 +230,8 @@ class SimulationHelper(ExperimentTimeMixin):
                         f"model_type 'casadi_python' with method 'cvodes' or 'idas'."
                     )
                 elif type(val) not in [float, np.float64, int]:
-                    raise ValueError(f"Parameter value {param_vals[JJ]} is not a valid type. {type(param_vals[JJ])}" + \
-                                    "must be a float, np.float64, or int.")
+                    raise ValueError(f"'{name}' was given {val!r} ({type(val).__name__}); a parameter "
+                                     f"value must be a float, np.float64 or int.")
                 kind, idx_res = self._resolve_name(name)
                 if kind == "state":
                     self.states[idx_res] = val
@@ -274,10 +283,15 @@ class SimulationHelper(ExperimentTimeMixin):
         Returns:
             bool: True on success, False if integration failed.
         """
-        # integrate
+        # integrate to stop_time, past the last output when the segment is shorter than dt
+        t_int = self.t_eval
+        if self.stop_time > t_int[-1]:
+            t_int = np.append(t_int, self.stop_time)
+        if t_int[-1] <= t_int[0]:   # nothing to integrate: the outputs are the current state
+            t_int = None
         solve_kwargs = dict(
             method=self.solve_ivp_method,
-            t_eval=self.t_eval,
+            t_eval=t_int,
             **self.solve_ivp_kwargs,
         )
         if DEBUG:
@@ -290,12 +304,11 @@ class SimulationHelper(ExperimentTimeMixin):
                 pass
 
         try:
-            sol = solve_ivp(
-                self._rhs,
-                (self.t_eval[0], self.t_eval[-1]),
-                y0=self.states,
-                **solve_kwargs,
-            )
+            if t_int is None:
+                sol = SimpleNamespace(success=True, t=self.t_eval[:1],
+                                      y=np.asarray(self.states, dtype=float).reshape(-1, 1))
+            else:
+                sol = solve_ivp(self._rhs, (t_int[0], t_int[-1]), y0=self.states, **solve_kwargs)
         except (OverflowError, FloatingPointError, ValueError, ArithmeticError):
             if DEBUG:
                 try:
@@ -312,8 +325,10 @@ class SimulationHelper(ExperimentTimeMixin):
                 except Exception:
                     pass
             return False
+        end_state = list(sol.y[:, -1])
         try:
-            self._post_process(sol)
+            self._post_process(SimpleNamespace(t=sol.t[:len(self.t_eval)],
+                                               y=np.asarray(sol.y)[:, :len(self.t_eval)]))
         except (OverflowError, FloatingPointError, ValueError, ArithmeticError):
             if DEBUG:
                 try:
@@ -324,7 +339,7 @@ class SimulationHelper(ExperimentTimeMixin):
             return False
         self._has_run = True
         # update current state to final
-        self.states = list(sol.y[:, -1])
+        self.states = end_state
         if DEBUG:
             try:
                 sys_stdout.write(f"[PY_SOLVE] end t_last={sol.t[-1]} len={len(sol.t)}\n")

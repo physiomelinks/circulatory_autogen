@@ -12,6 +12,7 @@ import warnings
 import json
 import linecache
 import os
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -433,6 +434,75 @@ def test_two_processes_writing_one_file_do_not_share_a_temporary_file(tmp_path, 
 
 
 @pytest.mark.unit
+def test_writing_a_workflow_writes_through_a_symbolic_link(tmp_path):
+    """A workflow file opened through a symbolic link is written into the file the link
+    points to; the link stays."""
+    from libcuflynx.calibration_workflow import builder
+    real = tmp_path / 'real' / 'calibration_workflow.json'
+    real.parent.mkdir()
+    real.write_text('old\n')
+    link = tmp_path / 'calibration_workflow.json'
+    try:
+        link.symlink_to(real)
+    except (OSError, NotImplementedError):
+        pytest.skip('this system cannot make symbolic links')
+    assert builder._write_if_changed(str(link), 'new\n')
+    assert link.is_symlink() and real.read_text() == 'new\n'
+
+
+@pytest.mark.unit
+@pytest.mark.skipif(os.name == 'nt' or (hasattr(os, 'geteuid') and os.geteuid() == 0),
+                    reason='needs POSIX permissions and a non-root user')
+def test_writing_keeps_the_files_permissions_and_refuses_a_read_only_file(tmp_path):
+    from libcuflynx.calibration_workflow import builder
+    path = tmp_path / 'calibration_workflow.json'
+    path.write_text('old\n')
+    path.chmod(0o600)
+    builder._write_if_changed(str(path), 'new\n')
+    assert path.stat().st_mode & 0o777 == 0o600
+    path.chmod(0o444)
+    assert not builder._write_if_changed(str(path), 'new\n')    # unchanged: not written
+    with pytest.raises(PermissionError, match='read-only'):
+        builder._write_if_changed(str(path), 'newer\n')
+    assert path.read_text() == 'new\n' and path.stat().st_mode & 0o777 == 0o444
+
+
+@pytest.mark.unit
+@pytest.mark.skipif(os.name == 'nt' or (hasattr(os, 'geteuid') and os.geteuid() == 0),
+                    reason='needs POSIX permissions and a non-root user')
+def test_a_write_refused_for_a_read_only_workflow_writes_nothing(library, tmp_path):
+    """Every file write() would change is checked before the first is written: with the
+    workflow file read-only, a changed setting, data file and function leave every file as
+    it was."""
+    wf = _chain(library, tmp_path / 'wf')
+    wf.add_operation(double_mean)
+    path = wf.write()
+
+    def files():
+        return {p: (p.read_bytes(), p.stat().st_mode, p.stat().st_mtime_ns)
+                for p in sorted(Path(wf.directory).rglob('*')) if p.is_file()}
+
+    os.chmod(path, 0o444)
+    before = files()
+    assert {p.name for p in before} >= {'calibration_workflow.json', 'fit_a_obs_data.json',
+                                        'chain_built_operation_funcs.py',
+                                        '.workflow_builder_files.json'}
+    wf.add_calibration('fit_a', model=library_module('lin_a', 'v1', 'fit_a'),
+                       obs_data=_obs('y_a', 'mod/y', Y_A + 1.0, STD_A),
+                       params_for_id=_entries('mod', 'p', 0.1, 5.0))
+    wf.add_operation(triple_mean)
+    wf.update_settings(optimiser_options={'num_calls_to_function': 7})
+    with pytest.raises(PermissionError, match='read-only'):
+        wf.write()
+    assert files() == before
+    os.chmod(path, 0o644)
+    wf.write()                                       # writable again: everything is written
+    assert {p for p, f in files().items() if f[0] != before[p][0]} >= {
+        path, Path(wf.directory) / 'data' / 'fit_a_obs_data.json',
+        Path(wf.directory) / 'chain_built_operation_funcs.py'}
+
+
+@pytest.mark.unit
 def test_the_launched_mpiexec_keeps_the_users_mpi_settings():
     """B7: run(ranks=N) starts mpiexec from a process that may itself be under a launcher.
     The variables of that job are left out; what the user set is passed on."""
@@ -684,6 +754,14 @@ def double_mean(x, series_output=False):
     if series_output:
         return 2 * x
     return 2 * np.mean(x)
+
+
+@series_to_constant
+def triple_mean(x, series_output=False):
+    '''Three times the mean.'''
+    if series_output:
+        return 3 * x
+    return 3 * np.mean(x)
 
 
 SCALE = 3.0

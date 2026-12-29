@@ -7,6 +7,53 @@ next release; add to that section as you land a change.
 
 ### Results that change
 
+- **casadi_python's AD cost follows a protocol changed with `set_protocol_info`** after a cost
+  was evaluated. An `offline_pre_time` added or removed, or new values under a protocol trace's
+  name, left the AD cost and gradient on the graph built before, and a warm-up set after an AD
+  evaluation ran at the values that evaluation left (the calibrated values and the last
+  experiment's params_to_change values), not at the model file's. Both were wrong with no
+  warning. Calibrations and CUFLynx, which build a new engine per step, were not affected; a
+  script that reused an engine and changed its protocol was (#1169).
+- **A state started from a variable in other units starts from the converted value** on
+  casadi_python, solve_ivp, AADC, BE_batched_c and CVODES_batched_c, and on CVODE_myokit when
+  the variable is used only as that start: `x` in mm with `initial_value="L0"`, where `L0` maps
+  to `L = 0.002` metre, started at 0.002 instead of 2 (libCellML 0.7.2 and Myokit leave the
+  factor out). CVODE_libopencor was right. Such a start is now a computed constant `x_start` in
+  the state's units, so setting or calibrating `L` moves it too; states in encapsulated
+  components included. A variable that is not a state, started the same way, still takes the
+  unconverted value, as before. No CellML file in CA or physiome-modules has such a start; redo
+  results of a model of your own that has one (#1163).
+- **casadi_python calibrates a state from the value it is given.** A state in params_for_id
+  started every experiment at its CellML initial value, so with `gradient_method: FD` its local
+  sensitivity and cost gradient read 0, and `AD` refused the state. The state now starts at its
+  calibrated value in the run and in the AD graph, as on CVODE_myokit, unless params_to_change
+  sets it in that experiment.
+- **A constant set by params_to_change or by a python derivation no longer moves a calibrated
+  state's start**, on any backend, also when the state is calibrated in a group or a modifier
+  with constants. It did on every backend but CVODE_myokit (on CVODE_libopencor, for some
+  states). On
+  casadi_python a state set by `set_param_vals` starts every later experiment there, until a
+  later call sets a constant it starts from, or `reset_and_clear` returns it to the model's
+  start or the offline warm-up's end. Redo calibrations, sensitivity and identifiability
+  analyses that calibrate a state: on casadi_python any state, on other backends but
+  CVODE_myokit a state whose start a params_to_change constant sets (#1151).
+- **CVODE_myokit's FSA gradient for a parameter in a state's initial value** matches finite
+  differences. A calibrated state that a calibrated parameter also starts (a group `[x, x0]`, or
+  `x` and `x0` as separate entries) no longer adds `x0`'s term through `x`'s initial value, which
+  setting `x` overrides: the cost gradient was twice the true one for the group and nonzero for
+  `x0`. Local sensitivity no longer reads 0 for a parameter the FSA cannot take (such as one
+  in the dynamics as well as an initial value): it takes it by finite differences, as the cost
+  gradient does. A parameter that reaches an initial value through equations (`x` starts at
+  `y = 2 x0`) is taken by the chain rule; one whose factor names a constant (`y = b x0`) by
+  finite differences, since a protocol or a derivation can change that constant between runs.
+- **A series fitted on a segment that `dt` does not divide is compared at the times the solver
+  sampled it** (#1136). The cost took sample k to be at `k*dt`, but CVODE_myokit, the CasADi
+  helper, the batched C solvers and libOpenCOR space their samples `sim_time/steps` apart there,
+  so the data were compared with the model at other times, with no error: a fit to exact data
+  over 1 s at `dt` 0.07 gave theta 0.98 instead of 1. Costs, fits and the error vectors in the
+  figures change for such segments on those solvers; segments `dt` divides, and AADC and
+  solve_ivp, give exactly the costs they did.
+
 - **Figures spread a recorded series over the whole sub-experiment**, not at its own sample
   times, when the data covered less or more than the run. A shorter recording was stretched: a
   280 ms recording in a 305 ms run ended 9 % late, so a good fit looked mistimed. A longer one was
@@ -16,6 +63,13 @@ next release; add to that section as you land a change.
   the errors use the cost's alignment. The cost was right. Redraw the figures of runs whose data
   were shorter or longer than the run, and rewrite the error vectors of runs with `obs_dt` != `dt`
   (#1070).
+- **CVODE_myokit logs every output of a sub-experiment at large protocol times.** From about
+  1e5 s into a protocol at `dt` 0.01, 1e4 s at 0.001 and 1e3 s at 0.0001 or less, float rounding
+  put the last output time just past the end of the integration, so many sub-experiments returned
+  one output too few and the next one started a `dt` early, from the second-last output: its first
+  value was 5 % off at `dt` 0.01 for `dx/dt = -5x`. No error or warning. Output times are now built
+  on Myokit's own clock. Rerun CVODE_myokit runs whose protocols reach those times for their `dt`
+  (#1133).
 
 ### Added
 
@@ -30,6 +84,122 @@ next release; add to that section as you land a change.
   folder could not be made, and the run stopped with `PermissionError`. The download now goes to a
   folder private to the process (mode 0700, removed when it ends), with a warning that
   `CUFLYNX_CACHE_DIR` keeps downloads between runs.
+- **An algebraic model that declares a `time` it never uses is refused with the message that
+  names CVODE_myokit**, as one with no `time` is, on the batched C, C++ and Python/CasADi
+  generators. They gave libCellML's analyser error instead ("The type of variable 'time' ... is
+  unknown"), which did not say the model has nothing to integrate.
+- **`WorkflowBuilder.write` writes through a symbolic link and never replaces a read-only file.**
+  It wrote a new file and renamed it over the old one, so a workflow file (or a step data file)
+  opened through a link became a plain copy while the file the link names kept the old content,
+  a read-only file was replaced by a writable one, and every file lost its permissions. It now
+  writes into the file the link names, keeps that file's permissions, and raises
+  `PermissionError` naming a read-only file it would change (one it leaves the same is not
+  touched). Every file a write would change (data, functions, workflow and the record of
+  them) is checked first, so a refused write leaves them all as they were. (CUFLynx #813)
+- **The best-fit figure of a solve_ivp calibration no longer stops with `x and y must have same
+  first dimension`** when a sub-experiment's length is a whole number of steps that rounding puts
+  just under it (0.29 s at `dt` 0.01): it counted 28 steps where solve_ivp takes 29. Each trace is
+  now drawn over its sub-experiment at every sample the solver returns, on every solver (#982).
+- **`store_input` makes the input stored last the latest, also within one clock tick** (#1158).
+  Storing a content again in the same clock reading as another (fast on Windows, whose clock
+  moves in coarse steps) gave both the same `stored` time, and `latest_input` returned the one
+  listed later in `inputs/index.json`. `stored` is now later than every other version's
+  (its `stored`, else `updated`, else `first_used`, which `latest_input` orders by too), so a
+  version only a run recorded, dated in the future, no longer beats a new save. A time in the
+  index with an offset or `Z` is compared as local time, and one that cannot be read is skipped.
+- Local sensitivity analysis with `include_prediction_items: true` stopped with a `TypeError`
+  when the obs_data came only from the file named by `param_id_obs_path` (#976).
+- Setting a parameter to a value that is not a number with `solve_ivp` failed with `NameError:
+  name 'JJ' is not defined` (#986). The error now names the parameter and the value.
+- **A calibration workflow kept in its module library runs again** (#1182). Its first run copied
+  the library into its output directory (`workflow_output/<name>/` beside the workflow, inside the
+  library): the packed workflow's `modules/` and the study's `inputs/system/`. The next run, or a
+  plan, read those copies as the library's own and stopped with "(module) is defined 2 times".
+  Scanning a library now skips the folders a run's `inputs/index.json` lists, a run's step folders
+  and `_target/` (whose generated models hold units files, so a unit edited in the library after a
+  run no longer stops the next run as "defined differently"), and the libraries a
+  `calibration_workflow.json` below the library root names inside its own folder; a module missing
+  because such a folder holds it is named in the error. A pack holds every units file the scan
+  reads, also with the output dir on a module's folder, and leaves runs' output directories out:
+  each run's pack would otherwise take every earlier run's output and packs, growing the output
+  eightfold a run.
+- **A calibration workflow run deletes only the folders a run made** (#1187). A rerun cleared
+  `<output dir>/<step id>` and `_target/` whatever they held, so with the output directory set to
+  the module library and a step named like a module, the run deleted that module's files. A run
+  now marks each folder it makes and clears only marked folders, empty ones, or those an earlier
+  release left with a step's `step_result.json` (the target model `workflow_result.json` names,
+  also in an output directory moved or copied since). Anything else, a symbolic link included,
+  stops the run before it writes anything, if the run would clear it (a run with `only` is not
+  stopped by another step's folder). `plan_workflow` lists such folders as `folders_in_the_way`
+  when given an `output_dir`; a dry run checks the folder the run would go to. A view
+  (`workflow_model`) clears only a view folder it marked. **After upgrading**, the folder of a
+  step an earlier release cancelled or failed has no result, so it stops a rerun of that step,
+  with a message naming it: delete the folder (it holds no step result) and run again. A view
+  folder an earlier release made stops that view the same way.
+- **solve_ivp runs a sub-experiment shorter than `dt`, and ends every segment at its stop time**
+  (#1122). A segment shorter than `dt` failed with an indexing error. One that `dt` does not divide
+  stopped at its last whole step, so the next segment started early. The output times are now
+  steps of `dt` spanning exactly `sim_time`, counted so that a whole number of steps is not lost to
+  rounding (0.3 s at `dt` 0.1 is 3 steps). That is the grid of CVODE_myokit and the CasADi helper,
+  except that those two still lose a step to rounding in some segments (#982). A warm-up no longer
+  leaves a sample in the results.
+- **On `CVODE_myokit`, `enable_fsa` after an offline warm-up keeps the warm-up** (#1108). A
+  script calling `SimulationHelper.enable_fsa` itself after `run_offline_pre_and_set_default_state`
+  started every run from the model's initial values, with no warning, and
+  `has_offline_default_state()` gave False. Calibrations with FSA gradients were not affected:
+  they restored the warm-up themselves, which `enable_fsa` now does.
+- **Local sensitivity refuses a parameter with no value in the CellML** (no `initial_value`, no
+  equation), naming it. Local sensitivity is taken at the model's parameter values, so it ran at
+  0 and failed with "variable ... not found. Did you mean" the same name. Give the parameter an
+  `initial_value`, or use the Sobol method, which samples it between its bounds. A state whose
+  initial value uses such a variable is refused too; in a group, only the first member needs a
+  value (every member starts at it), and in a modifier every target. A constant that
+  CVODE_myokit cannot evaluate is now reported as such, not as missing (#1145).
+
+- **CVODE_myokit refuses to run a CellML variable that the model uses but that has no value** (no
+  `initial_value`, no equation), naming it and what uses it (#1124). Myokit only warned, and ran
+  it as 0, or as time in a model with no state: `R = P/Q` with `Q` unset gave R = inf, 120, 60,
+  ... A state's `initial_value` naming such a variable counts as a use, unless a parameter sets
+  that state itself. The check is made when a run starts, so a variable a parameter
+  (`set_param_vals`, `params_to_change`) or a protocol trace sets before the run still works, as
+  before. An `offline_pre_time` warm-up runs before any parameter is set, so there the refusal says
+  to drive the variable with a protocol trace or use `pre_time` instead. A variable with no value that nothing uses still
+  runs. In a model with no state, an unset variable named `t` or `time` in units of time is the
+  model's time (outputs that are functions of time); any other unset variable, in seconds too, is
+  an input.
+- **A protocol that gives null (the model's value) to a variable with no value in the CellML is
+  refused** on CVODE_myokit, naming it, unless a calibrated parameter sets it. It ran the variable
+  as 0, with no error, past the check above. So is null for a state whose initial value uses
+  such a variable, directly or through other equations, naming that variable; when every such
+  variable is calibrated, the state starts at its initial value from their calibrated values. A variable used only in the initial value of a state that is
+  calibrated or set in params_to_change is not used, and runs. Before an `offline_pre_time`
+  warm-up whose first value is null, a python derivation's output is held at its derivation's
+  value (it was held at the CellML's value, or at 0 with none), and a variable with no value is
+  left unset, so the check above names it (#1146).
+- **casadi_integrator, BE_batched_c and CVODES_batched_c carry a segment shorter than `dt` into
+  the next one** (#1132), as CVODE_myokit now does (#1128). Such a segment was not integrated at all: the next
+  sub-experiment or experiment started from its start, so 0 to 1.0 s, 1.0 to 1.1 s, 1.1 to 1.4 s
+  at `dt` 0.25 gave `x' = -0.5 x` about 5 % high after it, with no warning. Its one output is
+  still its start; the CasADi AD graph carries its end too.
+- **CVODE_myokit carries a segment shorter than `dt` into the next one** (#1128). Such a segment
+  logs only its start, and the next sub-experiment or experiment started from that start, not
+  from where the integration ended: 0 to 1.0 s, 1.0 to 1.1 s, 1.1 to 1.4 s at `dt` 0.25 gave
+  `x' = -0.5 x` about 5 % high after the short segment, with no warning. The FSA sensitivities
+  carried across it now match the state too.
+- **A local sensitivity analysis keeps a row for every data_item** (#1121). Two items with the
+  same `item_name_for_plotting`, experiment and sub-experiment shared one row, and the second's
+  sensitivities replaced the first's in all three `local_sensitivity_*.csv` files. Such labels
+  now also name the operation (`x [exp 0, sub 0] [min]`), then, if that repeats too, the
+  `data_item_name`. Labels that were unique are unchanged. In `local_sensitivity_signed.csv` an
+  item with weight 0 that shares its label with a weighted one gets its operation, then `#k`, so
+  the weighted item keeps the Sobol label. **Laplace uncertainties change for such studies:** the
+  Fisher information matrix looks its rows up by these labels, so every item sharing one used the
+  last item's sensitivities; it now uses each item's own.
+- **`reset_and_clear` on the batched C solvers puts back the model's constants** (#1115). It put
+  back the states only, so a value set before it (by `set_param_vals` or a protocol's
+  `params_to_change`) stayed for the next run that did not set it, as #1096 fixed on Myokit and
+  libOpenCOR. A calibration was not affected; a sensitivity analysis or a sequence of protocols
+  that leaves a parameter out was.
 - **A unit that is not a CellML name is refused as such** (#1117). A unit in obs_data or a
   parameters file is read only as a CellML unit name (letters, digits and underscores; a ratio
   written with `_per_`). Before, a slash, `*`, a space, `.`, `-`, `%` or a non-ASCII letter was
@@ -92,6 +262,9 @@ next release; add to that section as you land a change.
   warning (and a derived series read the calibrated tau). A `CAInputError` now names both: keep
   the input, with the output derived from it, or the output alone. A modifier of the input
   counts as the input.
+- **A Sobol sensitivity step refuses the same setup** (#1088). It sampled tau and k together
+  and reported tau's indices as 0, with no warning, since the derivation set tau from k on
+  every run. It now stops with the same error before it writes its design.
 - **MCMC runs when a `frequency` item's `weight` or `phase_weight` is a list**, one per
   frequency (#1021). It stopped at its first likelihood evaluation with `ValueError: setting an
   array element with a sequence`. Each entry is now set to 1, and a 0 still leaves its frequency
@@ -107,12 +280,28 @@ next release; add to that section as you land a change.
   the second `modify_params_and_run_and_get_results` after `offline_pre_time`, started cold with
   no warning. It now keeps the warm-up, as the other solvers do. Protocol runs were not affected:
   they call `reset_states` first, which restored the warm-up.
+- **On `CVODE_myokit`, a trace set or ended after an offline warm-up keeps the warm-up** (#1100).
+  Every run after the first started from the model's initial values, with no warning, and
+  `has_offline_default_state()` gave False. Only scripts calling the helper directly were
+  affected: calibrations, Sobol and `ProtocolRunner` run the warm-up after setting the protocol.
 - **A workflow packed on Windows opens on every system** (CUFLynx #765). `pack_workflow` (and
   CUFLynx's workflow export) wrote the names in the packed `calibration_workflow.json` with `\`
   on Windows, as in `inputs\_target\chain_parameters.json`, so macOS and Linux could not find
   the files. A pack now names its files with `/` on every system. A pack made on Windows by
   0.9.3 or earlier still opens: a relative name with `\` that is not a file as written is
   read with `/`.
+- **A study written on Windows opens on every system** (#1102). A study manifest
+  (`*_cuflynx_study.json`) and its working dir's `inputs/index.json` named their files with
+  `\` on Windows. They now use `/` on every system. A study written on Windows by 0.9.3 or
+  earlier still opens elsewhere, and on Windows its stored inputs are reused, not copied again.
+  On other systems, pruning such a study keeps the inputs it names, a rerun updates its
+  entries rather than adding a second one, and its runs are listed and exported in full. A zip
+  exported on Windows holds the hash of each yaml it rewrote.
+- **A units name that is celsius in one library file and kelvin in another is refused again**
+  (#911). Since 0.9.0 (#908) the two were taken as one unit and the first definition kept, so a
+  temperature read by modules of both files was 273.15 off in one of them, with no message. Units
+  made from them, such as joule per celsius and joule per kelvin, are refused too: give both files
+  the same definition.
 
 ## 0.9.3 — 2026-12-26
 
