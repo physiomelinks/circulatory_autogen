@@ -80,6 +80,11 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- **A pipeline bundle with `model_type: aadc_python` runs.** Its `run_pipeline.py` generated the
+  Python model only for python and casadi_python, so AADC was given the CellML and every stage
+  stopped at the start with `'NoneType' object has no attribute 'loader'`. A python,
+  casadi_python or aadc_python model path that is not an existing `.py` file is now refused with
+  an error that names it (#1059).
 - **CasADi with one constant data_item plots its best fit and writes its error vectors** (#1058).
   Its best-fit constants came back as a scalar, so a calibration wrote no `percent_error_vec.npy`
   or `std_error_vec.npy`, and `plot_outputs` (and a pipeline bundle's script) stopped with
