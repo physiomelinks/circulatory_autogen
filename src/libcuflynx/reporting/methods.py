@@ -24,7 +24,8 @@ from libcuflynx.reporting import flowchart
 from libcuflynx.reporting.bibliography import cite, cited_keys, module_bib_files, read_bib, write_bib
 from libcuflynx.reporting.latex_names import escape
 from libcuflynx.utilities.parameter_names import LEVEL_SEPARATOR, PARAMETER_COMPONENTS
-from libcuflynx.utilities.parameters_file import model_parameter_rows, parameters_file_name
+from libcuflynx.utilities.parameters_file import (DERIVED, SET_BY_HAND, model_parameter_rows,
+                                                 parameters_file_name)
 from libcuflynx.reporting.model_latex import (format_number, format_units, module_sections,
                                               parameter_sources_section)
 from libcuflynx.reporting.variable_mapping import (default_mapping_path, load_model,
@@ -504,12 +505,14 @@ def _step_section(step, symbols, entries=()):
         given = step['fixed_from'] + ([step['result_from']] if step.get('result_from') else [])
         hand_set = step.get('hand_sources') or []
         if fixed:
+            how = {SET_BY_HAND: 'set by hand in', DERIVED: 'derived in'}
             values = ', '.join(f'{symbols["target"].model_name(_target_name(f, step))}'
                                f'$\\,=\\,${_number(f["value"])} '
-                               f'({"set by hand in" if f.get("origin") else "from"} '
+                               f'({how.get(f.get("origin"), "from")} '
                                f'{escape(f["from_step"])})'
                                for f in fixed)
-            lead = ('Values from earlier steps were fixed' if hand_set else
+            lead = ('Values from earlier steps were fixed'
+                    if hand_set or any(f.get('origin') == DERIVED for f in fixed) else
                     'The values calibrated in earlier steps were fixed')
             out.append(f'{lead}: {values}.')
         else:

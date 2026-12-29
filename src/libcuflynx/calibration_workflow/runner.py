@@ -555,6 +555,38 @@ def given_values(result):
     return result['calibrated'] + result.get('set', [])
 
 
+def passed_values(result, own_only=False):
+    '''The records of what a step's result gives a later step: the values its derivations gave at
+    its fit (origin ``derived``), :func:`given_values` and, unless ``own_only``, those it was
+    itself given as fixed.'''
+    return ([dict(r, origin=DERIVED_ORIGIN) for r in result.get('derived', [])]
+            + given_values(result) + ([] if own_only else result['fixed']))
+
+
+def is_derived(record):
+    '''Whether the record or row holds a value a derivation gave.'''
+    return record.get('origin') == DERIVED_ORIGIN
+
+
+def yields_to(new, old):
+    '''Whether ``new`` leaves ``old`` (a row of the same parameter, or None) in place: a derived
+    value never replaces one a step calibrated or set.'''
+    return old is not None and is_derived(new) and not is_derived(old)
+
+
+def in_effect(rows, generated, model_rows):
+    '''``rows`` (``{model name: row}``) without the derived ones that the model ``generated``
+    (``model_rows``: its parameters, by name) has no parameter for or derives again itself.'''
+    from libcuflynx.derivations.runtime import PythonDerivations, python_derivation_files
+    if not any(is_derived(row) for row in rows.values()):
+        return rows
+    files = python_derivation_files(generated['model_path'])
+    own = PythonDerivations(files[0]).outputs if files else ()
+    return {name: row for name, row in rows.items() if not is_derived(row)
+            or (name in model_rows and name not in own
+                and float(model_rows[name]['value']) == row['value'])}
+
+
 def _from_step_hint(step_id):
     '''How to run from a step, for a Python caller and for the command line.'''
     return f'wf.run(from_step={step_id!r}) in Python, --from-step {step_id} on the command line'
@@ -866,24 +898,25 @@ class _Run:
 
     def fixed_values(self, step, sources, own_only=False, subsets=None):
         '''``{model name in this step: row}`` from every step in ``sources``: its calibrated
-        values, those it set by hand and, unless ``own_only``, the values it was itself given
-        as fixed. A source in ``subsets`` (``{step id: its model names}``) gives only those of
-        its calibrated and set values. A value given by two steps is the later one's
-        (:meth:`later_value`).'''
+        values, those it set by hand, those its derivations gave at its fit and, unless
+        ``own_only``, the values it was itself given as fixed. A source in ``subsets``
+        (``{step id: its model names}``) gives only those of its calibrated and set values. A
+        value given by two steps is the later one's (:meth:`later_value`).'''
         subsets = subsets or {}
         values = {}
         for source in sources:
             result = self.require_current(source, step.id)
             vessel_of = self.resolved.map_between(source, step.id)
             left_out = []
-            records = given_values(result) + ([] if own_only else result['fixed'])
+            records = passed_values(result, own_only)
             if source in subsets:
                 records = [r for r in given_values(result)
                            if r['model_name'] in subsets[source]]
             for record in records:
                 vessel = vessel_of(record['module'])
                 if vessel is None:
-                    left_out.append(record['model_name'])
+                    if not is_derived(record):
+                        left_out.append(record['model_name'])
                     continue
                 name = naming.model_name(vessel, record['param'])
                 origin = record.get('from_step', source)
@@ -901,10 +934,15 @@ class _Run:
         return values
 
     def later_value(self, step, old, new):
-        '''Which of two rows giving ``step`` one parameter is used (``old`` may be None): that
+        '''Which of two rows giving ``step`` one parameter is used (``old`` may be None): a
+        calibrated or set value over a derived one; that
         of the step that takes from the other's step, directly or through other steps; else,
-        when one is a set step's, that of the later step in run order. Two different values
-        from other unrelated steps are a WorkflowError (resolve.given_twice).'''
+        when one is a set step's or both are derived, that of the later step in run order. Two
+        different values from other unrelated steps are a WorkflowError (resolve.given_twice).'''
+        if yields_to(new, old):
+            return old
+        if old is not None and yields_to(old, new):
+            return new
         if old is None or old['from_step'] == new['from_step']:
             return new
         first, second = old['from_step'], new['from_step']
@@ -915,7 +953,8 @@ class _Run:
             return new
         if second in self._ancestors[first]:
             return old
-        if 'set' not in (self.workflow.step(first).kind, self.workflow.step(second).kind) and \
+        if not is_derived(new) and \
+                'set' not in (self.workflow.step(first).kind, self.workflow.step(second).kind) and \
                 not np.isclose(old['value'], new['value'], rtol=1e-12, atol=0.0):
             raise WorkflowError(
                 f'step "{step.id}" is given two different values for "{new["model_name"]}": '
@@ -1048,7 +1087,9 @@ class _Run:
             fixed = {}
             for source in self.workflow.topological_order():
                 if source.id in step.fixed_from:
-                    fixed.update(self.fixed_values(step, [source.id], own_only=True))
+                    given = self.fixed_values(step, [source.id], own_only=True)
+                    fixed.update({n: row for n, row in given.items()
+                                  if not yields_to(row, fixed.get(n))})
         else:
             # a parameter the step calibrates itself is not fixed: the later calibration wins
             fixed = {n: row for n, row in
@@ -1067,7 +1108,8 @@ class _Run:
         if step.start_from:
             # its own parameters start at the values of start_from; they are not fixed
             start = {n: row for n, row in self.fixed_values(step, [step.start_from],
-                                                             own_only=True).items() if n in own}
+                                                             own_only=True).items()
+                     if n in own and not is_derived(row)}
         # A modifier entry's point is its theta, about the values its parameters have in the
         # step's model: where the source gives that theta, the parameters keep those values.
         thetas = {}
@@ -1127,11 +1169,12 @@ class _Run:
                 resolved, os.path.join(step_dir, 'model'), step.file_name,
                 under(resolved.base_rows, overrides), obs_data, self.resolved.library_inputs,
                 settings)
+        model_rows = {r['variable_name']: r
+                      for r in read_parameter_rows(generated['parameters_path'])}
+        fixed, point = in_effect(fixed, generated, model_rows), in_effect(point, generated, model_rows)
         self.emulator_points[step.id] = ({name: float(row['value'])
                                           for name, row in point.items()}
                                          if step.emulator_dir else {})
-        model_rows = {r['variable_name']: r
-                      for r in read_parameter_rows(generated['parameters_path'])}
         for name, row in {**fixed, **point}.items():
             if name not in model_rows:
                 raise WorkflowError(
@@ -3313,7 +3356,7 @@ def workflow_model(source, view, *, output_dir, work_dir, module_library_dirs=No
     overrides, fixed, calibrated, base_rows = {}, [], [], []
     if view == TARGET_VIEW:
         kind, model = 'target', workflow.target
-        latest = {}
+        latest, derived = {}, {}
         status = _steps_status(run)
         # only steps that give the target values: a sweep or a point step not run is not awaited
         for step in workflow.topological_order():
@@ -3324,6 +3367,10 @@ def workflow_model(source, view, *, output_dir, work_dir, module_library_dirs=No
                 continue
             for record in target_values(step, result) if result else []:
                 latest[record['target_model_name']] = (record, step.id)
+            for record in (result or {}).get('derived', []):
+                derived[record['target_model_name']] = (dict(record, origin=DERIVED_ORIGIN), step.id)
+        # as merge(): what the derivations gave, under every calibrated or set value
+        latest = {**derived, **latest}
         overrides = {rec['target_host_name']: (rec, sid) for rec, sid in latest.values()}
         calibrated = [{'model_name': name, 'value': rec['value'], 'units': rec.get('units', ''),
                        'from_step': sid, **_how_set(rec)}
@@ -3365,7 +3412,7 @@ def workflow_model(source, view, *, output_dir, work_dir, module_library_dirs=No
             if result is None:
                 continue
             vessel_of = resolved.map_between(source_id, step.id)
-            records = given_values(result) + result['fixed']
+            records = passed_values(result)
             if source_id in step.fixed_parameters:
                 records = [r for r in given_values(result)
                            if r['model_name'] in step.fixed_parameters[source_id]]
@@ -3375,13 +3422,17 @@ def workflow_model(source, view, *, output_dir, work_dir, module_library_dirs=No
                     continue
                 name = naming.model_name(vessel, record['param'])
                 origin = record.get('from_step', source_id)
-                overrides[naming.host_row_name(vessel, record['param'])] = (
-                    {'value': record['value'], 'units': record.get('units', '')}, origin)
+                derived = {'origin': DERIVED_ORIGIN} if is_derived(record) else {}
+                host_name = naming.host_row_name(vessel, record['param'])
+                if yields_to(record, overrides.get(host_name, (None,))[0]):
+                    continue
+                overrides[host_name] = ({'value': record['value'],
+                                         'units': record.get('units', ''), **derived}, origin)
                 if source_id == step.result_from and name in own:
                     continue
                 fixed = [f for f in fixed if f['model_name'] != name]
                 fixed.append({'model_name': name, 'value': record['value'],
-                              'units': record.get('units', ''), 'from_step': origin})
+                              'units': record.get('units', ''), 'from_step': origin, **derived})
         own_step = step
         if shared_fit is None:
             own_result = run.step_result(step.id)
@@ -3399,7 +3450,8 @@ def workflow_model(source, view, *, output_dir, work_dir, module_library_dirs=No
                                          (record, valued_by))
     rows = [{'variable_name': name, 'units': rec.get('units', ''),
              'value': repr(float(rec['value'])),
-             'data_reference': f'calibration workflow {workflow.name}, step {sid}'}
+             'data_reference': f'calibration workflow {workflow.name}, step {sid}',
+             **({'origin': DERIVED_ORIGIN} if is_derived(rec) else {})}
             for name, (rec, sid) in sorted(overrides.items())]
     # a shared fit part's view is a folder and a file name of its own, not one in its shared fit step's
     view_name = view.replace(SHARED_FIT_PART, '__')
@@ -3425,12 +3477,14 @@ def workflow_model(source, view, *, output_dir, work_dir, module_library_dirs=No
             model, view_dir, view_name, rows, library_inputs=library_inputs,
             model_type=settings.get('model_type', STEP_DEFAULTS['model_type']),
             solver=settings.get('solver'))
+    model_rows = {r['variable_name']: r for r in read_parameter_rows(generated['parameters_path'])}
+    fixed = list(in_effect({r['model_name']: r for r in fixed}, generated, model_rows).values())
+    calibrated = [dict(r, value=float(model_rows[r['model_name']]['value'])) if is_derived(r) else r
+                  for r in calibrated if not is_derived(r) or r['model_name'] in model_rows]
     if has_factors(obs_data):
         # resolved against the view's model, as a run resolves them against the step's
         resolved_obs = step_input_paths(view_dir, own_step)[0]
         os.makedirs(os.path.dirname(resolved_obs), exist_ok=True)
-        model_rows = {r['variable_name']: r
-                      for r in read_parameter_rows(generated['parameters_path'])}
         resolve_factors(obs_data, resolved_obs, model_rows,
                         {v['model_name']: v for v in fixed + calibrated}, {}, f'view "{view}"')
         obs_data = resolved_obs

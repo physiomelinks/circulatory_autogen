@@ -7,6 +7,14 @@ next release; add to that section as you land a change.
 
 ### Results that change
 
+- **A workflow passes a step's derived values on to later steps** (#957). `fixed_from` and
+  `result_from` gave a later step the calibrated and set values of a step, but not what its
+  derivations gave at its fit. A later step whose model does not derive those parameters itself
+  was fitted at the stored values, while the target took the derived ones, so the target was not
+  the model that was fitted. The derived values are now fixed in the later step's model too,
+  below any value a step calibrated or set. They are listed under `fixed` with origin `derived`,
+  and the target's view in CUFLynx has them as the target does. Rerun, from the later step, a
+  workflow with such a step.
 - **casadi_python's AD cost follows a protocol changed with `set_protocol_info`** after a cost
   was evaluated. An `offline_pre_time` added or removed, or new values under a protocol trace's
   name, left the AD cost and gradient on the graph built before, and a warm-up set after an AD
