@@ -11,6 +11,7 @@ import pytest
 
 from libcuflynx.scripts.script_generate_with_new_architecture import generate_with_new_architecture
 from libcuflynx.solver_wrappers import get_simulation_helper
+from libcuflynx.errors import CAInputError
 from libcuflynx.utilities.module_library import ModuleSources, collect_units
 
 from _module_library import module_sources
@@ -215,25 +216,59 @@ def test_a_unit_spelled_two_ways_as_different_units_or_unresolved_raises(tmp_pat
         collect_units([a, b])
 
 
-@pytest.mark.parametrize('kelvin, celsius', [
-    ('<unit units="kelvin"/>', '<unit units="celsius"/>'),
-    ('<unit units="joule"/><unit units="kelvin" exponent="-1"/>',
-     '<unit units="joule"/><unit units="celsius" exponent="-1"/>'),
+@pytest.mark.parametrize('celsius', [
+    '<unit units="celsius"/>',
+    '<unit units="celsius" prefix="milli"/>',
+    '<unit units="joule"/><unit units="celsius" exponent="-1"/>',
 ])
-def test_celsius_is_not_kelvin(tmp_path, kelvin, celsius):
-    """They differ by an offset, which a scale cannot express (#911)."""
-    a = _units_file(tmp_path / 'a_units.cellml', f'<units name="T">{celsius}</units>')
-    b = _units_file(tmp_path / 'b_units.cellml', f'<units name="T">{kelvin}</units>')
-    with pytest.raises(ValueError, match='units "T" is defined differently'):
+@pytest.mark.parametrize('other', ['<units name="T"><unit units="kelvin"/></units>', ''])
+def test_units_made_from_celsius_are_refused(tmp_path, celsius, other):
+    """CellML 2.0 has no celsius (#1196), and it is never taken as kelvin (#911)."""
+    a = _units_file(tmp_path / 'a_units.cellml', other)
+    b = _units_file(tmp_path / 'b_units.cellml', f'<units name="T">{celsius}</units>')
+    with pytest.raises(CAInputError, match=r'units "T" in .*b_units\.cellml uses celsius.*Use kelvin'):
         collect_units([a, b])
 
 
-def test_celsius_spelled_two_ways_is_one_unit(tmp_path):
-    first = '<units name="T"><unit units="celsius"/></units>'
-    a = _units_file(tmp_path / 'a_units.cellml', first)
-    b = _units_file(tmp_path / 'b_units.cellml', '<units name="degC"><unit units="celsius"/></units>',
-                    '<units name="T"><unit units="degC"/></units>')
-    assert dict(collect_units([a, b]))['T'] == first
+def test_a_file_may_define_its_own_celsius(tmp_path):
+    a = _units_file(tmp_path / 'a_units.cellml', '<units name="celsius"><unit units="kelvin"/></units>')
+    b = _units_file(tmp_path / 'b_units.cellml',
+                    '<units name="mC"><unit units="celsius" prefix="milli"/></units>')
+    assert [name for name, _ in collect_units([a, b])] == ['celsius', 'mC']
+
+
+def _decay_with_celsius(tmp_path, extra):
+    """The config of a decay model whose component also holds ``extra``, and its modules file."""
+    library_dir = str(tmp_path / 'library')
+    modules = os.path.join(_write_module(library_dir, 'decay', 'decay', 'decay_type'),
+                           'decay_modules.cellml')
+    with open(modules) as f:
+        text = f.read()
+    with open(modules, 'w') as f:
+        f.write(text.replace('</component>', f'{extra}</component>', 1))
+    _write_resources(str(tmp_path / 'resources'), 'lib_celsius', 'decay')
+    return _config(tmp_path, 'lib_celsius', library_dir), modules
+
+
+@pytest.mark.integration
+def test_a_module_variable_in_celsius_is_refused(tmp_path):
+    config, modules = _decay_with_celsius(
+        tmp_path, '<variable name="T" units="celsius" initial_value="1"/>')
+    with pytest.raises(CAInputError) as error:
+        generate_with_new_architecture(False, config)
+    assert f'component "decay_type" in {modules} uses celsius' in str(error.value)
+    assert 'Use kelvin' in str(error.value)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize('extra', [
+    '<!-- was units="celsius" -->',
+    '<units name="celsius"><unit units="kelvin"/></units>'
+    '<variable name="T" units="celsius" initial_value="2"/>',
+], ids=['in a comment', 'defined in the component'])
+def test_celsius_that_generates_is_not_refused(tmp_path, extra):
+    config, _ = _decay_with_celsius(tmp_path, extra)
+    assert generate_with_new_architecture(False, config)
 
 
 def test_missing_library_dir_raises(tmp_path):

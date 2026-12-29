@@ -292,8 +292,13 @@ next release; add to that section as you land a change.
 - **A units name that is celsius in one library file and kelvin in another is refused again**
   (#911). Since 0.9.0 (#908) the two were taken as one unit and the first definition kept, so a
   temperature read by modules of both files was 273.15 off in one of them, with no message. Units
-  made from them, such as joule per celsius and joule per kelvin, are refused too: give both files
-  the same definition.
+  made from them, such as joule per celsius and joule per kelvin, are refused too: use kelvin in
+  both files.
+- **A module library file that uses celsius is refused with a message naming the file** (#1196).
+  CellML 2.0 has no `celsius`, so a model with units made from it, or a module with a variable in
+  it, failed later with a missing-units error. Use kelvin and convert the values; they are not
+  converted for you, as the two differ by 273.15. A library or a component that defines its own
+  units named `celsius` still works.
 
 ## 0.9.3 — 2026-12-26
 
