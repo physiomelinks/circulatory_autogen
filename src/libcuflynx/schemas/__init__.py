@@ -48,6 +48,9 @@ PR and then a new pin, written by ``python -m libcuflynx.schemas.pin_physiome_sc
 * ``progress.schema.json`` -- ``progress.json``, an output: how far a running Sobol analysis,
   emulator training or profile likelihood is (``libcuflynx.utilities.progress``). Open: a phase
   may carry keys a reader does not know.
+* ``calibration_record.schema.json`` -- ``<p>_calibration.json`` beside a parameter set: the
+  date, libcuflynx version and sha256 of every input of the calibration workflow that wrote it
+  (``libcuflynx.calibration_workflow.default_set``), or physiome-modules' calibration summary.
 
 Every reader checks its file against its schema when it loads it
 (:mod:`libcuflynx.schemas.validation`), so a schema is the definition of its file's structure:
@@ -81,6 +84,7 @@ PYTHON_DERIVATIONS_SCHEMA = 'python_derivations.schema.json'
 PROVENANCE_GRAPH_SCHEMA = 'provenance_graph.schema.json'
 PROGRESS_SCHEMA = 'progress.schema.json'
 PDE_DEFINITION_SCHEMA = 'pde_definition.schema.json'
+CALIBRATION_RECORD_SCHEMA = 'calibration_record.schema.json'
 
 
 #: The directory of the pinned physiome_schemas copies, and the pin file in it.

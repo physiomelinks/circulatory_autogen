@@ -29,6 +29,9 @@ from libcuflynx.calibration_workflow.builder import (WorkflowBuilder, cellml_mod
                                                      external_model, fixed, library_module,
                                                      module_array, prior, scale_value,
                                                      selection, set_theta, set_value)
+from libcuflynx.calibration_workflow.default_set import (default_set_paths, default_set_stale,
+                                                         read_calibration_record,
+                                                         workflow_inputs, write_default_set)
 from libcuflynx.calibration_workflow.distributions import StoredDistribution
 from libcuflynx.calibration_workflow.generate import generate_model, generate_parameterisation
 from libcuflynx.calibration_workflow.pack import pack_workflow
@@ -50,9 +53,12 @@ __all__ = ['ALLOWED_SETTINGS', 'PRIOR_KINDS', 'WORKFLOW_FILE_NAME', 'CellMLModel
            'ModuleArray',
            'Selection', 'StoredDistribution', 'Target', 'UnsetParametersError', 'Workflow',
            'WorkflowBuilder', 'WorkflowError', 'WorkflowStepError',
-           'cellml_model', 'external_model', 'fixed', 'generate_model', 'generate_parameterisation',
+           'cellml_model', 'default_set_paths', 'default_set_stale', 'external_model', 'fixed',
+           'generate_model', 'generate_parameterisation',
            'library_module', 'load_workflow', 'load_workflow_run', 'module_array',
-           'pack_workflow', 'plan_workflow', 'prior', 'resolve_workflow', 'scale_value',
+           'pack_workflow', 'plan_workflow', 'prior', 'read_calibration_record',
+           'resolve_workflow', 'scale_value',
            'selection', 'set_theta', 'set_value',
            'run_calibration_workflow', 'TARGET_VIEW', 'workflow_model',
-           'workflow_status', 'write_calibrated_parameters_to']
+           'workflow_inputs', 'workflow_status', 'write_calibrated_parameters_to',
+           'write_default_set']
