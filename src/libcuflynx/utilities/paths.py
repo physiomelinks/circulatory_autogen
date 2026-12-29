@@ -188,15 +188,21 @@ def forward_slashes(relative, sep=os.sep):
     return relative.replace(sep, '/') if sep != '/' else relative
 
 
+def portable_name(relative, base_dir):
+    """A relative name read from a file, with ``/``. On Windows ``\\`` is a separator. Elsewhere
+    it is read as ``/`` only when the name as written is not found under ``base_dir``, as
+    ``\\`` is a legal character in a file name there (a name libcuflynx 0.9.3 or earlier wrote
+    on Windows)."""
+    relative = forward_slashes(relative, os.sep)
+    if '\\' in relative and not os.path.lexists(os.path.join(base_dir, relative)):
+        return relative.replace('\\', '/')
+    return relative
+
+
 def input_path(value, base_dir):
-    """A path an input file names, relative to ``base_dir`` unless absolute. A relative name
-    written on Windows with ``\\`` (a workflow packed by libcuflynx 0.9.3 or earlier) is read
-    with ``/`` when the name as written is not found, as ``\\`` is a legal character in a
-    file name elsewhere."""
+    """A path an input file names, relative to ``base_dir`` unless absolute; a relative name
+    written on Windows is read as :func:`portable_name` reads it."""
     path = os.path.expanduser(str(value).strip())
     if os.path.isabs(path):
         return path
-    found = os.path.normpath(os.path.join(base_dir, path))
-    if '\\' in path and not os.path.exists(found):
-        return os.path.normpath(os.path.join(base_dir, path.replace('\\', '/')))
-    return found
+    return os.path.normpath(os.path.join(base_dir, portable_name(path, base_dir)))
