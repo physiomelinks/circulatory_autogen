@@ -80,6 +80,14 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- **`WorkflowBuilder.write` writes through a symbolic link and never replaces a read-only file.**
+  It wrote a new file and renamed it over the old one, so a workflow file (or a step data file)
+  opened through a link became a plain copy while the file the link names kept the old content,
+  a read-only file was replaced by a writable one, and every file lost its permissions. It now
+  writes into the file the link names, keeps that file's permissions, and raises
+  `PermissionError` naming a read-only file it would change (one it leaves the same is not
+  touched). Every file a write would change (data, functions, workflow and the record of
+  them) is checked first, so a refused write leaves them all as they were. (CUFLynx #813)
 - **The best-fit figure of a solve_ivp calibration no longer stops with `x and y must have same
   first dimension`** when a sub-experiment's length is a whole number of steps that rounding puts
   just under it (0.29 s at `dt` 0.01): it counted 28 steps where solve_ivp takes 29. Each trace is
