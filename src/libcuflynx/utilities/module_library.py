@@ -548,8 +548,8 @@ _PREFIXES = {'yotta': 24, 'zetta': 21, 'exa': 18, 'peta': 15, 'tera': 12, 'giga'
              'kilo': 3, 'hecto': 2, 'deka': 1, 'deca': 1, 'deci': -1, 'centi': -2, 'milli': -3,
              'micro': -6, 'nano': -9, 'pico': -12, 'femto': -15, 'atto': -18, 'zepto': -21,
              'yocto': -24}
-# the SI base units, and celsius: it differs from kelvin by an offset, which a scale can't express
-_BASE = ('ampere', 'candela', 'celsius', 'kelvin', 'kilogram', 'metre', 'mole', 'second')
+# the SI base units
+_BASE = ('ampere', 'candela', 'kelvin', 'kilogram', 'metre', 'mole', 'second')
 
 
 def _si(scale=1.0, **exponents):
@@ -561,7 +561,7 @@ _BUILT_IN_UNITS = {
     'ampere': _si(ampere=1), 'candela': _si(candela=1), 'kelvin': _si(kelvin=1),
     'kilogram': _si(kilogram=1), 'metre': _si(metre=1), 'mole': _si(mole=1),
     'second': _si(second=1), 'dimensionless': _si(), 'radian': _si(), 'steradian': _si(),
-    'becquerel': _si(second=-1), 'hertz': _si(second=-1), 'celsius': _si(celsius=1),
+    'becquerel': _si(second=-1), 'hertz': _si(second=-1),
     'coulomb': _si(ampere=1, second=1),
     'farad': _si(metre=-2, kilogram=-1, second=4, ampere=2),
     'gram': _si(1e-3, kilogram=1), 'gray': _si(metre=2, second=-2),
@@ -621,6 +621,13 @@ def _same_unit(a, b):
             and abs(a[0] - b[0]) <= 1e-12 * max(abs(a[0]), abs(b[0])))
 
 
+def celsius_error(where):
+    '''The CAInputError for ``where`` using ``celsius``, which generated models can't hold.'''
+    return CAInputError(
+        f'{where} uses celsius, which CellML 2.0 does not have. Use kelvin, and convert the values: '
+        f'a temperature in celsius is 273.15 more in kelvin, so it is not converted for you.')
+
+
 def collect_units(units_files):
     '''
     Reads every <units> definition from ``units_files``, in order.
@@ -628,8 +635,9 @@ def collect_units(units_files):
     Returns a list of (name, raw_text_block). A unit defined in more than one file is kept
     once, as first defined, when the definitions are alike or resolve to the same unit (the
     same scale of the same SI base units, e.g. ``pico`` ``litre`` and a ``pL``); one defined
-    as different units, celsius and kelvin included, raises ValueError, since silently picking
-    one would change the model's numbers. Each definition's units are looked up first in its own file.
+    as different units raises ValueError, since silently picking one would change the model's
+    numbers. Each definition's units are looked up first in its own file. Units made from
+    ``celsius`` raise CAInputError, unless a file defines units of that name.
     '''
     seen = {}
     ordered = []
@@ -646,6 +654,8 @@ def collect_units(units_files):
         for match in _UNITS_BLOCK_RE.finditer(text):
             name, block = match.group(1), match.group(0)
             canonical = _canonical_units(block)
+            if 'celsius' not in merged and any(('units', 'celsius') in unit for unit in canonical[1]):
+                raise celsius_error(f'units "{name}" in {path}')
             if name in seen:
                 first_path, first_canonical, first_elements = seen[name]
                 if canonical != first_canonical and not _same_unit(

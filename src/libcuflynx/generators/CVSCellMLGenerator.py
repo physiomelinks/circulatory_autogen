@@ -12,7 +12,7 @@ import tempfile
 import warnings
 from libcuflynx.utilities.paths import default_resources_dir
 from libcuflynx.utilities.parameters_file import CALIBRATED
-from libcuflynx.utilities.module_library import (ModuleSources, ModuleShadowWarning, collect_units,
+from libcuflynx.utilities.module_library import (ModuleSources, ModuleShadowWarning, celsius_error, collect_units,
                                                  CELLML_1_1_NS)
 from libcuflynx.generators.naming import make_identifier
 from libcuflynx.generators.port_order import couples, neighbour_port_index
@@ -675,6 +675,9 @@ class CVS0DCellMLGenerator(object):
                     text = rf.read()
                 for component_type, chunk in self._component_chunks(text, module_file_path):
                     if (real_path, component_type) in used_components:
+                        if 'celsius' not in self.all_units and self._celsius_re.search(
+                                self._comment_re.sub('', chunk)):
+                            raise celsius_error(f'component "{component_type}" in {module_file_path}')
                         # Ids are left out: each instance imports the component, so the
                         # flattened model would repeat them (libCellML and Myokit refuse
                         # that), and this file does not declare the cmeta namespace.
@@ -686,6 +689,9 @@ class CVS0DCellMLGenerator(object):
 
     # a comment, or a component's start tag (its attributes in any order, over several lines)
     _component_tag_re = re.compile(r'<!--.*?-->|<component\b[^>]*>', re.DOTALL)
+    _comment_re = re.compile(r'<!--.*?-->', re.DOTALL)
+    # a variable's units or a number's cellml:units
+    _celsius_re = re.compile(r'''\bunits\s*=\s*["']celsius["']''')
     _name_attribute_re = re.compile(r'''\sname\s*=\s*(?:"([^"]*)"|'([^']*)')''')
 
     @classmethod
