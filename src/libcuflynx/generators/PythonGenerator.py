@@ -867,6 +867,7 @@ class PythonGenerator:
         if cellml_utils is not None:
             importer = cellml_utils.resolve_imports(model, os.path.dirname(self.cellml_path), False)
             flat_model = cellml_utils.flatten_model(model, importer)
+            cellml_utils.scale_state_starts(flat_model)
             return flat_model
 
         importer = lc.Importer()

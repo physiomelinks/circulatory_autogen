@@ -62,6 +62,10 @@ import hashlib
 import re
 import os
 
+# _init_chain_rule_targets: the constant reaches an initial value in a way the chain rule cannot
+# take, so it falls back to finite differences.
+_FD = object()
+
 
 def compile_simulation(*args, **kwargs):
     """``myokit.Simulation(*args, **kwargs)``, leaving the root logger as it found it.
@@ -670,6 +674,7 @@ class SimulationHelper(ExperimentTimeMixin):
 
             # Flatten the model to resolve all imports and connections
             flat_model = cellml.flatten_model(model, importer)
+            cellml.scale_state_starts(flat_model)
             self._last_flat_model = flat_model
 
             # Print the flattened model to string
@@ -790,9 +795,11 @@ class SimulationHelper(ExperimentTimeMixin):
                 f"  log_times passed to Myokit.run (aligned to sim time after reset+pre): "
                 f"length={pl.size}, min={float(pl.min())!r}, max={float(pl.max())!r}"
             )
-        lines.append(
-            f"  duration passed to Simulation.run(): {self.sim_time + 1e-12!r} (sim_time + eps)"
-        )
+        iv = getattr(self, "_last_integration_interval", None)
+        if iv is not None:
+            lines.append(
+                f"  duration passed to Simulation.run(): {iv[1] - iv[0]!r} (sim_time + eps)"
+            )
         if self.last_log is not None:
             time_key = None
             try:
@@ -922,6 +929,30 @@ class SimulationHelper(ExperimentTimeMixin):
             + f'. Give each an initial_value or an equation in the CellML, or {remedy}; Myokit '
             'would run it as 0.')
 
+    def unset_inputs_of(self, name, set_states=()):
+        """The variables with no value in the CellML (see variables_without_value) that the
+        model's value of ``name`` uses: ``name`` itself, unless it is used only in the initial
+        values of ``set_states`` (qnames of states given a value, so not started from it); for a
+        state, those its initial value reaches through the equations of the variables in it."""
+        qname = self._resolve_name(name)[1]
+        if qname in self._unset_inputs:
+            eq_users, init_users = self._unset_inputs[qname]
+            return [qname] if eq_users or set(init_users) - set(set_states) else []
+        if qname not in self.state_index:
+            return []
+        found, seen, todo = [], set(), [self.qname_to_var[qname].initial_value()]
+        while todo:
+            for ref in todo.pop().references():
+                var = ref.var()
+                if var.qname() in seen:
+                    continue
+                seen.add(var.qname())
+                if var.qname() in self._unset_inputs:
+                    found.append(var.qname())
+                elif not var.is_state() and var.rhs() is not None:
+                    todo.append(var.rhs())
+        return found
+
     def run(self):
         self._refuse_unset_inputs()
         try:
@@ -946,10 +977,8 @@ class SimulationHelper(ExperimentTimeMixin):
             log = self._make_log()
             # Use explicit log times so the end-point is included.
             start_time = self.simulation.time()
-            eps = self.dt * 1e-9 # run for eps after the end time to make sure the final requested log point is emitted.
-            # Logical output grid on the cumulative protocol timeline
-            logical_log_times = np.asarray(self.tSim, dtype=float) - float(self.pre_time)
-            if logical_log_times.size == 0:
+            n_log = np.asarray(self.tSim).size
+            if n_log == 0:
                 self._last_log_times_passed_to_myokit = None
                 raise RuntimeError(
                     "Cannot run Myokit simulation: no sampling instants (log_times is empty).\n"
@@ -958,15 +987,20 @@ class SimulationHelper(ExperimentTimeMixin):
                     + self._describe_myokit_log_configuration()
                 )
             # update_times() calls simulation.reset(), so Myokit's clock starts at t=0 for every
-            # segment. pre() advances to t==pre_time. Requested sampling instants must be
-            # shifted from cumulative protocol times to simulator-absolute times.
+            # segment and the warm-up advances it to pre_time. The sampling instants are built on
+            # that clock, not shifted from the cumulative protocol times in tSim: at a protocol
+            # time of 1e4 s a float step is ~2e-12 s, so the shift would leave the last instant
+            # past the end of the integration and Myokit would drop it (#1133).
             run_t0 = float(self.simulation.time())
-            log_times = logical_log_times + (run_t0 - float(logical_log_times.flat[0]))
+            log_times = run_t0 + np.linspace(0.0, float(self.sim_time), n_log)
+            # Run for eps past the end so the final instant is emitted: at least a few float
+            # steps of the end time, however small dt is.
+            eps = max(self.dt * 1e-9, 8 * float(np.spacing(log_times[-1])))
             self._last_log_times_passed_to_myokit = np.asarray(log_times, dtype=float).copy()
             duration = float(self.sim_time) + eps
             self._last_integration_interval = (run_t0, run_t0 + duration)
             run_out = self.simulation.run(
-                self.sim_time+eps,
+                duration,
                 log=log,
                 log_times=log_times,
             )
@@ -1037,7 +1071,13 @@ class SimulationHelper(ExperimentTimeMixin):
         # Traced inputs hold experiment 0's first value; set_protocol_info binds them.
         for name, value in first_traced_values(self.protocol_info).items():
             if value is None:  # null is the model's value
-                value = self.get_default_param_vals([name])[0]
+                runtime = getattr(self, 'python_derivations', None)
+                if runtime is not None and runtime.key(name) in runtime.outputs:
+                    value = runtime.values[runtime.key(name)]  # its derivation's value
+                elif self.unset_inputs_of(name):
+                    continue    # left unset: _refuse_unset_inputs names it
+                else:
+                    value = self.get_default_param_vals([name])[0]
             self._set_trace_protocol(self._resolve_name(name)[1], myokit.TimeSeriesProtocol(
                 [0.0, offline_pre_time], [value, value]))
         self._refuse_unset_inputs(offline_warm_up=True)
@@ -1520,12 +1560,18 @@ class SimulationHelper(ExperimentTimeMixin):
         # Myokit Simulation clones the model at construction time, so recreate it to
         # pick up the new bindings.
         self._recreate_simulation()
-        if warm is not None:  # an offline warm-up stays the start of every run (#1100)
-            self._offline_default_state = list(warm)
-            self.simulation.set_default_state(list(warm))
-            self.default_states = list(warm)
+        self._restore_offline_default_state(warm)
         self.simulation.set_state(current_state)
         self.simulation.set_time(current_time)
+
+    def _restore_offline_default_state(self, warm):
+        """After a Simulation rebuild, make *warm* (an offline warm-up's end state, or None)
+        the start of every run again, the next one included, as it was before the rebuild."""
+        if warm is not None:
+            self._offline_default_state = list(warm)
+            self.simulation.set_default_state(list(warm))
+            self.simulation.set_state(list(warm))
+            self.default_states = list(warm)
 
     def _set_trace_protocol(self, qname, protocol):
         """Drive traced input *qname* with *protocol*, through its own label."""
@@ -1615,11 +1661,12 @@ class SimulationHelper(ExperimentTimeMixin):
             # returned at every logged time, so it lines up with the logged series.
             try:
                 current_value = self.qname_to_var[qname].eval()
-            except Exception:
-                current_value = None
-            if current_value is not None:
-                n = len(self._get_log_time_series()) if self.last_log else 1
-                return np.full(max(n, 1), float(current_value))
+            except Exception as exc:
+                raise ValueError(
+                    f'variable {name} cannot be evaluated at the current parameter values: '
+                    f'{exc}') from exc
+            n = len(self._get_log_time_series()) if self.last_log else 1
+            return np.full(max(n, 1), float(current_value))
         raise ValueError(self._not_found('variable', name))
 
     def _not_found(self, what, name):
@@ -1678,6 +1725,7 @@ class SimulationHelper(ExperimentTimeMixin):
 
         cand_specs = []
         cand_names = []
+        forced_fd_names = []         # reach an initial value in a way the chain rule cannot take
         indep_state_qnames = set()
         chain_rule_map = {}          # param name -> [(state_qname, d(init_state)/d(param)), ...]
         chain_state_qnames = []      # extra init(state) independents needed by the chain rule
@@ -1691,10 +1739,12 @@ class SimulationHelper(ExperimentTimeMixin):
                 continue
             # A constant: use it directly unless it feeds a state initial value, in which case
             # route it through the chain rule.
-            targets = self._init_chain_rule_targets(qname, calib_qnames)
+            targets = self._init_chain_rule_targets(qname, calib_qnames, set(dep_qnames))
             if targets is None:
                 cand_specs.append(qname)
                 cand_names.append(name)
+            elif targets is _FD:
+                forced_fd_names.append(name)
             else:
                 chain_rule_map[name] = targets
                 for state_qname, _ in targets:
@@ -1708,6 +1758,7 @@ class SimulationHelper(ExperimentTimeMixin):
 
         eligible_specs, eligible_names, ineligible_names = self._classify_fsa_independents(
             dep_specs, cand_specs, cand_names)
+        ineligible_names = ineligible_names + forced_fd_names
 
         # The init(state) columns the chain rule needs, deduplicated against any state that is
         # already a direct independent (a directly-calibrated state reuses its own column).
@@ -1731,10 +1782,13 @@ class SimulationHelper(ExperimentTimeMixin):
         self._fsa_chain_rule_map = chain_rule_map
         self._fsa_enabled = True
 
-        # Rebuild the simulation with sensitivities and refresh derived maps/defaults.
+        # Rebuild the simulation with sensitivities and refresh derived maps/defaults; an
+        # offline warm-up stays the start of every run (#1108).
+        warm = self._offline_default_state
         self._recreate_simulation()
         self._build_variable_maps()
         self._init_defaults()
+        self._restore_offline_default_state(warm)
         # The multi-sub sensitivity carry in update_times() reads and writes Myokit's private
         # CVODES sensitivity matrix, `Simulation._s_state` (a list indexed
         # [independent][state]); Myokit exposes no public setter for it. Fail loudly here if it
@@ -1780,49 +1834,61 @@ class SimulationHelper(ExperimentTimeMixin):
                 ineligible_names.append(name)
         return eligible_specs, eligible_names, ineligible_names
 
-    def _init_chain_rule_targets(self, const_qname, calib_qnames):
-        """Chain-rule targets for a constant that feeds state initial-value expressions.
+    def _init_chain_rule_targets(self, const_qname, calib_qnames, dep_qnames):
+        """How the FSA differentiates a constant that may reach state initial values.
 
-        Returns ``[(state_qname, d(init_state)/d(const)), ...]`` if the constant ``const_qname``
-        can be differentiated through state initial values instead of being a direct CVODES
-        independent, or ``None`` if it should be handled the usual way (direct independent, or
-        FD fallback if Myokit then refuses it).
-
-        Chain-rule handling is used only when it is *exact*:
-          * the constant appears in at least one state's initial-value expression, and
-          * it does not appear in any dynamic equation (``refs_by()`` is empty) -- otherwise the
-            gradient has a component through the dynamics that ``init(state)`` sensitivities do
-            not capture, so we must keep the full-cost FD, and
-          * every ``d(init_state)/d(const)`` is a compile-time constant, i.e. its expression does
-            not reference another calibration parameter (if it did, the factor would vary with
-            those params and a value captured now would go stale between gradient evaluations).
-        Any expression Myokit cannot differentiate/evaluate here drops the constant back to the
-        normal path rather than risk a wrong number.
+        Returns ``None`` when ``const_qname`` reaches no state's initial value, at any depth: it is
+        a direct CVODES independent (or falls back to finite differences if Myokit refuses it).
+        Returns ``[(state_qname, d(init_state)/d(const)), ...]`` when the chain rule
+        d(obs)/d(const) = sum_s d(obs)/d(init s) * d(init s)/d(const) is exact: the constant
+        reaches initial values, directly or through equations, and neither the dynamics nor a
+        dependent uses it (no state or dependent among the variables whose equations reach it).
+        A state that is itself calibrated is set directly, so its initial value is not used:
+        its factor is 0. Returns ``_FD`` when the constant reaches an initial value but the
+        chain rule cannot take it (also used in the dynamics or by a dependent, a factor that
+        depends on any constant, which a protocol, a derivation or the calibration can change
+        between runs, or an expression Myokit cannot differentiate):
+        Myokit would accept it as an independent and silently drop the initial-value term, so
+        it falls back to finite differences.
         """
         try:
             const_var = self.model.get(const_qname)
         except Exception:
             return None
-        # Used in the dynamics as well as an initial value -> chain rule would be incomplete.
-        if list(const_var.refs_by()):
-            return None
         const_name = myokit.Name(const_var)
+        literals = [v for v in self.model.variables(deep=True) if v.is_literal()]
+        literals += [self.model.get(q) for q in calib_qnames]
         targets = []
-        for state in self.model.states():
-            init_expr = state.initial_value()
-            if init_expr is None:
-                continue
-            if not any(ref.var().qname() == const_qname for ref in init_expr.references()):
-                continue
-            try:
-                deriv = init_expr.diff(const_name)
-                # A derivative that depends on another calibration param is not a fixed factor.
-                if any(ref.var().qname() in calib_qnames for ref in deriv.references()):
-                    return None
+        try:
+            for state in self.model.states():
+                init_expr = state.initial_value()
+                if init_expr is None:
+                    continue
+                # every variable but the constants replaced by its equation
+                expanded = init_expr.clone(expand=True, retain=literals)
+                if not any(ref.var().qname() == const_qname for ref in expanded.references()):
+                    continue
+                if state.qname() in calib_qnames:
+                    targets.append((state.qname(), 0.0))
+                    continue
+                deriv = expanded.diff(const_name)
+                # The factor is evaluated once: one that names a constant would go stale.
+                if deriv.references():
+                    return _FD
                 targets.append((state.qname(), float(deriv.eval())))
-            except Exception:
-                return None
-        return targets or None
+        except Exception:
+            return _FD
+        if not targets:
+            return None
+        users, todo = set(), [const_var]
+        while todo:
+            for user in todo.pop().refs_by():
+                if user.qname() not in users:
+                    users.add(user.qname())
+                    todo.append(user)
+        if any(self.model.get(u).is_state() for u in users) or users & dep_qnames:
+            return _FD
+        return targets
 
     def get_fsa_ineligible_params(self):
         """Framework names of AD params that fall back to finite differences (or None)."""

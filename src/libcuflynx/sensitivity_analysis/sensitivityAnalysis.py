@@ -420,6 +420,23 @@ class SensitivityAnalysis():
         param_names = param_entry_labels(engine.param_id_info)
         first_member_names = [n[0] if isinstance(n, list) else n
                               for n in engine.param_id_info["param_names"]]
+        # The nominal is the model's value at each first member (every member of a group gets
+        # it) and at every target of a modifier (its baselines): one with no value in the
+        # CellML would be analysed at 0.
+        unset_inputs_of = getattr(engine.sim_helper, 'unset_inputs_of', None)
+        if unset_inputs_of is not None:
+            checked = list(first_member_names)
+            for mod in engine.param_id_info.get("modifiers") or []:
+                checked += mod["targets"]
+            without_value = {n: unset_inputs_of(n) for n in dict.fromkeys(checked)}
+            without_value = {n: u for n, u in without_value.items() if u}
+            if without_value:
+                raise CAInputError(
+                    'local sensitivity is taken at the model\'s parameter values, and these have '
+                    'no value in the CellML (no initial_value and no equation): '
+                    + '; '.join(f'{n} (uses {", ".join(q.replace(".", "/") for q in u)})' for n, u in without_value.items())
+                    + '. Give each an initial_value in the CellML, or use the sobol method, '
+                    'which samples between the bounds.')
         nominal = engine.sim_helper.get_init_param_vals(first_member_names)
         nominal = np.asarray(
             [float(v[0]) if isinstance(v, (list, tuple, np.ndarray)) else float(v)
@@ -575,13 +592,17 @@ class SensitivityAnalysis():
         from libcuflynx.param_id import prediction_features
         if self._prediction_engine is None:
             segments = prediction_features.feature_segments(info, indices, engine.protocol_info)
-            raw = self._obs_data_dict['prediction_items']
+            obs_data = self._obs_data_dict
+            if obs_data is None:  # the engine read the file the config names
+                with open(self._inp_data_dict['param_id_obs_path'], encoding='utf-8-sig') as rf:
+                    obs_data = json.load(rf)
+            raw = obs_data['prediction_items']
             items = [dict({k: v for k, v in raw[i].items() if k != 'obs_dt'},
                           experiment_idx=exp, subexperiment_idx=sub, data_type='constant',
                           value=0.0, std=1.0, weight=1.0)
                      for i, (exp, sub) in zip(indices, segments)]
             self._prediction_engine = self._new_local_engine(
-                dict(self._obs_data_dict, data_items=items, prediction_items=[]))
+                dict(obs_data, data_items=items, prediction_items=[]))
         view = self._prediction_engine.param_id
         try:
             sens = view.get_observable_sensitivities(nominal, gradient_method=method)
