@@ -284,6 +284,65 @@ def test_params_to_change_moves_the_states_only_at_the_start_of_an_experiment(tm
     assert _cost(engine, 3.0) < 1e-8
 
 
+# x and w start at 2, so x0 enters only w's rate and can be calibrated with a warm-up
+_RATE_ONLY = _SHARED.replace('initial_value="x0"', 'initial_value="2"')
+
+
+def _set_protocol(engine, **changes):
+    with contextlib.redirect_stdout(io.StringIO()):
+        engine.param_id.set_protocol_info({**engine.param_id.protocol_info, **changes})
+
+
+def _evaluate(engine, what, x0):
+    """``run``: get_cost_from_params; ``ad``: CasADi's graph cost; ``gradient``: its gradient."""
+    pid, x = engine.param_id, np.array([x0])
+    call = {"run": pid.get_cost_from_params, "ad": pid.get_cost, "gradient": pid.get_gradient}
+    with contextlib.redirect_stdout(io.StringIO()):
+        return float(np.ravel(call[what](x))[0])
+
+
+def _assert_same_costs(used, new, x0=3.0):
+    """AD cost, gradient and run cost of an engine used before are a new engine's."""
+    for what in ("ad", "gradient", "run"):
+        assert _evaluate(used, what, x0) == pytest.approx(_evaluate(new, what, x0), rel=1e-8), what
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("before", ["run", "ad", "gradient"])
+def test_a_warm_up_set_on_a_used_engine_gives_a_new_engines_costs(tmp_path, monkeypatch, before):
+    """A warm-up added with set_protocol_info after an evaluation at another x0, with k set by
+    params_to_change, then taken away again, gives the costs of an engine built that way."""
+    monkeypatch.setattr(sys.modules[__name__], "_SHARED", _RATE_ONLY)
+    case = dict(values=_means(5.0), params_to_change={"tank/k": [[1.5, 0.5]]}, do_ad=True)
+    used = _engine(tmp_path / "used", "casadi_integrator", **case)
+    _evaluate(used, before, 7.0)
+    _set_protocol(used, offline_pre_time=1.0)
+    warm = _engine(tmp_path / "warm", "casadi_integrator", offline_pre_time=1.0, **case)
+    assert _evaluate(warm, "run", 3.0) != pytest.approx(_evaluate(used, "run", 7.0), rel=1e-3)
+    _assert_same_costs(used, warm)
+    _set_protocol(used, offline_pre_time=None)
+    _assert_same_costs(used, _engine(tmp_path / "cold", "casadi_integrator", **case))
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("offline_pre_time", [None, 1.0])
+def test_the_ad_graph_follows_new_values_of_a_protocol_trace(
+        tmp_path, monkeypatch, offline_pre_time):
+    """set_protocol_info with other values under the same trace name gives a new engine's costs."""
+    monkeypatch.setattr(sys.modules[__name__], "_SHARED", _RATE_ONLY)
+
+    def traced(path, values):
+        engine = _engine(path, "casadi_integrator", _means(5.0), do_ad=True)
+        _set_protocol(engine, offline_pre_time=offline_pre_time,
+                      params_to_change={"tank/k": [["k_trace", "k_trace"]]},
+                      protocol_traces={"k_trace": {"t": [0.0, 2.0], "values": values}})
+        return engine
+    used = traced(tmp_path / "used", [1.0, 3.0])
+    _evaluate(used, "gradient", 3.0)
+    _set_protocol(used, protocol_traces={"k_trace": {"t": [0.0, 2.0], "values": [2.0, 9.0]}})
+    _assert_same_costs(used, traced(tmp_path / "new", [2.0, 9.0]))
+
+
 @pytest.mark.integration
 @pytest.mark.parametrize("offline_pre_time", [0.0, 1.0])
 @pytest.mark.parametrize("keys", [
@@ -505,3 +564,35 @@ def test_helpers_without_a_model_refuse_by_name_only(module):
     assert params_that_set_initial_states(info, object.__new__(helper_cls)) == {"tank/x_init": [
         "tank/x_init is taken as a start from its name (it ends in _init); no state it starts "
         "could be read from this model"]}
+@pytest.mark.unit
+@pytest.mark.parametrize("backend", ["casadi_python", "python", "CVODE_myokit", "aadc_python"])
+def test_an_offline_warm_up_runs_at_a_value_set_on_the_helper(tmp_path, backend):
+    """k = 2 set with set_param_vals, then a 0.5 s warm-up and a 0.1 s run: x = 2 exp(-2 * 0.6),
+    not the model file's k = 0.5."""
+    helper = _helper(tmp_path, backend)
+    with contextlib.redirect_stdout(io.StringIO()):
+        helper.set_param_vals(["m/k"], [2.0])
+        helper.run_offline_pre_and_set_default_state(0.5)
+        helper.update_times(0.01, 0.0, 0.1, 0.0)
+        assert helper.run()
+    x = np.ravel(helper.get_results(["m/x"])[0][0])
+    assert x[-1] == pytest.approx(2.0 * np.exp(-1.2), rel=1e-3)   # RK45 at its default tolerances
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("do_ad", [False, True])
+def test_a_warm_up_set_by_set_protocol_info_runs_at_a_value_set_on_the_helper(
+        tmp_path, monkeypatch, do_ad):
+    """k = 2 set on the solver helper, then a warm-up added with set_protocol_info: CasADi's cost
+    is solve_ivp's, after an AD cost and gradient too."""
+    monkeypatch.setattr(sys.modules[__name__], "_SHARED", _RATE_ONLY)
+
+    def costs(solver):
+        engine = _engine(tmp_path / solver, solver, _means(5.0), do_ad=do_ad and solver != "solve_ivp")
+        if do_ad and solver != "solve_ivp":
+            _evaluate(engine, "ad", 7.0)
+            _evaluate(engine, "gradient", 7.0)
+        engine.param_id.sim_helper.set_param_vals(["tank/k"], [2.0])
+        _set_protocol(engine, offline_pre_time=1.0)
+        return _evaluate(engine, "run", 3.0)
+    assert costs("casadi_integrator") == pytest.approx(costs("solve_ivp"), rel=1e-6)

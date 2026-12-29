@@ -12,13 +12,26 @@ next release; add to that section as you land a change.
   again.** Setting any parameter put those states back to their cold start, so the cost and best fit
   were wrong. They now start from the warm-up's end, as on `CVODE_myokit`. On AADC, setting a
   constant that starts a state directly had the same effect on that state (#968).
-- `offline_pre_time` now refuses to calibrate any constant that only sets where states start,
-  whatever its name; before, only a name ending in `_init` was refused, and any other was fitted
-  with no effect on the cost. A constant that also enters a rate is still accepted, and so is one
-  that `params_to_change` lists as `null` in an experiment's first sub-experiment, which starts
-  the state at the calibrated value. The refusal names, for each such constant, every state it
-  starts and the equations of that start (`tank/b starts tank/x: tank/x(0) = tank/x0, tank/x0 =
-  2*tank/b`). `CVODE_libopencor`, emulators and external models still go by the name (#968).
+- `offline_pre_time` now refuses to calibrate any constant that affects where a state starts,
+  whatever its name, also when a rate reads it too, when `params_to_change` lists it as `null`, in
+  a group or modifier entry, and when a python derivation sets the start from it. The warm-up runs
+  once, at the model file's values, so the start did not follow the calibrated value and the cost
+  and gradient were wrong with no warning; before, only a state or a name ending in `_init` was
+  refused. The refusal names every state the constant starts and the equations of that start
+  (`tank/b starts tank/x: tank/x(0) = tank/x0, tank/x0 = 2*tank/b`). Add the warm-up's time to
+  `pre_times` instead, or calibrate a constant that starts no state. `CVODE_libopencor`, emulators
+  and external models still go by the name (#968).
+- After an `offline_pre_time` warm-up, a constant that is not calibrated and that
+  `params_to_change` sets, or lists as `null`, restarts the states computed from it cold, from that
+  value (`null`: the model file's), in that experiment; the other states keep the warm-up's end.
+  `CVODE_libopencor` starts them all at the warm-up's end (#968, #1170).
+- **casadi_python's AD cost follows a protocol changed with `set_protocol_info`** after a cost
+  was evaluated. An `offline_pre_time` added or removed, or new values under a protocol trace's
+  name, left the AD cost and gradient on the graph built before, and a warm-up set after an AD
+  evaluation ran at the values that evaluation left (the calibrated values and the last
+  experiment's params_to_change values), not at the model file's. Both were wrong with no
+  warning. Calibrations and CUFLynx, which build a new engine per step, were not affected; a
+  script that reused an engine and changed its protocol was (#1169).
 - **A state started from a variable in other units starts from the converted value** on
   casadi_python, solve_ivp, AADC, BE_batched_c and CVODES_batched_c, and on CVODE_myokit when
   the variable is used only as that start: `x` in mm with `initial_value="L0"`, where `L0` maps
@@ -150,6 +163,11 @@ next release; add to that section as you land a change.
   warm-up whose first value is null, a python derivation's output is held at its derivation's
   value (it was held at the CellML's value, or at 0 with none), and a variable with no value is
   left unset, so the check above names it (#1146).
+- **casadi_integrator, BE_batched_c and CVODES_batched_c carry a segment shorter than `dt` into
+  the next one** (#1132), as CVODE_myokit now does (#1128). Such a segment was not integrated at all: the next
+  sub-experiment or experiment started from its start, so 0 to 1.0 s, 1.0 to 1.1 s, 1.1 to 1.4 s
+  at `dt` 0.25 gave `x' = -0.5 x` about 5 % high after it, with no warning. Its one output is
+  still its start; the CasADi AD graph carries its end too.
 - **CVODE_myokit carries a segment shorter than `dt` into the next one** (#1128). Such a segment
   logs only its start, and the next sub-experiment or experiment started from that start, not
   from where the integration ended: 0 to 1.0 s, 1.0 to 1.1 s, 1.1 to 1.4 s at `dt` 0.25 gave

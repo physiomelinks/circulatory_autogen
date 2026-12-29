@@ -42,6 +42,28 @@ def test_after_an_offline_warm_up(tmp_path, backend):
     assert python == pytest.approx(coupled, rel=1e-5)
 
 
+@pytest.mark.integration
+@pytest.mark.parametrize('backend', BACKENDS)
+def test_a_warm_up_refuses_an_input_of_a_derivation_that_sets_a_start(
+        tmp_path, request, monkeypatch, backend):
+    """drv/k is in no start of the model, but the derivation sets cell/x_init from it (#968)."""
+    if backend == 'aadc':
+        request.getfixturevalue('aadc_licensed')
+
+    def sets_x_init(*args, **kwargs):
+        path = toy_model(*args, **kwargs)
+        for file in tmp_path.glob('**/*_python_derivations.json'):
+            file.write_text(file.read_text().replace('cell/tau', 'cell/x_init'))
+        return path
+
+    monkeypatch.setattr('derivation_toy.toy_model', sets_x_init)
+    with pytest.raises(ValueError, match=r"(?s)offline_pre_time can't be used.*drv/k sets "
+                                         r"cell/x_init by a python derivation, which starts "
+                                         r"cell/x: cell/x\(0\) = cell/x_init"):
+        toy_param_id(tmp_path, backend, False, ['drv/k'], offline_pre_time=1.0)
+    toy_param_id(tmp_path / 'cold', backend, False, ['drv/k'])
+
+
 def _skip_unless_built(backend):
     if backend in BATCHED and shutil.which('cmake') is None:
         pytest.skip('cmake not found, which the batched C solvers need')
