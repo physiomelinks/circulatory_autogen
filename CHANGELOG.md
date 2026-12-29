@@ -7,6 +7,13 @@ next release; add to that section as you land a change.
 
 ### Results that change
 
+- **casadi_python's AD cost follows a protocol changed with `set_protocol_info`** after a cost
+  was evaluated. An `offline_pre_time` added or removed, or new values under a protocol trace's
+  name, left the AD cost and gradient on the graph built before, and a warm-up set after an AD
+  evaluation ran at the values that evaluation left (the calibrated values and the last
+  experiment's params_to_change values), not at the model file's. Both were wrong with no
+  warning. Calibrations and CUFLynx, which build a new engine per step, were not affected; a
+  script that reused an engine and changed its protocol was (#1169).
 - **A state started from a variable in other units starts from the converted value** on
   casadi_python, solve_ivp, AADC, BE_batched_c and CVODES_batched_c, and on CVODE_myokit when
   the variable is used only as that start: `x` in mm with `initial_value="L0"`, where `L0` maps
