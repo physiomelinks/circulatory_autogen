@@ -63,6 +63,7 @@ from libcuflynx.errors import CAInputError
 from libcuflynx.calibration_workflow import figures, naming, overwrites, sweep as sweep_runs
 from libcuflynx.parsers.PrimitiveParsers import DEFAULT_DO_AD, DEFAULT_MODEL_TYPE
 from libcuflynx.utilities import cuflynx_study
+from libcuflynx.utilities import run_folders
 from libcuflynx.calibration_workflow.distributions import (DISTRIBUTION_DIR,
                                                            StoredDistribution,
                                                            parameters_from_info)
@@ -656,6 +657,26 @@ class _Run:
         step, _, part = step_id.partition(PART_SEP)
         return os.path.join(self.output_dir, step, *(('parts', part) if part else ()))
 
+    def fresh_step_dir(self, step_id, *sub):
+        '''Make the directory of step ``step_id`` empty, deleting this output directory's
+        earlier one, and return it; with ``sub``, make that folder below it too. Stops with
+        nothing changed when something no run made is in the way (:mod:`run_folders`).'''
+        top = os.path.join(self.output_dir, step_id.partition(PART_SEP)[0])
+        path = self.step_dir(step_id)
+        for folder, old_sign in ((top, run_folders.step_made_by_old_run),
+                                 (path, lambda _: True)):
+            # below a folder a run made, only a link or a file is in the way
+            reason = run_folders.why_not_cleared(folder, old_sign)
+            if reason:
+                raise WorkflowError(run_folders.refusal(folder, f'step "{step_id}"', reason))
+        if path != top and not os.path.isdir(top):
+            os.makedirs(top)
+            run_folders.mark(top)
+        run_folders.fresh(path, lambda _: True)
+        if sub:
+            os.makedirs(os.path.join(path, *sub))
+        return path
+
     def obs_data_read(self, step):
         '''The obs_data a step reads: its own, or the copy written into its directory.'''
         resolved = self.resolved.steps[step.id]
@@ -1071,9 +1092,7 @@ class _Run:
         if clash:
             raise WorkflowError(f'step "{step.id}" is given priors for {clash}, which it is '
                                 f'also given as fixed values.')
-        if os.path.isdir(step_dir):
-            shutil.rmtree(step_dir)
-        os.makedirs(step_dir)
+        self.fresh_step_dir(step.id)
         obs_data = resolved.obs_data_path
         if resolved.renames_inputs:
             obs_data, params_for_id = write_step_inputs(
@@ -1478,9 +1497,7 @@ class _Run:
                 source = self.require_current(step.sensitivity_from, step.id)
                 what = f'reducing "{step.sensitivity_from}"'
             step_dir = self.step_dir(step.id)
-            if os.path.isdir(step_dir):
-                shutil.rmtree(step_dir)
-            os.makedirs(step_dir)
+            self.fresh_step_dir(step.id)
             out = reduced_params_for_id_path(self.output_dir, step.id)
             try:
                 selected = reduction.reduce(source['sensitivity_dir'],
@@ -1673,9 +1690,7 @@ class _Run:
         out_dir = os.path.join(step_dir, UQ_DIR)
 
         def read():
-            if os.path.isdir(step_dir):
-                shutil.rmtree(step_dir)
-            os.makedirs(out_dir)
+            self.fresh_step_dir(step.id, UQ_DIR)
             return self.require_current(shared_fit.id, step.id)
 
         fit = self.on_root(read)
@@ -1768,9 +1783,7 @@ class _Run:
         '''The records of a set step's entries, in the shape of a calibrated value.'''
         resolved = self.resolved.steps[step.id]
         step_dir = self.step_dir(step.id)
-        if os.path.isdir(step_dir):
-            shutil.rmtree(step_dir)
-        os.makedirs(step_dir)
+        self.fresh_step_dir(step.id)
         from_steps, target = {}, None
         records = []
         for entry, parameter in zip(step.set_values, resolved.parameters):
@@ -1813,9 +1826,7 @@ class _Run:
         of a calibrated value named as the target names it, with ``combined_from`` (the inputs
         that gave the parameter) and, for ``best_fit``, ``chosen_from``.'''
         step_dir = self.step_dir(step.id)
-        if os.path.isdir(step_dir):
-            shutil.rmtree(step_dir)
-        os.makedirs(step_dir)
+        self.fresh_step_dir(step.id)
         method = step.combine['method']
         given = {}      # {target model name: [(input id, record)]}
         results = {}
@@ -1871,9 +1882,7 @@ class _Run:
         in ``<step>/parts/<part>`` as a calibration step's is (``_prepare``). Returns one record per
         part: ``{generated, params_for_id_used, fixed, protocol_factors}``.'''
         step_dir = self.step_dir(step.id)
-        if os.path.isdir(step_dir):
-            shutil.rmtree(step_dir)
-        os.makedirs(os.path.join(step_dir, 'param_id'))
+        self.fresh_step_dir(step.id, 'param_id')
         records = []
         for part in step.parts:
             generated, params_for_id, _, fixed, _ = self._prepare(
@@ -2070,9 +2079,7 @@ class _Run:
             for source in step.depends_on:
                 self.require_current(source, step.id)
             step_dir = self.step_dir(step.id)
-            if os.path.isdir(step_dir):
-                shutil.rmtree(step_dir)
-            os.makedirs(step_dir)
+            self.fresh_step_dir(step.id)
             out_dir = os.path.join(step_dir, figures.FIGURE_DIR)
             try:
                 paths = figures.run_figure(self.output_dir, step, out_dir)
@@ -2321,8 +2328,10 @@ class _Run:
                                             f'step {r["from_step"]}', **_how_set(r)}
                          for r in workflow_result['merged_parameters']]
             target_dir = os.path.join(self.output_dir, TARGET_DIR)
-            if os.path.isdir(target_dir):
-                shutil.rmtree(target_dir)
+            reason = run_folders.fresh(target_dir, run_folders.target_made_by_old_run)
+            if reason:
+                raise WorkflowError(run_folders.refusal(target_dir, 'the target model', reason,
+                                                        TARGET_INSTEAD))
             generated = generate_model(
                 self.workflow.target, os.path.join(target_dir, 'model'), TARGET_PREFIX, overrides,
                 library_inputs=self.resolved.library_inputs,
@@ -2656,7 +2665,32 @@ def _write_params_for_id_with_priors(source_path, out_path, priors, step_id, mod
 # the public entry points
 # --------------------------------------------------------------------------------------------
 
-def plan_workflow(source, module_library_dirs=None):
+#: What a run refused the target model's folder can do instead.
+TARGET_INSTEAD = 'Run into another output directory.'
+
+
+def _folders_in_the_way(workflow, output_dir, steps=None):
+    """The folders of ``output_dir`` a run of ``workflow`` would clear but may not, because no
+    run made them (:mod:`run_folders`): the folders of ``steps`` (default every step) and the
+    target model's, which every run makes again, as ``{folder, step, message}`` (``step`` None
+    for the target), ``message`` what the run stops with."""
+    found, seen = [], set()
+    folders = [(s.id.partition(PART_SEP)[0], run_folders.step_made_by_old_run)
+               for s in (workflow.topological_order() if steps is None else steps)]
+    for name, old_sign in folders + [(TARGET_DIR, run_folders.target_made_by_old_run)]:
+        path = os.path.join(output_dir, name)
+        reason = None if name in seen else run_folders.why_not_cleared(path, old_sign)
+        seen.add(name)
+        if reason:
+            target = name == TARGET_DIR
+            found.append({'folder': path, 'step': None if target else name,
+                          'message': run_folders.refusal(path, 'the target model', reason,
+                                                         TARGET_INSTEAD) if target
+                          else run_folders.refusal(path, f'step "{name}"', reason)})
+    return found
+
+
+def plan_workflow(source, module_library_dirs=None, output_dir=None):
     '''What running the workflow would do, without running anything: the order, each step's
     files, where its values land in the target, and what it is given by earlier steps.
     ``target_overlap`` is the message a run of every step would refuse the workflow with when
@@ -2664,9 +2698,16 @@ def plan_workflow(source, module_library_dirs=None):
     here), else None. A step's ``overwritten_by`` lists the parameters it gives that a later
     step replaces (``overwrites.overwrites``); ``value_differences`` the parameters two steps
     on one serial path use with different values (``overwrites.value_differences``, also a
-    UserWarning here).'''
+    UserWarning here). ``folders_in_the_way`` lists the folders of ``output_dir`` a run would
+    have to clear but may not, as :func:`_folders_in_the_way` (each also a UserWarning here);
+    a run stops on them before it writes anything. Without ``output_dir`` nothing is checked
+    and the list is empty, as the run may go anywhere.'''
     workflow = source if hasattr(source, 'steps') else load_workflow(source, module_library_dirs)
     resolved = resolve_workflow(workflow)
+    in_the_way = _folders_in_the_way(workflow, os.path.abspath(output_dir)) \
+        if output_dir else []
+    for folder in in_the_way:
+        warnings.warn(folder['message'], UserWarning, stacklevel=2)
     replaced = overwrites.overwrites(resolved)
     differences = overwrites.value_differences(resolved, resolved.library_inputs)
     problem = overwrites.value_differences_problem(workflow.name, differences)
@@ -2745,7 +2786,8 @@ def plan_workflow(source, module_library_dirs=None):
             'target_values': _target_values(resolved.target, steps,
                                             resolved.library_inputs, resolved),
             'module_library_dirs': workflow.module_library_dirs, 'steps': steps,
-            'target_overlap': resolved.target_overlap, 'value_differences': differences}
+            'target_overlap': resolved.target_overlap, 'value_differences': differences,
+            'folders_in_the_way': in_the_way}
 
 
 def _target_values(target, steps, library_inputs=None, resolved=None):
@@ -3048,7 +3090,7 @@ def run_calibration_workflow(source, *, output_dir=None, module_library_dirs=Non
         if name:
             workflow.step(name)  # raises for an unknown id
     if dry_run:
-        return plan_workflow(workflow)
+        return plan_workflow(workflow, output_dir=output_dir or default_output_dir(workflow))
 
     comm = _get_comm(comm)
     # Steps that do not take from each other giving the target one parameter are refused where
@@ -3076,6 +3118,12 @@ def run_calibration_workflow(source, *, output_dir=None, module_library_dirs=Non
     figure_steps = [s for s in order if s.kind == 'figure']
     forced = [s for s in figure_steps if s.id == only]
     to_run = [s for s in to_run if s.kind != 'figure']
+
+    # only the folders this run clears: its steps', its figure steps' and the target's
+    in_the_way = run.on_root(
+        lambda: _folders_in_the_way(workflow, output_dir, to_run + figure_steps))
+    if in_the_way:
+        raise WorkflowError(' '.join(folder['message'] for folder in in_the_way))
 
     def start():
         os.makedirs(output_dir, exist_ok=True)
@@ -3355,15 +3403,18 @@ def workflow_model(source, view, *, output_dir, work_dir, module_library_dirs=No
     # a shared fit part's view is a folder and a file name of its own, not one in its shared fit step's
     view_name = view.replace(SHARED_FIT_PART, '__')
     view_dir = os.path.join(os.path.abspath(work_dir), view_name)
-    if os.path.isdir(view_dir):
-        shutil.rmtree(view_dir)
+    # a view folder is a run's only by its marker: its place proves nothing
+    reason = run_folders.fresh(view_dir, run_folders.no_old_sign)
+    if reason:
+        raise WorkflowError(run_folders.refusal(
+            view_dir, f'the model of view "{view}"', reason,
+            'Generate the view into another work_dir.'))
     settings = workflow.step_settings(own_step) if kind == 'step' else workflow.settings
     has_own = own_step is not None
     obs_data = own_step.obs_data if has_own else None
     params_for_id = run.params_for_id_of(own_step) if has_own else None
     if kind == 'step':
         if rs.renames_inputs and os.path.isfile(params_for_id):
-            os.makedirs(view_dir)
             obs_data, params_for_id = write_step_inputs(view_dir, own_step, params_for_id,
                                                         rs.vessel_map, resolved.target.vessels)
         generated = generate_step_model(rs, view_dir, view_name, under(base_rows, rows), obs_data,
