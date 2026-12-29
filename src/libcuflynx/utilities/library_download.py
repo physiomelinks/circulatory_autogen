@@ -23,6 +23,7 @@ long paths are turned on (off by default): under ``C:\\Users\\<20 characters>\\A
 the longest file of physiome-modules v2026.12.2 comes to 258.
 '''
 
+import atexit
 import hashlib
 import json
 import os
@@ -44,6 +45,8 @@ RELEASE_KEYS = ('url', 'sha256')
 #: the folder of the cache that holds the releases, and the sha256 digits naming a release's
 CACHE_FOLDER = 'lib'
 SHA_DIGITS = 12
+#: the folder the cache moved to in this process because its usual one could not be written
+_PRIVATE_CACHE = []
 
 
 class LibraryDownloadError(CAInputError):
@@ -105,6 +108,8 @@ def pinned_library_dir(optional=False):
 
 def cache_dir():
     '''The folder downloaded libraries are kept in.'''
+    if _PRIVATE_CACHE:
+        return _PRIVATE_CACHE[0]
     if os.environ.get(CACHE_ENV):
         root = os.environ[CACHE_ENV]
     elif sys.platform == 'win32':
@@ -261,9 +266,7 @@ def fetch(release):
     root = library_root(release)
     if root is not None:
         return root
-    os.makedirs(cache_dir(), exist_ok=True)
-    # '.f' and 8 random characters, then 'u': no longer than the release's own folder
-    work = tempfile.mkdtemp(prefix='.f', dir=cache_dir())
+    work = _download_folder()
     try:
         archive = os.path.join(work, 'archive')
         _download(release['url'], archive)
@@ -283,6 +286,28 @@ def fetch(release):
     finally:
         shutil.rmtree(work, ignore_errors=True)
     return library_root(release)
+
+
+def _download_folder():
+    """A new folder in the cache to download into. When the cache cannot be written (a
+    read-only home), the cache moves for the rest of the process to a folder private to it
+    (``tempfile.mkdtemp``, mode 0700, removed at exit), with a warning."""
+    try:
+        os.makedirs(cache_dir(), exist_ok=True)
+        # '.f' and 8 random characters, then 'u': no longer than the release's own folder
+        return tempfile.mkdtemp(prefix='.f', dir=cache_dir())
+    except OSError as e:
+        if _PRIVATE_CACHE:
+            raise
+        unwritable, reason = cache_dir(), e.strerror or e
+    private = tempfile.mkdtemp(prefix='libcuflynx-cache-')
+    atexit.register(shutil.rmtree, private, True)
+    _PRIVATE_CACHE.append(os.path.join(private, CACHE_FOLDER))
+    os.mkdir(cache_dir())
+    warnings.warn(f'cannot write the module library cache {unwritable} ({reason}): this run '
+                  f'downloads into {private}, which is removed when it ends. Set {CACHE_ENV} to a '
+                  'writable folder to keep downloads between runs.')
+    return tempfile.mkdtemp(prefix='.f', dir=cache_dir())
 
 
 def library_status(entry, base_dir=None):

@@ -166,6 +166,15 @@ class SimulationHelper:
         if not failures:
             failures = self.sim.run(self.states, self.variables, self.clock + self.pre_time, times, out,
                                     self.threads)
+        # A sim_time shorter than dt has one output, at its start, as on CVODE_myokit; the states
+        # still go on to its end, where the next segment starts.
+        end = self.clock + self.pre_time + self.sim_time
+        if not failures and times[-1] < end - 1e-12 * max(1.0, abs(end)):
+            failures = self.sim.run(self.states, self.variables, float(times[-1]), [end], None,
+                                    self.threads)
+            times_end = end
+        else:
+            times_end = float(times[-1])
         if failures:
             b, status, t = failures[0]
             names = [self.state_names[i] for i in self.info['blocks'][b]['states'][:3]]
@@ -175,7 +184,7 @@ class SimulationHelper:
                           f'MaximumStep {self.max_step or "unbounded"}): {STATUS.get(status, status)}')
             self.sim.invalidate()
             return False
-        self.clock = float(times[-1])
+        self.clock = times_end
         self.last_states = out
         self._last_times = times
         self._last_variables = self.variables.copy()

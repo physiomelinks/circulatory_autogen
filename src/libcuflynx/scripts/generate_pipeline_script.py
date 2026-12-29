@@ -352,9 +352,9 @@ def main():
     output_dir = HERE
     inp = build_inp_data_dict(cfg, output_dir)
 
-    # python / casadi_python backends run a generated .py model: build it from the
-    # bundled CellML, alongside where circulatory_autogen expects the model.
-    if inp["model_type"] in ("python", "casadi_python"):
+    # python, casadi_python and aadc_python backends run a generated .py model: build it
+    # from the bundled CellML, alongside where circulatory_autogen expects the model.
+    if inp["model_type"] in ("python", "casadi_python", "aadc_python"):
         PythonGenerator = ca_from("generators.PythonGenerator", "PythonGenerator")
 
         cellml_path = os.path.join(HERE, "generated_models", cfg["file_prefix"], cfg["model_file"])
@@ -363,6 +363,7 @@ def main():
             output_dir=os.path.dirname(cellml_path),
             module_name=cfg["file_prefix"],
             casadi_compat=(inp["model_type"] == "casadi_python"),
+            aadc_compat=(inp["model_type"] == "aadc_python"),
         ).generate()
 
     # ---- 1) Simulation -----------------------------------------------------

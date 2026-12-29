@@ -7,6 +7,13 @@ next release; add to that section as you land a change.
 
 ### Results that change
 
+- **casadi_python's AD cost follows a protocol changed with `set_protocol_info`** after a cost
+  was evaluated. An `offline_pre_time` added or removed, or new values under a protocol trace's
+  name, left the AD cost and gradient on the graph built before, and a warm-up set after an AD
+  evaluation ran at the values that evaluation left (the calibrated values and the last
+  experiment's params_to_change values), not at the model file's. Both were wrong with no
+  warning. Calibrations and CUFLynx, which build a new engine per step, were not affected; a
+  script that reused an engine and changed its protocol was (#1169).
 - **A state started from a variable in other units starts from the converted value** on
   casadi_python, solve_ivp, AADC, BE_batched_c and CVODES_batched_c, and on CVODE_myokit when
   the variable is used only as that start: `x` in mm with `initial_value="L0"`, where `L0` maps
@@ -80,6 +87,72 @@ next release; add to that section as you land a change.
   every file the model imports, recursively, at its path relative to the model, and refuses a
   model with an import that is missing or outside the model's folder. Only `<import>` elements
   count as imports: a commented-out import or a documentation link is neither copied nor refused.
+- **A pipeline bundle with `model_type: aadc_python` runs.** Its `run_pipeline.py` generated the
+  Python model only for python and casadi_python, so AADC was given the CellML and every stage
+  stopped at the start with `'NoneType' object has no attribute 'loader'`. A python,
+  casadi_python or aadc_python model path that is not an existing `.py` file is now refused with
+  an error that names it (#1059).
+- **CasADi with one constant data_item plots its best fit and writes its error vectors** (#1058).
+  Its best-fit constants came back as a scalar, so a calibration wrote no `percent_error_vec.npy`
+  or `std_error_vec.npy`, and `plot_outputs` (and a pipeline bundle's script) stopped with
+  `IndexError: invalid index to scalar variable`. They now come back as an array of one, as on
+  the other solvers.
+- **A module library release downloads when the home folder is read-only** (#1125). The cache
+  folder could not be made, and the run stopped with `PermissionError`. The download now goes to a
+  folder private to the process (mode 0700, removed when it ends), with a warning that
+  `CUFLYNX_CACHE_DIR` keeps downloads between runs.
+- **An algebraic model that declares a `time` it never uses is refused with the message that
+  names CVODE_myokit**, as one with no `time` is, on the batched C, C++ and Python/CasADi
+  generators. They gave libCellML's analyser error instead ("The type of variable 'time' ... is
+  unknown"), which did not say the model has nothing to integrate.
+- **`WorkflowBuilder.write` writes through a symbolic link and never replaces a read-only file.**
+  It wrote a new file and renamed it over the old one, so a workflow file (or a step data file)
+  opened through a link became a plain copy while the file the link names kept the old content,
+  a read-only file was replaced by a writable one, and every file lost its permissions. It now
+  writes into the file the link names, keeps that file's permissions, and raises
+  `PermissionError` naming a read-only file it would change (one it leaves the same is not
+  touched). Every file a write would change (data, functions, workflow and the record of
+  them) is checked first, so a refused write leaves them all as they were. (CUFLynx #813)
+- **The best-fit figure of a solve_ivp calibration no longer stops with `x and y must have same
+  first dimension`** when a sub-experiment's length is a whole number of steps that rounding puts
+  just under it (0.29 s at `dt` 0.01): it counted 28 steps where solve_ivp takes 29. Each trace is
+  now drawn over its sub-experiment at every sample the solver returns, on every solver (#982).
+- **`store_input` makes the input stored last the latest, also within one clock tick** (#1158).
+  Storing a content again in the same clock reading as another (fast on Windows, whose clock
+  moves in coarse steps) gave both the same `stored` time, and `latest_input` returned the one
+  listed later in `inputs/index.json`. `stored` is now later than every other version's
+  (its `stored`, else `updated`, else `first_used`, which `latest_input` orders by too), so a
+  version only a run recorded, dated in the future, no longer beats a new save. A time in the
+  index with an offset or `Z` is compared as local time, and one that cannot be read is skipped.
+- Local sensitivity analysis with `include_prediction_items: true` stopped with a `TypeError`
+  when the obs_data came only from the file named by `param_id_obs_path` (#976).
+- Setting a parameter to a value that is not a number with `solve_ivp` failed with `NameError:
+  name 'JJ' is not defined` (#986). The error now names the parameter and the value.
+- **A calibration workflow kept in its module library runs again** (#1182). Its first run copied
+  the library into its output directory (`workflow_output/<name>/` beside the workflow, inside the
+  library): the packed workflow's `modules/` and the study's `inputs/system/`. The next run, or a
+  plan, read those copies as the library's own and stopped with "(module) is defined 2 times".
+  Scanning a library now skips the folders a run's `inputs/index.json` lists, a run's step folders
+  and `_target/` (whose generated models hold units files, so a unit edited in the library after a
+  run no longer stops the next run as "defined differently"), and the libraries a
+  `calibration_workflow.json` below the library root names inside its own folder; a module missing
+  because such a folder holds it is named in the error. A pack holds every units file the scan
+  reads, also with the output dir on a module's folder, and leaves runs' output directories out:
+  each run's pack would otherwise take every earlier run's output and packs, growing the output
+  eightfold a run.
+- **A calibration workflow run deletes only the folders a run made** (#1187). A rerun cleared
+  `<output dir>/<step id>` and `_target/` whatever they held, so with the output directory set to
+  the module library and a step named like a module, the run deleted that module's files. A run
+  now marks each folder it makes and clears only marked folders, empty ones, or those an earlier
+  release left with a step's `step_result.json` (the target model `workflow_result.json` names,
+  also in an output directory moved or copied since). Anything else, a symbolic link included,
+  stops the run before it writes anything, if the run would clear it (a run with `only` is not
+  stopped by another step's folder). `plan_workflow` lists such folders as `folders_in_the_way`
+  when given an `output_dir`; a dry run checks the folder the run would go to. A view
+  (`workflow_model`) clears only a view folder it marked. **After upgrading**, the folder of a
+  step an earlier release cancelled or failed has no result, so it stops a rerun of that step,
+  with a message naming it: delete the folder (it holds no step result) and run again. A view
+  folder an earlier release made stops that view the same way.
 - **solve_ivp runs a sub-experiment shorter than `dt`, and ends every segment at its stop time**
   (#1122). A segment shorter than `dt` failed with an indexing error. One that `dt` does not divide
   stopped at its last whole step, so the next segment started early. The output times are now
@@ -120,6 +193,11 @@ next release; add to that section as you land a change.
   warm-up whose first value is null, a python derivation's output is held at its derivation's
   value (it was held at the CellML's value, or at 0 with none), and a variable with no value is
   left unset, so the check above names it (#1146).
+- **casadi_integrator, BE_batched_c and CVODES_batched_c carry a segment shorter than `dt` into
+  the next one** (#1132), as CVODE_myokit now does (#1128). Such a segment was not integrated at all: the next
+  sub-experiment or experiment started from its start, so 0 to 1.0 s, 1.0 to 1.1 s, 1.1 to 1.4 s
+  at `dt` 0.25 gave `x' = -0.5 x` about 5 % high after it, with no warning. Its one output is
+  still its start; the CasADi AD graph carries its end too.
 - **CVODE_myokit carries a segment shorter than `dt` into the next one** (#1128). Such a segment
   logs only its start, and the next sub-experiment or experiment started from that start, not
   from where the integration ended: 0 to 1.0 s, 1.0 to 1.1 s, 1.1 to 1.4 s at `dt` 0.25 gave
@@ -236,6 +314,11 @@ next release; add to that section as you land a change.
   On other systems, pruning such a study keeps the inputs it names, a rerun updates its
   entries rather than adding a second one, and its runs are listed and exported in full. A zip
   exported on Windows holds the hash of each yaml it rewrote.
+- **A units name that is celsius in one library file and kelvin in another is refused again**
+  (#911). Since 0.9.0 (#908) the two were taken as one unit and the first definition kept, so a
+  temperature read by modules of both files was 273.15 off in one of them, with no message. Units
+  made from them, such as joule per celsius and joule per kelvin, are refused too: give both files
+  the same definition.
 
 ## 0.9.3 — 2026-12-26
 
