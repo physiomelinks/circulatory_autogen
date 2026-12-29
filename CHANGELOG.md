@@ -73,6 +73,18 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- **A calibration workflow kept in its module library runs again** (#1182). Its first run copied
+  the library into its output directory (`workflow_output/<name>/` beside the workflow, inside the
+  library): the packed workflow's `modules/` and the study's `inputs/system/`. The next run, or a
+  plan, read those copies as the library's own and stopped with "(module) is defined 2 times".
+  Scanning a library now skips the folders a run's `inputs/index.json` lists, a run's step folders
+  and `_target/` (whose generated models hold units files, so a unit edited in the library after a
+  run no longer stops the next run as "defined differently"), and the libraries a
+  `calibration_workflow.json` below the library root names inside its own folder; a module missing
+  because such a folder holds it is named in the error. A pack holds every units file the scan
+  reads, also with the output dir on a module's folder, and leaves runs' output directories out:
+  each run's pack would otherwise take every earlier run's output and packs, growing the output
+  eightfold a run.
 - **A calibration workflow run deletes only the folders a run made** (#1187). A rerun cleared
   `<output dir>/<step id>` and `_target/` whatever they held, so with the output directory set to
   the module library and a step named like a module, the run deleted that module's files. A run
