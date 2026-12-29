@@ -80,6 +80,8 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- Setting a parameter to a value that is not a number with `solve_ivp` failed with `NameError:
+  name 'JJ' is not defined` (#986). The error now names the parameter and the value.
 - **A calibration workflow kept in its module library runs again** (#1182). Its first run copied
   the library into its output directory (`workflow_output/<name>/` beside the workflow, inside the
   library): the packed workflow's `modules/` and the study's `inputs/system/`. The next run, or a
