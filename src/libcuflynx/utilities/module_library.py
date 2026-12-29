@@ -548,19 +548,20 @@ _PREFIXES = {'yotta': 24, 'zetta': 21, 'exa': 18, 'peta': 15, 'tera': 12, 'giga'
              'kilo': 3, 'hecto': 2, 'deka': 1, 'deca': 1, 'deci': -1, 'centi': -2, 'milli': -3,
              'micro': -6, 'nano': -9, 'pico': -12, 'femto': -15, 'atto': -18, 'zepto': -21,
              'yocto': -24}
-_BASE = ('ampere', 'candela', 'kelvin', 'kilogram', 'metre', 'mole', 'second')
+# the SI base units, and celsius: it differs from kelvin by an offset, which a scale can't express
+_BASE = ('ampere', 'candela', 'celsius', 'kelvin', 'kilogram', 'metre', 'mole', 'second')
 
 
 def _si(scale=1.0, **exponents):
     return scale, tuple(exponents.get(name, 0) for name in _BASE)
 
 
-# CellML's built-in units: each one's scale and exponents of the SI base units
+# CellML's built-in units: each one's scale and exponents of the units in _BASE
 _BUILT_IN_UNITS = {
     'ampere': _si(ampere=1), 'candela': _si(candela=1), 'kelvin': _si(kelvin=1),
     'kilogram': _si(kilogram=1), 'metre': _si(metre=1), 'mole': _si(mole=1),
     'second': _si(second=1), 'dimensionless': _si(), 'radian': _si(), 'steradian': _si(),
-    'becquerel': _si(second=-1), 'hertz': _si(second=-1), 'celsius': _si(kelvin=1),
+    'becquerel': _si(second=-1), 'hertz': _si(second=-1), 'celsius': _si(celsius=1),
     'coulomb': _si(ampere=1, second=1),
     'farad': _si(metre=-2, kilogram=-1, second=4, ampere=2),
     'gram': _si(1e-3, kilogram=1), 'gray': _si(metre=2, second=-2),
@@ -579,7 +580,7 @@ _BUILT_IN_UNITS = {
 
 
 def _resolve_units(name, definitions, resolving=()):
-    '''A units name as (scale, exponents of the SI base units), from CellML's built-in units
+    '''A units name as (scale, exponents of the units in _BASE), from CellML's built-in units
     and ``definitions`` (name -> <units> element); None when it can't be resolved.'''
     name = _UNIT_SPELLINGS.get(name, name)
     if name in _BUILT_IN_UNITS:
@@ -627,8 +628,8 @@ def collect_units(units_files):
     Returns a list of (name, raw_text_block). A unit defined in more than one file is kept
     once, as first defined, when the definitions are alike or resolve to the same unit (the
     same scale of the same SI base units, e.g. ``pico`` ``litre`` and a ``pL``); one defined
-    as different units raises ValueError, since silently picking one would change the
-    model's numbers. Each definition's units are looked up first in its own file.
+    as different units, celsius and kelvin included, raises ValueError, since silently picking
+    one would change the model's numbers. Each definition's units are looked up first in its own file.
     '''
     seen = {}
     ordered = []
