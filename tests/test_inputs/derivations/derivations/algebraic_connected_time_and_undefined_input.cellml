@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<model xmlns="http://www.cellml.org/cellml/2.0#" xmlns:cellml="http://www.cellml.org/cellml/2.0#" name="m">
+<component name="environment">
+  <variable name="time" units="second" interface="public"/>
+</component>
+<component name="c">
+  <variable name="P" units="dimensionless" interface="public" initial_value="12"/>
+  <variable name="Q" units="dimensionless" interface="public"/>
+  <variable name="R" units="dimensionless" interface="public"/>
+  <variable name="time" units="second" interface="public"/>
+<math xmlns="http://www.w3.org/1998/Math/MathML"><apply><eq/><ci>R</ci><apply><divide/><ci>P</ci><ci>Q</ci></apply></apply></math>
+</component>
+<connection component_1="environment" component_2="c"><map_variables variable_1="time" variable_2="time"/></connection>
+</model>

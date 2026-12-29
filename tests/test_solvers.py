@@ -2586,15 +2586,27 @@ def test_myokit_runs_an_algebraic_model_whose_outputs_are_functions_of_time():
     assert len(t) > 1 and y == pytest.approx(np.sin(t))
 
 
-def test_python_generator_names_the_missing_variable_of_integration(tmp_path):
+@pytest.mark.parametrize("name", ["systemic_resistance", "systemic_resistance_unused_time"])
+def test_python_generator_names_the_missing_variable_of_integration(tmp_path, name):
     """The Python/CasADi generators cannot integrate an algebraic model: they say so and name
-    the solver that runs one, rather than a generic "not a valid ODE model"."""
+    the solver that runs one, rather than a generic "not a valid ODE model", also when the model
+    declares a time it does not use (libCellML's analyser then fails on that variable)."""
     tests_dir = os.path.dirname(__file__)
     cellml_path = os.path.join(tests_dir, "test_inputs", "derivations", "derivations",
-                               "systemic_resistance.cellml")
+                               f"{name}.cellml")
     with pytest.raises(ValueError, match="no variable of integration.*CVODE_myokit"):
         PythonGenerator(cellml_path, output_dir=str(tmp_path),
                         module_name="systemic_resistance").generate()
+
+
+@pytest.mark.parametrize("name", ["algebraic_undefined_input", "state_with_undeclared_units"])
+def test_python_generator_keeps_other_analyser_faults(tmp_path, name):
+    """An input with no value, or a model that does not flatten, is not reported as a missing
+    variable of integration."""
+    cellml_path = os.path.join(os.path.dirname(__file__), "test_inputs", "derivations",
+                               "derivations", f"{name}.cellml")
+    with pytest.raises(ValueError, match="not a valid ODE model"):
+        PythonGenerator(cellml_path, output_dir=str(tmp_path), module_name=name).generate()
 
 
 @pytest.mark.integration
@@ -2686,6 +2698,47 @@ def test_solve_ivp_runs_segments_shorter_than_dt_or_not_divided_by_it_on_myokits
     assert times["solve_ivp"][1] == pytest.approx([1.0])
     assert times["solve_ivp"][2] == pytest.approx([1.1, 1.4])
     assert helpers["solve_ivp"].states[0] == pytest.approx(np.exp(-0.5 * 1.4), rel=1e-6)
+
+
+@pytest.mark.solver
+@pytest.mark.parametrize("solver, method", [("casadi_integrator", "cvodes"),
+                                            ("casadi_integrator", "rk"),
+                                            ("BE_batched_c", None),
+                                            ("CVODES_batched_c", None)])
+def test_a_segment_shorter_than_dt_is_integrated(tmp_path, solver, method):
+    """#1132 (and CVODES_batched_c): segments of 1.0, 0.1 and 0.3 s at dt 0.25 (x' = -0.5 x, x(0) = 1). The 0.1 s one
+    has one output, at its start, as on CVODE_myokit, and the next segment started from there
+    instead of its end (x 11 % off). Every output now follows exp(-0.5 t), on CVODE_myokit's
+    output times, and the run ends at the last stop time."""
+    cellml_path = os.path.join(os.path.dirname(__file__), "test_inputs", "resources",
+                               "initial_value_chain.cellml")
+    dt, segments = 0.25, [(0.0, 1.0), (1.0, 0.1), (1.1, 0.3)]
+    if solver.endswith("batched_c"):
+        helper = get_simulation_helper(model_path=cellml_path, model_type="cellml", solver=solver,
+                                       dt=dt, sim_time=1.0,
+                                       solver_info={"rtol": 1e-9, "atol": 1e-12,
+                                                    "MaximumStep": 1e-4})
+        rel = 1e-4   # backward Euler (BE_batched_c) at steps of at most 1e-4 s
+    else:
+        python_path = PythonGenerator(cellml_path, output_dir=str(tmp_path),
+                                      module_name="initial_value_chain_ca",
+                                      casadi_compat=True).generate()
+        helper = get_simulation_helper(model_path=python_path, model_type="casadi_python",
+                                       solver=solver, dt=dt, sim_time=1.0,
+                                       solver_info={"method": method, "reltol": 1e-10,
+                                                    "abstol": 1e-12})
+        rel = 1e-6 if method == "cvodes" else 1e-3   # rk: one RK4 step of 0.1 s
+    helper.reset_states()
+    times = []
+    for start, sim_time in segments:
+        helper.update_times(dt, start, sim_time, 0.0)
+        assert helper.run(), start
+        t = np.asarray(helper.get_time()).ravel()
+        x = np.asarray(helper.get_results(["main/x"], flatten=True)[0]).ravel()
+        assert x == pytest.approx(np.exp(-0.5 * t), rel=rel), start
+        times.append(t)
+    assert times[1] == pytest.approx([1.0])
+    assert times[2] == pytest.approx([1.1, 1.4])
 
 
 @pytest.mark.solver
