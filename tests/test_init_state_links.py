@@ -285,48 +285,6 @@ def test_params_to_change_moves_the_states_only_at_the_start_of_an_experiment(tm
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("do_ad", [False, True])
-@pytest.mark.parametrize("solver", list(_SOLVERS))
-def test_an_offline_warm_up_stays_the_start_when_the_constant_is_calibrated(tmp_path, solver, do_ad):
-    """The warm-up runs once, at the model's x0 = 2; every evaluation starts from its end."""
-    if do_ad and solver != "casadi_integrator":
-        pytest.skip("the symbolic cost is CasADi's")
-    end = np.exp(-1.0)
-    decay = np.exp(-np.linspace(0.0, 2.0, 201))
-    y = 2.0 * end * decay + 2.5 + (1.0 + end - 2.5) * decay
-    engine = _engine(tmp_path, solver, [y[:101].mean(), y[100:].mean()], do_ad=do_ad,
-                     offline_pre_time=1.0)
-    assert _cost(engine, 5.0) < 1e-6
-    assert _cost(engine, 5.0) < 1e-6   # again: a run resets the model
-    if do_ad:
-        for x0 in (3.0, 4.0):   # the second reuses the first's graph
-            _assert_gradient(tmp_path / str(x0), engine, x0, offline_pre_time=1.0,
-                             values=[y[:101].mean(), y[100:].mean()])
-
-
-@pytest.mark.integration
-@pytest.mark.parametrize("do_ad", [False, True])
-@pytest.mark.parametrize("solver", list(_SOLVERS))
-def test_a_null_constant_starts_its_states_at_the_calibrated_value_after_a_warm_up(
-        tmp_path, solver, do_ad):
-    """params_to_change lists the calibrated x0 as null, so each evaluation starts x and w at
-    its x0, not at the warm-up's end or at the first evaluation's x0."""
-    if do_ad and solver != "casadi_integrator":
-        pytest.skip("the symbolic cost is CasADi's")
-    case = dict(values=_means(5.0), params_to_change={"tank/x0": [[None, None]]},
-                offline_pre_time=1.0)
-    engine = _engine(tmp_path, solver, do_ad=do_ad, **case)
-    assert _cost(engine, 3.0) > 1.0
-    assert _cost(engine, 5.0) < 1e-6
-    with contextlib.redirect_stdout(io.StringIO()):   # the optimiser's cost: CasADi's graph
-        assert float(np.ravel(engine.param_id.get_cost(np.array([3.0])))[0]) > 1.0
-        assert float(np.ravel(engine.param_id.get_cost(np.array([5.0])))[0]) < 1e-6
-    if do_ad:
-        for x0 in (3.0, 4.0):
-            _assert_gradient(tmp_path / str(x0), engine, x0, **case)
-
-
-@pytest.mark.integration
 @pytest.mark.parametrize("offline_pre_time", [0.0, 1.0])
 @pytest.mark.parametrize("keys", [
     ["tank/x", "tank/x0"], ["tank/x0", "tank/x"]], ids=["state_first", "constant_first"])
@@ -342,11 +300,13 @@ def test_a_state_set_beside_its_constant_keeps_its_own_value(
     y = (x_value or 2.0) * decay + 2.5 + 2.5 * decay
     engine = _engine(tmp_path, solver, [y.mean()], do_ad=do_ad, sim_times=[1.0],
                      params_to_change={key: entries[key] for key in keys},
-                     offline_pre_time=offline_pre_time)
-    assert _cost(engine, 3.0) < 1e-6
+                     offline_pre_time=offline_pre_time, target="k" if offline_pre_time else "x0")
+    # x0 is not calibrated with a warm-up (refused); k = 1 is the model's
+    points = (1.0,) if offline_pre_time else (3.0, 4.0)
+    assert _cost(engine, points[0]) < 1e-6
     if do_ad:
-        for x0 in (3.0, 4.0):
-            assert float(engine.param_id.get_cost_ca(np.array([x0]))) < 1e-6
+        for point in points:
+            assert float(engine.param_id.get_cost_ca(np.array([point]))) < 1e-6
 
 
 @pytest.mark.integration
@@ -383,8 +343,8 @@ def _warm_means(k, x0=2.0, warm_x0=2.0):
 @pytest.mark.parametrize("solver,do_ad", [("CVODE_myokit", False), ("solve_ivp", False),
                                           ("casadi_integrator", False), ("casadi_integrator", True)])
 def test_a_warm_up_is_kept_for_states_computed_from_constants(tmp_path, monkeypatch, solver, do_ad):
-    """Calibrating k, which no start depends on, keeps the warm-up's end; so does b, which the
-    starts are computed from and a rate reads. Before, every evaluation started cold (#968)."""
+    """Calibrating k, which no start depends on, keeps the warm-up's end. Before, every
+    evaluation started cold (#968)."""
     monkeypatch.setattr(sys.modules[__name__], "_SHARED", _COMPUTED)
     values = _warm_means(2.0)
     engine = _engine(tmp_path / "k", solver, values, do_ad=do_ad, offline_pre_time=1.0, target="k")
@@ -396,44 +356,71 @@ def test_a_warm_up_is_kept_for_states_computed_from_constants(tmp_path, monkeypa
     with contextlib.redirect_stdout(io.StringIO()):
         engine.run()
     assert float(np.ravel(engine.param_id.best_param_vals)[0]) == pytest.approx(2.0, rel=1e-2)
-    values = _warm_means(1.0, x0=6.0)
-    engine = _engine(tmp_path / "b", solver, values, do_ad=do_ad, offline_pre_time=1.0, target="b")
-    for _ in range(2):
-        assert _cost(engine, 3.0) < 1e-6
-    if do_ad:
-        _assert_gradient(tmp_path / "b", engine, 2.0, values=values, offline_pre_time=1.0,
-                         target="b")
-
-
-@pytest.mark.integration
-@pytest.mark.parametrize("solver", list(_SOLVERS))
-def test_params_to_change_moves_a_computed_start_after_a_warm_up(tmp_path, monkeypatch, solver):
-    """b = 3 in the protocol starts both states at 6, in this evaluation and the next."""
-    monkeypatch.setattr(sys.modules[__name__], "_SHARED", _COMPUTED)
-    engine = _engine(tmp_path, solver, _means(6.0), offline_pre_time=1.0, target="k",
-                     params_to_change={"tank/b": [[3.0, 3.0]]})
-    for _ in range(2):
-        assert _cost(engine, 1.0) < 1e-6
 
 
 @pytest.mark.integration
 @pytest.mark.parametrize("solver", list(_SOLVERS))
 @pytest.mark.parametrize("computed", [False, True])
-def test_a_warm_up_refuses_a_constant_that_only_starts_states(tmp_path, monkeypatch, solver, computed):
-    """Whatever its name; one that also enters a rate is accepted (the tests above)."""
-    name = "b" if computed else "x0"
-    monkeypatch.setattr(sys.modules[__name__], "_SHARED", (_COMPUTED if computed else _SHARED).replace(
-        "<divide/><ci>x0</ci>", '<divide/><cn cellml:units="dimensionless">1</cn>'))
-    refusal = rf"(?s)offline_pre_time can't be used.*tank/{name} starts tank/x: tank/x\(0\) = tank/x0"
+@pytest.mark.parametrize("given", [3.0, None])
+def test_a_constant_the_protocol_sets_restarts_its_states_cold_after_a_warm_up(
+        tmp_path, monkeypatch, solver, computed, given):
+    """The constant is not calibrated: a number, or null for the model's own value, starts both
+    states from it, in this evaluation and the next (Q-0801)."""
+    if computed:
+        monkeypatch.setattr(sys.modules[__name__], "_SHARED", _COMPUTED)
+    x0 = (2.0 if given is None else given) if not computed else (2.0 if given is None else 2 * given)
+    engine = _engine(tmp_path, solver, _means(x0), offline_pre_time=1.0, target="k",
+                     params_to_change={f"tank/{'b' if computed else 'x0'}": [[given, given]]})
+    for _ in range(2):
+        assert _cost(engine, 1.0) < 1e-6
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("params_to_change", ["none", "null", "null after a number"])
+@pytest.mark.parametrize("enters_a_rate", [False, True])
+@pytest.mark.parametrize("name", ["x0", "x_init", "b"])
+@pytest.mark.parametrize("solver", list(_SOLVERS))
+def test_a_warm_up_refuses_a_calibrated_constant_that_starts_a_state(
+        tmp_path, monkeypatch, solver, name, enters_a_rate, params_to_change):
+    """Whatever its name, whether or not a rate reads it too, and also when params_to_change
+    lists it as null (Q-0803)."""
+    model = _COMPUTED if name == "b" else _SHARED
+    if not enters_a_rate:
+        model = model.replace("<divide/><ci>x0</ci>",
+                              '<divide/><cn cellml:units="dimensionless">1</cn>')
+    start = "x_init" if name == "x_init" else "x0"
+    monkeypatch.setattr(sys.modules[__name__], "_SHARED", model.replace("x0", start))
+    changes = {"none": {}, "null": {f"tank/{name}": [[None, None]]},
+               "null after a number": {f"tank/{name}": [[2.0, None]]}}[params_to_change]
+    refusal = (rf"(?s)offline_pre_time can't be used.*tank/{name} starts tank/x: "
+               rf"tank/x\(0\) = tank/{start}")
     with pytest.raises(ValueError, match=refusal):
-        _engine(tmp_path, solver, _means(5.0), offline_pre_time=1.0, target=name)
+        _engine(tmp_path, solver, _means(5.0), offline_pre_time=1.0, target=name,
+                params_to_change=changes)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("entry", [
+    {"targets": ["tank/k", "tank/b"], "name_for_plotting": "k_b"},
+    {"name": "both", "modifies": ["tank/k", "tank/b"], "modifier": "scale",
+     "name_for_plotting": "both"}])
+@pytest.mark.parametrize("solver", list(_SOLVERS))
+def test_a_warm_up_refuses_a_group_with_a_constant_that_starts_a_state(
+        tmp_path, monkeypatch, solver, entry):
+    """Only the member that starts a state is named: k, in the same entry, starts none."""
+    monkeypatch.setattr(sys.modules[__name__], "_SHARED", _COMPUTED)
+    engine = _engine(tmp_path, solver, _means(5.0), offline_pre_time=1.0, target="k")
+    with pytest.raises(ValueError, match="offline_pre_time can't be used") as refused:
+        engine.set_params_for_id([dict(entry, min=0.5, max=10)])
+    assert "- tank/b starts tank/x" in str(refused.value)
+    assert "- tank/k" not in str(refused.value)
 
 
 @pytest.mark.unit
 @pytest.mark.parametrize("backend", ["CVODE_myokit", "python", "casadi_python", "aadc_python"])
 def test_the_refusal_names_each_start_and_its_equation(tmp_path, monkeypatch, backend):
     """b starts x and w through x0 = 2 b; x0 starts both directly; k starts nothing."""
-    from libcuflynx.protocol_runners.offline_warm_up import describe_offenders
+    from libcuflynx.protocol_runners.offline_warm_up import params_that_set_initial_states
     monkeypatch.setattr(sys.modules[__name__], "_CELLML", _COMPUTED)
     h = _helper(tmp_path, backend)
 
@@ -447,46 +434,12 @@ def test_the_refusal_names_each_start_and_its_equation(tmp_path, monkeypatch, ba
     assert equations("tank/x0") == {"tank/x": [("tank/x(0)", "tank/x0")],
                                     "tank/w": [("tank/w(0)", "tank/x0")]}
     assert equations("tank/k") == {}
-    lines = describe_offenders(["tank/b", "tank/x"], h).replace(" ", "").replace(".0", "")
-    assert lines == ("-tank/bstartstank/x:tank/x(0)=tank/x0,tank/x0=2*tank/b;"
-                     "tank/w:tank/w(0)=tank/x0,tank/x0=2*tank/b\n"
-                     "-tank/xisastate:itsetsthatstate'sstart")
-
-
-@pytest.mark.unit
-def test_the_refusal_says_when_only_the_name_is_known():
-    from libcuflynx.protocol_runners.offline_warm_up import describe_offenders
-    from libcuflynx.solver_wrappers.emulator_solver_helper import SimulationHelper
-    assert describe_offenders(["tank/x_init"], object.__new__(SimulationHelper)) == (
-        "  - tank/x_init is taken as a start from its name (it ends in _init); this model type "
-        "cannot show which state it starts")
-
-
-@pytest.mark.integration
-@pytest.mark.parametrize("solver,do_ad", [
-    ("CVODE_myokit", True), ("solve_ivp", False), ("casadi_integrator", True)])
-@pytest.mark.parametrize("name", ["x0", "x_init", "b"])
-def test_a_warm_up_accepts_a_start_that_the_protocol_lists_as_null(
-        tmp_path, monkeypatch, solver, do_ad, name):
-    """A null in the first sub-experiment starts the states at the calibrated value (x0, or
-    x0 = 2 b), so the fit depends on it; a null after a number changes nothing and is refused."""
-    model = (_COMPUTED if name == "b" else _SHARED).replace(
-        "<divide/><ci>x0</ci>", '<divide/><cn cellml:units="dimensionless">1</cn>')
-    monkeypatch.setattr(sys.modules[__name__], "_SHARED",
-                        model.replace("x0", "x_init") if name == "x_init" else model)
-    start = 6.0 if name == "b" else 3.0
-    y = 0.5 + (2 * start - 0.5) * np.exp(-np.linspace(0.0, 1.0, 101))
-    case = dict(values=[y.mean()], sim_times=[1.0], offline_pre_time=1.0, target=name,
-                params_to_change={f"tank/{name}": [[None]]})
-    engine = _engine(tmp_path, solver, do_ad=do_ad, **case)
-    assert _cost(engine, 4.0) > 1.0
-    assert _cost(engine, 3.0) < 1e-6
-    if do_ad:
-        _assert_gradient(tmp_path / "gradient", engine, 4.0, **case)
-    late = dict(case, values=[1.0, 1.0], sim_times=[1.0, 1.0],
-                params_to_change={f"tank/{name}": [[2.0, None]]})
-    with pytest.raises(ValueError, match=f"(?s)offline_pre_time can't be used.*tank/{name}"):
-        _engine(tmp_path / "late", solver, do_ad=do_ad, **late)
+    found = params_that_set_initial_states({"param_names": [["tank/b", "tank/k"], ["tank/x"]]}, h)
+    assert {name: [line.replace(" ", "").replace(".0", "") for line in lines]
+            for name, lines in found.items()} == {
+        "tank/b": ["tank/bstartstank/x:tank/x(0)=tank/x0,tank/x0=2*tank/b;"
+                   "tank/w:tank/w(0)=tank/x0,tank/x0=2*tank/b"],
+        "tank/x": ["tank/xisastate:itsetsthatstate'sstart"]}
 
 
 @pytest.mark.unit
@@ -517,13 +470,12 @@ def test_aadc_keeps_the_warm_up(tmp_path, monkeypatch, computed):
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("computed,target", [(False, "x0"), (True, "b"), (True, "k")])
-def test_aadc_cost_and_gradient_after_a_warm_up(tmp_path, monkeypatch, computed, target):
-    """Both start from the warm-up's end, as Myokit's do, whichever constant is calibrated."""
+def test_aadc_cost_and_gradient_after_a_warm_up(tmp_path, monkeypatch):
+    """Both start from the warm-up's end, as Myokit's do."""
     pytest.importorskip("aadc")
     monkeypatch.setitem(_SOLVERS, "aadc_semi_implicit", ("aadc_python", {"method": "rk4"}))
-    monkeypatch.setattr(sys.modules[__name__], "_SHARED", _COMPUTED if computed else _SHARED)
-    kwargs = dict(values=[3.0], sim_times=[1.0], offline_pre_time=1.0, target=target)
+    monkeypatch.setattr(sys.modules[__name__], "_SHARED", _COMPUTED)
+    kwargs = dict(values=[3.0], sim_times=[1.0], offline_pre_time=1.0, target="k")
     engine = _engine(tmp_path, "aadc_semi_implicit", do_ad=True, **kwargs)
     myokit = _engine(tmp_path / "cost", "CVODE_myokit", **kwargs)
     assert _cost(engine, 2.5) == pytest.approx(_cost(myokit, 2.5), rel=1e-5)
@@ -531,18 +483,15 @@ def test_aadc_cost_and_gradient_after_a_warm_up(tmp_path, monkeypatch, computed,
 
 
 @pytest.mark.integration
-def test_aadc_gradient_of_a_null_start_after_a_warm_up(tmp_path, monkeypatch):
-    """x starts at the calibrated x0 that the protocol lists as null, w at the warm-up's end."""
+@pytest.mark.parametrize("target", ["x0", "b"])
+def test_aadc_refuses_a_calibrated_start_with_a_warm_up(tmp_path, monkeypatch, target):
     pytest.importorskip("aadc")
     monkeypatch.setitem(_SOLVERS, "aadc_semi_implicit", ("aadc_python", {"method": "rk4"}))
-    monkeypatch.setattr(sys.modules[__name__], "_SHARED", _SHARED.replace(
-        'name="w" units="dimensionless" initial_value="x0"',
-        'name="w" units="dimensionless" initial_value="1"'))
-    kwargs = dict(values=[3.0], sim_times=[1.0], offline_pre_time=1.0,
-                  params_to_change={"tank/x0": [[None]]})
-    engine = _engine(tmp_path, "aadc_semi_implicit", do_ad=True, **kwargs)
-    for x0 in (2.5, 4.0):
-        _assert_gradient(tmp_path / str(x0), engine, x0, **kwargs)
+    if target == "b":
+        monkeypatch.setattr(sys.modules[__name__], "_SHARED", _COMPUTED)
+    with pytest.raises(ValueError, match=f"(?s)can't be used.*tank/{target} starts tank/x"):
+        _engine(tmp_path, "aadc_semi_implicit", [3.0], do_ad=True, sim_times=[1.0],
+                offline_pre_time=1.0, target=target)
 
 
 @pytest.mark.unit
@@ -553,4 +502,6 @@ def test_helpers_without_a_model_refuse_by_name_only(module):
     from libcuflynx.param_id.paramID import params_that_set_initial_states
     helper_cls = import_module(f"libcuflynx.solver_wrappers.{module}").SimulationHelper
     info = {"param_names": [["tank/k"], ["tank/x_init"]]}
-    assert params_that_set_initial_states(info, object.__new__(helper_cls)) == ["tank/x_init"]
+    assert params_that_set_initial_states(info, object.__new__(helper_cls)) == {"tank/x_init": [
+        "tank/x_init is taken as a start from its name (it ends in _init); no state it starts "
+        "could be read from this model"]}

@@ -1357,22 +1357,6 @@ class SimulationHelper(ExperimentTimeMixin):
         return [s for s in self._get_simulation_model().states()
                 if initial_value_dependencies(s) & changed_qnames]
 
-    def starts_states_only(self, name):
-        """Whether ``name`` is a constant that only sets where states start: it enters no rate
-        and no algebraic variable, directly or through computed constants."""
-        kind, qname = self._resolve_name(name)
-        if kind != 'var' or not self._states_initialised_by({qname}):
-            return False
-        waiting, seen = [self._get_simulation_model().get(qname)], set()
-        while waiting:
-            var = waiting.pop()
-            if var.is_state() or not var.is_constant():
-                return False
-            if var not in seen:
-                seen.add(var)
-                waiting.extend(var.refs_by())
-        return True
-
     def state_start_equations(self, name):
         """``{state: [(left, right), ...]}`` for every state constant ``name`` starts: the
         state's start ``x(0) = ...`` first, then each equation on the way that depends on

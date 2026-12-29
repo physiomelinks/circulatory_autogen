@@ -5064,7 +5064,8 @@ def test_offline_pre_time_rejects_initial_state_parameters():
         def _resolve_name(self, name):
             return ('state', name) if name in self._states else ('var', name)
 
-    detect = ParamID._params_that_set_initial_states
+    def detect(stub):
+        return list(ParamID._params_that_set_initial_states(stub))
 
     # the <state>_init convention
     stub = _Stub([['global/q_lv_init'], ['aortic_root/C'], ['global/E_lv_A']])
@@ -5078,11 +5079,11 @@ def test_offline_pre_time_rejects_initial_state_parameters():
     stub = _Stub([['a/x_init', 'b/y_init'], ['c/k']])
     assert detect(stub) == ['a/x_init', 'b/y_init']
 
-    # a constant that only starts a state, whatever its name; grouped with one that enters a
-    # rate, the value still acts
-    stub = _Stub([['a/x0'], ['a/x0', 'c/k'], ['c/k']])
-    stub.starts_states_only = lambda name: name == 'a/x0'
-    assert detect(stub) == ['a/x0']
+    # a constant that starts a state, whatever its name, also grouped with one that does not
+    stub = _Stub([['a/x0'], ['c/k', 'a/y0'], ['c/k']])
+    stub.state_start_equations = lambda name: (
+        {'a/x': [('a/x(0)', name)]} if name in ('a/x0', 'a/y0') else {})
+    assert detect(stub) == ['a/x0', 'a/y0']
 
     # nothing to complain about when only plain constants are calibrated
     stub = _Stub([['aortic_root/C'], ['global/E_lv_A'], ['global/E_lv_B']])
@@ -5096,7 +5097,8 @@ def test_offline_pre_time_error_message_explains_the_reformulation():
     assert "varying initial state (quantity) requires doing it from the actual initial state" in msg
     assert "offline_pre_time can't be used" in msg
     # and it must point at the reformulation, with the concrete example
-    assert "calibrate a constant that the model's equations also use" in msg
+    assert "calibrate a constant that the model's equations use and that starts no state" in msg
+    assert "Add its time to each of pre_times instead" in msg
     assert "rather than the initial LV volume, a total volume" in msg
 
 

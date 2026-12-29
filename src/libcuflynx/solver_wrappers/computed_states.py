@@ -129,21 +129,6 @@ def _traced_starts(model):
     return reads, states
 
 
-def starts_states_only(model, var_idx):
-    """Whether constant ``var_idx`` starts a state, directly or through computed constants, and
-    enters nothing else: no rate and no algebraic variable."""
-    reads, states = _traced_starts(model)
-    if not any(var_idx in used for used in states.sources.values()):
-        return False
-    # From the source, not a run: a branch of a conditional may read it later. Generated code
-    # reads variables[3] or, through its VarView, var.<name>.
-    source = inspect.getsource(model.compute_rates) + inspect.getsource(model.compute_variables)
-    read = {int(i) for i in re.findall(r"\bvariables\[(\d+)\]", source)}
-    names = getattr(model, "VARIABLE_ATTR_TO_INDEX", {})
-    read |= {names[name] for name in re.findall(r"\bvar\.(\w+)", source)}
-    return not any(idx == var_idx or var_idx in reads.sources.get(idx, ()) for idx in read)
-
-
 _ASSIGNMENT = re.compile(r"^\s*(?:(state|var)\.(\w+)|(states|variables)\[(\d+)\])\s*=\s*(.+?)\s*$")
 
 
