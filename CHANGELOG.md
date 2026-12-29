@@ -83,6 +83,27 @@ next release; add to that section as you land a change.
 - **An OMEX archive whose plot axis titles give a ratio unit**, such as `Current (pA/pF)`, runs through
   the generated analysis pipeline again: the unit is read as `pA_per_pF`. It stopped with an error that
   `pA/pF` is not a CellML unit name (#1200).
+- **A pipeline bundle of a CellML model that imports other files runs** (#1179). The bundle
+  copied only the model file, so the default bundle of a generated cellml model (`<prefix>.cellml`,
+  which imports its `_modules`, `_units` and `_parameters` files) stopped at any stage that loads
+  the model with `'NoneType' object has no attribute 'componentCount'`. The bundle now copies
+  every file the model imports, recursively, at its path relative to the model, and refuses a
+  model with an import that is missing or outside the model's folder. Only `<import>` elements
+  count as imports: a commented-out import or a documentation link is neither copied nor refused.
+- **A pipeline bundle with `model_type: aadc_python` runs.** Its `run_pipeline.py` generated the
+  Python model only for python and casadi_python, so AADC was given the CellML and every stage
+  stopped at the start with `'NoneType' object has no attribute 'loader'`. A python,
+  casadi_python or aadc_python model path that is not an existing `.py` file is now refused with
+  an error that names it (#1059).
+- **CasADi with one constant data_item plots its best fit and writes its error vectors** (#1058).
+  Its best-fit constants came back as a scalar, so a calibration wrote no `percent_error_vec.npy`
+  or `std_error_vec.npy`, and `plot_outputs` (and a pipeline bundle's script) stopped with
+  `IndexError: invalid index to scalar variable`. They now come back as an array of one, as on
+  the other solvers.
+- **A module library release downloads when the home folder is read-only** (#1125). The cache
+  folder could not be made, and the run stopped with `PermissionError`. The download now goes to a
+  folder private to the process (mode 0700, removed when it ends), with a warning that
+  `CUFLYNX_CACHE_DIR` keeps downloads between runs.
 - **An algebraic model that declares a `time` it never uses is refused with the message that
   names CVODE_myokit**, as one with no `time` is, on the batched C, C++ and Python/CasADi
   generators. They gave libCellML's analyser error instead ("The type of variable 'time' ... is
