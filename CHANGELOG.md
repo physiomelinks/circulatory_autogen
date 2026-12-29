@@ -80,6 +80,13 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- **A pipeline bundle of a CellML model that imports other files runs** (#1179). The bundle
+  copied only the model file, so the default bundle of a generated cellml model (`<prefix>.cellml`,
+  which imports its `_modules`, `_units` and `_parameters` files) stopped at any stage that loads
+  the model with `'NoneType' object has no attribute 'componentCount'`. The bundle now copies
+  every file the model imports, recursively, at its path relative to the model, and refuses a
+  model with an import that is missing or outside the model's folder. Only `<import>` elements
+  count as imports: a commented-out import or a documentation link is neither copied nor refused.
 - **A pipeline bundle with `model_type: aadc_python` runs.** Its `run_pipeline.py` generated the
   Python model only for python and casadi_python, so AADC was given the CellML and every stage
   stopped at the start with `'NoneType' object has no attribute 'loader'`. A python,

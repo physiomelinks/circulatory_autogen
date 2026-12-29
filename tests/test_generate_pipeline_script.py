@@ -489,3 +489,102 @@ def test_the_bundle_is_utf8_under_a_cp1252_default(study, tmp_path, monkeypatch)
     for name in scripts:
         raw = (out / name).read_bytes()
         compile(raw, str(out / name), "exec")
+
+
+# --- a CellML model that imports other files (#1179) ---------------------------------
+UNFLATTENED = os.path.join(os.path.dirname(os.path.abspath(__file__)), "test_inputs",
+                           "3compartment_unflattened")
+
+
+def _unflattened(study, tmp_path):
+    """``study`` for the generated, unflattened 3compartment model, whose 3compartment.cellml
+    imports its _modules, _parameters and _units files."""
+    import shutil
+    model_dir = tmp_path / "elsewhere" / "generated_models" / "3compartment"
+    shutil.copytree(UNFLATTENED, str(model_dir))
+    for key in list(study):
+        if key.startswith("do_"):
+            study[key] = False
+    study.update(file_prefix="3compartment", model_path=str(model_dir / "3compartment.cellml"),
+                 dt=0.01, pre_time=0.0, sim_time=0.1)
+    return model_dir
+
+
+@pytest.mark.unit
+def test_the_files_a_cellml_model_imports_travel_with_the_bundle(study, tmp_path):
+    _unflattened(study, tmp_path)
+    written = gps.write_pipeline_bundle(study, str(tmp_path / "bundle"))
+    for name in ("modules", "parameters", "units"):
+        path = "generated_models/3compartment/3compartment_%s.cellml" % name
+        assert path in written
+        assert (tmp_path / "bundle" / path).is_file()
+
+
+@pytest.mark.integration
+def test_a_bundle_of_a_cellml_model_with_imports_simulates(study, tmp_path):
+    """#1179: the bundle of a generated, unflattened model runs its simulation stage after the
+    model's folder is gone."""
+    import shutil
+    import subprocess
+    import sys
+
+    import json
+
+    _unflattened(study, tmp_path)
+    obs = json.load(open(os.path.join(os.path.dirname(UNFLATTENED), "resources",
+                                      "3compartment_obs_data.json")))
+    obs["protocol_info"].update(pre_times=[0.0], sim_times=[[0.2]])
+    with open(study["param_id_obs_path"], "w") as f:
+        json.dump(obs, f)
+    study["do_simulation"] = True
+    out = tmp_path / "bundle"
+    gps.write_pipeline_bundle(study, str(out))
+    shutil.rmtree(str(tmp_path / "elsewhere"))
+    env = launcher_environment(os.environ)
+    src_dir = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(gps.__file__))), "..")
+    env["PYTHONPATH"] = os.path.abspath(src_dir) + os.pathsep + env.get("PYTHONPATH", "")
+    result = subprocess.run(
+        [sys.executable, "run_pipeline.py"], cwd=str(out), env=env,
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        universal_newlines=True, timeout=300,
+    )
+    assert result.returncode == 0, result.stdout[-3000:]
+    assert "=== simulation ===" in result.stdout and "Done." in result.stdout, result.stdout
+    assert (out / "all_outputs_exp_0.npz").is_file(), sorted(os.listdir(str(out)))
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("href, refused", [
+    ("missing_units.cellml", "missing_units.cellml, which does not exist"),
+    ("../outside.cellml", "outside its folder"),
+])
+def test_a_cellml_import_the_bundle_cannot_carry_is_refused(study, tmp_path, href, refused):
+    model_dir = _unflattened(study, tmp_path)
+    (model_dir.parent / "outside.cellml").write_text("<model/>")
+    model = model_dir / "3compartment.cellml"
+    model.write_text(model.read_text().replace('"3compartment_units.cellml"', '"%s"' % href, 1))
+    with pytest.raises(gps.PipelineBundleError, match=refused):
+        gps.write_pipeline_bundle(study, str(tmp_path / "bundle"))
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("extra", [
+    '<!-- <import xlink:href="old.cellml"/> -->',
+    '<documentation xmlns:xlink="http://www.w3.org/1999/xlink">'
+    '<a xlink:href="figs/model.png"/></documentation>',
+    '<documentation xmlns:xlink="http://www.w3.org/1999/xlink">'
+    '<a xlink:href="#sec1"/></documentation>',
+], ids=["commented-out import", "documentation link", "fragment link"])
+def test_only_import_elements_are_imports(study, tmp_path, extra):
+    """A comment or another element's xlink:href is not an import: the bundle neither refuses
+    it nor copies it, and the real imports come back in the same order."""
+    from libcuflynx.calibration_workflow.cellml_files import cellml_imports
+    model_dir = _unflattened(study, tmp_path)
+    model = model_dir / "3compartment.cellml"
+    before = cellml_imports(str(model))
+    model.write_text(model.read_text().replace("</model>", extra + "</model>", 1))
+    assert cellml_imports(str(model)) == before
+    assert len(before) == 3
+    written = gps.write_pipeline_bundle(study, str(tmp_path / "bundle"))
+    assert not [p for p in written if "old.cellml" in p or "figs" in p or "#" in p], written
