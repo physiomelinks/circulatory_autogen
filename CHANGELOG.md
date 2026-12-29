@@ -133,10 +133,14 @@ next release; add to that section as you land a change.
   `initial_value`, no equation), naming it and what uses it (#1124). Myokit only warned, and ran
   it as 0, or as time in a model with no state: `R = P/Q` with `Q` unset gave R = inf, 120, 60,
   ... A state's `initial_value` naming such a variable counts as a use, unless a parameter sets
-  that state itself. The check is made when a run starts, so a variable a parameter
-  (`set_param_vals`, `params_to_change`) or a protocol trace sets before the run still works, as
-  before. An `offline_pre_time` warm-up runs before any parameter is set, so there the refusal says
-  to drive the variable with a protocol trace or use `pre_time` instead. A variable with no value that nothing uses still
+  that state itself. The refusal says first to give the variable an `initial_value` or an
+  equation in the CellML, which fixes every run: a workflow, and so every CUFLynx calibration and
+  sensitivity run, reads the CellML's values and refuses such a variable. The check is made when a
+  run starts, so in a live simulation or a script that runs without a workflow, a variable a
+  parameter (`set_param_vals`, `params_to_change`) or a protocol trace sets before the run still
+  works, as before. An `offline_pre_time` warm-up runs before any
+  parameter is set, so there the refusal offers a protocol trace or `pre_time` instead. A
+  variable with no value that nothing uses still
   runs. In a model with no state, an unset variable named `t` or `time` in units of time is the
   model's time (outputs that are functions of time); any other unset variable, in seconds too, is
   an input.
