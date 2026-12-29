@@ -80,6 +80,8 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- Local sensitivity analysis with `include_prediction_items: true` stopped with a `TypeError`
+  when the obs_data came only from the file named by `param_id_obs_path` (#976).
 - Setting a parameter to a value that is not a number with `solve_ivp` failed with `NameError:
   name 'JJ' is not defined` (#986). The error now names the parameter and the value.
 - **A calibration workflow kept in its module library runs again** (#1182). Its first run copied
