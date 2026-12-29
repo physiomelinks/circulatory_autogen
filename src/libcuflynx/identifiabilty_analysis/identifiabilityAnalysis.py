@@ -426,10 +426,14 @@ class IdentifiabilityAnalysis():
 
         samples = np.random.multivariate_normal(mean, covariance, size=100000)
         print(f'samples shape: {samples.shape}')
-        figure = corner.corner(samples, labels=parameter_names, truths=mean, bins=20, hist_bin_factor=2, smooth=0.5, quantiles=(0.05, 0.5, 0.95))
+        # corner cannot draw truths on a single panel
+        truths = mean if len(mean) > 1 else None
+        figure = corner.corner(samples, labels=parameter_names, truths=truths, bins=20, hist_bin_factor=2, smooth=0.5, quantiles=(0.05, 0.5, 0.95))
         plot_path = os.path.join(output_dir, f"{self.file_name_prefix}_laplace_corner_plot.pdf")
         
         axes = figure.get_axes()
+        if truths is None:
+            axes[0].axvline(mean[0])
         num_params = len(parameter_names)
         # for idx, ax in enumerate(axes):
         #     if idx >= num_params*(num_params - 1):

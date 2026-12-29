@@ -310,23 +310,16 @@ def test_laplace_samples_once_when_the_first_fit_resolves_every_direction(tmp_pa
     assert posterior.calls == 30
 
 
-def test_the_laplace_corner_plot_leaves_out_parameters_not_identified(tmp_path, monkeypatch):
-    from types import SimpleNamespace
-    from matplotlib.figure import Figure
-    from libcuflynx.identifiabilty_analysis import identifiabilityAnalysis as module
-    drawn = {}
-
-    def corner(samples, labels, truths, **_):
-        drawn.update(shape=samples.shape, labels=labels, truths=list(truths))
-        return Figure()
-
-    monkeypatch.setattr(module, 'require_corner', lambda *_: SimpleNamespace(corner=corner))
-    ia = _make_ia(None, [1.0, 2.0], str(tmp_path))
-    ia.mean_Laplace = np.array([1.0, 2.0])
-    ia.covariance_matrix_Laplace = np.array([[np.nan, np.nan], [np.nan, 0.01]])
-    ia.plot_laplace_results(['q', 'k'], str(tmp_path))
-    assert drawn == {'shape': (100000, 1), 'labels': ['k'], 'truths': [2.0]}
-    drawn.clear()
-    ia.covariance_matrix_Laplace = np.full((2, 2), np.nan)
-    ia.plot_laplace_results(['q', 'k'], str(tmp_path))
-    assert not drawn
+@pytest.mark.parametrize('identified, left_out', [([1, 2], ['q']), ([2], ['q', 'k']),
+                                                  ([], ['q', 'k', 'r'])])
+def test_the_laplace_corner_plot_leaves_out_parameters_not_identified(tmp_path, capsys,
+                                                                      identified, left_out):
+    pytest.importorskip('corner')
+    ia = _make_ia(None, [1.0, 2.0, 3.0], str(tmp_path))
+    ia.mean_Laplace = np.array([1.0, 2.0, 3.0])
+    cov = np.full((3, 3), np.nan)
+    cov[np.ix_(identified, identified)] = 0.01 * np.eye(len(identified))
+    ia.covariance_matrix_Laplace = cov
+    ia.plot_laplace_results(['q', 'k', 'r'], str(tmp_path))
+    assert f'left out of the Laplace corner plot: {left_out}' in capsys.readouterr().out
+    assert os.path.exists(str(tmp_path / 'mock_laplace_corner_plot.pdf')) == bool(identified)

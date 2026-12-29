@@ -7,6 +7,7 @@ library (libcuflynx.external_testing.workflow_library) and, when pdflatex is ins
 compiles what it writes.
 """
 import csv
+import json
 import os
 import re
 import shutil
