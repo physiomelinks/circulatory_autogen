@@ -80,6 +80,10 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- **An algebraic model that declares a `time` it never uses is refused with the message that
+  names CVODE_myokit**, as one with no `time` is, on the batched C, C++ and Python/CasADi
+  generators. They gave libCellML's analyser error instead ("The type of variable 'time' ... is
+  unknown"), which did not say the model has nothing to integrate.
 - **`WorkflowBuilder.write` writes through a symbolic link and never replaces a read-only file.**
   It wrote a new file and renamed it over the old one, so a workflow file (or a step data file)
   opened through a link became a plain copy while the file the link names kept the old content,

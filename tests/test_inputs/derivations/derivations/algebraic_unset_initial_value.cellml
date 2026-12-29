@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<model xmlns="http://www.cellml.org/cellml/2.0#" xmlns:cellml="http://www.cellml.org/cellml/2.0#" name="m">
+<component name="c">
+  <variable name="Q0" units="dimensionless" interface="public"/>
+  <variable name="P" units="dimensionless" interface="public" initial_value="12"/>
+  <variable name="Q" units="dimensionless" interface="public" initial_value="Q0"/>
+  <variable name="R" units="dimensionless" interface="public"/>
+<math xmlns="http://www.w3.org/1998/Math/MathML"><apply><eq/><ci>R</ci><apply><divide/><ci>P</ci><ci>Q</ci></apply></apply></math>
+</component>
+</model>
