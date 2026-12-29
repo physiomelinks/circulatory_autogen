@@ -25,6 +25,7 @@ from libcuflynx.utilities.obs_data_helpers import (obs_item_names, obs_item_labe
                                                     draws_only_off_trace, plot_type_list)
 from libcuflynx.utilities.pooled_plots import draw_pooled, pooled_groups, pooled_layout
 from libcuflynx.utilities.paperPlotSetup import paper_style
+from libcuflynx.utilities.step_count import step_count
 
 #: The best fit's error per observable, in a calibration's output directory: percent and
 #: noise-std error, and each observable's name and data_reference in the same order. A
@@ -277,12 +278,10 @@ class ParamIDPlotOutputs:
         for exp_idx in range(protocol_info["num_experiments"]):
             subexp_count += 1
             sim_time_tot_per_exp.append(np.sum(protocol_info["sim_times"][exp_idx]))
-            n_steps_tot = int(sim_time_tot_per_exp[exp_idx] / dt)
             n_steps_per_sub_count = n_steps_per_sub_count + [
-                int(protocol_info["sim_times"][exp_idx][II] / dt)
+                step_count(protocol_info["sim_times"][exp_idx][II], dt)
                 for II in range(protocol_info["num_sub_per_exp"][exp_idx])
             ]
-            np.linspace(0.0, np.sum(protocol_info["sim_times"][exp_idx]), n_steps_tot + 1)
             tSim_per_sub_count.append(
                 np.linspace(
                     0.0,
@@ -475,8 +474,20 @@ class ParamIDPlotOutputs:
                         # settle/pre subexperiment nothing is measured on is still left out,
                         # so the axis never stretches over a window the ground truth says
                         # nothing about -- but a trace measured on two of them gets both.
+                        # The trace is drawn evenly over its sub-experiment at its own number of
+                        # samples: a solver that counts int(sim_time / dt) steps returns one
+                        # sample fewer than step_count's axis (29 for 0.29 s at dt 0.01, where
+                        # solve_ivp returns 30). AADC and external models step by dt, so their
+                        # last sample can be up to one dt before the end, where it is drawn. More
+                        # than one sample apart is a fault in the results, not a count.
+                        t_sub = tSim_per_sub_count[subexp_count]
+                        if abs(len(reconstruction) - len(t_sub)) > 1:
+                            raise ValueError(
+                                f'the trace "{obs_name_for_plot}" of experiment {exp_idx}, '
+                                f"sub-experiment {this_sub_idx} has {len(reconstruction)} "
+                                f"samples; its time axis has {len(t_sub)}")
                         axs.plot(
-                            tSim_per_sub_count[subexp_count],
+                            np.linspace(t_sub[0], t_sub[-1], len(reconstruction)),
                             conversion * reconstruction[:],
                             color=protocol_info["experiment_colors"][exp_idx],
                             # One legend entry for the trace, however many segments it has.

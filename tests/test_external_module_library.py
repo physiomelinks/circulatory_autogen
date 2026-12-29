@@ -215,6 +215,27 @@ def test_a_unit_spelled_two_ways_as_different_units_or_unresolved_raises(tmp_pat
         collect_units([a, b])
 
 
+@pytest.mark.parametrize('kelvin, celsius', [
+    ('<unit units="kelvin"/>', '<unit units="celsius"/>'),
+    ('<unit units="joule"/><unit units="kelvin" exponent="-1"/>',
+     '<unit units="joule"/><unit units="celsius" exponent="-1"/>'),
+])
+def test_celsius_is_not_kelvin(tmp_path, kelvin, celsius):
+    """They differ by an offset, which a scale cannot express (#911)."""
+    a = _units_file(tmp_path / 'a_units.cellml', f'<units name="T">{celsius}</units>')
+    b = _units_file(tmp_path / 'b_units.cellml', f'<units name="T">{kelvin}</units>')
+    with pytest.raises(ValueError, match='units "T" is defined differently'):
+        collect_units([a, b])
+
+
+def test_celsius_spelled_two_ways_is_one_unit(tmp_path):
+    first = '<units name="T"><unit units="celsius"/></units>'
+    a = _units_file(tmp_path / 'a_units.cellml', first)
+    b = _units_file(tmp_path / 'b_units.cellml', '<units name="degC"><unit units="celsius"/></units>',
+                    '<units name="T"><unit units="degC"/></units>')
+    assert dict(collect_units([a, b]))['T'] == first
+
+
 def test_missing_library_dir_raises(tmp_path):
     with pytest.raises(FileNotFoundError):
         ModuleSources({'external_modules_dir': None, 'module_library_dirs': [str(tmp_path / 'nope')]})
