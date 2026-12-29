@@ -20,6 +20,8 @@ _GAMMA_PER_SUB = {'pre_times': [0.0], 'sim_times': [[1.0, 1.0]],
                   'params_to_change': {_LV + 'gamma': [[3.0, 4.5]]}}
 _STATE_PER_EXPERIMENT = {'pre_times': [0.0, 0.0], 'sim_times': [[1.0], [1.0]],
                          'params_to_change': {_LV + 'x': [[12.0], [6.0]]}}
+_SHORT_SUB = {'pre_times': [0.0], 'sim_times': [[1.0, 0.009, 1.0]],
+              'params_to_change': {_LV + 'gamma': [[3.0, 4.5, 2.0]]}}
 
 
 def _param_id(out, model, do_ad, method, calibrated, protocol=_GAMMA_PER_SUB):
@@ -64,6 +66,14 @@ def test_each_sub_experiment_uses_its_own_params_to_change(method, calibrated, t
 @pytest.mark.parametrize('method', ['cvodes', 'bdf', 'semi_implicit_euler'])
 def test_a_state_in_params_to_change_starts_each_experiment_at_its_value(method, tmp_path):
     _check_cost_and_gradient(method, ('beta', 'delta'), _STATE_PER_EXPERIMENT, tmp_path)
+
+
+@pytest.mark.integration
+@pytest.mark.solver
+@pytest.mark.parametrize('method', ['cvodes', 'bdf', 'semi_implicit_euler'])
+def test_a_sub_experiment_shorter_than_dt_carries_its_end_into_the_ad_graph(method, tmp_path):
+    # 0.009 s at dt 0.01: one output, at its start, and the next sub-experiment starts at its end
+    _check_cost_and_gradient(method, ('beta', 'delta'), _SHORT_SUB, tmp_path)
 
 
 def _check_cost_and_gradient(method, calibrated, protocol, tmp_path):

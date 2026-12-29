@@ -2192,7 +2192,8 @@ class _Run:
         os.makedirs(inputs, exist_ok=True)
         staging = tempfile.mkdtemp(prefix='.packing_', dir=inputs)
         try:
-            packed = pack_workflow(self.workflow.path, staging, self.workflow.module_library_dirs)
+            packed = pack_workflow(self.workflow.path, staging, self.workflow.module_library_dirs,
+                                   leave_out=[self.output_dir])
             files = {os.path.relpath(os.path.join(root, name), staging): os.path.join(root, name)
                      for root, _, names in os.walk(staging) for name in names}
             dest = cuflynx_study._place(self.output_dir,

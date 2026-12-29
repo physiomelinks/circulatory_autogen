@@ -1,4 +1,3 @@
-import importlib.util
 import numpy as np
 
 from libcuflynx.solver_wrappers.param_grouping import pair_names_with_values
@@ -8,6 +7,7 @@ from types import SimpleNamespace
 import sys
 from .name_resolver import VariableNameResolver
 from libcuflynx.solver_wrappers.computed_states import computed_initial_states
+from libcuflynx.solver_wrappers.generated_module import load_generated_model
 from libcuflynx.solver_wrappers.experiment_time import ExperimentTimeMixin
 from libcuflynx.utilities.step_count import step_count
 DEBUG = False
@@ -61,9 +61,7 @@ class SimulationHelper(ExperimentTimeMixin):
         
     # ---- setup helpers ----
     def _load_model(self):
-        spec = importlib.util.spec_from_file_location("generated_model", self.model_path)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
+        module = load_generated_model(self.model_path)
         self.model = module
 
         if not hasattr(module, 'STATE_COUNT') and not hasattr(module, 'VARIABLE_INFO'):
@@ -230,8 +228,8 @@ class SimulationHelper(ExperimentTimeMixin):
                         f"model_type 'casadi_python' with method 'cvodes' or 'idas'."
                     )
                 elif type(val) not in [float, np.float64, int]:
-                    raise ValueError(f"Parameter value {param_vals[JJ]} is not a valid type. {type(param_vals[JJ])}" + \
-                                    "must be a float, np.float64, or int.")
+                    raise ValueError(f"'{name}' was given {val!r} ({type(val).__name__}); a parameter "
+                                     f"value must be a float, np.float64 or int.")
                 kind, idx_res = self._resolve_name(name)
                 if kind == "state":
                     self.states[idx_res] = val

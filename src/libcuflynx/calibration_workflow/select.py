@@ -36,6 +36,7 @@ from dataclasses import dataclass, field
 from libcuflynx.calibration_workflow import naming
 from libcuflynx.calibration_workflow.spec import LibraryModule, ModuleArray, WorkflowError
 from libcuflynx.utilities import parameters_file
+from libcuflynx.utilities.module_library import hidden_module_note
 from libcuflynx.utilities.parameter_names import flat_name
 from libcuflynx.utilities.parameterisations import (PARAMETERISATION_KEY,
                                                     parameterisation_rows)
@@ -203,7 +204,7 @@ def _entry(record, components, supermodules, where):
     entry = supermodules.get(key) or components.get(key)
     if entry is None:
         raise WorkflowError(f'{where}: no module {key[0]} version {key[1]} in the module '
-                            f'library.')
+                            f'library.' + hidden_module_note(*key))
     return entry
 
 
