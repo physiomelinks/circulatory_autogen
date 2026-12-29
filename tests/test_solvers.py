@@ -2651,3 +2651,59 @@ def test_jit_build_removes_generated_c_from_the_cwd_and_the_private_jit_dir(tmp_
             open(m, "w").write("x")
     assert not any(os.path.exists(m) for m in mine)
     assert other.exists()
+
+
+@pytest.mark.solver
+def test_solve_ivp_runs_segments_shorter_than_dt_or_not_divided_by_it_on_myokits_grid(tmp_path):
+    """#1122: segments of 1.0, 0.1 and 0.3 s at dt 0.25 (x' = -0.5 x, x(0) = 1). A segment
+    shorter than dt failed (a zero-length solve_ivp span); one dt does not divide stopped at its
+    last whole step. Each now has CVODE_myokit's output times and ends at its stop time."""
+    cellml_path = os.path.join(os.path.dirname(__file__), "test_inputs", "resources",
+                               "initial_value_chain.cellml")
+    python_path = PythonGenerator(cellml_path, output_dir=str(tmp_path),
+                                  module_name="initial_value_chain_py").generate()
+    dt, segments = 0.25, [(0.0, 1.0), (1.0, 0.1), (1.1, 0.3)]
+    helpers = {
+        "solve_ivp": get_simulation_helper(model_path=python_path, model_type="python",
+                                           solver="solve_ivp", dt=dt, sim_time=1.0,
+                                           solver_info={"method": "RK45", "rtol": 1e-10, "atol": 1e-12}),
+        "CVODE_myokit": get_simulation_helper(model_path=cellml_path, model_type="cellml",
+                                              solver="CVODE_myokit", dt=dt, sim_time=1.0),
+    }
+    times = {}
+    for solver, helper in helpers.items():
+        for start, sim_time in segments:
+            helper.update_times(dt, start, sim_time, 0.0)
+            assert helper.run(), (solver, start)
+            t = np.asarray(helper.get_time())
+            x = np.asarray(helper.get_results(["main/x"], flatten=True)[0])
+            if solver == "solve_ivp":   # CVODE_myokit drops a segment shorter than dt (#1128)
+                assert x == pytest.approx(np.exp(-0.5 * t), rel=1e-6), start
+            times.setdefault(solver, []).append(t)
+    for ivp, myo in zip(times["solve_ivp"], times["CVODE_myokit"]):
+        assert ivp == pytest.approx(myo)
+    # the short segment's output is its start; the next starts where it ended, at 1.1
+    assert times["solve_ivp"][1] == pytest.approx([1.0])
+    assert times["solve_ivp"][2] == pytest.approx([1.1, 1.4])
+    assert helpers["solve_ivp"].states[0] == pytest.approx(np.exp(-0.5 * 1.4), rel=1e-6)
+
+
+@pytest.mark.solver
+@pytest.mark.parametrize("dt, sim_time, pre_time", [(0.1, 0.3, 0.0), (0.01, 0.5, 0.29)])
+def test_solve_ivp_counts_a_whole_number_of_steps_that_rounding_puts_just_under(tmp_path, dt,
+                                                                                sim_time, pre_time):
+    """0.3 / 0.1 and 0.29 / 0.01 fall just under 3 and 29: each is still that many steps, so the
+    outputs are spaced dt and no warm-up sample is left among them (#982's lost step)."""
+    cellml_path = os.path.join(os.path.dirname(__file__), "test_inputs", "resources",
+                               "initial_value_chain.cellml")
+    python_path = PythonGenerator(cellml_path, output_dir=str(tmp_path),
+                                  module_name="initial_value_chain_py").generate()
+    helper = get_simulation_helper(model_path=python_path, model_type="python", solver="solve_ivp",
+                                   dt=dt, sim_time=sim_time, pre_time=pre_time,
+                                   solver_info={"method": "RK45", "rtol": 1e-10, "atol": 1e-12})
+    helper.update_times(dt, 0.0, sim_time, pre_time)
+    assert helper.run()
+    t = np.asarray(helper.get_time())
+    x = np.asarray(helper.get_results(["main/x"], flatten=True)[0])
+    assert t == pytest.approx(np.arange(round(sim_time / dt) + 1) * dt)
+    assert x == pytest.approx(np.exp(-0.5 * (t + pre_time)), rel=1e-6)

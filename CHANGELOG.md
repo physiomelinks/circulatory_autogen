@@ -19,6 +19,15 @@ next release; add to that section as you land a change.
   the state at the calibrated value. The refusal names, for each such constant, every state it
   starts and the equations of that start (`tank/b starts tank/x: tank/x(0) = tank/x0, tank/x0 =
   2*tank/b`). `CVODE_libopencor`, emulators and external models still go by the name (#968).
+- **A state started from a variable in other units starts from the converted value** on
+  casadi_python, solve_ivp, AADC, BE_batched_c and CVODES_batched_c, and on CVODE_myokit when
+  the variable is used only as that start: `x` in mm with `initial_value="L0"`, where `L0` maps
+  to `L = 0.002` metre, started at 0.002 instead of 2 (libCellML 0.7.2 and Myokit leave the
+  factor out). CVODE_libopencor was right. Such a start is now a computed constant `x_start` in
+  the state's units, so setting or calibrating `L` moves it too; states in encapsulated
+  components included. A variable that is not a state, started the same way, still takes the
+  unconverted value, as before. No CellML file in CA or physiome-modules has such a start; redo
+  results of a model of your own that has one (#1163).
 - **casadi_python calibrates a state from the value it is given.** A state in params_for_id
   started every experiment at its CellML initial value, so with `gradient_method: FD` its local
   sensitivity and cost gradient read 0, and `AD` refused the state. The state now starts at its
@@ -59,6 +68,13 @@ next release; add to that section as you land a change.
   the errors use the cost's alignment. The cost was right. Redraw the figures of runs whose data
   were shorter or longer than the run, and rewrite the error vectors of runs with `obs_dt` != `dt`
   (#1070).
+- **CVODE_myokit logs every output of a sub-experiment at large protocol times.** From about
+  1e5 s into a protocol at `dt` 0.01, 1e4 s at 0.001 and 1e3 s at 0.0001 or less, float rounding
+  put the last output time just past the end of the integration, so many sub-experiments returned
+  one output too few and the next one started a `dt` early, from the second-last output: its first
+  value was 5 % off at `dt` 0.01 for `dx/dt = -5x`. No error or warning. Output times are now built
+  on Myokit's own clock. Rerun CVODE_myokit runs whose protocols reach those times for their `dt`
+  (#1133).
 
 ### Added
 
@@ -69,6 +85,38 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- **A calibration workflow kept in its module library runs again** (#1182). Its first run copied
+  the library into its output directory (`workflow_output/<name>/` beside the workflow, inside the
+  library): the packed workflow's `modules/` and the study's `inputs/system/`. The next run, or a
+  plan, read those copies as the library's own and stopped with "(module) is defined 2 times".
+  Scanning a library now skips the folders a run's `inputs/index.json` lists, a run's step folders
+  and `_target/` (whose generated models hold units files, so a unit edited in the library after a
+  run no longer stops the next run as "defined differently"), and the libraries a
+  `calibration_workflow.json` below the library root names inside its own folder; a module missing
+  because such a folder holds it is named in the error. A pack holds every units file the scan
+  reads, also with the output dir on a module's folder, and leaves runs' output directories out:
+  each run's pack would otherwise take every earlier run's output and packs, growing the output
+  eightfold a run.
+- **A calibration workflow run deletes only the folders a run made** (#1187). A rerun cleared
+  `<output dir>/<step id>` and `_target/` whatever they held, so with the output directory set to
+  the module library and a step named like a module, the run deleted that module's files. A run
+  now marks each folder it makes and clears only marked folders, empty ones, or those an earlier
+  release left with a step's `step_result.json` (the target model `workflow_result.json` names,
+  also in an output directory moved or copied since). Anything else, a symbolic link included,
+  stops the run before it writes anything, if the run would clear it (a run with `only` is not
+  stopped by another step's folder). `plan_workflow` lists such folders as `folders_in_the_way`
+  when given an `output_dir`; a dry run checks the folder the run would go to. A view
+  (`workflow_model`) clears only a view folder it marked. **After upgrading**, the folder of a
+  step an earlier release cancelled or failed has no result, so it stops a rerun of that step,
+  with a message naming it: delete the folder (it holds no step result) and run again. A view
+  folder an earlier release made stops that view the same way.
+- **solve_ivp runs a sub-experiment shorter than `dt`, and ends every segment at its stop time**
+  (#1122). A segment shorter than `dt` failed with an indexing error. One that `dt` does not divide
+  stopped at its last whole step, so the next segment started early. The output times are now
+  steps of `dt` spanning exactly `sim_time`, counted so that a whole number of steps is not lost to
+  rounding (0.3 s at `dt` 0.1 is 3 steps). That is the grid of CVODE_myokit and the CasADi helper,
+  except that those two still lose a step to rounding in some segments (#982). A warm-up no longer
+  leaves a sample in the results.
 - **On `CVODE_myokit`, `enable_fsa` after an offline warm-up keeps the warm-up** (#1108). A
   script calling `SimulationHelper.enable_fsa` itself after `run_offline_pre_and_set_default_state`
   started every run from the model's initial values, with no warning, and

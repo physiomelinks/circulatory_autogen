@@ -3,7 +3,7 @@ import re
 
 try:
     from libcellml import Analyser, AnalyserModel, AnalyserExternalVariable, Component, Generator, GeneratorProfile, \
-                          Parser, Importer, Model, Printer, Validator, versionString
+                          Parser, Importer, Model, Printer, Units, Validator, Variable, versionString
     LIBCELLML_available = True
 except ImportError as e:
     print("Error -> ", e)
@@ -78,6 +78,85 @@ def resolve_imports(model, base_dir, strict_mode):
 def flatten_model(model, importer):
     flat_model = importer.flattenModel(model)
     return flat_model
+
+def _equivalence_set(variable):
+    seen, todo = {}, [variable]
+    while todo:
+        v = todo.pop()
+        key = (v.parent().name(), v.name())
+        if key not in seen:
+            seen[key] = v
+            todo.extend(v.equivalentVariable(i) for i in range(v.equivalentVariableCount()))
+    return seen.values()
+
+
+def _all_components(parent):
+    for i in range(parent.componentCount()):
+        component = parent.component(i)
+        yield component
+        yield from _all_components(component)
+
+
+def _state_names(component):
+    """Names of the variables a component's math differentiates; none if the math uses a namespace
+    prefix declared outside it (on ``<model>``), which it cannot be parsed without."""
+    import xml.etree.ElementTree as ET
+    names = set()
+    if not component.math():
+        return names
+    try:
+        root = ET.fromstring(f'<maths>{component.math()}</maths>')
+    except ET.ParseError:
+        return names
+    for apply in root.iter('{http://www.w3.org/1998/Math/MathML}apply'):
+        if len(apply) and apply[0].tag.endswith('}diff'):
+            names.update(ci.text.strip() for ci in apply[1:] if ci.tag.endswith('}ci'))
+    return names
+
+
+def scale_state_starts(flat_model):
+    """Convert each state's initial value that names a variable in other units.
+
+    libCellML 0.7.2 and Myokit take such a start from the connected variable's value with no unit
+    conversion (L = 0.002 metre mapped to L0 in mm gives x(0) = 0.002, not 2 mm). The state starts
+    instead from an added ``<name>_start`` = the named variable, in the state's units, which the
+    analyser converts like any equation. Other variables are left as they are: rewriting a constant
+    makes it a computed constant, which cannot be set, and libCellML's generator loops on a constant
+    started from one. Returns the names of the states changed."""
+    changed, state_names = [], {}
+
+    def is_state(var):
+        """Whether ``var`` or a variable connected to it is differentiated in its component."""
+        for e in _equivalence_set(var):
+            comp = e.parent()
+            if comp.name() not in state_names:
+                state_names[comp.name()] = _state_names(comp)
+            if e.name() in state_names[comp.name()]:
+                return True
+        return False
+
+    for comp in _all_components(flat_model):
+        for v in range(comp.variableCount()):
+            var = comp.variable(v)
+            ref = comp.variable(var.initialValue()) if var.initialValue() else None
+            if ref is None or ref.name() == var.name():
+                continue
+            if all(Units.scalingFactor(var.units(), e.units()) == 1.0 for e in _equivalence_set(ref)):
+                continue
+            if not is_state(var):
+                continue
+            name = f'{var.name()}_start'
+            while comp.variable(name) is not None:
+                name += '_'
+            start = Variable(name)
+            start.setUnits(var.units())
+            comp.addVariable(start)
+            var.setInitialValue(name)
+            comp.appendMath('<math xmlns="http://www.w3.org/1998/Math/MathML"><apply><eq/>'
+                            f'<ci>{name}</ci><ci>{ref.name()}</ci></apply></math>')
+            changed.append(f'{comp.name()}.{var.name()}')
+    return changed
+
 
 def get_analysed_model(analyser):
     """The AnalyserModel produced by analyser.analyseModel(...)."""
