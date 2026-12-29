@@ -721,7 +721,8 @@ def _local_prediction_rows(config, obs_doc, gradient_method):
     from libcuflynx.sensitivity_analysis.sensitivityAnalysis import SensitivityAnalysis
     sa_options = dict(config['sa_options'], gradient_method=gradient_method)
     sa = SensitivityAnalysis.init_from_dict(dict(config, sa_options=sa_options))
-    sa.set_ground_truth_data(obs_doc)
+    if obs_doc is not None:
+        sa.set_ground_truth_data(obs_doc)
     sa.set_params_for_id([
         {'vessel_name': 'benchmark', 'param_name': 'p', 'param_type': 'const', 'min': 0, 'max': 6},
         {'vessel_name': 'benchmark', 'param_name': 'q', 'param_type': 'const', 'min': 0, 'max': 6},
@@ -766,6 +767,8 @@ def test_local_sa_of_prediction_features_by_casadi_matches_finite_differences(
     for name in rows:
         for label, value in fd[name].items():
             assert rows[name][label] == pytest.approx(value, rel=1e-3, abs=1e-6), (name, label)
+    # obs_data given only as the file the config names (#976)
+    assert _local_prediction_rows(config, None, None) == rows
 
 
 @pytest.mark.integration

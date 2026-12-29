@@ -22,7 +22,8 @@
       "tests/test_shared_fit_step.py",
       "tests/test_workflow_overwrites.py",
       "tests/test_fixed_from_all.py",
-      "tests/test_protocol_offline_pre_time.py"
+      "tests/test_protocol_offline_pre_time.py",
+      "tests/test_vessel_nodes.py"
     ],
     "simulation": [
       "tests/test_calibration_workflow.py",
@@ -74,7 +75,6 @@
     ],
     "models": [
       "tests/test_computed_initial_states.py",
-      "tests/test_vessel_nodes.py",
       "tests/test_vessel_configurations.py",
       "tests/test_vessel_bc_prefix.py",
       "tests/test_vessel_configurations_1d.py",
