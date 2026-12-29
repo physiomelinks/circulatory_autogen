@@ -261,8 +261,13 @@ def test_a_module_variable_in_celsius_is_refused(tmp_path):
 
 
 @pytest.mark.integration
-def test_celsius_in_a_comment_is_not_refused(tmp_path):
-    config, _ = _decay_with_celsius(tmp_path, '<!-- was units="celsius" -->')
+@pytest.mark.parametrize('extra', [
+    '<!-- was units="celsius" -->',
+    '<units name="celsius"><unit units="kelvin"/></units>'
+    '<variable name="T" units="celsius" initial_value="2"/>',
+], ids=['in a comment', 'defined in the component'])
+def test_celsius_that_generates_is_not_refused(tmp_path, extra):
+    config, _ = _decay_with_celsius(tmp_path, extra)
     assert generate_with_new_architecture(False, config)
 
 

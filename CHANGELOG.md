@@ -297,8 +297,8 @@ next release; add to that section as you land a change.
 - **A module library file that uses celsius is refused with a message naming the file** (#1196).
   CellML 2.0 has no `celsius`, so a model with units made from it, or a module with a variable in
   it, failed later with a missing-units error. Use kelvin and convert the values; they are not
-  converted for you, as the two differ by 273.15. A library that defines its own units named
-  `celsius` still works.
+  converted for you, as the two differ by 273.15. A library or a component that defines its own
+  units named `celsius` still works.
 
 ## 0.9.3 — 2026-12-26
 

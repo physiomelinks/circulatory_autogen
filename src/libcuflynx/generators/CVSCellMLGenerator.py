@@ -675,8 +675,9 @@ class CVS0DCellMLGenerator(object):
                     text = rf.read()
                 for component_type, chunk in self._component_chunks(text, module_file_path):
                     if (real_path, component_type) in used_components:
-                        if 'celsius' not in self.all_units and self._celsius_re.search(
-                                self._comment_re.sub('', chunk)):
+                        code = self._comment_re.sub('', chunk)
+                        if self._celsius_re.search(code) and 'celsius' not in self.all_units \
+                                and not self._own_celsius_re.search(code):
                             raise celsius_error(f'component "{component_type}" in {module_file_path}')
                         # Ids are left out: each instance imports the component, so the
                         # flattened model would repeat them (libCellML and Myokit refuse
@@ -692,6 +693,7 @@ class CVS0DCellMLGenerator(object):
     _comment_re = re.compile(r'<!--.*?-->', re.DOTALL)
     # a variable's units or a number's cellml:units
     _celsius_re = re.compile(r'''\bunits\s*=\s*["']celsius["']''')
+    _own_celsius_re = re.compile(r'''<units\b[^>]*\sname\s*=\s*["']celsius["']''')
     _name_attribute_re = re.compile(r'''\sname\s*=\s*(?:"([^"]*)"|'([^']*)')''')
 
     @classmethod
