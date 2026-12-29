@@ -24,6 +24,7 @@ import numpy as np
 
 from libcuflynx.param_id.operation_funcs import resolve_operation_kwargs
 from libcuflynx.parsers.PrimitiveParsers import modifier_weights_by_index, param_entry_labels
+from libcuflynx.protocol_runners.protocol_executor import variable_of
 
 # Dict key under which a combined (per-entry) sensitivity is handed to
 # perturb_operands_along_sensitivity -- the perturbation machinery is unchanged and looks the
@@ -164,8 +165,9 @@ def observable_feature_sensitivities(pid, param_vals):
     are per calibrated variable, keyed by ``param_entry_labels``: a grouped or modifier entry
     reports d(feature)/d(theta) = sum_i w_i * d(feature)/d(p_i) over its members (see
     ``combined_entry_sensitivities``). Only entries whose members all carry a CVODES
-    sensitivity (FSA-eligible plus initial-value chain-rule, #270) are included; there is no
-    finite-difference fallback here.
+    sensitivity (FSA-eligible plus initial-value chain-rule, #270) are taken from it; the others
+    (ineligible members, which ensure_setup warns about) by central finite differences, as the
+    cost gradient takes them.
     """
     ensure_setup(pid)
     param_vals = np.asarray(param_vals, dtype=float)
@@ -197,8 +199,10 @@ def observable_feature_sensitivities(pid, param_vals):
     nominal_obs = pid.get_obs_output_dict(operands)
     const_to_obs = pid.obs_info["const_idx_to_obs_idx"]
     out = {pid._observable_label(obs_idx): {} for obs_idx in const_to_obs}
+    without_sensitivity = []
     for j, label in enumerate(labels):
         if not entry_has_sensitivity(pid, j, has_sensitivity):
+            without_sensitivity.append(j)
             continue
         entry_sens = combined_entry_sensitivities(pid, sens, j)
         exact = exact_obs_tangent(pid, operands, entry_sens, obs=nominal_obs)
@@ -213,6 +217,11 @@ def observable_feature_sensitivities(pid, param_vals):
             d_feature = (const_p - const_m) / (2.0 * h)
         for k, obs_idx in enumerate(const_to_obs):
             out[pid._observable_label(obs_idx)][label] = float(d_feature[k])
+    if without_sensitivity:
+        from libcuflynx.param_id import fd_backend
+        for obs_label, per_param in fd_backend.observable_feature_sensitivities(
+                pid, param_vals, entries=without_sensitivity).items():
+            out[obs_label].update(per_param)
     return out
 
 
@@ -228,6 +237,26 @@ def gradient_available(pid):
             and hasattr(pid.sim_helper, 'enable_fsa'))
 
 
+def refuse_set_calibrated_params(pid):
+    """Myokit FSA follows each calibrated parameter's sensitivity through every
+    sub-experiment, so it cannot represent one where params_to_change sets that parameter to a
+    number (the run does not depend on its calibrated value there): refuse rather than return
+    a wrong gradient. null there is the calibrated value, which FSA follows."""
+    params_to_change = (pid.protocol_info or {}).get('params_to_change') or {}
+    calibrated = {variable_of(pid.sim_helper, m) for names in pid.param_id_info['param_names']
+                  for m in (names if isinstance(names, (list, tuple)) else [names])}
+    set_ = sorted(k for k, rows in params_to_change.items()
+                  if any(v is not None for row in rows for v in row)
+                  and variable_of(pid.sim_helper, k) in calibrated)
+    if set_:
+        raise NotImplementedError(
+            f'The Myokit CVODES FSA gradient cannot differentiate calibrated parameters that '
+            f'params_to_change sets to a number in some sub-experiment ({", ".join(set_)}): '
+            f'FSA would follow their calibrated value through those sub-experiments too. Use '
+            f'null there (the calibrated value), a CasADi model, finite differences (do_ad: '
+            f'False) or a gradient-free method.')
+
+
 def ensure_setup(pid):
     """Enable CVODES forward sensitivities on the Myokit sim helper (once).
 
@@ -240,6 +269,7 @@ def ensure_setup(pid):
     """
     if getattr(pid, '_fsa_setup_done', False):
         return
+    refuse_set_calibrated_params(pid)
     # One calibrated variable (theta) may govern several model parameters: a grouped row
     # shares one value across all members, a scale modifier applies theta * baseline_i to
     # each. Since #376 set_param_vals moves every member, so the cost is a function of all of
@@ -269,12 +299,8 @@ def ensure_setup(pid):
                 dep_names.append(v)
     pid._fsa_dependent_names = dep_names
 
-    # enable_fsa rebuilds the Simulation; preserve any offline warmup default state.
-    offline_state = getattr(pid.sim_helper, '_offline_default_state', None)
+    # enable_fsa rebuilds the Simulation and keeps an offline warm-up as its start.
     ineligible = pid.sim_helper.enable_fsa(dep_names, pid._fsa_param_names_flat)
-    if offline_state is not None:
-        pid.sim_helper._offline_default_state = offline_state
-        pid.sim_helper.default_states = list(offline_state)
 
     pid._fsa_ineligible_names = list(ineligible or [])
     if pid._fsa_ineligible_names:

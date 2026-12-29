@@ -1170,7 +1170,8 @@ def _pooled(items, fit, out_dir, formats=('png',), cost_funcs=None):
                    'bars': _bar(item, cost_funcs)} for item in group]
         layout = pooled_layout(
             kind, points, fit.get('params_to_change'),
-            lambda key, e: (model_params.get(e) or {}).get(key),
+            lambda key, e, sub: model_params[e][key][sub] if key in model_params.get(e, {})
+            else None,
             fit.get('experiment_labels'),
             next((item.get('plot_vs') for item in group if item.get('plot_vs')), None),
             where=f'pooled figure of {name}')

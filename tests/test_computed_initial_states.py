@@ -118,6 +118,13 @@ def test_set_param_vals_moves_the_states_computed_from_it(sn_models):
         assert float(helper.states[idx]) != pytest.approx(before, rel=1e-3), kind
 
 
+def test_solve_ivp_names_the_parameter_given_a_value_that_is_not_a_number(sn_models):
+    helper = get_simulation_helper(model_path=sn_models["python"], model_type="python",
+                                   solver="solve_ivp", dt=_DT, sim_time=_T, pre_time=0.0)
+    with pytest.raises(ValueError, match="'soma_SN/Cai_init' was given None .NoneType."):
+        helper.set_param_vals(["soma_SN/Cai_init"], [None])
+
+
 def _load(path):
     spec = importlib.util.spec_from_file_location(os.path.basename(path)[:-3], path)
     module = importlib.util.module_from_spec(spec)

@@ -44,6 +44,7 @@ import xml.etree.ElementTree as ET
 from libcuflynx.errors import CAInputError
 from libcuflynx.utilities.package_resources import generator_resource_path
 from libcuflynx.utilities.paths import default_module_config_user_dir
+from libcuflynx.utilities import run_folders
 
 logger = logging.getLogger(__name__)
 
@@ -65,38 +66,163 @@ def _list_flat(directory, predicate):
             if not _is_hidden(f) and predicate(f)]
 
 
-def _list_recursive(directory, predicate):
-    found = []
+def _inside(folder, paths):
+    """The realpaths of ``paths`` (relative to ``folder``) strictly inside ``folder``."""
+    folder = os.path.realpath(folder)
+    found = {os.path.realpath(os.path.join(folder, p)) for p in paths if isinstance(p, str)}
+    return {p for p in found if p.startswith(folder + os.sep)}
+
+
+def _copies_held(folder, files, dirs, is_scan_root):
+    """The folders under ``folder`` holding what a run made, which belong to that run and are
+    not the library being scanned (#1182): the folders a run's ``inputs/index.json`` lists (the
+    system inputs and packed workflows it copied); in a run's output folder (``inputs/`` beside
+    the workflow's snapshot) each step's folder and the target model's that a run made
+    (:func:`run_folders.made_by_run`), whose generated models hold units files; and the module libraries a calibration workflow file (not one at the scan
+    root) names inside its folder, as a packed workflow names its copy. The run folders and the
+    named libraries are recorded in ``_HELD_FOLDERS``. ``.``, a folder outside and a release
+    ``{"url", "sha256"}`` name none."""
+    held = set()
+    # calibration_workflow.spec.WORKFLOW_FILE_NAME, not imported: that package imports this one
+    workflow = None
+    if 'calibration_workflow.json' in files:
+        try:
+            with open(os.path.join(folder, 'calibration_workflow.json')) as f:
+                workflow = json.load(f)
+        except (OSError, ValueError):
+            pass
+    workflow = workflow if isinstance(workflow, dict) else {}
+    if 'inputs' in dirs:
+        from libcuflynx.utilities.cuflynx_study import read_index
+        held |= _inside(folder, [v.get('folder') for v in read_index(folder)
+                                 if isinstance(v, dict)])
+        steps = workflow.get('steps')
+        if isinstance(steps, list):
+            # a run's output folder: the step folders and runner.TARGET_DIR a run made
+            run = {p for p in _inside(folder, [s.get('id') for s in steps if isinstance(s, dict)])
+                   if run_folders.made_by_run(p)}
+            target = os.path.join(folder, '_target')
+            if run_folders.made_by_run(target, run_folders.target_made_by_old_run):
+                run.add(os.path.realpath(target))
+            for path in run:
+                _HELD_FOLDERS[path] = (
+                    f'it is a folder of the calibration run in {folder}, whose models are that '
+                    f'run\'s outputs. Move the module out of that folder.')
+            held |= run
+    if not is_scan_root and workflow:
+        entries = workflow.get('module_library_dirs')
+        named = _inside(folder, entries if isinstance(entries, list) else [])
+        workflow_file = os.path.join(folder, 'calibration_workflow.json')
+        for path in named:
+            _HELD_FOLDERS[path] = (
+                f'{workflow_file} names it as its own module library, as a packed workflow '
+                f'names its copy. Move the module out of that folder, or take the folder out '
+                f'of that file\'s module_library_dirs.')
+        held |= named
+    return held
+
+
+#: The folders the current library scan leaves out as a run's folders or a calibration
+#: workflow's own module library, each with the reason, for :func:`hidden_module_note`.
+#: ``ModuleSources`` empties it before it scans.
+_HELD_FOLDERS = {}
+
+
+def hidden_module_note(module_type, module_subtype):
+    """For an error saying no module ``module_type`` version ``module_subtype`` was found: a
+    sentence naming the folder holding it that library scans leave out because a workflow
+    file names that folder as its own module library or it is a run's folder, or '' when no
+    such folder holds it."""
+    for folder, reason in sorted(_HELD_FOLDERS.items()):
+        for root, _, files in os.walk(folder):
+            for name in files:
+                if not _is_any_json(name):
+                    continue
+                try:
+                    entries = _config_entries(os.path.join(root, name))
+                except (OSError, ValueError, CAInputError):
+                    continue
+                if any((e.get('module_type'), e.get('module_subtype')) ==
+                       (module_type, module_subtype) for e in entries):
+                    return f' {folder} defines it, but the scan leaves that folder out: {reason}'
+    return ''
+
+
+def walk_library(directory, skip_runs=False, leave_out=()):
+    """``os.walk`` of the module library ``directory``, top down, leaving out hidden folders and
+    the copies of module libraries made for runs (:func:`_copies_held`); with ``skip_runs`` also
+    every run's working dir below ``directory`` (a folder holding ``inputs/index.json``), whose
+    outputs are no part of a module version, and the folders ``leave_out``."""
+    skip = {os.path.realpath(d) for d in leave_out}
     for root, dirs, files in os.walk(directory):
-        dirs[:] = sorted(d for d in dirs if not _is_hidden(d))
-        found += [os.path.join(root, f) for f in sorted(files) if not _is_hidden(f) and predicate(f)]
-    return found
+        skip |= _copies_held(root, files, dirs, root == directory)
+        dirs[:] = sorted(d for d in dirs if not _is_hidden(d)
+                         and not (skip and os.path.realpath(os.path.join(root, d)) in skip)
+                         and not (skip_runs and os.path.isfile(
+                             os.path.join(root, d, 'inputs', 'index.json'))))
+        yield root, dirs, files
+
+
+def _list_recursive(directory, predicate):
+    """The files under ``directory`` that ``predicate`` takes, as :func:`walk_library` finds
+    them, leaving out hidden ones."""
+    return [os.path.join(root, f) for root, _, files in walk_library(directory)
+            for f in sorted(files) if not _is_hidden(f) and predicate(f)]
 
 
 #: What has been read from downloaded releases, which never change (#854): listings by
 #: ``(directory, predicate)`` and config entries by path.
 _RELEASE_READS = {}
+#: The realpaths of downloaded releases' folders and files, by the path they were reached by,
+#: and of the download cache folder, by ``cache_dir()`` (#1112).
+_RELEASE_REALPATHS = {}
+_CACHE_ROOTS = {}
+
+
+def _realpath(path):
+    '''``os.path.realpath``, resolved once per process for a path in a downloaded release.'''
+    real = _RELEASE_REALPATHS.get(path)
+    return real if real is not None else os.path.realpath(path)
+
+
+def _release_realpath(path):
+    '''The realpath of ``path`` when it is in the folder downloaded releases are unpacked into,
+    each in a folder named by its archive's sha256, so never changed once unpacked; else None.'''
+    real = _RELEASE_REALPATHS.get(path)
+    if real is not None:
+        return real
+    from libcuflynx.utilities.library_download import cache_dir
+    folder = cache_dir()
+    if folder not in _CACHE_ROOTS:
+        _CACHE_ROOTS[folder] = os.path.realpath(folder)
+    root, real = _CACHE_ROOTS[folder], os.path.realpath(path)
+    try:
+        if os.path.commonpath([real, root]) != root:
+            return None
+    except ValueError:  # on another drive
+        return None
+    # a path reached through a link is resolved again each time: the link can be moved
+    if str(path).startswith(folder + os.sep):
+        _RELEASE_REALPATHS[path] = real
+    return real
 
 
 def _in_download_cache(path):
-    '''Whether ``path`` is in the folder downloaded releases are unpacked into, each in a
-    folder named by its archive's sha256, so never changed once unpacked.'''
-    from libcuflynx.utilities.library_download import cache_dir
-    root = os.path.realpath(cache_dir())
-    try:
-        return os.path.commonpath([os.path.realpath(path), root]) == root
-    except ValueError:  # on another drive
-        return False
+    '''Whether ``path`` is in a downloaded release (``_release_realpath``).'''
+    return _release_realpath(path) is not None
 
 
 def _list_library(directory, predicate):
     '''``_list_recursive`` of a module library, read once per process for a downloaded
-    release.'''
-    if not _in_download_cache(directory):
+    release, keyed by the release it resolves to (a link can be moved to another).'''
+    real = _release_realpath(directory)
+    if real is None:
         return _list_recursive(directory, predicate)
-    key = (directory, predicate)
+    key = (directory, real, predicate)
     if key not in _RELEASE_READS:
         _RELEASE_READS[key] = tuple(_list_recursive(directory, predicate))
+        if directory in _RELEASE_REALPATHS:
+            _RELEASE_REALPATHS.update((p, os.path.realpath(p)) for p in _RELEASE_READS[key])
     return list(_RELEASE_READS[key])
 
 
@@ -133,7 +259,7 @@ def _config_entries(path):
     a JSON file that is not a list of entries. Read once per process for a downloaded
     release's file: the entries are shared, so they are read, never changed.'''
     if _in_download_cache(path):
-        key = ('entries', os.path.realpath(path))
+        key = ('entries', _realpath(path))
         if key not in _RELEASE_READS:
             _RELEASE_READS[key] = tuple(_read_config_entries(path))
         return _RELEASE_READS[key]
@@ -296,6 +422,7 @@ class ModuleSources(object):
 
     def __init__(self, inp_data_dict):
         refuse_use_builtin_modules(inp_data_dict)
+        _HELD_FOLDERS.clear()
         from libcuflynx.utilities.library_download import pinned_library_dir
         external_dir = inp_data_dict.get('external_modules_dir')
         library_dirs = as_dir_list(inp_data_dict.get('module_library_dirs'))
@@ -351,7 +478,7 @@ class ModuleSources(object):
         seen = set()
 
         def first_time(path):
-            real = os.path.realpath(path)
+            real = _realpath(path)
             new = real not in seen
             seen.add(real)
             return new

@@ -285,6 +285,7 @@ def test_the_probed_weights_reach_the_fsa_chain_rule():
     class _Pid:
         param_id_info = info
         obs_info = {"operands": [['v']], "const_idx_to_obs_idx": [0]}
+        protocol_info = None
 
         class sim_helper:
             _fsa_sensitivities_history = []

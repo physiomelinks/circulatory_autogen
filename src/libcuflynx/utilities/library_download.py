@@ -157,8 +157,8 @@ def resolve_library_entry(entry, base_dir, where='module_library_dirs'):
     and its modules folder returned; a path is taken relative to ``base_dir``.'''
     if is_release(entry):
         return library_dir(check_release(entry, where))
-    path = os.path.expanduser(str(entry).strip())
-    return path if os.path.isabs(path) else os.path.normpath(os.path.join(base_dir, path))
+    from libcuflynx.utilities.paths import input_path
+    return input_path(entry, base_dir)
 
 
 def _download(url, dest):

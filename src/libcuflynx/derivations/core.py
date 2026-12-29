@@ -235,12 +235,15 @@ def load_obs_items(obs_data):
     return items
 
 
-def resolve_inputs(derivation, doc, obs_items, derived=None):
+def resolve_inputs(derivation, doc, obs_items, derived=None, derived_units=None):
     '''``{symbol: {'kind', 'reference', 'value', 'units', 'std', 'data_reference'}}``
     of ``derivation``'s inputs. A parameter's value is ``derived[path]`` when an earlier
-    derivation set it, otherwise its value in ``doc``. A series item's value is
+    derivation set it, otherwise its value in ``doc``; its units are the leaf's, or else
+    ``derived_units[path]`` (an output with no units in ``doc``, in its variable's units).
+    An obs_data item's is the parameters file's ``derivation_<name>/<symbol>`` when ``doc`` has
+    it (:func:`own_fixed_value`), as the generated model takes it, otherwise the item's. A series item's value is
     ``series_value``'s ``{'t', 'value'}``; only a python derivation reads one.'''
-    derived = derived or {}
+    derived, derived_units = derived or {}, derived_units or {}
     resolved = {}
     for symbol, (kind, ref) in derivation.inputs.items():
         what = f"derivation '{derivation.name}' input '{symbol}' ({kind} '{ref}')"
@@ -248,9 +251,15 @@ def resolve_inputs(derivation, doc, obs_items, derived=None):
             leaf = _parameter_leaf(doc, ref, what)
             path = parameter_path(doc, ref)
             value = derived[path] if path in derived else _number(leaf.get('value'), what)
-            units = str(leaf.get('units') or '').strip()
+            units = str(leaf.get('units') or '').strip() or \
+                (derived_units.get(path) or '' if path in derived else '')
             record = {'value': value, 'units': units, 'std': None,
                       'data_reference': leaf.get('data_reference') or None}
+        elif (own := own_fixed_value(derivation, doc, symbol)) is not None:
+            # the parameters file's derivation_<name>/<symbol>, as the generated model takes it
+            units = str(own.get('units') or '').strip()
+            record = {'value': _number(own.get('value'), what), 'units': units, 'std': None,
+                      'data_reference': own.get('data_reference') or None}
         else:
             item = obs_items[kind].get(ref)
             if item is None:
@@ -338,9 +347,9 @@ def evaluate_derivations(derivations, doc, obs_data=None):
                                                       fixed_constant_values)
     from libcuflynx.derivations.python_method import evaluate_python
     obs_items = load_obs_items(obs_data)
-    derived, results = {}, []
+    derived, derived_units, results = {}, {}, []
     for d in order_derivations(derivations, doc):
-        inputs = resolve_inputs(d, doc, obs_items, derived)
+        inputs = resolve_inputs(d, doc, obs_items, derived, derived_units)
         leaves = {symbol: _parameter_leaf(doc, name, f"derivation '{d.name}' output '{symbol}'")
                   for symbol, name in d.outputs.items()}
         output_units = {s: (str(leaf.get('units') or '').strip() or None)
@@ -371,7 +380,10 @@ def evaluate_derivations(derivations, doc, obs_data=None):
         result = DerivationResult(d, inputs, fixed_constants=fixed)
         for symbol, name in d.outputs.items():
             path = parameter_path(doc, name)
-            derived[path] = values[symbol]
+            if not is_kept(leaves[symbol]):
+                # a kept value is what the model uses, so what later derivations read
+                derived[path] = values[symbol]
+                derived_units[path] = output_units[symbol]
             result.outputs[symbol] = {'parameter': name, 'path': path, 'value': values[symbol],
                                       'units': output_units[symbol],
                                       'cached': leaves[symbol].get('value')}

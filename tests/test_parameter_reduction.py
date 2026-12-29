@@ -6,6 +6,7 @@ saved in the layout sobolSA writes, so no model is simulated.
 
 import json
 import os
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -341,6 +342,7 @@ def _bare_sobol_sa(mins, maxs, model):
     sa.rank, sa.num_procs, sa.use_mpi = 0, 1, False
     sa.jacobian = jacobian_options({})
     sa.generate_outputs_mpi = lambda points: np.array([model(p) for p in points])
+    sa._sim_helper = SimpleNamespace()   # built, and with no python derivations
     return sa
 
 

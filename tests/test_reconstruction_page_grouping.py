@@ -21,6 +21,7 @@ import pytest
 
 matplotlib.use("Agg")
 
+from libcuflynx.param_id.paramID import ParamID
 from libcuflynx.param_id.plot_outputs import ParamIDPlotOutputs
 
 
@@ -38,6 +39,10 @@ class _Client:
         self.file_name_prefix = "model"
         self.param_id_obs_file_prefix = "obs"
         self.dt = DT
+        self.param_id = self  # the plots align series through client.param_id
+
+    def _align_series_to_ground_truth(self, series, series_idx):
+        return ParamID._align_series_to_ground_truth(self, series, series_idx)
 
 
 def _obs_info(items, data_references=None):

@@ -20,6 +20,8 @@ _GAMMA_PER_SUB = {'pre_times': [0.0], 'sim_times': [[1.0, 1.0]],
                   'params_to_change': {_LV + 'gamma': [[3.0, 4.5]]}}
 _STATE_PER_EXPERIMENT = {'pre_times': [0.0, 0.0], 'sim_times': [[1.0], [1.0]],
                          'params_to_change': {_LV + 'x': [[12.0], [6.0]]}}
+_SHORT_SUB = {'pre_times': [0.0], 'sim_times': [[1.0, 0.009, 1.0]],
+              'params_to_change': {_LV + 'gamma': [[3.0, 4.5, 2.0]]}}
 
 
 def _param_id(out, model, do_ad, method, calibrated, protocol=_GAMMA_PER_SUB):
@@ -66,6 +68,14 @@ def test_a_state_in_params_to_change_starts_each_experiment_at_its_value(method,
     _check_cost_and_gradient(method, ('beta', 'delta'), _STATE_PER_EXPERIMENT, tmp_path)
 
 
+@pytest.mark.integration
+@pytest.mark.solver
+@pytest.mark.parametrize('method', ['cvodes', 'bdf', 'semi_implicit_euler'])
+def test_a_sub_experiment_shorter_than_dt_carries_its_end_into_the_ad_graph(method, tmp_path):
+    # 0.009 s at dt 0.01: one output, at its start, and the next sub-experiment starts at its end
+    _check_cost_and_gradient(method, ('beta', 'delta'), _SHORT_SUB, tmp_path)
+
+
 def _check_cost_and_gradient(method, calibrated, protocol, tmp_path):
     pytest.importorskip('casadi')
     from libcuflynx.generators.PythonGenerator import PythonGenerator
@@ -83,3 +93,32 @@ def _check_cost_and_gradient(method, calibrated, protocol, tmp_path):
                    for e in np.eye(len(p))]
     gradient = np.asarray(ad.get_gradient(p), dtype=float).ravel()
     np.testing.assert_allclose(gradient, differences, rtol=1e-3, atol=1e-6)
+
+
+@pytest.mark.integration
+@pytest.mark.solver
+def test_each_observable_gets_its_own_sub_experiments_sensitivities(tmp_path):
+    """The AD sensitivities, and the Fisher information the Laplace approximation builds from
+    them, are each observable's own, not the last sub-experiment's (#970)."""
+    pytest.importorskip('casadi')
+    from libcuflynx.generators.PythonGenerator import PythonGenerator
+    from libcuflynx.identifiabilty_analysis.identifiabilityAnalysis import IdentifiabilityAnalysis
+    out = str(tmp_path)
+    model = PythonGenerator(os.path.join(_INPUTS, 'Lotka_Volterra_forced.cellml'),
+                            output_dir=out, module_name='lv_ptc', casadi_compat=True).generate()
+    p = np.array([0.2, 0.2])
+    protocol = {'pre_times': [0.0, 0.0], 'sim_times': [[1.0, 1.0, 1.0], [1.0, 1.0]],
+                'params_to_change': {_LV + 'gamma': [[3.0, 4.5, 2.0], [5.0, 1.0]]}}
+    ad, numeric = (_param_id(out, model, do_ad, 'cvodes', ('beta', 'delta'), protocol)
+                   for do_ad in (True, False))
+    sens = ad.get_observable_sensitivities(p)
+    differences = numeric.get_observable_sensitivities(p, gradient_method='FD')
+    assert len(sens) == 5 and sens.keys() == differences.keys()
+    jac, reference = (np.array([list(rows[label].values()) for label in differences])
+                      for rows in (sens, differences))
+    np.testing.assert_allclose(jac, reference, rtol=1e-3)
+
+    laplace = object.__new__(IdentifiabilityAnalysis)
+    laplace.param_id, laplace.best_param_vals = ad, p
+    np.testing.assert_allclose(laplace._fisher_information_matrix('AD'),
+                               reference.T @ reference / 0.5 ** 2, rtol=2e-3)

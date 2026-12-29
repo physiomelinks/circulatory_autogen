@@ -1924,6 +1924,7 @@ def write_pipeline_bundle(inp_data_dict, output_dir, today=None):
 
     # The bundle's run_pipeline.py reads this config without the user_inputs parser, so it keeps
     # the solver a shorthand was read as (CVODE -> CVODE_myokit for cellml), not the shorthand.
+    from libcuflynx.derivations.runtime import copy_python_derivations
     from libcuflynx.parsers.PrimitiveParsers import SOLVER_AS_WRITTEN_KEY
     cfg = dict(inp_data_dict)
     cfg.pop(SOLVER_AS_WRITTEN_KEY, None)
@@ -1931,6 +1932,12 @@ def write_pipeline_bundle(inp_data_dict, output_dir, today=None):
 
     cfg['model_file'] = _copy_into(_model_path(inp_data_dict), model_dir, 'model')
     written.append('generated_models/%s/%s' % (prefix, cfg['model_file']))
+    # for the CellML, and for the <prefix>.py the script generates from it for a Python model type
+    for model_file in dict.fromkeys((cfg['model_file'], prefix + '.py')):
+        written += [os.path.relpath(path, output_dir).replace(os.sep, '/')
+                    for path in copy_python_derivations(
+                        _model_path(inp_data_dict), os.path.join(model_dir, model_file))
+                    if os.path.relpath(path, output_dir).replace(os.sep, '/') not in written]
     cfg.pop('model_path', None)
 
     if inp_data_dict.get('param_id_obs_path'):
