@@ -7,6 +7,24 @@ next release; add to that section as you land a change.
 
 ### Results that change
 
+- **Calibrations with `offline_pre_time` on `solve_ivp`, `casadi_integrator` or AADC were wrong when
+  the model computes a state's initial value from constants (`x(0) = x0`, `x0 = 2 b`); run them
+  again.** Setting any parameter put those states back to their cold start, so the cost and best fit
+  were wrong. They now start from the warm-up's end, as on `CVODE_myokit`. On AADC, setting a
+  constant that starts a state directly had the same effect on that state (#968).
+- `offline_pre_time` now refuses to calibrate any constant that affects where a state starts,
+  whatever its name, also when a rate reads it too, when `params_to_change` lists it as `null`, in
+  a group or modifier entry, and when a python derivation sets the start from it. The warm-up runs
+  once, at the model file's values, so the start did not follow the calibrated value and the cost
+  and gradient were wrong with no warning; before, only a state or a name ending in `_init` was
+  refused. The refusal names every state the constant starts and the equations of that start
+  (`tank/b starts tank/x: tank/x(0) = tank/x0, tank/x0 = 2*tank/b`). Add the warm-up's time to
+  `pre_times` instead, or calibrate a constant that starts no state. `CVODE_libopencor`, emulators
+  and external models still go by the name (#968).
+- After an `offline_pre_time` warm-up, a constant that is not calibrated and that
+  `params_to_change` sets, or lists as `null`, restarts the states computed from it cold, from that
+  value (`null`: the model file's), in that experiment; the other states keep the warm-up's end.
+  `CVODE_libopencor` starts them all at the warm-up's end (#968, #1170).
 - **casadi_python's AD cost follows a protocol changed with `set_protocol_info`** after a cost
   was evaluated. An `offline_pre_time` added or removed, or new values under a protocol trace's
   name, left the AD cost and gradient on the graph built before, and a warm-up set after an AD

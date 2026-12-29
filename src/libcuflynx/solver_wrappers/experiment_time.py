@@ -7,7 +7,8 @@ So ``tSim`` is always on one clock that starts at the beginning of the warm-up, 
 user sees is ``tSim`` minus *the experiment's* warm-up -- not the current sub-experiment's, which
 is 0 after the first. That is the same axis as the executor's ``t_by_exp``.
 """
-from libcuflynx.solver_wrappers.computed_states import initial_value_links
+from libcuflynx.solver_wrappers.computed_states import (computed_initial_states, initial_value_links,
+                                                        state_start_equations)
 
 
 class ExperimentTimeMixin:
@@ -39,11 +40,32 @@ class ExperimentTimeMixin:
             self._initial_value_links = initial_value_links(self.model)
         moved = {state_idx for state_idx, source_idx in self._initial_value_links.items()
                  if source_idx == var_idx and state_idx not in keep_states}
-        for state_idx in moved:
-            self.states[state_idx] = float(val)
-            if self._pre_offline_state_inits is None:
-                self.default_state_inits[state_idx] = float(val)
+        self._start_states_at(dict.fromkeys(moved, float(val)))
         return moved
+
+    def _set_states_computed_from(self, variables, changed, keep_states=()):
+        """Refresh the computed constants in ``variables``, and start the states the model
+        computes from a constant in ``changed`` (variable indices) at their new values, except
+        those indexed in ``keep_states``. Return the indices of the states set."""
+        starts = {idx: val for idx, val in
+                  computed_initial_states(self.model, variables, changed).items()
+                  if idx not in keep_states}
+        self._start_states_at(starts)
+        return set(starts)
+
+    def state_start_equations(self, name):
+        """``{state: [(left, right), ...]}``: the states constant ``name`` starts and the
+        equations each start is computed by (``computed_states.state_start_equations``). Empty
+        for a helper with no model to read (emulators) or no kind 'var' (libOpenCOR)."""
+        resolve = getattr(self, '_resolve_name', None)
+        kind, idx = resolve(name) if resolve is not None else (None, None)
+        return state_start_equations(self.model, idx) if kind == 'var' else {}
+
+    def _start_states_at(self, starts):
+        for state_idx, val in starts.items():
+            self.states[state_idx] = val
+            if self._pre_offline_state_inits is None:
+                self.default_state_inits[state_idx] = val
 
     def has_offline_default_state(self):
         """Whether reset_states() returns to an offline warm-up's end state."""
