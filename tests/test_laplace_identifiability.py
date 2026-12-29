@@ -8,7 +8,8 @@ import pytest
 
 from libcuflynx.identifiabilty_analysis.identifiabilityAnalysis import IdentifiabilityAnalysis
 from libcuflynx.parsers.PrimitiveParsers import scriptFunctionParser
-from libcuflynx.utilities.utility_funcs import extract_hessian_from_samples, _param_fit_scale
+from libcuflynx.utilities.utility_funcs import (CurvatureFit, extract_hessian_from_samples,
+                                                  _param_fit_scale)
 
 
 class _MockParamId:
@@ -296,7 +297,7 @@ def test_laplace_keeps_the_sd_of_the_parameter_that_is_identified(tmp_path, seed
 
 
 @pytest.mark.parametrize('seed', range(8))
-def test_laplace_resolves_a_weak_curvature_in_a_smaller_box(tmp_path, seed):
+def test_laplace_resolves_a_weak_curvature_on_a_narrow_ridge(tmp_path, seed):
     # identified, but too weakly for the +-2% box to tell from the cost's higher-order terms
     posterior = _LogPosterior(str(tmp_path), k_sd=0.1)
     _, cov = _laplace_covariance(posterior, tmp_path, seed)
@@ -334,8 +335,8 @@ def test_an_unused_parameter_leaves_the_sd_of_the_other_alone(tmp_path, noise):
         assert np.isnan(cov[1, 1]), seed
 
 
-def test_no_sd_is_reported_when_it_depends_on_parameters_not_identified(tmp_path):
-    # two decays and an offset: the sd of one amplitude alone would be 0.75 of the exact one
+def test_strongly_correlated_parameters_get_their_exact_sds(tmp_path):
+    # two decays and an offset, with sds from 1% to 21% of the range
     t = np.linspace(0.1, 4, 12)
 
     def output(p):
@@ -346,8 +347,34 @@ def test_no_sd_is_reported_when_it_depends_on_parameters_not_identified(tmp_path
     exact = posterior.exact_sds()
     for seed in range(20):
         _, cov = _laplace_covariance(posterior, tmp_path, seed)
-        sds = np.sqrt(np.diag(cov))
-        assert np.all(np.isnan(sds) | (np.abs(sds / exact - 1) < 0.1)), seed
+        assert np.sqrt(np.diag(cov)) == pytest.approx(exact, rel=0.05), seed
+
+
+@pytest.mark.parametrize('sd, best, unused_best', [(1e-5, 4, 2), (4, 5, 5), (0.05, 0, 0)])
+def test_the_sd_does_not_depend_on_its_size_or_on_a_bound(tmp_path, sd, best, unused_best):
+    # far narrower than the first fit's box, nearly as wide as the range, and at a bound, where
+    # no sample may be outside; the unused parameter makes the first fit insufficient
+    class Bounded(_Residuals):
+        param_norm_obj = type('Norm', (), {'unnormalise': staticmethod(lambda x: 10 * x)})
+
+        def get_lnlikelihood_lnprior_from_params(self, p):
+            inside = np.all((p >= 0) & (p <= 10))
+            return super().get_lnlikelihood_lnprior_from_params(p) if inside else -np.inf
+    posterior = Bounded(str(tmp_path), lambda p: np.array([(p[0] - best) / sd]),
+                        [best, unused_best], [10, 10])
+    for seed in range(5):
+        _, cov = _laplace_covariance(posterior, tmp_path, seed)
+        assert np.sqrt(cov[0, 0]) == pytest.approx(sd, rel=0.05), seed
+        assert np.isnan(cov[1, 1]), seed
+
+
+def test_no_sd_is_reported_when_it_depends_on_a_parameter_not_identified():
+    # the precision [[1, 0.9], [0.9, 0.5]] has a negative direction: the first parameter's sd
+    # with the second one fixed says nothing about its own
+    precision = np.array([[1.0, 0.9], [0.9, 0.5]])
+    fit = CurvatureFit(-precision, lambda u: 1e-3 * (u @ u), np.ones(2), margin=3)
+    cov, unidentified = fit.covariance()
+    assert unidentified == [0, 1] and np.all(np.isnan(cov))
 
 
 def test_laplace_samples_once_when_the_first_fit_identifies_every_parameter(tmp_path):
