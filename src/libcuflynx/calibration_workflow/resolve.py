@@ -27,7 +27,7 @@ from libcuflynx.utilities.config_schemas import (is_supermodule_entry, read_modu
                                                 supermodule_array_path)
 from libcuflynx.utilities.parameterisations import parameterisations_dir
 from libcuflynx.utilities.supermodules import submodule_path_parts
-from libcuflynx.utilities.module_library import ModuleSources
+from libcuflynx.utilities.module_library import ModuleSources, hidden_module_note
 from libcuflynx.utilities.parameters_file import refuse_csv
 
 
@@ -983,7 +983,8 @@ def _resolve_parameterisation(target, components, supermodules, where):
         known = sorted(f'{t}/{v}' for t, v in list(supermodules) + list(components))
         raise WorkflowError(
             f'{where}: no module {target.module_type} version {target.version} in the module '
-            f'library (known: {known[:40]}{" ..." if len(known) > 40 else ""}).')
+            f'library (known: {known[:40]}{" ..." if len(known) > 40 else ""}).'
+            + hidden_module_note(target.module_type, target.version))
     parameterisation_dir = os.path.join(parameterisations_dir(entry['config_path']),
                                         target.parameterisation)
     if not os.path.isdir(parameterisation_dir):

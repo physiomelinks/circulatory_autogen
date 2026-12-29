@@ -484,11 +484,15 @@ class SimulationHelper(ExperimentTimeMixin):
         # divide a time, its steps are slightly longer than dt; see _step_segments.
         self.pre_steps = max(int(pre_time/dt), 1) if pre_time > 0 else 0
         self.n_steps = int(sim_time/dt)
+        # A sim_time shorter than dt has one output, at its start, as on CVODE_myokit; it is
+        # still integrated, in one step to stop_time, so the next sub-experiment carries on
+        # from there. t_eval covers the integration, _out_cols the outputs within it.
+        self._sim_steps = self.n_steps or (1 if sim_time > 0 else 0)
         self.t_eval = np.concatenate([
             np.linspace(start_time, start_time + pre_time, self.pre_steps + 1),
-            np.linspace(start_time + pre_time, self.stop_time, self.n_steps + 1)[1:]])
-        # stored portion excludes pre_time
-        self.tSim = self.t_eval[self.pre_steps:]
+            np.linspace(start_time + pre_time, self.stop_time, self._sim_steps + 1)[1:]])
+        self._out_cols = slice(self.pre_steps, self.pre_steps + self.n_steps + 1)
+        self.tSim = self.t_eval[self._out_cols]
         # Carry state across a sub-experiment boundary: the previous run() in this experiment
         # recorded its end state; continue the next sub-experiment from there. reset_states
         # clears it at each experiment boundary, so an experiment's first sub-experiment starts
@@ -717,13 +721,11 @@ class SimulationHelper(ExperimentTimeMixin):
         alg_func = ca.Function('alg_map', [t_symb, self.states_symb, self.variables_symb], [alg_vec])
         alg_map = alg_func.map(n_times)
 
-        # The state trajectory spans the full pre_time+sim_time horizon, but tSim is the
-        # sim-time window (t_eval[pre_steps:]). Align them by dropping the pre_time
-        # warmup columns — otherwise the algebraic-variable trajectory is built from
-        # the initial-transient states (t≈0) instead of the settled sim window, so a
-        # nonzero pre_time returns the wrong (pre-warmup) values. States are already
-        # sliced with [pre_steps:] in _extract; this makes the algebraic vars match.
-        pre_steps = self.pre_steps
+        # The state trajectory spans the whole integration, tSim only the outputs
+        # (t_eval[_out_cols]): without the pre_time columns the algebraic variables come
+        # from the settled sim window, not the pre-warm-up states, and match the states
+        # _extract returns.
+        out = self._out_cols
         t_row = np.asarray(self.tSim, dtype=float).reshape(1, n_times)
 
         # A traced input is a row of values over time rather than one constant.
@@ -737,14 +739,14 @@ class SimulationHelper(ExperimentTimeMixin):
         for pos, row in traced_rows.items():
             p_num[pos, :] = row
         self.var_traj_dm = np.array(alg_map(
-            t_row, ca.DM(self.state_traj_dm[:, pre_steps:]), ca.DM(p_num)))  # (n_vars, n_times)
+            t_row, ca.DM(self.state_traj_dm[:, out]), ca.DM(p_num)))  # (n_vars, n_times)
 
         # --- Symbolic pass (for AD), on first access ---
         def _symbolic():
             p_symb = ca.repmat(self.variables_symb, 1, n_times)
             for pos, row in traced_rows.items():
                 p_symb[pos, :] = ca.DM(row).T
-            return alg_map(t_row, self._state_traj_raw_symb()[:, pre_steps:], p_symb)
+            return alg_map(t_row, self._state_traj_raw_symb()[:, out], p_symb)
         self._var_traj_symb = None
         self._var_traj_symb_builder = _symbolic  # SX: shape (n_vars, n_times)
 
@@ -836,7 +838,7 @@ class SimulationHelper(ExperimentTimeMixin):
         sim_time part. Parts with the same step are one segment, and a step within 1e-12 of
         ``dt`` is ``dt`` itself, so a dt that divides both times gives one segment at dt."""
         segments = []
-        for n, length in ((self.pre_steps, self.pre_time), (self.n_steps, self.sim_time)):
+        for n, length in ((self.pre_steps, self.pre_time), (self._sim_steps, self.sim_time)):
             if n <= 0:
                 continue
             h = float(length) / n
@@ -1252,14 +1254,14 @@ class SimulationHelper(ExperimentTimeMixin):
             return self.get_time()
         if name in self.state_name_to_idx:
             idx = self.state_name_to_idx[name]
-            return self.state_traj_dm[idx, self.pre_steps:]
+            return self.state_traj_dm[idx, self._out_cols]
         if name in self.var_name_to_idx:
             idx = self.var_name_to_idx[name]
             # var_traj_dm columns are already sim-time only (built from tSim in _post_process)
             return self.var_traj_dm[idx, :]
         kind, idx_res = self._resolve_name(name)
         if kind == "state":
-            return self.state_traj_dm[idx_res, self.pre_steps:]
+            return self.state_traj_dm[idx_res, self._out_cols]
         if kind == "var":
             return self.var_traj_dm[idx_res, :]
         raise ValueError(f"variable {name} not found")
@@ -1268,14 +1270,14 @@ class SimulationHelper(ExperimentTimeMixin):
         """Return symbolic (SX) trajectory slice for AD cost building."""
         if name in self.state_name_to_idx:
             idx = self.state_name_to_idx[name]
-            return self.state_traj_symb[idx, self.pre_steps:]
+            return self.state_traj_symb[idx, self._out_cols]
         if name in self.var_name_to_idx:
             idx = self.var_name_to_idx[name]
             # var_traj_symb columns are already sim-time only (built from tSim in _post_process)
             return self.var_traj_symb[idx, :]
         kind, idx_res = self._resolve_name(name)
         if kind == "state":
-            return self.state_traj_symb[idx_res, self.pre_steps:]
+            return self.state_traj_symb[idx_res, self._out_cols]
         if kind == "var":
             return self.var_traj_symb[idx_res, :]
         raise ValueError(f"variable {name} not found (symbolic)")
