@@ -80,6 +80,11 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- **CasADi with one constant data_item plots its best fit and writes its error vectors** (#1058).
+  Its best-fit constants came back as a scalar, so a calibration wrote no `percent_error_vec.npy`
+  or `std_error_vec.npy`, and `plot_outputs` (and a pipeline bundle's script) stopped with
+  `IndexError: invalid index to scalar variable`. They now come back as an array of one, as on
+  the other solvers.
 - **A module library release downloads when the home folder is read-only** (#1125). The cache
   folder could not be made, and the run stopped with `PermissionError`. The download now goes to a
   folder private to the process (mode 0700, removed when it ends), with a warning that
