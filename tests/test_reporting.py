@@ -348,6 +348,15 @@ def test_methods_of_a_workflow_with_analyses_describe_each_kind(tmp_path):
     text = workflow_methods_latex(library['chain_analysed'], run_dir=run_dir)
     assert 'It kept \\texttt{mod/C/q} (' in text
     assert 'The standard deviations of the Laplace approximation: mod/C/q: ' in text
+    # a parameter that is not identified has a null sd
+    result = os.path.join(run_dir, 'ia', 'step_result.json')
+    with open(result) as f:
+        record = json.load(f)
+    record['laplace']['std'] = [None]
+    with open(result, 'w') as f:
+        json.dump(record, f)
+    assert 'approximation: mod/C/q: not identified.' in workflow_methods_latex(
+        library['chain_analysed'], run_dir=run_dir)
     # only the calibrations' values are the target's; q is fit's
     assert r'Calibrated in step \texttt{fit} (Section~\ref{sec:step:fit})' in text
     if shutil.which('pdflatex'):

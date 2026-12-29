@@ -13,6 +13,8 @@ Identifiability Analysis (IA) ensures that identified parameters can be trusted,
 
 The Laplace approximation makes an approximation of your parameter posterior distribution, assuming it is gaussian. This uses the Hessian of the log-likelihood with respect to the parameters.
 
+With the default `gradient_source: FD` and `sub_method: parabola_fit`, the Hessian comes from a quadratic fitted to the cost at sampled points within 2% of each parameter's range. If the fit cannot tell the curvature in some direction from zero, it is repeated in smaller boxes (0.5%, then 0.125%), which takes up to about four times as many model runs. A parameter that lies on a direction still not resolved is **not identified**: its row and column of `<file_prefix>_laplace_covariance.npy` are NaN, a warning gives its index, and the corner plot leaves it out. Either the data do not constrain it (often only a combination of parameters is identified, such as `k*q^2`), or the best fit is not a minimum. Fix one of the parameters, add data, calibrate further, or run a profile likelihood.
+
 ### Profile Likelihood Analysis
 
 Profile likelihood analysis assesses parameter identifiability by holding each parameter at a sweep of values around its best fit and re-calibrating all the other parameters at each one. For each parameter it:
