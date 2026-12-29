@@ -80,6 +80,13 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- **`store_input` makes the input stored last the latest, also within one clock tick** (#1158).
+  Storing a content again in the same clock reading as another (fast on Windows, whose clock
+  moves in coarse steps) gave both the same `stored` time, and `latest_input` returned the one
+  listed later in `inputs/index.json`. `stored` is now later than every other version's
+  (its `stored`, else `updated`, else `first_used`, which `latest_input` orders by too), so a
+  version only a run recorded, dated in the future, no longer beats a new save. A time in the
+  index with an offset or `Z` is compared as local time, and one that cannot be read is skipped.
 - Local sensitivity analysis with `include_prediction_items: true` stopped with a `TypeError`
   when the obs_data came only from the file named by `param_id_obs_path` (#976).
 - Setting a parameter to a value that is not a number with `solve_ivp` failed with `NameError:
