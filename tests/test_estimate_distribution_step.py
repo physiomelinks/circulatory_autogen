@@ -29,6 +29,7 @@ from libcuflynx.reporting.methods import workflow_methods_latex
 from libcuflynx.reporting.provenance import provenance_graph
 from libcuflynx.schemas import OBS_DATA_SCHEMA
 from libcuflynx.schemas.validation import validate
+from libcuflynx.utilities import run_folders
 
 CURRENT = 'soma/I_in'
 #: three cells, given about 10 and 50 pA (sweeps 1 and 5); cell_c is silent at 50 pA
@@ -258,6 +259,8 @@ def test_a_calibration_is_scored_against_the_estimated_distribution(study, tmp_p
     out = str(tmp_path / 'run')
     result = run_calibration_workflow(study['path'], output_dir=out)
     assert result['complete'] and result['order'] == ['cells', 'fit_a']
+    # a rerun may clear the step's folder even when the step was stopped before its result
+    assert os.path.isfile(os.path.join(out, 'cells', run_folders.MARKER))
     with open(os.path.join(out, 'cells', 'step_result.json')) as f:
         cells = json.load(f)
     assert cells['distributions'][study['feature']]['distribution']['mean'] == \
