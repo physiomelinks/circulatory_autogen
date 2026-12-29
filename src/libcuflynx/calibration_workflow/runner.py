@@ -441,6 +441,12 @@ def _member_values(step, param_id, info, values):
     return member_values, modifiers
 
 
+def _nan_to_none(values):
+    '''``values`` (an array) as nested lists, NaN as None (null in JSON).'''
+    values = np.asarray(values, dtype=float)
+    return np.where(np.isnan(values), None, values.astype(object)).tolist()
+
+
 def _write_json(path, obj):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = path + '.tmp'
@@ -1559,8 +1565,9 @@ class _Run:
             if os.path.isfile(covariance):
                 cov = np.atleast_2d(np.load(covariance))
                 record['laplace'] = {'mean': np.atleast_1d(np.load(mean)).tolist(),
-                                     'covariance': cov.tolist(),
-                                     'std': np.sqrt(np.diag(cov)).tolist(),
+                                     # null for a parameter that is not identified
+                                     'covariance': _nan_to_none(cov),
+                                     'std': _nan_to_none(np.sqrt(np.diag(cov))),
                                      'mean_path': mean, 'covariance_path': covariance}
             summaries = glob.glob(os.path.join(inp['param_id_output_dir'], PROFILE_DIR,
                                                'summary.json'))
@@ -1644,6 +1651,16 @@ class _Run:
                 return record
             from libcuflynx.identifiabilty_analysis.identifiabilityAnalysis import (
                 negative_curvature)
+            variances = np.diag(np.atleast_2d(outcome['covariance']))
+            unidentified = [name for name, v in zip(names, variances) if np.isnan(v)]
+            if unidentified:
+                raise WorkflowStepError(step.id, f'the Laplace approximation at {list(at)} does '
+                                                 f'not identify {", ".join(unidentified)}: the '
+                                                 f'data do not constrain them, or the best fit '
+                                                 f'is not a minimum along them, so it cannot be '
+                                                 f'stored. Fix some of those parameters, add '
+                                                 f'data, calibrate again (more calls), or use '
+                                                 f'method mcmc.')
             unconstrained = [names[i] for i in negative_curvature(outcome['covariance'])]
             if unconstrained:
                 raise WorkflowStepError(step.id, f'the Laplace approximation at {list(at)} has a '

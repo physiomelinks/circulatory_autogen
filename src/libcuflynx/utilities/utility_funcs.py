@@ -332,27 +332,7 @@ def calculate_hessian(param_id, AD=False, method="parabola_fit"):
     if method == 'numdifftools_finite_diff':
         hessian = nd.Hessian(param_id.get_lnlikelihood_lnprior_from_params)(best_params)
     elif method == 'parabola_fit':
-        # Sample AND fit in range-normalised parameter coordinates. The parameters span a wide
-        # magnitude range (3compartment ~1e-9..1e8), which breaks the raw-space fit two ways:
-        #   * a step of 0.1% of each parameter's *value* is a wildly different -- and, for the
-        #     large-magnitude parameters, vanishingly small -- fraction of its allowed range, so
-        #     the cost barely moves and the recovered curvature is dominated by solver noise;
-        #   * a raw-space degree-2 design matrix has columns spanning ~1e32 (E_lvA^2 vs C^2), so
-        #     the least-squares solve is pure round-off.
-        # Both give an indefinite Hessian with non-positive diagonal even for identifiable
-        # parameters. Sampling a fixed fraction of each parameter's *range* (so every coordinate
-        # moves comparably and resolvably) and fitting in those normalised coordinates fixes both;
-        # the Hessian is transformed straight back to raw parameter space. Issue #293.
-        scale = _param_fit_scale(param_id, best_params)
-        # Clip samples to the parameter bounds: outside them the uniform prior is -inf, which would
-        # poison the quadratic fit if a best-fit parameter sits within the sampling half-width of a
-        # bound.
-        samples, losses = latin_hypercube_sample_and_evaluate(
-            param_id.get_lnlikelihood_lnprior_from_params, best_params, radius=0.001,
-            n_samples=30, half_width=0.02 * scale,
-            param_norm_obj=getattr(param_id, 'param_norm_obj', None))
-        hessian = extract_hessian_from_samples(samples, losses, param_id.output_dir,
-                                               scale=scale, center=best_params)
+        hessian = fit_curvature(param_id).hessian
     elif method == 'AD':
         raise NotImplementedError("Automatic differentiation not implemented yet.")
     else:
@@ -509,6 +489,150 @@ def _param_fit_scale(param_id, best_params):
     return scale
 
 
+class CurvatureFit:
+    """The curvature of the log-posterior at the best fit, with the fit's own error.
+
+    ``fitted`` is the Hessian in coordinates ``z = (params - best) / scale`` and ``error(u)`` the
+    error of the curvature ``u^T fitted u`` along a direction ``u``. The precision ``-fitted``,
+    scaled to a unit-magnitude diagonal, is split into its eigenvectors; one is ``resolved`` when
+    its curvature exceeds ``margin`` times its error. Along the others the fit cannot tell the
+    curvature from zero, or it is negative.
+    """
+
+    def __init__(self, fitted, error, scale, margin):
+        self.scale, self.margin = scale, margin
+        self.hessian = fitted / np.outer(scale, scale)
+        unit = np.sqrt(np.abs(np.diag(fitted)))
+        unit[unit == 0] = 1.0
+        self._unit = unit
+        self.values, self.vectors = np.linalg.eigh(-fitted / np.outer(unit, unit))
+        self.errors = np.array([error(v / unit) for v in self.vectors.T])
+        # the last term is the roundoff of the eigenvalues
+        self.resolved = self.values > np.maximum(margin * self.errors,
+                                                 1e-12 * np.abs(self.values).max())
+
+    def quality(self):
+        """Sorts fits: more directions resolved, then the least certain of them more certain."""
+        errors = np.maximum(self.errors[self.resolved], np.finfo(float).tiny)
+        return (int(self.resolved.sum()),
+                float((self.values[self.resolved] / errors).min()) if self.resolved.any() else 0.0)
+
+    def covariance(self, tolerance=0.1):
+        """``(covariance, unidentified)``: the inverse of the precision over the resolved
+        directions, and the indices of the parameters the unresolved ones could add more than
+        ``tolerance`` of their variance to; those rows and columns are NaN."""
+        good, bad = self.vectors[:, self.resolved], self.vectors[:, ~self.resolved]
+        covariance = (good / self.values[self.resolved]) @ good.T
+        # the largest curvature an unresolved direction can have gives the least variance it adds
+        largest = (np.abs(self.values) + self.margin * self.errors)[~self.resolved]
+        added = (bad ** 2 / np.maximum(largest, 1e-12)).sum(axis=1)
+        unidentified = np.flatnonzero(added > tolerance * np.diag(covariance))
+        to_raw = self.scale / self._unit
+        covariance = covariance * np.outer(to_raw, to_raw)
+        covariance[unidentified, :] = covariance[:, unidentified] = np.nan
+        return covariance, [int(i) for i in unidentified]
+
+
+#: half widths of the boxes ``fit_curvature`` samples, as fractions of each parameter's range
+CURVATURE_BOXES = (0.02, 0.005, 0.00125)
+
+
+def fit_curvature(param_id):
+    """The ``CurvatureFit`` at ``param_id.best_param_vals``: a quadratic fitted to samples of the
+    log-posterior in a box around it.
+
+    Sampling and fitting are in coordinates normalised by each parameter's range: the parameters
+    span a wide magnitude range (3compartment ~1e-9..1e8), and a step relative to each value
+    would barely move the cost for some, while a raw-space fit would be pure roundoff (#293).
+    Samples are clipped to the bounds, outside which the uniform prior is -inf.
+
+    The first fit is to a Latin hypercube in the largest box, and its error is the standard error
+    of its coefficients. When that leaves a direction unresolved, the box may be too large for a
+    quadratic, so smaller boxes are sampled at pairs of points mirrored through the best fit
+    (which cancel the odd terms), and the error also counts how much the curvature changed from
+    the previous box: a curvature that comes only from higher-order terms shrinks with the box.
+    It stops when every direction is resolved, or returns the fit that resolves the most.
+    """
+    best = np.asarray(param_id.best_param_vals, dtype=float)
+    n_params = len(best)
+    scale = _param_fit_scale(param_id, best)
+    norm = getattr(param_id, 'param_norm_obj', None)
+    n_quadratic = n_params * (n_params + 1) // 2
+
+    def sample(half_width, n_samples):
+        return latin_hypercube_sample_and_evaluate(
+            param_id.get_lnlikelihood_lnprior_from_params, best, radius=None,
+            n_samples=n_samples, half_width=half_width * scale, param_norm_obj=norm)
+
+    def fit(half_width, paired):
+        if paired:
+            n_pairs = max(15, 2 * (1 + n_quadratic))
+            samples, values = sample(half_width, n_pairs)
+            values = 0.5 * (values + [param_id.get_lnlikelihood_lnprior_from_params(p)
+                                      for p in 2 * best - samples])
+        else:
+            samples, values = sample(half_width, max(30, 2 * (1 + n_params + n_quadratic)))
+        # in units of the box, so the fit is as well conditioned in a small box as in a large one
+        fitted, coefficient_error = _fit_quadratic((samples - best) / (half_width * scale),
+                                                   values, linear=not paired)
+        return fitted / half_width ** 2, lambda u: coefficient_error(u) / half_width ** 2
+
+    fitted, error = fit(CURVATURE_BOXES[0], paired=False)
+    result = CurvatureFit(fitted, error, scale, margin=5)
+    if result.resolved.all():
+        return result
+    print('The curvature of the cost is not resolved in every direction: refitting it in smaller '
+          'boxes around the best fit.')
+    previous = None
+    for half_width in CURVATURE_BOXES:
+        paired = _box_is_inside_bounds(best, half_width * scale, norm)
+        fitted, error = fit(half_width, paired)
+        if previous is not None:
+            change = fitted - previous
+            refit = CurvatureFit(fitted, lambda u: error(u) + abs(u @ change @ u), scale, margin=3)
+            result = max(result, refit, key=CurvatureFit.quality)
+            if refit.resolved.all():
+                break
+        previous = fitted
+    return result
+
+
+def _box_is_inside_bounds(center, half_width, param_norm_obj):
+    if param_norm_obj is None:
+        return True
+    n_params = len(center)
+    return bool(np.all(center - half_width >= param_norm_obj.unnormalise(np.zeros(n_params)))
+                and np.all(center + half_width <= param_norm_obj.unnormalise(np.ones(n_params))))
+
+
+def _fit_quadratic(samples, values, linear=True):
+    """Least-squares fit of a quadratic to ``(samples, values)``: ``(hessian, error)``, where
+    ``error(u)`` is the standard error of ``u^T hessian u`` from the fit's residual. ``linear``
+    False leaves out the linear terms."""
+    n_params = samples.shape[1]
+    X = PolynomialFeatures(degree=2).fit_transform(samples)  # 1, x_i, then x_i x_j for i <= j
+    if not linear:
+        X = np.delete(X, np.arange(1, n_params + 1), axis=1)
+    model = LinearRegression(fit_intercept=False).fit(X, np.ravel(values))
+    rows, columns = np.triu_indices(n_params)
+    hessian = np.zeros((n_params, n_params))
+    hessian[rows, columns] = model.coef_[-len(rows):]
+    hessian = hessian + hessian.T
+
+    def error(u):
+        dof = len(X) - X.shape[1]
+        if dof <= 0:
+            return np.inf
+        residual = np.ravel(values) - X @ model.coef_
+        # u^T hessian u = gradient . coefficients
+        gradient = np.zeros(X.shape[1])
+        gradient[-len(rows):] = 2 * u[rows] * u[columns]
+        spread = np.linalg.pinv(X).T @ gradient
+        return float(np.sqrt(residual @ residual / dof * (spread @ spread)))
+
+    return hessian, error
+
+
 def extract_hessian_from_samples(samples, losses, plot_dir=None, scale=None, center=None):
     """
     Fits a 2nd degree polynomial to (samples, losses)
@@ -526,47 +650,7 @@ def extract_hessian_from_samples(samples, losses, plot_dir=None, scale=None, cen
         centre = np.asarray(center, dtype=float) if center is not None else np.zeros(samples.shape[1])
         samples = (samples - centre) / scale
 
-    # # Save samples and losses to CSV
-    # df = pd.DataFrame(samples, columns=[f"x{i}" for i in range(samples.shape[1])])
-    # df["loss"] = losses
-    # if plot_dir is not None:
-    #     os.makedirs(plot_dir, exist_ok=True)
-    #     csv_path = os.path.join(plot_dir, "samples_and_losses.csv")
-    # else:
-    #     csv_path = "samples_and_losses.csv"
-    # df.to_csv(csv_path, index=False)
-
-    # 1. Prepare Polynomial Features (degree=2)
-    # This generates [1, x1, x2, x1^2, x1*x2, x2^2]
-    poly = PolynomialFeatures(degree=2)
-    X_poly = poly.fit_transform(samples)
-    
-    # 2. Fit the linear regression: Loss = Coefs * X_poly
-    model = LinearRegression(fit_intercept=False)
-    model.fit(X_poly, losses.ravel())
-    coeffs = model.coef_
-    
-    # 3. Map coefficients back to a Hessian Matrix
-    n_params = samples.shape[1]
-    hessian = np.zeros((n_params, n_params))
-    
-    # Get the feature names to map coefficients correctly
-    feature_names = poly.get_feature_names_out()
-    
-    # Map the coefficients back to the Hessian matrix
-    for val, name in zip(coeffs, feature_names):
-        # Quadratic terms (e.g., 'x0^2')
-        if '^2' in name:
-            idx = int(name.split('x')[1].split('^')[0])
-            hessian[idx, idx] = val * 2  # Factor of 2 from Taylor Expansion
-        
-        # Interaction terms (e.g., 'x0 x1')
-        elif ' ' in name:
-            parts = name.split(' ')
-            idx1 = int(parts[0].replace('x', ''))
-            idx2 = int(parts[1].replace('x', ''))
-            hessian[idx1, idx2] = val
-            hessian[idx2, idx1] = val # Maintain symmetry
+    hessian, _ = _fit_quadratic(samples, losses)
 
     # Transform the Hessian from the normalised fit coordinates back to raw parameter space:
     # d2L/dp_i dp_j = (d2L/dz_i dz_j) * (dz_i/dp_i)(dz_j/dp_j) = H_z[i,j] / (scale_i scale_j).

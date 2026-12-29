@@ -19,7 +19,7 @@ use_agg_unless_interactive()
 import matplotlib.pyplot as plt
 import matplotlib.ticker as tick
 from libcuflynx.utilities.paperPlotSetup import paper_style
-from libcuflynx.utilities.utility_funcs import calculate_hessian
+from libcuflynx.utilities.utility_funcs import calculate_hessian, fit_curvature
 from libcuflynx.parsers.PrimitiveParsers import scriptFunctionParser
 # Not `from mpi4py import MPI`: that import initialises MPI and registers an
 # atexit MPI_Finalize, and with no launcher present that finalise is what aborts
@@ -325,6 +325,10 @@ class IdentifiabilityAnalysis():
         covariance (with a logged warning), as the plain inverse always did (issue #293); a
         calibration workflow refuses to store such a covariance as a distribution (#915).
 
+        With the ``parabola_fit`` sub_method, a parameter on a direction whose curvature is not
+        clearly above the fit's own error (``fit_curvature``) is not identified: its rows and
+        columns of the covariance are NaN.
+
         Args:
             ia_options: Options dict; ``gradient_source`` ('FD'|'AD'|'FSA', default 'FD') and,
                 for 'FD', ``sub_method`` (default ``'parabola_fit'``).
@@ -338,19 +342,34 @@ class IdentifiabilityAnalysis():
         )
 
         gradient_source = ia_options.get('gradient_source', 'FD')
+        sub_method = ia_options.get('sub_method', 'parabola_fit')
+        fit = None
         if gradient_source in ('AD', 'FSA'):
             precision = self._fisher_information_matrix(gradient_source)
+        elif sub_method == 'parabola_fit':
+            fit = fit_curvature(self.param_id)
+            precision = -fit.hessian
         else:
             # FD: calculate_hessian returns the Hessian of the log-posterior; the precision
             # (negative log-likelihood Hessian) is its negative.
-            hessian = calculate_hessian(
-                self.param_id, method=ia_options.get('sub_method', 'parabola_fit'))
+            hessian = calculate_hessian(self.param_id, method=sub_method)
             precision = -np.asarray(hessian, dtype=float)
 
         # Invert in Jacobi-normalised space so a wide spread of parameter magnitudes does not, on
         # its own, make the matrix look non-invertible; only genuine parameter correlations do
         # (issue #293).
-        covariance_matrix, cond = self._invert_precision_normalised(precision, gradient_source)
+        if fit is None or fit.resolved.all():
+            covariance_matrix, cond = self._invert_precision_normalised(precision,
+                                                                        gradient_source)
+        else:
+            covariance_matrix, unidentified = fit.covariance()
+            cond = np.inf
+            if unidentified:
+                print(f"warning: the parameters at index(es) {unidentified} are not identified: "
+                      "the cost has no positive curvature the fit can tell from zero along a "
+                      "direction they lie on (the data do not constrain them, or the best fit "
+                      "is not a minimum). Their variances and covariances are NaN. Fix some of "
+                      "them, add data, calibrate further, or run a profile likelihood.")
         mean = self.best_param_vals
         print("Laplace Approximation Results:")
         print(f"Gradient source: {gradient_source}; normalised precision condition number: "
@@ -395,9 +414,19 @@ class IdentifiabilityAnalysis():
                 print("Please run the Laplace approximation before plotting.")
                 return
 
-        samples = np.random.multivariate_normal(self.mean_Laplace, self.covariance_matrix_Laplace, size=100000)
+        identified = np.isfinite(np.diag(self.covariance_matrix_Laplace))
+        if not identified.all():
+            print('Not identified, so left out of the Laplace corner plot:',
+                  [name for name, known in zip(parameter_names, identified) if not known])
+        if not identified.any():
+            return
+        parameter_names = [name for name, known in zip(parameter_names, identified) if known]
+        mean = np.asarray(self.mean_Laplace)[identified]
+        covariance = self.covariance_matrix_Laplace[np.ix_(identified, identified)]
+
+        samples = np.random.multivariate_normal(mean, covariance, size=100000)
         print(f'samples shape: {samples.shape}')
-        figure = corner.corner(samples, labels=parameter_names, truths=self.mean_Laplace, bins=20, hist_bin_factor=2, smooth=0.5, quantiles=(0.05, 0.5, 0.95))
+        figure = corner.corner(samples, labels=parameter_names, truths=mean, bins=20, hist_bin_factor=2, smooth=0.5, quantiles=(0.05, 0.5, 0.95))
         plot_path = os.path.join(output_dir, f"{self.file_name_prefix}_laplace_corner_plot.pdf")
         
         axes = figure.get_axes()
