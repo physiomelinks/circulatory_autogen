@@ -22,6 +22,7 @@ from libcuflynx.utilities.paths import default_resources_dir
 from libcuflynx.generators.CVSCellMLGenerator import CVS0DCellMLGenerator
 from libcuflynx.generators.multi_port import is_multiply_port, list_multi_port
 from libcuflynx.generators.cpp import externals as ext
+from libcuflynx.generators.kernel_ir import NO_VARIABLE_OF_INTEGRATION, has_no_variable_of_integration
 from libcuflynx.generators.cpp.api import CAPI_VERSION, python_model_path, unit_factor
 from libcuflynx.generators.naming import build_symbols
 from libcuflynx.parsers.PrimitiveParsers import SOLVER_SCHEMA
@@ -282,8 +283,10 @@ class CVS0DCppGenerator(object):
                 aev.addDependency(dep.variable)
             analyser.addExternalVariable(aev)
         analyser.analyseModel(flat_model)
-        self._report_analyser_issues(analyser)
+        self._report_analyser_issues(analyser, flat_model)
         am = cellml.get_analysed_model(analyser)
+        if am.type() == AnalyserModel.Type.ALGEBRAIC:
+            raise CppGenerationError(NO_VARIABLE_OF_INTEGRATION)
         if am.type() != AnalyserModel.Type.ODE:
             raise CppGenerationError(f'The analysed model is not an ODE model (type {am.type()}); '
                                      f'check the analyser issues above.')
@@ -426,7 +429,9 @@ class CVS0DCppGenerator(object):
                 raise CppGenerationError(f'{key} is set externally twice ({seen[key]} and {spec.source}).')
             seen[key] = spec.source
 
-    def _report_analyser_issues(self, analyser):
+    def _report_analyser_issues(self, analyser, flat_model):
+        if has_no_variable_of_integration(flat_model, analyser):
+            raise CppGenerationError(NO_VARIABLE_OF_INTEGRATION)
         errors = []
         for i in range(analyser.issueCount()):
             issue = analyser.issue(i)

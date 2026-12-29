@@ -83,6 +83,41 @@ def test_wrong_sha256_is_refused_and_nothing_cached(tmp_path, cache):
     assert os.listdir(os.path.join(cache, 'lib')) == []
 
 
+@pytest.mark.skipif(os.name == 'nt' or (hasattr(os, 'geteuid') and os.geteuid() == 0),
+                    reason='needs a folder this user cannot write')
+def test_an_unwritable_cache_moves_to_a_private_folder_for_the_process(tmp_path, monkeypatch):
+    """A read-only home (#1125): the download goes to a folder only this user can open, removed
+    at exit, with a warning naming CUFLYNX_CACHE_DIR; later downloads in the process go there too."""
+    home = tmp_path / 'home'
+    home.mkdir()
+    monkeypatch.setenv(ld.CACHE_ENV, str(home / '.cache'))
+    monkeypatch.setattr(ld, '_PRIVATE_CACHE', [])
+    removed = []
+    monkeypatch.setattr(ld.atexit, 'register', lambda f, *a: removed.append(a[0]))
+    monkeypatch.setenv('TMPDIR', str(tmp_path / 'tmp'))
+    (tmp_path / 'tmp').mkdir()
+    monkeypatch.setattr(ld.tempfile, 'tempdir', None)
+    home.chmod(0o555)
+    try:
+        with pytest.warns(UserWarning, match=f'cannot write the module library cache.*{ld.CACHE_ENV}'):
+            modules = ld.library_dir(_release(_library_archive(tmp_path)))
+    finally:
+        home.chmod(0o755)
+    assert os.path.isfile(os.path.join(modules, 'decay', 'decay_modules_config.json'))
+    private = removed[0]
+    assert os.path.dirname(private) == str(tmp_path / 'tmp') and modules.startswith(private + os.sep)
+    assert os.stat(private).st_mode & 0o777 == 0o700
+    assert ld.cache_dir() == os.path.join(private, 'lib')
+    assert not os.path.exists(home / '.cache')
+    # a second release in the same process: no new folder, no second warning
+    other = tmp_path / 'other'
+    other.mkdir()
+    with warnings.catch_warnings():
+        warnings.simplefilter('error')
+        assert ld.library_dir(_release(_library_archive(other))).startswith(private + os.sep)
+    assert removed == [private]
+
+
 def test_a_file_that_does_not_match_the_release_file_is_refused(tmp_path):
     path = tmp_path / 'tampered.tar.gz'
     _tar(path, {'modules/a.json': b'[]'})
