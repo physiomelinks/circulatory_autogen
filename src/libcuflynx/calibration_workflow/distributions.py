@@ -159,6 +159,18 @@ def log_jacobian(x, parameters):
 # the stored distribution
 # --------------------------------------------------------------------------------------------
 
+def no_distribution(step_id, result):
+    '''Why the finished step ``step_id`` stored no distribution, from its ``result``: its Laplace
+    approximation does not identify every parameter. None otherwise.'''
+    std = (result.get('laplace') or {}).get('std') or []
+    missing = [name for name, sd in zip(result.get('parameters') or [], std) if sd is None]
+    if not missing:
+        return None
+    return (f'step "{step_id}" stored no distribution, as its Laplace approximation does not '
+            f'identify {", ".join(missing)}. Fix some of those parameters in "{step_id}", add '
+            f'data, or use method mcmc.')
+
+
 class StoredDistribution:
     '''A posterior stored by a workflow step; see the module docstring.'''
 

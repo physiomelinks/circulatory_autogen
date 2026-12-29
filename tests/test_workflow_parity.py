@@ -830,29 +830,63 @@ def test_a_laplace_covariance_that_is_not_positive_definite_is_not_stored(lv, tm
     assert not os.path.isfile(result) or _read_json(result).get('status') != 'done'
 
 
-@pytest.mark.integration
-def test_a_laplace_step_whose_parameter_is_not_identified(lv, tmp_path, monkeypatch):
-    # its row and column of the covariance are NaN (#944): null in the identifiability step's
-    # result, and no distribution for a uq step to store
-    from libcuflynx.calibration_workflow.runner import WorkflowStepError
+def _laplace_covariance_is(monkeypatch, covariance):
+    covariance = np.array(covariance)
     from libcuflynx.identifiabilty_analysis.identifiabilityAnalysis import IdentifiabilityAnalysis
-    monkeypatch.setattr(IdentifiabilityAnalysis, '_invert_precision_normalised',
-                        lambda self, precision, source: (np.array([[np.nan, np.nan],
-                                                                   [np.nan, 4e-4]]), np.inf))
     from libcuflynx.utilities.utility_funcs import CurvatureFit
-    monkeypatch.setattr(CurvatureFit, 'covariance',
-                        lambda self: (np.array([[np.nan, np.nan], [np.nan, 4e-4]]), [0]))
+    monkeypatch.setattr(IdentifiabilityAnalysis, '_invert_precision_normalised',
+                        lambda self, precision, source: (covariance, np.inf))
+    missing = [int(i) for i in np.flatnonzero(np.isnan(np.diag(covariance)))]
+    monkeypatch.setattr(CurvatureFit, 'covariance', lambda self: (covariance, missing))
+
+
+@pytest.mark.integration
+def test_laplace_steps_with_one_parameter_not_identified(lv, tmp_path, monkeypatch):
+    # its row and column of the covariance are NaN (#944): null in both steps' results. The uq
+    # step finishes with the other sd, and has no distribution for a later step to take
+    from libcuflynx.calibration_workflow.figures import INPUT_KINDS
+    _laplace_covariance_is(monkeypatch, [[np.nan, np.nan], [np.nan, 4e-4]])
     out = str(tmp_path / 'run')
     settings = dict(_FAST, ia_options={'method': 'Laplace'})
+    _write_json(os.path.join(lv, 'beta.json'), {'version': 1, 'params': [
+        {'targets': ['Lotka_Volterra_module/beta'], 'min': 0.1, 'max': 0.4}]})
     raw = _raw([_fit(), {'id': 'ia', 'kind': 'identifiability', 'model': _model(),
                          'obs_data': _OBS, 'params_for_id': _PARAMS, 'result_from': 'fit'},
-                _uq('laplace', method='laplace', result_from='fit')], settings)
-    with pytest.raises(WorkflowStepError, match='does not identify'):
+                _uq('laplace', method='laplace', result_from='fit'),
+                _fit('refit', params_for_id='beta.json', priors_from=['laplace'],
+                     store_distribution=True)], settings)
+    with pytest.warns(UserWarning, match='"laplace": the Laplace .* does not identify'), \
+            pytest.raises(WorkflowError, match='"refit" takes priors from "laplace".*no '
+                                               'distribution.*not identify') as refused:
         run_calibration_workflow(_write(lv, raw), output_dir=out)
-    laplace = _step(out, 'ia')['laplace']
-    assert laplace['covariance'] == [[None, None], [None, 4e-4]]
-    assert laplace['std'] == [None, pytest.approx(0.02)]
+    result = _step(out, 'laplace')
+    unidentified, identified = result['parameters']
+    assert unidentified in str(refused.value) and identified not in str(refused.value)
+    assert result['status'] == 'done'
+    for laplace in (_step(out, 'ia')['laplace'], result['laplace']):
+        assert laplace['covariance'] == [[None, None], [None, 4e-4]]
+        assert laplace['std'] == [None, pytest.approx(0.02)]
+        assert laplace['mean'] == pytest.approx(result['at'])
+    assert 'distribution_dir' not in result
     assert not os.path.exists(os.path.join(out, 'laplace', 'distribution'))
+    assert list(result['posterior_predictive_summary']) == ['skipped']
+    assert unidentified in result['posterior_predictive_summary']['skipped']
+    for kind in ('distribution', 'posterior_predictive'):
+        with pytest.raises(WorkflowError, match='not identify'):
+            INPUT_KINDS[kind].load(out, 'laplace', result)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize('covariance, message', [
+    (np.full((2, 2), np.nan), 'does not identify'),
+    ([[np.nan, np.nan], [np.nan, -4e-4]], 'not positive definite')])
+def test_a_laplace_uq_step_with_no_sd_to_report_stops(lv, tmp_path, monkeypatch, covariance,
+                                                      message):
+    from libcuflynx.calibration_workflow.runner import WorkflowStepError
+    _laplace_covariance_is(monkeypatch, covariance)
+    raw = _raw([_fit(), _uq('laplace', method='laplace', result_from='fit')])
+    with pytest.raises(WorkflowStepError, match=message):
+        run_calibration_workflow(_write(lv, raw), output_dir=str(tmp_path / 'run'))
 
 
 @pytest.mark.integration

@@ -423,10 +423,15 @@ def get_default_inp_data_dict(file_prefix, input_param_file, resources_dir):
     inp_data_dict = yaml_parser.parse_user_inputs_file(inp_data_dict, obs_path_needed=False, do_generation_with_fit_parameters=False)
     return inp_data_dict
 
+#: fixed, so that a repeated Laplace approximation gives the same covariance
+LATIN_HYPERCUBE_SEED = 0
+
+
 def latin_hypercube_sample_and_evaluate(fun, center, radius, n_samples, param_norm_obj=None,
                                         half_width=None):
     """
         Generate Latin Hypercube samples around a center point, run the function, and return samples and results.
+        The samples are the same on every call with the same arguments (fixed seed).
         The range for each parameter is set as:
             scan_min = center[i] - radius * center[i]
             scan_max = center[i] + radius * center[i]
@@ -455,7 +460,7 @@ def latin_hypercube_sample_and_evaluate(fun, center, radius, n_samples, param_no
         scan_mins = center - radius * center
         scan_maxs = center + radius * center
 
-    sampler = qmc.LatinHypercube(d=n_params)
+    sampler = qmc.LatinHypercube(d=n_params, seed=LATIN_HYPERCUBE_SEED)
     lhs_unit = sampler.random(n=n_samples)
     samples = scan_mins + lhs_unit * (scan_maxs - scan_mins)
 

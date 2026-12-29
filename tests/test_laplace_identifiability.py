@@ -2,12 +2,14 @@
 its condition-number guard (issue #293 follow-up). These exercise the numerics with a mock
 param-id engine, so no model/calibration is needed."""
 import os
+from unittest import mock
 
 import numpy as np
 import pytest
 
 from libcuflynx.identifiabilty_analysis.identifiabilityAnalysis import IdentifiabilityAnalysis
 from libcuflynx.parsers.PrimitiveParsers import scriptFunctionParser
+from libcuflynx.utilities import utility_funcs
 from libcuflynx.utilities.utility_funcs import (CurvatureFit, extract_hessian_from_samples,
                                                   _param_fit_scale)
 
@@ -274,9 +276,11 @@ class _LogPosterior:
 
 
 def _laplace_covariance(posterior, tmp_path, seed):
+    """``seed`` places the first fit's samples and draws the posterior's noise."""
     np.random.seed(seed)
     ia = _make_ia(posterior, posterior.best_param_vals, str(tmp_path))
-    ia.run_laplace_approximation({'method': 'Laplace'})
+    with mock.patch.object(utility_funcs, 'LATIN_HYPERCUBE_SEED', seed):
+        ia.run_laplace_approximation({'method': 'Laplace'})
     return ia, np.load(os.path.join(str(tmp_path), 'mock_laplace_covariance.npy'))
 
 
@@ -375,6 +379,17 @@ def test_no_sd_is_reported_when_it_depends_on_a_parameter_not_identified():
     fit = CurvatureFit(-precision, lambda u: 1e-3 * (u @ u), np.ones(2), margin=3)
     cov, unidentified = fit.covariance()
     assert unidentified == [0, 1] and np.all(np.isnan(cov))
+
+
+def test_a_repeated_laplace_approximation_gives_the_same_covariance(tmp_path):
+    covariances = []
+    for _ in range(2):
+        posterior = _LogPosterior(str(tmp_path), k_sd=0.002)
+        ia = _make_ia(posterior, posterior.best_param_vals, str(tmp_path))
+        ia.run_laplace_approximation({'method': 'Laplace'})
+        covariances.append(np.load(str(tmp_path / 'mock_laplace_covariance.npy')))
+    assert np.all(np.isfinite(covariances[0]))
+    assert np.array_equal(*covariances)
 
 
 def test_laplace_samples_once_when_the_first_fit_identifies_every_parameter(tmp_path):

@@ -1900,6 +1900,13 @@ and `posterior_predictive_series.npz` with the traces of the first draws), and
 fails is a warning, with its message in `posterior_predictive_summary.error`: the step's
 distribution stands.
 
+When the Laplace approximation identifies some of the parameters but not all, the step finishes
+with a warning naming the others. Their entries of `laplace.std` and `laplace.covariance` in
+`step_result.json` are null. No distribution is stored (there is no `distribution_dir`), so a
+step that takes priors from it is refused, and the posterior predictive check is skipped, with
+the reason in `posterior_predictive_summary.skipped`. The step stops with an error when no parameter is
+identified, or when the best fit is not a minimum along an identified one.
+
 ```json
 {"id": "posterior", "kind": "uq", "model": {...}, "obs_data": "...", "params_for_id": "...",
  "result_from": "fit", "settings": {"UQ_options": {"method": "laplace", "num_samples": 2000},

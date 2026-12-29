@@ -66,6 +66,7 @@ from libcuflynx.utilities import cuflynx_study
 from libcuflynx.utilities import run_folders
 from libcuflynx.calibration_workflow.distributions import (DISTRIBUTION_DIR,
                                                            StoredDistribution,
+                                                           no_distribution,
                                                            parameters_from_info)
 from libcuflynx.calibration_workflow.generate import (UnsetModelParameters, generate_model,
                                                       read_parameter_rows)
@@ -935,7 +936,9 @@ class _Run:
         '''``[(PriorSource, StoredDistribution named in this step)]``.'''
         out = []
         for prior in step.priors_from:
-            self.require_current(prior.step, step.id)
+            missing = no_distribution(prior.step, self.require_current(prior.step, step.id))
+            if missing:
+                raise WorkflowError(f'step "{step.id}" takes priors from "{prior.step}": {missing}')
             distribution = StoredDistribution.load(
                 os.path.join(self.step_dir(prior.step), DISTRIBUTION_DIR))
             if prior.parameters is not None:
@@ -1632,7 +1635,8 @@ class _Run:
         inp['param_id_output_dir'] = out_dir
         outcome = self._run_stage(step, f'{method} uncertainty quantification', run_uq, inp,
                                   at, method)
-        drawn = {}  # rank 0: the Laplace approximation's stored samples
+        # rank 0: the Laplace approximation's stored samples, or under 'none' why it has none
+        drawn = {}
 
         def finish():
             parameters = parameters_from_info(info['param_names'], info['param_mins'],
@@ -1652,8 +1656,9 @@ class _Run:
             from libcuflynx.identifiabilty_analysis.identifiabilityAnalysis import (
                 negative_curvature)
             variances = np.diag(np.atleast_2d(outcome['covariance']))
+            identified = np.flatnonzero(~np.isnan(variances))
             unidentified = [name for name, v in zip(names, variances) if np.isnan(v)]
-            if unidentified:
+            if not identified.size:
                 raise WorkflowStepError(step.id, f'the Laplace approximation at {list(at)} does '
                                                  f'not identify {", ".join(unidentified)}: the '
                                                  f'data do not constrain them, or the best fit '
@@ -1661,7 +1666,9 @@ class _Run:
                                                  f'stored. Fix some of those parameters, add '
                                                  f'data, calibrate again (more calls), or use '
                                                  f'method mcmc.')
-            unconstrained = [names[i] for i in negative_curvature(outcome['covariance'])]
+            cov = np.atleast_2d(outcome['covariance'])
+            unconstrained = [names[identified[i]] for i in
+                             negative_curvature(cov[np.ix_(identified, identified)])]
             if unconstrained:
                 raise WorkflowStepError(step.id, f'the Laplace approximation at {list(at)} has a '
                                                  f'covariance that is not positive definite: the '
@@ -1669,17 +1676,29 @@ class _Run:
                                                  f'{", ".join(unconstrained)}, so it cannot be '
                                                  f'stored. Calibrate again (more calls) or fix '
                                                  f'those parameters.')
+            record['laplace'] = {'mean': np.atleast_1d(outcome['mean']).tolist(),
+                                 # null for a parameter that is not identified
+                                 'covariance': _nan_to_none(cov),
+                                 'std': _nan_to_none(np.sqrt(np.diag(cov)))}
+            if unidentified:
+                drawn['none'] = (f'the Laplace approximation does not identify '
+                                 f'{", ".join(unidentified)}, so there is no distribution to '
+                                 f'draw from')
+                warnings.warn(f'step "{step.id}": the Laplace approximation at {list(at)} does '
+                              f'not identify {", ".join(unidentified)}: the data do not '
+                              f'constrain them, or the best fit is not a minimum along them. '
+                              f'The other parameters have their sds, but no distribution is '
+                              f'stored and the posterior predictive check is skipped. Fix '
+                              f'some of those parameters, add data, calibrate again (more '
+                              f'calls), or use method mcmc.', UserWarning, stacklevel=2)
+                return record
             samples, dropped = laplace_samples(outcome['mean'], outcome['covariance'],
                                                parameters, _num_samples(settings))
             if samples.shape[0] < 2:
                 raise WorkflowStepError(step.id, f'the Laplace approximation at {list(at)} has '
                                                  f'almost no mass inside the params_for_id '
                                                  f'bounds; it cannot be stored.')
-            cov = np.atleast_2d(outcome['covariance'])
-            record['laplace'] = {'mean': np.atleast_1d(outcome['mean']).tolist(),
-                                 'covariance': cov.tolist(),
-                                 'std': np.sqrt(np.diag(cov)).tolist(),
-                                 'samples_outside_bounds': dropped}
+            record['laplace']['samples_outside_bounds'] = dropped
             distribution = StoredDistribution(parameters, samples, source=dict(
                 source, laplace_samples_outside_bounds=dropped))
             record['distribution_dir'] = distribution.save(
@@ -1691,6 +1710,9 @@ class _Run:
         options = _uq_options(settings)
         if not options.get('posterior_predictive', True):
             return record
+        skipped = self.on_root(lambda: drawn.get('none'))
+        if skipped:
+            return dict(record, posterior_predictive_summary={'skipped': skipped})
         checked = self._posterior_predictive(step, options, outcome, drawn.get('samples'))
         return self.on_root(lambda: dict(record, **checked))
 
