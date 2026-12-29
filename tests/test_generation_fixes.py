@@ -379,6 +379,67 @@ def test_constant_flow_into_vessel_draining_to_constant_pressure(tmp_path):
     assert res['va/u'][-1] == pytest.approx(666.0 + 1.0e7 * 1.0e-4, abs=1.0)
 
 
+TERMINAL_PARAMETERS = """\
+    variable_name,units,value,data_reference
+    term/R_T,Js_per_m6,1.0e8,test
+    term/C_T,m6_per_J,1.0e-9,test
+    term/u_ext,J_per_m3,0,test
+    term/q_us,m3,0,test
+    term/q_init,m3,0,test
+    flow_in/v,m3_per_s,1.0e-4,test
+    """
+
+
+@pytest.mark.integration
+def test_terminal_draining_to_constant_pressure(tmp_path):
+    """#1205: a terminal's outlet pressure is that of the outlet_pressure module after it; it
+    was left without a value."""
+    generated_dir = _generate(
+        tmp_path, 'terminal_bc',
+        """\
+        name,module_subtype,module_type,inp_instances,out_instances
+        flow_in,constant,inlet_flow,,va
+        va,vv,arterial_simple,flow_in,term
+        term,pp,terminal,va,p_out
+        p_out,constant,outlet_pressure,term,
+        """, TERMINAL_PARAMETERS + "    p_out/P,J_per_m3,666.0,test\n"
+        + VESSEL_PARAMETERS)
+    _, res = _run(generated_dir / 'terminal_bc.cellml',
+                  ['term/v_T', 'term/u'], sim_time=15.0)
+    # Steady state: the terminal passes the imposed inflow, and its compliance, between two
+    # halves of R_T, is at P_out + R_T v / 2.
+    assert res['term/v_T'][-1] == pytest.approx(1.0e-4, rel=1e-3)
+    assert res['term/u'][-1] == pytest.approx(666.0 + 0.5e8 * 1.0e-4, abs=10.0)
+
+
+@pytest.mark.integration
+def test_terminal_draining_to_a_vessel_that_is_not_venous(tmp_path):
+    """#1205: a terminal's outlet pressure is that of the vessel after it, also when the
+    vessel's module_type is not venous and its port is not a list-form multi_port."""
+    generated_dir = _generate(
+        tmp_path, 'terminal_vessel',
+        """\
+        name,module_subtype,module_type,inp_instances,out_instances
+        flow_in,constant,inlet_flow,,va
+        va,vv,arterial_simple,flow_in,term
+        term,pp,terminal,va,vb
+        vb,vv_noI_ext_flow,simple,term,flow_out
+        flow_out,constant,outlet_flow,vb,
+        """, TERMINAL_PARAMETERS + """\
+    flow_out/v,m3_per_s,1.0e-4,test
+    vb/C,m6_per_J,1.0e-8,test
+    vb/q_0,m3,0,test
+    vb/q_init,m3,2.0e-4,test
+    vb/v_ext,m3_per_s,0,test
+    vb/Delta_q_us,dimensionless,0,test
+    vb/Delta_C,dimensionless,0,test
+    """ + VESSEL_PARAMETERS)
+    _, res = _run(generated_dir / 'terminal_vessel.cellml', ['term/u', 'term/v_T', 'vb/u'],
+                  sim_time=15.0)
+    assert res['term/v_T'][-1] == pytest.approx(1.0e-4, rel=1e-3)
+    assert res['term/u'][-1] == pytest.approx(res['vb/u'][-1] + 0.5e8 * 1.0e-4, abs=10.0)
+
+
 @pytest.mark.integration
 def test_constant_pressure_into_vessel_drained_by_constant_flow(tmp_path):
     """#529: inlet_pressure / outlet_flow constant connect to a vessel."""

@@ -80,6 +80,10 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- **A terminal followed by an `outlet_pressure` boundary condition is connected to it** (#1205),
+  as is one followed by a vessel that is not `venous` and has a plain port. The terminal's `u_out`
+  had no value: it ran as 0, whatever the boundary condition's `P`, and since #1124 CVODE_myokit
+  refused the model. Results change for a model whose terminal ran with that 0.
 - **A pipeline bundle of a CellML model that imports other files runs** (#1179). The bundle
   copied only the model file, so the default bundle of a generated cellml model (`<prefix>.cellml`,
   which imports its `_modules`, `_units` and `_parameters` files) stopped at any stage that loads
