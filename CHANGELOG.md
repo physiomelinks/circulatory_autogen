@@ -80,6 +80,10 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- **The best-fit figure of a solve_ivp calibration no longer stops with `x and y must have same
+  first dimension`** when a sub-experiment's length is a whole number of steps that rounding puts
+  just under it (0.29 s at `dt` 0.01): it counted 28 steps where solve_ivp takes 29. Each trace is
+  now drawn over its sub-experiment at every sample the solver returns, on every solver (#982).
 - **`store_input` makes the input stored last the latest, also within one clock tick** (#1158).
   Storing a content again in the same clock reading as another (fast on Windows, whose clock
   moves in coarse steps) gave both the same `stored` time, and `latest_input` returned the one
