@@ -80,6 +80,10 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- **A module library release downloads when the home folder is read-only** (#1125). The cache
+  folder could not be made, and the run stopped with `PermissionError`. The download now goes to a
+  folder private to the process (mode 0700, removed when it ends), with a warning that
+  `CUFLYNX_CACHE_DIR` keeps downloads between runs.
 - **An algebraic model that declares a `time` it never uses is refused with the message that
   names CVODE_myokit**, as one with no `time` is, on the batched C, C++ and Python/CasADi
   generators. They gave libCellML's analyser error instead ("The type of variable 'time' ... is
