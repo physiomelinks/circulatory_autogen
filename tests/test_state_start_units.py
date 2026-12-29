@@ -203,3 +203,16 @@ def test_maths_using_a_prefix_declared_on_the_model_is_left_alone(declare, math)
     model = lc.Parser(False).parseModel(text)
     assert model.component('c').math()
     assert scale_state_starts(model) == []
+
+
+@pytest.mark.unit
+def test_a_model_that_did_not_flatten_keeps_libcellmls_error(tmp_path, capfd):
+    """Undeclared units: flattening gives no model, and the generator shows libCellML's cause."""
+    from libcuflynx.generators.PythonGenerator import PythonGenerator
+    from libcuflynx.utilities.libcellml_helper_funcs import scale_state_starts
+    assert scale_state_starts(None) == []
+    path = os.path.join(os.path.dirname(__file__), 'test_inputs', 'derivations', 'derivations',
+                        'state_with_undeclared_units.cellml')
+    with pytest.raises(ValueError, match='not a valid ODE model'):
+        PythonGenerator(path, output_dir=str(tmp_path), module_name='m').generate()
+    assert 'The model is null' in capfd.readouterr().out
