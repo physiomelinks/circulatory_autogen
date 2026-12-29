@@ -145,6 +145,11 @@ next release; add to that section as you land a change.
   warm-up whose first value is null, a python derivation's output is held at its derivation's
   value (it was held at the CellML's value, or at 0 with none), and a variable with no value is
   left unset, so the check above names it (#1146).
+- **BE_batched_c and CVODES_batched_c start a protocol trace after the pre_time** (#1175), as
+  CVODE_myokit and the CasADi helper do, holding its first value through the warm-up. It started at
+  the warm-up's start, so with 0.3 s of pre_time a ramp from 0 to 2 over 0.5 s was already 1.2 when
+  the sub-experiment began, and `x' = u` ended 40 % high, with no warning. Protocols without a
+  trace, or without a pre_time, give the same results.
 - **CVODE_myokit carries a segment shorter than `dt` into the next one** (#1128). Such a segment
   logs only its start, and the next sub-experiment or experiment started from that start, not
   from where the integration ended: 0 to 1.0 s, 1.0 to 1.1 s, 1.1 to 1.4 s at `dt` 0.25 gave
