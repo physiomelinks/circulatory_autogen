@@ -18,7 +18,6 @@ Key differences from CasADI backend:
   - Stiff ODEs via semi-implicit Euler with diagonal damping
   - Kernel recorded once (~3s), then gradient eval ~6ms
 """
-import importlib.util
 import math
 import copy
 import warnings
@@ -27,6 +26,7 @@ import numpy as np
 from libcuflynx.solver_wrappers.computed_states import (computed_initial_states, initial_value_links,
                                                        recompute_computed_constants)
 from libcuflynx.solver_wrappers.param_grouping import pair_names_with_values
+from libcuflynx.solver_wrappers.generated_module import load_generated_model
 from libcuflynx.parsers.PrimitiveParsers import AADC_FORWARD_METHODS
 from libcuflynx.solver_wrappers.experiment_time import ExperimentTimeMixin
 
@@ -171,9 +171,7 @@ class SimulationHelper(ExperimentTimeMixin):
 
     # ---- setup helpers ----
     def _load_model(self):
-        spec = importlib.util.spec_from_file_location("generated_model", self.model_path)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
+        module = load_generated_model(self.model_path)
         self.model = module
 
         self.STATE_COUNT = module.STATE_COUNT

@@ -1121,6 +1121,82 @@ def test_store_input_keeps_each_saved_content_in_its_own_dated_folder(tmp_path, 
     assert [v['kind'] for v in cuflynx_study.read_index(work)] == ['obs_data', 'obs_data']
 
 
+@pytest.fixture
+def frozen_now(monkeypatch):
+    """``datetime.now()`` in cuflynx_study reads 2026-10-31 09:00:00 local time."""
+    class Frozen(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 10, 31, 9, 0, 0)
+    monkeypatch.setattr(cuflynx_study, 'datetime', Frozen)
+    return Frozen.now()
+
+
+def _set_version_times(work, index, **times):
+    """Write ``times`` (``stored``, ``updated``, ``first_used``; None removes one) into the
+    index's ``index``-th version, as a hand edit or another program could."""
+    path = work / 'inputs' / 'index.json'
+    record = json.loads(path.read_text())
+    for key, value in times.items():
+        record['versions'][index].pop(key, None)
+        if value is not None:
+            record['versions'][index][key] = value
+    path.write_text(json.dumps(record))
+
+
+def test_the_input_stored_last_is_the_latest_within_one_clock_tick(tmp_path, frozen_now):
+    """Storing A, then B, then A again, all at one clock reading: A is the latest (#1158)."""
+    work = tmp_path / 'work'
+    a = cuflynx_study.store_input(work, 'obs_data', b'{"a": 1}', 'demo_obs_data.json')
+    b = cuflynx_study.store_input(work, 'obs_data', b'{"a": 2}', 'demo_obs_data.json')
+    assert cuflynx_study.latest_input(work, 'obs_data', 'demo_obs_data.json') == str(work / b)
+    assert cuflynx_study.store_input(work, 'obs_data', b'{"a": 1}', 'demo_obs_data.json') == a
+    assert cuflynx_study.latest_input(work, 'obs_data', 'demo_obs_data.json') == str(work / a)
+
+
+@pytest.mark.parametrize('stored', ['not a time', 12, '9999-12-31T23:59:59.999999',
+                                    '2026-10-31T10:00:00+25:00'])
+def test_a_stored_time_that_cannot_be_read_does_not_stop_a_save(tmp_path, frozen_now, stored):
+    """A ``stored`` in the index that cannot be read, or the latest a time can be, is skipped (by
+    the save and by latest_input): the next save still works and is the latest (#1161 review)."""
+    work = tmp_path / 'work'
+    cuflynx_study.store_input(work, 'obs_data', b'{"a": 1}', 'demo_obs_data.json')
+    _set_version_times(work, 0, stored=stored)
+    b = cuflynx_study.store_input(work, 'obs_data', b'{"a": 2}', 'demo_obs_data.json')
+    assert cuflynx_study.latest_input(work, 'obs_data', 'demo_obs_data.json') == str(work / b)
+
+
+@pytest.mark.parametrize('ahead', [0, 3600])
+@pytest.mark.parametrize('zone', ['Z', '+05:30'])
+def test_a_stored_time_with_an_offset_is_compared_as_local_time(tmp_path, frozen_now, zone,
+                                                                  ahead):
+    """A ``stored`` written with an offset or Z, at the clock's instant or an hour ahead, is
+    converted to local time: a save at the same clock reading is still the latest (#1161
+    review)."""
+    from datetime import timedelta, timezone
+    offset = timezone.utc if zone == 'Z' else timezone(timedelta(hours=5, minutes=30))
+    instant = (frozen_now + timedelta(seconds=ahead)).astimezone(offset)
+    text = instant.replace(tzinfo=None).isoformat() + zone
+    work = tmp_path / 'work'
+    cuflynx_study.store_input(work, 'obs_data', b'{"a": 1}', 'demo_obs_data.json')
+    _set_version_times(work, 0, stored=text)
+    b = cuflynx_study.store_input(work, 'obs_data', b'{"a": 2}', 'demo_obs_data.json')
+    assert cuflynx_study.latest_input(work, 'obs_data', 'demo_obs_data.json') == str(work / b)
+
+
+@pytest.mark.parametrize('key', ['updated', 'first_used'])
+def test_a_save_beats_a_run_recorded_version_dated_in_the_future(tmp_path, frozen_now, key):
+    """A version only a run recorded (no ``stored``), dated after the clock by ``updated`` or
+    ``first_used``, does not beat a new save: the save is stamped after it (#1161 review)."""
+    work = tmp_path / 'work'
+    cuflynx_study.store_input(work, 'obs_data', b'{"a": 1}', 'demo_obs_data.json')
+    times = dict(stored=None, updated=None, first_used=None)
+    times[key] = '2026-11-01T09:00:00'
+    _set_version_times(work, 0, **times)
+    b = cuflynx_study.store_input(work, 'obs_data', b'{"a": 2}', 'demo_obs_data.json')
+    assert cuflynx_study.latest_input(work, 'obs_data', 'demo_obs_data.json') == str(work / b)
+
+
 def test_store_input_takes_a_file_a_renamed_file_or_a_folder(tmp_path, clock):
     work = tmp_path / 'work'
     source = tmp_path / 'src'

@@ -44,6 +44,7 @@ import xml.etree.ElementTree as ET
 from libcuflynx.errors import CAInputError
 from libcuflynx.utilities.package_resources import generator_resource_path
 from libcuflynx.utilities.paths import default_module_config_user_dir
+from libcuflynx.utilities import run_folders
 
 logger = logging.getLogger(__name__)
 
@@ -65,12 +66,108 @@ def _list_flat(directory, predicate):
             if not _is_hidden(f) and predicate(f)]
 
 
-def _list_recursive(directory, predicate):
-    found = []
+def _inside(folder, paths):
+    """The realpaths of ``paths`` (relative to ``folder``) strictly inside ``folder``."""
+    folder = os.path.realpath(folder)
+    found = {os.path.realpath(os.path.join(folder, p)) for p in paths if isinstance(p, str)}
+    return {p for p in found if p.startswith(folder + os.sep)}
+
+
+def _copies_held(folder, files, dirs, is_scan_root):
+    """The folders under ``folder`` holding what a run made, which belong to that run and are
+    not the library being scanned (#1182): the folders a run's ``inputs/index.json`` lists (the
+    system inputs and packed workflows it copied); in a run's output folder (``inputs/`` beside
+    the workflow's snapshot) each step's folder and the target model's that a run made
+    (:func:`run_folders.made_by_run`), whose generated models hold units files; and the module libraries a calibration workflow file (not one at the scan
+    root) names inside its folder, as a packed workflow names its copy. The run folders and the
+    named libraries are recorded in ``_HELD_FOLDERS``. ``.``, a folder outside and a release
+    ``{"url", "sha256"}`` name none."""
+    held = set()
+    # calibration_workflow.spec.WORKFLOW_FILE_NAME, not imported: that package imports this one
+    workflow = None
+    if 'calibration_workflow.json' in files:
+        try:
+            with open(os.path.join(folder, 'calibration_workflow.json')) as f:
+                workflow = json.load(f)
+        except (OSError, ValueError):
+            pass
+    workflow = workflow if isinstance(workflow, dict) else {}
+    if 'inputs' in dirs:
+        from libcuflynx.utilities.cuflynx_study import read_index
+        held |= _inside(folder, [v.get('folder') for v in read_index(folder)
+                                 if isinstance(v, dict)])
+        steps = workflow.get('steps')
+        if isinstance(steps, list):
+            # a run's output folder: the step folders and runner.TARGET_DIR a run made
+            run = {p for p in _inside(folder, [s.get('id') for s in steps if isinstance(s, dict)])
+                   if run_folders.made_by_run(p)}
+            target = os.path.join(folder, '_target')
+            if run_folders.made_by_run(target, run_folders.target_made_by_old_run):
+                run.add(os.path.realpath(target))
+            for path in run:
+                _HELD_FOLDERS[path] = (
+                    f'it is a folder of the calibration run in {folder}, whose models are that '
+                    f'run\'s outputs. Move the module out of that folder.')
+            held |= run
+    if not is_scan_root and workflow:
+        entries = workflow.get('module_library_dirs')
+        named = _inside(folder, entries if isinstance(entries, list) else [])
+        workflow_file = os.path.join(folder, 'calibration_workflow.json')
+        for path in named:
+            _HELD_FOLDERS[path] = (
+                f'{workflow_file} names it as its own module library, as a packed workflow '
+                f'names its copy. Move the module out of that folder, or take the folder out '
+                f'of that file\'s module_library_dirs.')
+        held |= named
+    return held
+
+
+#: The folders the current library scan leaves out as a run's folders or a calibration
+#: workflow's own module library, each with the reason, for :func:`hidden_module_note`.
+#: ``ModuleSources`` empties it before it scans.
+_HELD_FOLDERS = {}
+
+
+def hidden_module_note(module_type, module_subtype):
+    """For an error saying no module ``module_type`` version ``module_subtype`` was found: a
+    sentence naming the folder holding it that library scans leave out because a workflow
+    file names that folder as its own module library or it is a run's folder, or '' when no
+    such folder holds it."""
+    for folder, reason in sorted(_HELD_FOLDERS.items()):
+        for root, _, files in os.walk(folder):
+            for name in files:
+                if not _is_any_json(name):
+                    continue
+                try:
+                    entries = _config_entries(os.path.join(root, name))
+                except (OSError, ValueError, CAInputError):
+                    continue
+                if any((e.get('module_type'), e.get('module_subtype')) ==
+                       (module_type, module_subtype) for e in entries):
+                    return f' {folder} defines it, but the scan leaves that folder out: {reason}'
+    return ''
+
+
+def walk_library(directory, skip_runs=False, leave_out=()):
+    """``os.walk`` of the module library ``directory``, top down, leaving out hidden folders and
+    the copies of module libraries made for runs (:func:`_copies_held`); with ``skip_runs`` also
+    every run's working dir below ``directory`` (a folder holding ``inputs/index.json``), whose
+    outputs are no part of a module version, and the folders ``leave_out``."""
+    skip = {os.path.realpath(d) for d in leave_out}
     for root, dirs, files in os.walk(directory):
-        dirs[:] = sorted(d for d in dirs if not _is_hidden(d))
-        found += [os.path.join(root, f) for f in sorted(files) if not _is_hidden(f) and predicate(f)]
-    return found
+        skip |= _copies_held(root, files, dirs, root == directory)
+        dirs[:] = sorted(d for d in dirs if not _is_hidden(d)
+                         and not (skip and os.path.realpath(os.path.join(root, d)) in skip)
+                         and not (skip_runs and os.path.isfile(
+                             os.path.join(root, d, 'inputs', 'index.json'))))
+        yield root, dirs, files
+
+
+def _list_recursive(directory, predicate):
+    """The files under ``directory`` that ``predicate`` takes, as :func:`walk_library` finds
+    them, leaving out hidden ones."""
+    return [os.path.join(root, f) for root, _, files in walk_library(directory)
+            for f in sorted(files) if not _is_hidden(f) and predicate(f)]
 
 
 #: What has been read from downloaded releases, which never change (#854): listings by
@@ -326,6 +423,7 @@ class ModuleSources(object):
 
     def __init__(self, inp_data_dict):
         refuse_use_builtin_modules(inp_data_dict)
+        _HELD_FOLDERS.clear()
         from libcuflynx.utilities.library_download import pinned_library_dir
         external_dir = inp_data_dict.get('external_modules_dir')
         library_dirs = as_dir_list(inp_data_dict.get('module_library_dirs'))
@@ -451,19 +549,20 @@ _PREFIXES = {'yotta': 24, 'zetta': 21, 'exa': 18, 'peta': 15, 'tera': 12, 'giga'
              'kilo': 3, 'hecto': 2, 'deka': 1, 'deca': 1, 'deci': -1, 'centi': -2, 'milli': -3,
              'micro': -6, 'nano': -9, 'pico': -12, 'femto': -15, 'atto': -18, 'zepto': -21,
              'yocto': -24}
-_BASE = ('ampere', 'candela', 'kelvin', 'kilogram', 'metre', 'mole', 'second')
+# the SI base units, and celsius: it differs from kelvin by an offset, which a scale can't express
+_BASE = ('ampere', 'candela', 'celsius', 'kelvin', 'kilogram', 'metre', 'mole', 'second')
 
 
 def _si(scale=1.0, **exponents):
     return scale, tuple(exponents.get(name, 0) for name in _BASE)
 
 
-# CellML's built-in units: each one's scale and exponents of the SI base units
+# CellML's built-in units: each one's scale and exponents of the units in _BASE
 _BUILT_IN_UNITS = {
     'ampere': _si(ampere=1), 'candela': _si(candela=1), 'kelvin': _si(kelvin=1),
     'kilogram': _si(kilogram=1), 'metre': _si(metre=1), 'mole': _si(mole=1),
     'second': _si(second=1), 'dimensionless': _si(), 'radian': _si(), 'steradian': _si(),
-    'becquerel': _si(second=-1), 'hertz': _si(second=-1), 'celsius': _si(kelvin=1),
+    'becquerel': _si(second=-1), 'hertz': _si(second=-1), 'celsius': _si(celsius=1),
     'coulomb': _si(ampere=1, second=1),
     'farad': _si(metre=-2, kilogram=-1, second=4, ampere=2),
     'gram': _si(1e-3, kilogram=1), 'gray': _si(metre=2, second=-2),
@@ -482,7 +581,7 @@ _BUILT_IN_UNITS = {
 
 
 def _resolve_units(name, definitions, resolving=()):
-    '''A units name as (scale, exponents of the SI base units), from CellML's built-in units
+    '''A units name as (scale, exponents of the units in _BASE), from CellML's built-in units
     and ``definitions`` (name -> <units> element); None when it can't be resolved.'''
     name = _UNIT_SPELLINGS.get(name, name)
     if name in _BUILT_IN_UNITS:
@@ -530,8 +629,8 @@ def collect_units(units_files):
     Returns a list of (name, raw_text_block). A unit defined in more than one file is kept
     once, as first defined, when the definitions are alike or resolve to the same unit (the
     same scale of the same SI base units, e.g. ``pico`` ``litre`` and a ``pL``); one defined
-    as different units raises ValueError, since silently picking one would change the
-    model's numbers. Each definition's units are looked up first in its own file.
+    as different units, celsius and kelvin included, raises ValueError, since silently picking
+    one would change the model's numbers. Each definition's units are looked up first in its own file.
     '''
     seen = {}
     ordered = []

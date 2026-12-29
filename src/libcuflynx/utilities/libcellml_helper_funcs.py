@@ -122,7 +122,10 @@ def scale_state_starts(flat_model):
     instead from an added ``<name>_start`` = the named variable, in the state's units, which the
     analyser converts like any equation. Other variables are left as they are: rewriting a constant
     makes it a computed constant, which cannot be set, and libCellML's generator loops on a constant
-    started from one. Returns the names of the states changed."""
+    started from one. Returns the names of the states changed; none when flattening gave no model
+    (None), whose cause the analyser reports."""
+    if flat_model is None:
+        return []
     changed, state_names = [], {}
 
     def is_state(var):

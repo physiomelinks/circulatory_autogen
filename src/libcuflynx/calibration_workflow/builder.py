@@ -54,6 +54,7 @@ from libcuflynx.utilities import atomic_files
 from libcuflynx.utilities.paths import forward_slashes
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import textwrap
@@ -1387,21 +1388,26 @@ class WorkflowBuilder:
         for kind, text in texts.items():
             if text is not None:
                 self._refuse_edited_funcs_file(kind, text, at_write=True)
-        written = {}
-        for relative, text in self._data_files()[0].items():
-            _write_if_changed(os.path.join(self._dir, relative), text)
-            written[relative] = text
+        written = dict(self._data_files()[0])
         for kind, text in texts.items():
             if text is not None:
-                _write_if_changed(self._funcs_path(kind), text)
                 written[os.path.basename(self._funcs_path(kind))] = text
+        files = [(os.path.join(self._dir, relative), text) for relative, text in written.items()]
+        files.append((self._path, json.dumps(raw, indent=1, allow_nan=False) + '\n'))
+        record = self._record_text(written)
+        if record is not None:
+            files.append((os.path.join(self._dir, WRITTEN_FILES), record))
+        for path, text in files:     # refuse before writing any of them
+            _writable_unless_same(path, text)
+        for path, text in files:
+            _write_if_changed(path, text)
+        for kind, text in texts.items():
+            if text is not None:
                 if text != self._funcs_seen[kind]:
                     self._funcs_seen[kind], self._funcs_unkept[kind] = text, []
                     self._funcs_loaded[kind] = (dict(self._funcs[kind]),
                                                 list(self._imports[kind]))
                 self._overwrite[kind] = False
-        _write_if_changed(self._path, json.dumps(raw, indent=1, allow_nan=False) + '\n')
-        self._record_written(written)
         return Path(self._path)
 
     # -- the files a builder wrote, and clean() ---------------------------------------------
@@ -1421,17 +1427,16 @@ class WorkflowBuilder:
             raise WorkflowError(f'{path} is not a record of the files the builder wrote.')
         return record
 
-    def _record_written(self, written):
-        '''Add ``{relative path: text}``, the files this write() gave the workflow, to the
-        record, each with the checksum of what was written.'''
+    def _record_text(self, written):
+        '''The record with ``{relative path: text}``, the files this write() gives the
+        workflow, added, each with the checksum of what is written; None when that changes
+        nothing.'''
         record = self._written_files()
         mine = record['workflows'].setdefault(os.path.basename(self._path), {})
         before = dict(mine)
         for relative, text in written.items():
             mine[relative] = hashlib.sha256(text.encode('utf-8')).hexdigest()
-        if mine != before:
-            _write_if_changed(os.path.join(self._dir, WRITTEN_FILES),
-                              json.dumps(record, indent=1, sort_keys=True) + '\n')
+        return None if mine == before else json.dumps(record, indent=1, sort_keys=True) + '\n'
 
     def _files_in_use(self):
         '''The files any workflow in the directory names: every string of every JSON file at
@@ -2314,15 +2319,42 @@ class _Captured:
         return False
 
 
+def _writable_unless_same(path, text):
+    """Whether ``path`` (through a symbolic link) needs ``text`` written: False when it holds
+    it already.
+
+    Raises:
+        PermissionError: the file is read-only and does not hold ``text``.
+    """
+    path = os.path.realpath(path)
+    if not os.path.isfile(path):
+        return True
+    with open(path, encoding='utf-8') as f:
+        if f.read() == text:
+            return False
+    if not os.access(path, os.W_OK):
+        raise PermissionError(f'{path} is read-only, so it was not written: make it '
+                              f'writable and write again')
+    return True
+
+
 def _write_if_changed(path, text):
-    if os.path.isfile(path):
-        with open(path, encoding='utf-8') as f:
-            if f.read() == text:
-                return False
+    """Write ``text`` to ``path`` unless it holds it already; whether it wrote. A symbolic link
+    is written through, into the file it points to, which keeps its permissions.
+
+    Raises:
+        PermissionError: the file is read-only (it is not replaced).
+    """
+    if not _writable_unless_same(path, text):
+        return False
+    path = os.path.realpath(path)
+    mode = stat.S_IMODE(os.stat(path).st_mode) if os.path.isfile(path) else None
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = f'{path}.{os.getpid()}.tmp'    # one per process: several ranks may write at once
     with open(tmp, 'w', encoding='utf-8') as f:
         f.write(text)
+    if mode is not None:
+        os.chmod(tmp, mode)
     atomic_files.replace(tmp, path)
     return True
 

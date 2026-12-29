@@ -813,3 +813,41 @@ def test_coupled_fv1d_model_stays_close_to_the_0d_model(user_inputs_dir, resourc
         assert r['ptp_rel'] < PULSE_TOL, f"{name}: pulse differs by {r['ptp_rel']:.1%}"
         assert r['max_rel'] < SHAPE_TOL, f"{name}: largest difference is {r['max_rel']:.1%} of the 0D range"
 
+
+
+@pytest.mark.unit
+def test_cpp_generator_names_the_missing_variable_of_integration_of_a_model_with_an_unused_time():
+    """The analyser's error on an algebraic model's unused time becomes the message that names
+    CVODE_myokit; a model with a derivative still reports libCellML's own errors."""
+    import types
+    import libcellml
+    from libcuflynx.generators.cpp.generator import CVS0DCppGenerator, CppGenerationError
+    from libcuflynx.generators import kernel_ir
+    import libcuflynx.utilities.libcellml_helper_funcs as cellml
+    resources = os.path.join(os.path.dirname(__file__), 'test_inputs', 'derivations', 'derivations')
+    generator = types.SimpleNamespace(DEBUG=False)
+
+    def report(path):
+        flat = cellml.flatten_model(cellml.parse_model(path, False), libcellml.Importer())
+        analyser = libcellml.Analyser()
+        analyser.analyseModel(flat)
+        CVS0DCppGenerator._report_analyser_issues(generator, analyser, flat)
+
+    with pytest.raises(CppGenerationError, match='no variable of integration.*CVODE_myokit'):
+        report(os.path.join(resources, 'systemic_resistance_unused_time.cellml'))
+    unused_time_with_a_state = os.path.join(str(tempfile.mkdtemp()), 'm.cellml')
+    with open(os.path.join(resources, 'systemic_resistance_unused_time.cellml')) as f:
+        text = f.read()
+    with open(unused_time_with_a_state, 'w') as f:
+        f.write(text.replace(
+            '<variable name="R" units="J_s_per_m6"/>',
+            '<variable name="R" units="J_s_per_m6"/>\n    <variable name="x" units="Pa" initial_value="1"/>'
+            '\n    <variable name="t" units="second"/>').replace(
+            '</math>', '<apply><eq/><apply><diff/><bvar><ci>t</ci></bvar><ci>x</ci></apply>'
+            '<ci>MAP</ci></apply></math>'))
+    with pytest.raises(CppGenerationError, match='libCellML analyser errors'):
+        report(unused_time_with_a_state)
+    with pytest.raises(CppGenerationError, match="(?s)libCellML analyser errors:.*type of variable 'Q'"):
+        report(os.path.join(resources, 'algebraic_undefined_input.cellml'))
+    with pytest.raises(CppGenerationError, match='(?s)libCellML analyser errors:.*The model is null'):
+        report(os.path.join(resources, 'state_with_undeclared_units.cellml'))

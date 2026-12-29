@@ -19,6 +19,7 @@ CasADi is optional. The import is guarded here the same way ``param_id.math_back
 ``solver_wrappers`` guard theirs, so importing this module never fails; ``require_casadi()``
 raises only once a CasADi path is actually taken.
 """
+import contextlib
 import hashlib
 
 import numpy as np
@@ -87,6 +88,7 @@ def content_hash(obj):
 
 from libcuflynx.parsers.PrimitiveParsers import (expand_modifier_param_vals,
                                       modifier_weights_by_index, param_entry_labels)
+from libcuflynx.protocol_runners.offline_warm_up import warm_up_inputs
 from libcuflynx.solver_wrappers.param_grouping import pair_names_with_values
 
 
@@ -98,11 +100,12 @@ def functions_cache_key(pid, param_names, get_all_series):
     include their numeric values. Everything else does, because get_cost_and_obs_from_params
     bakes it into the SX graph as literal constants: the ground truth, the standard
     deviations, the per-experiment/sub weights, the cost type, the params_to_change
-    protocol values and the derived series. Those are all reachable through public setters
-    (set_ground_truth_data, set_obs_info, set_protocol_info) and by direct mutation of
-    obs_info, so without them in
-    the key a flow that re-points the data -- `set_ground_truth_data(A); run();
-    set_ground_truth_data(B); run()`, a staged re-calibration, MCMC after calibration --
+    protocol values and traces, the derived series, and the offline warm-up. Those are all
+    reachable through public setters (set_ground_truth_data, set_obs_info,
+    set_protocol_info) and by direct mutation of obs_info, so without them in the key a flow
+    that re-points the data --
+    `set_ground_truth_data(A); run(); set_ground_truth_data(B); run()`, a staged
+    re-calibration, MCMC after calibration --
     would hit the cache and silently keep optimising against the *previous* data while
     reporting a plausible converged cost. Hashing them here rather than clearing the key in
     each setter also covers in-place mutation, which no setter can intercept.
@@ -128,7 +131,11 @@ def functions_cache_key(pid, param_names, get_all_series):
         obs.get('data_types'), obs.get('cost_type'), pid.cost_type,
         proto.get('scaled_weight_const_from_exp_sub'),
         proto.get('scaled_weight_series_from_exp_sub'),
-        proto.get('params_to_change'), proto.get('derived_series'),
+        proto.get('params_to_change'), proto.get('protocol_traces'),
+        proto.get('derived_series'),
+        # a warm-up makes the graph start from the states, not from the constants they are
+        # computed from: one added or taken away by set_protocol_info rebuilds it
+        warm_up_inputs(proto),
     ])
     return (pnames, bool(get_all_series), float(pid.dt),
             repr(proto.get('sim_times')), repr(proto.get('pre_times')),
@@ -325,7 +332,23 @@ def _build_functions(pid, param_names, param_vals, get_all_series):
     pid.sim_helper._create_param_subset(flat_names, flat_vals)
 
 
+@contextlib.contextmanager
+def _evaluating(pid):
+    """Evaluate the graph at the helper's values, then reset_and_clear the helper, as a numeric
+    run does: build_functions sets the evaluation point into it, which a later run or offline
+    warm-up would otherwise start from."""
+    try:
+        yield
+    finally:
+        pid.sim_helper.reset_and_clear()
+
+
 def get_jac_cost(pid, param_vals):
+    with _evaluating(pid):
+        return _get_jac_cost(pid, param_vals)
+
+
+def _get_jac_cost(pid, param_vals):
     param_names = pid.param_id_info["param_names"]
     build_functions(pid, param_names, param_vals)
     per_member = np.array(_call_jit(
@@ -336,13 +359,18 @@ def get_jac_cost(pid, param_vals):
 
 
 def get_cost(pid, param_vals):
-    param_names = pid.param_id_info["param_names"]
-    build_functions(pid, param_names, param_vals)
-    cost = pid.cost_func(pid.sim_helper.states, pid.sim_helper.variables)
-    return cost
+    with _evaluating(pid):
+        build_functions(pid, pid.param_id_info["param_names"], param_vals)
+        return pid.cost_func(pid.sim_helper.states, pid.sim_helper.variables)
 
 
 def get_observable_sensitivities(pid, param_vals):
+    """See :func:`_get_observable_sensitivities`."""
+    with _evaluating(pid):
+        return _get_observable_sensitivities(pid, param_vals)
+
+
+def _get_observable_sensitivities(pid, param_vals):
     """d(observable feature)/d(param) for the scalar (const) observables, via the exact CasADi
     jacobian of the symbolic observable vector w.r.t. the parameters.
 
@@ -385,6 +413,13 @@ def get_observable_sensitivities(pid, param_vals):
 
 
 def get_obs(pid, param_vals, get_all_series=False):
+    """The observables at ``param_vals`` from the graph (with every series if
+    ``get_all_series``), in the form the numeric protocol run returns."""
+    with _evaluating(pid):
+        return _get_obs(pid, param_vals, get_all_series)
+
+
+def _get_obs(pid, param_vals, get_all_series=False):
     param_names = pid.param_id_info["param_names"]
     build_functions(pid, param_names, param_vals, get_all_series)
     obs_val = pid.obs_func(pid.sim_helper.states, pid.sim_helper.variables)
@@ -422,12 +457,7 @@ def get_obs(pid, param_vals, get_all_series=False):
             obs[i][key] = traces
             continue
 
-        values = obs_dict[idx:idx+size]
-
-        if size == 1:
-            values = values[0]
-
-        obs[i][key] = values
+        obs[i][key] = obs_dict[idx:idx+size]
 
         idx += size
 
