@@ -80,6 +80,9 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- **An OMEX archive whose plot axis titles give a ratio unit**, such as `Current (pA/pF)`, runs through
+  the generated analysis pipeline again: the unit is read as `pA_per_pF`. It stopped with an error that
+  `pA/pF` is not a CellML unit name (#1200).
 - **`WorkflowBuilder.write` writes through a symbolic link and never replaces a read-only file.**
   It wrote a new file and renamed it over the old one, so a workflow file (or a step data file)
   opened through a link became a plain copy while the file the link names kept the old content,
