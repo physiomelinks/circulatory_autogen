@@ -490,7 +490,11 @@ def _load_reduction(run_dir, step_id, result):
             '{"names": [...], "samples": (samples, parameters) array}')
 def _load_distribution(run_dir, step_id, result):
     from libcuflynx.calibration_workflow.distributions import (DISTRIBUTION_DIR, MANIFEST,
-                                                               StoredDistribution)
+                                                               StoredDistribution,
+                                                               no_distribution)
+    missing = no_distribution(step_id, result)
+    if missing:
+        raise WorkflowError(missing)
     directory = os.path.join(run_dir, step_id, DISTRIBUTION_DIR)
     _existing(os.path.join(directory, MANIFEST), 'stored distribution', step_id)
     distribution = StoredDistribution.load(directory)
@@ -506,10 +510,11 @@ def _load_distribution(run_dir, step_id, result):
             'else series None')
 def _load_posterior_predictive(run_dir, step_id, result):
     if not result.get('posterior_predictive_draws'):
-        error = (result.get('posterior_predictive_summary') or {}).get('error')
-        raise WorkflowError(f'step "{step_id}" has no posterior predictive check to read'
-                            + (f': it failed ({error}).' if error else
-                               ' (UQ_options.posterior_predictive is false).'))
+        summary = result.get('posterior_predictive_summary') or {}
+        why = (f': it failed ({summary["error"]}).' if summary.get('error') else
+               f': it was skipped, as {summary["skipped"]}.' if summary.get('skipped') else
+               ' (UQ_options.posterior_predictive is false).')
+        raise WorkflowError(f'step "{step_id}" has no posterior predictive check to read{why}')
     with np.load(_existing(result['posterior_predictive_draws'], 'posterior predictive draws',
                            step_id), allow_pickle=True) as arrays:
         loaded = {name: arrays[name] for name in ('predictions', 'ground_truth', 'std',

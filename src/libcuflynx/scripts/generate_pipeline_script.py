@@ -495,6 +495,13 @@ def main():
             ensure_mle_cost_type_for_bayesian_inner(cvs.param_id, uq_inp)
             ia.run({"method": "Laplace"})
             if getattr(ia, "rank", 0) == 0:
+                variances = np.diag(ia.covariance_matrix_Laplace)
+                unidentified = [name for name, v in zip(flat_param_names(cvs), variances)
+                                if np.isnan(v)]
+                if unidentified:
+                    raise SystemExit("The Laplace approximation does not identify "
+                                     + ", ".join(unidentified) + ": there are no samples to "
+                                     "save. Fix some of them, add data, or use MCMC.")
                 samples = np.random.multivariate_normal(
                     ia.mean_Laplace, ia.covariance_matrix_Laplace, size=100000
                 )

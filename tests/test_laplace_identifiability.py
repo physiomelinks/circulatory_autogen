@@ -2,13 +2,16 @@
 its condition-number guard (issue #293 follow-up). These exercise the numerics with a mock
 param-id engine, so no model/calibration is needed."""
 import os
+from unittest import mock
 
 import numpy as np
 import pytest
 
 from libcuflynx.identifiabilty_analysis.identifiabilityAnalysis import IdentifiabilityAnalysis
 from libcuflynx.parsers.PrimitiveParsers import scriptFunctionParser
-from libcuflynx.utilities.utility_funcs import extract_hessian_from_samples, _param_fit_scale
+from libcuflynx.utilities import utility_funcs
+from libcuflynx.utilities.utility_funcs import (CurvatureFit, extract_hessian_from_samples,
+                                                  _param_fit_scale)
 
 
 class _MockParamId:
@@ -241,3 +244,170 @@ def test_laplace_gradient_source_not_available_for_model(tmp_path):
     ia = _make_ia(pid, [1.0, 1.0], str(tmp_path))
     with pytest.raises(ValueError, match="not available"):
         ia.run_laplace_approximation({'method': 'Laplace', 'gradient_source': 'AD'})
+
+
+class _LogPosterior:
+    """``z = 8 + k q^2`` against one datum (only ``k q^2`` is identified, #944), plus Gaussian
+    data on ``k`` and on a third parameter when their sds are given."""
+
+    cost_type = 'gaussian_MLE'
+
+    def __init__(self, output_dir, k_sd=None, third_sd=None):
+        self.cost_funcs_dict = scriptFunctionParser().get_cost_funcs_dict('numpy')
+        self.best_param_vals = np.array([2.974265219, 1.017803742, 1.0][:3 if third_sd else 2])
+        n = len(self.best_param_vals)
+        self.param_id_info = {'param_mins': np.full(n, 0.1), 'param_maxs': np.full(n, 10.0)}
+        self.output_dir, self.k_sd, self.third_sd = output_dir, k_sd, third_sd
+        self.calls = 0
+
+    def get_lnlikelihood_lnprior_from_params(self, p):
+        self.calls += 1
+        misfit = ((8 + p[1] * p[0] ** 2 - 17.00375) / 0.12503891) ** 2
+        if self.k_sd:
+            misfit += ((p[1] - self.best_param_vals[1]) / self.k_sd) ** 2
+        if self.third_sd:
+            misfit += ((p[2] - self.best_param_vals[2]) / self.third_sd) ** 2
+        return -0.5 * misfit
+
+    def exact_precision(self):
+        q, k = self.best_param_vals[:2]
+        J = np.array([2 * k * q, q ** 2]) / 0.12503891
+        return np.outer(J, J) + np.diag([0, 1 / self.k_sd ** 2])
+
+
+def _laplace_covariance(posterior, tmp_path, seed):
+    """``seed`` places the first fit's samples and draws the posterior's noise."""
+    np.random.seed(seed)
+    ia = _make_ia(posterior, posterior.best_param_vals, str(tmp_path))
+    with mock.patch.object(utility_funcs, 'LATIN_HYPERCUBE_SEED', seed):
+        ia.run_laplace_approximation({'method': 'Laplace'})
+    return ia, np.load(os.path.join(str(tmp_path), 'mock_laplace_covariance.npy'))
+
+
+@pytest.mark.parametrize('seed', range(8))
+def test_laplace_reports_no_sd_for_parameters_the_data_cannot_identify(tmp_path, capsys, seed):
+    # the parabola fitted in the +-2% box has a positive curvature along the flat direction for
+    # half of these seeds, from the cost's higher-order terms (#944)
+    _, cov = _laplace_covariance(_LogPosterior(str(tmp_path)), tmp_path, seed)
+    assert np.all(np.isnan(cov))
+    assert 'index(es) [0, 1] are not identified' in capsys.readouterr().out
+
+
+@pytest.mark.parametrize('seed', range(8))
+def test_laplace_keeps_the_sd_of_the_parameter_that_is_identified(tmp_path, seed):
+    _, cov = _laplace_covariance(_LogPosterior(str(tmp_path), third_sd=0.05), tmp_path, seed)
+    assert np.all(np.isnan(cov[:2])) and np.all(np.isnan(cov[:, :2]))
+    assert np.sqrt(cov[2, 2]) == pytest.approx(0.05, rel=0.1)
+
+
+@pytest.mark.parametrize('seed', range(8))
+def test_laplace_resolves_a_weak_curvature_on_a_narrow_ridge(tmp_path, seed):
+    # identified, but too weakly for the +-2% box to tell from the cost's higher-order terms
+    posterior = _LogPosterior(str(tmp_path), k_sd=0.1)
+    _, cov = _laplace_covariance(posterior, tmp_path, seed)
+    exact = np.linalg.inv(posterior.exact_precision())
+    assert np.sqrt(np.diag(cov)) == pytest.approx(np.sqrt(np.diag(exact)), rel=0.1)
+
+
+class _Residuals(_LogPosterior):
+    """Gaussian data with unit sds on ``residuals(p)``, and noise in the log-posterior."""
+
+    def __init__(self, output_dir, residuals, best, upper, noise=0.0):
+        super().__init__(output_dir)
+        self.best_param_vals = np.array(best, dtype=float)
+        self.param_id_info = {'param_mins': np.zeros(len(best)),
+                              'param_maxs': np.array(upper, dtype=float)}
+        self.residuals, self.noise = residuals, noise
+
+    def get_lnlikelihood_lnprior_from_params(self, p):
+        return -0.5 * np.sum(self.residuals(p) ** 2) + self.noise * np.random.normal()
+
+    def exact_sds(self):
+        J = np.array([(self.residuals(self.best_param_vals + e)
+                       - self.residuals(self.best_param_vals - e)) / 2e-5
+                      for e in 1e-5 * np.eye(len(self.best_param_vals))])
+        return np.sqrt(np.diag(np.linalg.inv(J @ J.T)))
+
+
+@pytest.mark.parametrize('noise', [0.0, 1e-4, 1e-2])
+def test_an_unused_parameter_leaves_the_sd_of_the_other_alone(tmp_path, noise):
+    posterior = _Residuals(str(tmp_path), lambda p: np.array([(p[0] - 4) / 0.05]), [4, 2],
+                           [10, 10], noise)
+    for seed in range(20):
+        _, cov = _laplace_covariance(posterior, tmp_path, seed)
+        assert np.sqrt(cov[0, 0]) == pytest.approx(0.05, rel=0.1), seed
+        assert np.isnan(cov[1, 1]), seed
+
+
+def test_strongly_correlated_parameters_get_their_exact_sds(tmp_path):
+    # two decays and an offset, with sds from 1% to 21% of the range
+    t = np.linspace(0.1, 4, 12)
+
+    def output(p):
+        return p[0] * np.exp(-p[1] * t) + p[2] * np.exp(-p[3] * t) + p[4]
+    best = [3, 2, 2, 0.3, 0.5]
+    posterior = _Residuals(str(tmp_path), lambda p: (output(p) - output(best)) / 0.02, best,
+                           [10, 10, 10, 2, 2])
+    exact = posterior.exact_sds()
+    for seed in range(20):
+        _, cov = _laplace_covariance(posterior, tmp_path, seed)
+        assert np.sqrt(np.diag(cov)) == pytest.approx(exact, rel=0.05), seed
+
+
+@pytest.mark.parametrize('sd, best, unused_best', [(1e-5, 4, 2), (4, 5, 5), (0.05, 0, 0)])
+def test_the_sd_does_not_depend_on_its_size_or_on_a_bound(tmp_path, sd, best, unused_best):
+    # far narrower than the first fit's box, nearly as wide as the range, and at a bound, where
+    # no sample may be outside; the unused parameter makes the first fit insufficient
+    class Bounded(_Residuals):
+        param_norm_obj = type('Norm', (), {'unnormalise': staticmethod(lambda x: 10 * x)})
+
+        def get_lnlikelihood_lnprior_from_params(self, p):
+            inside = np.all((p >= 0) & (p <= 10))
+            return super().get_lnlikelihood_lnprior_from_params(p) if inside else -np.inf
+    posterior = Bounded(str(tmp_path), lambda p: np.array([(p[0] - best) / sd]),
+                        [best, unused_best], [10, 10])
+    for seed in range(5):
+        _, cov = _laplace_covariance(posterior, tmp_path, seed)
+        assert np.sqrt(cov[0, 0]) == pytest.approx(sd, rel=0.05), seed
+        assert np.isnan(cov[1, 1]), seed
+
+
+def test_no_sd_is_reported_when_it_depends_on_a_parameter_not_identified():
+    # the precision [[1, 0.9], [0.9, 0.5]] has a negative direction: the first parameter's sd
+    # with the second one fixed says nothing about its own
+    precision = np.array([[1.0, 0.9], [0.9, 0.5]])
+    fit = CurvatureFit(-precision, lambda u: 1e-3 * (u @ u), np.ones(2), margin=3)
+    cov, unidentified = fit.covariance()
+    assert unidentified == [0, 1] and np.all(np.isnan(cov))
+
+
+def test_a_repeated_laplace_approximation_gives_the_same_covariance(tmp_path):
+    covariances = []
+    for _ in range(2):
+        posterior = _LogPosterior(str(tmp_path), k_sd=0.002)
+        ia = _make_ia(posterior, posterior.best_param_vals, str(tmp_path))
+        ia.run_laplace_approximation({'method': 'Laplace'})
+        covariances.append(np.load(str(tmp_path / 'mock_laplace_covariance.npy')))
+    assert np.all(np.isfinite(covariances[0]))
+    assert np.array_equal(*covariances)
+
+
+def test_laplace_samples_once_when_the_first_fit_identifies_every_parameter(tmp_path):
+    posterior = _LogPosterior(str(tmp_path), k_sd=0.002)
+    _laplace_covariance(posterior, tmp_path, 0)
+    assert posterior.calls == 30
+
+
+@pytest.mark.parametrize('identified, left_out', [([1, 2], ['q']), ([2], ['q', 'k']),
+                                                  ([], ['q', 'k', 'r'])])
+def test_the_laplace_corner_plot_leaves_out_parameters_not_identified(tmp_path, capsys,
+                                                                      identified, left_out):
+    pytest.importorskip('corner')
+    ia = _make_ia(None, [1.0, 2.0, 3.0], str(tmp_path))
+    ia.mean_Laplace = np.array([1.0, 2.0, 3.0])
+    cov = np.full((3, 3), np.nan)
+    cov[np.ix_(identified, identified)] = 0.01 * np.eye(len(identified))
+    ia.covariance_matrix_Laplace = cov
+    ia.plot_laplace_results(['q', 'k', 'r'], str(tmp_path))
+    assert f'left out of the Laplace corner plot: {left_out}' in capsys.readouterr().out
+    assert os.path.exists(str(tmp_path / 'mock_laplace_corner_plot.pdf')) == bool(identified)

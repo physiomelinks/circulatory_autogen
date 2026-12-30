@@ -546,7 +546,9 @@ def _step_section(step, symbols, entries=()):
         out.append(r'\paragraph{Result.} ' + results_text(step['result'], symbols['step']))
     elif _kind(step) in ('identifiability', 'uq') and (step.get('result') or {}).get('laplace'):
         result = step['result']
-        stds = ', '.join(f'{escape(name)}: {_number(value)}' for name, value in
+        stds = ', '.join(f'{escape(name)}: '
+                         + ('not identified' if value is None else _number(value))
+                         for name, value in
                          zip(result['parameters'], result['laplace']['std']))
         out.append(r'\paragraph{Result.} The standard deviations of the Laplace '
                    f'approximation: {stds}.')

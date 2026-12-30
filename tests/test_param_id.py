@@ -887,10 +887,10 @@ def test_param_id_test_fft_cost_is_zero(base_user_inputs, resources_dir, temp_ou
         assert os.path.exists(covariance_file), f"Covariance matrix file should exist: {covariance_file}"
         assert os.path.exists(mean_file), f"Mean file should exist: {mean_file}"
         
-        # Verify covariance matrix is valid (not NaN, not singular)
+        # The cost is the same at every value of the one parameter, so it is reported as not identified
         covariance_matrix = np.load(covariance_file)
-        assert not np.isnan(covariance_matrix).any(), "Covariance matrix should not contain NaN values"
-        assert not np.isinf(covariance_matrix).any(), "Covariance matrix should not contain Inf values"
+        assert np.isnan(covariance_matrix).all(), (
+            f"A parameter with no effect on the cost should have a NaN variance, got {covariance_matrix}")
         assert covariance_matrix.shape[0] == covariance_matrix.shape[1], "Covariance matrix should be square"
 
 

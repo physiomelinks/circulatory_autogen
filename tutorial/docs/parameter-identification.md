@@ -1900,6 +1900,13 @@ and `posterior_predictive_series.npz` with the traces of the first draws), and
 fails is a warning, with its message in `posterior_predictive_summary.error`: the step's
 distribution stands.
 
+When the Laplace approximation identifies some of the parameters but not all, the step finishes
+with a warning naming the others. Their entries of `laplace.std` and `laplace.covariance` in
+`step_result.json` are null. No distribution is stored (there is no `distribution_dir`), so a
+step that takes priors from it is refused, and the posterior predictive check is skipped, with
+the reason in `posterior_predictive_summary.skipped`. The step stops with an error when no parameter is
+identified, or when the best fit is not a minimum along an identified one.
+
 ```json
 {"id": "posterior", "kind": "uq", "model": {...}, "obs_data": "...", "params_for_id": "...",
  "result_from": "fit", "settings": {"UQ_options": {"method": "laplace", "num_samples": 2000},
@@ -2504,7 +2511,7 @@ script reads or imports (helpers, a style module beside it).
 | `mcmc_chain` | calibration with `store_distribution` | its MCMC chain: `chain`, an array (steps, walkers, parameters) cut to the draws every walker reached; `param_labels`; `burn_in_index`, the first step after the burn-in its UQ options give |
 | `emulator_validation` | emulation step | the held-out points of `emulator_validation.npz` in real units: `theta` (points, parameters), `y_true` and `y_pred` (points, features), `feature_labels`, `param_entry_labels`; and `feature_r2`, `feature_rmse`, `feature_nrmse` from `emulator_metadata.json` (None where not recorded) |
 | `distribution` | calibration with `store_distribution`, or uq step | `{"names": [...], "samples": array (samples, parameters)}`, named by the model's names |
-| `laplace` | identifiability step, or uq step with method `laplace` | `{"parameters": [...], "mean", "covariance", "std"}` as arrays, each parameter named as the params_for_id writes it (`heart/lv/E`) |
+| `laplace` | identifiability step, or uq step with method `laplace` | `{"parameters": [...], "mean", "covariance", "std"}` as arrays, each parameter named as the params_for_id writes it (`heart/lv/E`); NaN (null in `step_result.json`) for a parameter that is not identified |
 | `posterior_predictive` | uq step (with `posterior_predictive`, the default) | its posterior predictive check: `labels` (one per scalar observable), `predictions` (draws, observables), `ground_truth`, `std` and `thetas` as arrays; `coverage`, `posterior_predictive_coverage.json` as its JSON document; and `series`, when it kept traces, `{"meta": {time, observables, segments, experiment_labels}, "traces": {"<segment>|<variable>": array (draws, points)}, "time": {"<segment>": array}}`, else None |
 | `profile_likelihood` | identifiability step with method `profile_likelihood` | `{"nll_threshold_95", "profiles": [{"parameter", "param_values", "costs", "best_val", "best_cost", "ci_95"}]}`, the sweeps as arrays |
 | `reduction` | reduction step | its report (`param_reduction.json`: `reduction`, `selected`, ...); for a PCA reduction also `modes`, `[{mode, variance, variance_share, informative, loadings: {feature: value}}]`, and `mode_indices`, `{"S1": {"mode_<k>": {parameter: value}}, "ST": {...}}` (both None for a Sobol reduction) |

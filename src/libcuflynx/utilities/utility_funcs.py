@@ -332,27 +332,7 @@ def calculate_hessian(param_id, AD=False, method="parabola_fit"):
     if method == 'numdifftools_finite_diff':
         hessian = nd.Hessian(param_id.get_lnlikelihood_lnprior_from_params)(best_params)
     elif method == 'parabola_fit':
-        # Sample AND fit in range-normalised parameter coordinates. The parameters span a wide
-        # magnitude range (3compartment ~1e-9..1e8), which breaks the raw-space fit two ways:
-        #   * a step of 0.1% of each parameter's *value* is a wildly different -- and, for the
-        #     large-magnitude parameters, vanishingly small -- fraction of its allowed range, so
-        #     the cost barely moves and the recovered curvature is dominated by solver noise;
-        #   * a raw-space degree-2 design matrix has columns spanning ~1e32 (E_lvA^2 vs C^2), so
-        #     the least-squares solve is pure round-off.
-        # Both give an indefinite Hessian with non-positive diagonal even for identifiable
-        # parameters. Sampling a fixed fraction of each parameter's *range* (so every coordinate
-        # moves comparably and resolvably) and fitting in those normalised coordinates fixes both;
-        # the Hessian is transformed straight back to raw parameter space. Issue #293.
-        scale = _param_fit_scale(param_id, best_params)
-        # Clip samples to the parameter bounds: outside them the uniform prior is -inf, which would
-        # poison the quadratic fit if a best-fit parameter sits within the sampling half-width of a
-        # bound.
-        samples, losses = latin_hypercube_sample_and_evaluate(
-            param_id.get_lnlikelihood_lnprior_from_params, best_params, radius=0.001,
-            n_samples=30, half_width=0.02 * scale,
-            param_norm_obj=getattr(param_id, 'param_norm_obj', None))
-        hessian = extract_hessian_from_samples(samples, losses, param_id.output_dir,
-                                               scale=scale, center=best_params)
+        hessian = fit_curvature(param_id).hessian
     elif method == 'AD':
         raise NotImplementedError("Automatic differentiation not implemented yet.")
     else:
@@ -443,10 +423,15 @@ def get_default_inp_data_dict(file_prefix, input_param_file, resources_dir):
     inp_data_dict = yaml_parser.parse_user_inputs_file(inp_data_dict, obs_path_needed=False, do_generation_with_fit_parameters=False)
     return inp_data_dict
 
+#: fixed, so that a repeated Laplace approximation gives the same covariance
+LATIN_HYPERCUBE_SEED = 0
+
+
 def latin_hypercube_sample_and_evaluate(fun, center, radius, n_samples, param_norm_obj=None,
                                         half_width=None):
     """
         Generate Latin Hypercube samples around a center point, run the function, and return samples and results.
+        The samples are the same on every call with the same arguments (fixed seed).
         The range for each parameter is set as:
             scan_min = center[i] - radius * center[i]
             scan_max = center[i] + radius * center[i]
@@ -475,7 +460,7 @@ def latin_hypercube_sample_and_evaluate(fun, center, radius, n_samples, param_no
         scan_mins = center - radius * center
         scan_maxs = center + radius * center
 
-    sampler = qmc.LatinHypercube(d=n_params)
+    sampler = qmc.LatinHypercube(d=n_params, seed=LATIN_HYPERCUBE_SEED)
     lhs_unit = sampler.random(n=n_samples)
     samples = scan_mins + lhs_unit * (scan_maxs - scan_mins)
 
@@ -509,6 +494,263 @@ def _param_fit_scale(param_id, best_params):
     return scale
 
 
+class CurvatureFit:
+    """The curvature of the log-posterior at the best fit, with the fit's own error.
+
+    ``fitted`` is the Hessian in coordinates ``z = (params - best) / scale`` and ``error(u)`` the
+    error of the curvature ``u^T fitted u`` along a direction ``u``.
+
+    A parameter's marginal precision (one over its variance) is the precision ``-fitted`` along
+    the direction ``u`` in which the other parameters follow it to their best values, so its
+    error is ``error(u)``. The parameter is ``identified`` when its marginal precision exceeds
+    ``margin`` times that error. When the precision is not positive definite, the variances come
+    from the identified parameters alone, and one is identified only if leaving out the others
+    changes its marginal precision by less than ``tolerance``: otherwise its variance depends on
+    what the fit cannot tell.
+    """
+
+    def __init__(self, fitted, error, scale, margin, tolerance=0.1):
+        self.scale = scale
+        self.hessian = fitted / np.outer(scale, scale)
+        self._precision, self._error = -fitted, error
+        everything = np.arange(len(scale))
+        full, errors = self._marginal(everything)
+        ratio = full / errors
+        kept = np.flatnonzero(ratio > margin)
+        self._block = everything if self._is_positive(everything) else None
+        while len(kept) and self._block is None:
+            if not self._is_positive(kept):  # leave out the parameter most on the worst direction
+                kept = np.delete(kept, np.argmax(np.abs(self._eigen(kept)[1][:, 0])))
+                continue
+            alone, errors = self._marginal(kept)
+            good = ((np.abs(alone - full[kept]) <= tolerance * alone)
+                    & (alone > margin * errors))
+            if good.all():
+                ratio[kept] = alone / errors
+                self._block = kept
+            kept = kept[good]
+        self.identified = np.isin(np.arange(len(scale)), kept)
+        self._certainty = float(ratio[kept].min()) if len(kept) else 0.0
+
+    def _is_positive(self, kept):
+        """Whether the precision of ``kept`` is positive definite, beyond roundoff."""
+        values = self._eigen(kept)[0]
+        return bool(values[0] > 1e-12 * values[-1])
+
+    def _eigen(self, kept):
+        """Eigenvalues and vectors of the precision of ``kept``, with a unit diagonal."""
+        block = self._precision[np.ix_(kept, kept)]
+        unit = np.sqrt(np.abs(np.diag(block)))
+        unit[unit == 0] = 1.0
+        return np.linalg.eigh(block / np.outer(unit, unit))
+
+    def principal_directions(self):
+        """The principal directions of the precision, as columns whose largest entry is 1. A
+        parameter is scaled by its sd, or by its range when that is less, so that one the data
+        hardly constrain does not dominate every direction."""
+        unit = np.sqrt(np.maximum(np.abs(np.diag(self._precision)), 1.0))
+        directions = np.linalg.eigh(self._precision / np.outer(unit, unit))[1] / unit[:, None]
+        return directions / np.abs(directions).max(axis=0)
+
+    def _inverse(self, kept):
+        block = self._precision[np.ix_(kept, kept)]
+        unit = np.sqrt(np.abs(np.diag(block)))
+        unit[unit == 0] = 1.0
+        return np.linalg.pinv(block / np.outer(unit, unit), rcond=1e-14) / np.outer(unit, unit)
+
+    def _marginal(self, kept):
+        """The marginal precision of each parameter of ``kept``, with the others of ``kept`` free,
+        and its error."""
+        precision, errors = np.full(len(kept), -np.inf), np.ones(len(kept))
+        for i, column in enumerate(self._inverse(kept).T):
+            if column[i] != 0:
+                u = np.zeros(len(self.scale))
+                u[kept] = column / column[i]
+                precision[i] = u @ self._precision @ u
+                errors[i] = max(self._error(u), np.finfo(float).tiny)
+        return precision, errors
+
+    def quality(self):
+        """Sorts fits: more parameters identified, then the least certain of them more certain."""
+        return int(self.identified.sum()), self._certainty
+
+    def covariance(self):
+        """``(covariance, unidentified)``: the covariance of the identified parameters, and the
+        indices of the others, whose rows and columns are NaN."""
+        kept = np.flatnonzero(self.identified)
+        covariance = np.full(self._precision.shape, np.nan)
+        if len(kept):
+            at = np.searchsorted(self._block, kept)
+            covariance[np.ix_(kept, kept)] = (self._inverse(self._block)[np.ix_(at, at)]
+                                              * np.outer(self.scale[kept], self.scale[kept]))
+        return covariance, [int(i) for i in np.flatnonzero(~self.identified)]
+
+
+def fit_curvature(param_id):
+    """The ``CurvatureFit`` at ``param_id.best_param_vals``.
+
+    The first fit is a quadratic fitted to a Latin hypercube within 2% of each parameter's range,
+    with the standard error of its coefficients. Sampling and fitting are in coordinates
+    normalised by the range: the parameters span a wide magnitude range (3compartment
+    ~1e-9..1e8), and a raw-space fit would be pure roundoff (#293). Samples are clipped to the
+    bounds, outside which the uniform prior is -inf.
+
+    When that does not identify every parameter, 2% may be too wide or too narrow for the
+    posterior, so the curvature is measured by central differences (``_CentralDifferences``),
+    along the parameters and then, if some are still not identified, along the principal
+    directions of that result, where a narrow ridge is resolved. The fit that identifies the most
+    is returned.
+    """
+    best = np.asarray(param_id.best_param_vals, dtype=float)
+    n_params = len(best)
+    scale = _param_fit_scale(param_id, best)
+    norm = getattr(param_id, 'param_norm_obj', None)
+    log_posterior = param_id.get_lnlikelihood_lnprior_from_params
+
+    samples, values = latin_hypercube_sample_and_evaluate(
+        log_posterior, best, radius=None, half_width=0.02 * scale, param_norm_obj=norm,
+        n_samples=max(30, 2 * (1 + n_params + n_params * (n_params + 1) // 2)))
+    fitted, error = _fit_quadratic((samples - best) / scale, values)
+    result = CurvatureFit(fitted, error, scale, margin=5)
+    if result.identified.all():
+        return result
+    print('The curvature of the cost does not identify every parameter: measuring it by central '
+          'differences around the best fit.')
+    lower, upper = np.full(n_params, -np.inf), np.full(n_params, np.inf)
+    if norm is not None:
+        lower = (norm.unnormalise(np.zeros(n_params)) - best) / scale
+        upper = (norm.unnormalise(np.ones(n_params)) - best) / scale
+    differences = _CentralDifferences(lambda z: log_posterior(best + scale * z), lower, upper)
+    basis = np.eye(n_params)
+    for _ in range(2):
+        fitted, error = differences.hessian(basis)
+        if not np.all(np.isfinite(fitted)):
+            break
+        refit = CurvatureFit(fitted, error, scale, margin=3)
+        result = max(result, refit, key=CurvatureFit.quality)
+        if refit.identified.all():
+            break
+        basis = refit.principal_directions()
+    return result
+
+
+class _CentralDifferences:
+    """The Hessian of ``function(z)`` at ``z = 0`` by central differences, and its error.
+
+    The step along each direction is the one that lowers the function by about ``DROP`` (more
+    when its noise is large), at most ``MAX_STEP``. The differences are taken at that step and at
+    twice it: the two are extrapolated to a zero step, and their change is the error, with the
+    noise's share. A curvature that comes only from higher-order terms grows with the step, so
+    its error is as large as itself. Near a bound the centre is moved inwards, by as much as the
+    points need.
+    """
+
+    DROP, MAX_STEP, MIN_STEP = 0.01, 0.1, 1e-7
+
+    def __init__(self, function, lower, upper):
+        # just inside the bounds, so that roundoff leaves no point outside them
+        self._function, self._lower, self._upper = function, lower + 1e-9, upper - 1e-9
+        self._values = {}
+        self._noise = self._measure_noise()
+        self._drop = min(max(self.DROP, 100 * self._noise), 0.5)
+
+    def _at(self, z):
+        key = tuple(z)
+        if key not in self._values:
+            self._values[key] = float(self._function(z))
+        return self._values[key]
+
+    def _centre(self, reach):
+        """The point nearest 0 with ``reach`` to each bound (midway when there is no room)."""
+        low, high = self._lower + reach, self._upper - reach
+        middle = np.where(low > high, 0.5 * (low + high), 0.0)
+        return np.where(low > high, middle, np.clip(0.0, low, np.maximum(low, high)))
+
+    def _second_difference(self, move):
+        centre = self._centre(np.abs(move))
+        return self._at(centre + move) + self._at(centre - move) - 2 * self._at(centre)
+
+    def _measure_noise(self):
+        """The standard deviation of the noise of ``function``, from steps too small for its
+        curvature to show."""
+        n = len(self._lower)
+        moves = 1e-7 * np.random.default_rng(0).uniform(0.5, 1, (3, n))
+        second = np.array([self._second_difference(move) for move in moves])
+        roundoff = 4 * np.finfo(float).eps * abs(self._at(np.zeros(n)))
+        return max(float(np.sqrt(np.mean(second ** 2) / 6)), roundoff)
+
+    def _step(self, direction):
+        step = 0.01
+        for _ in range(8):
+            drop = 0.5 * abs(self._second_difference(step * direction))
+            if self._drop / 3 < drop < 3 * self._drop:
+                break
+            factor = np.sqrt(self._drop / drop) if drop > 0 else 10
+            new = np.clip(step * np.clip(factor, 0.1, 10) if np.isfinite(factor) else step / 10,
+                          self.MIN_STEP, self.MAX_STEP)
+            if new == step:
+                break
+            step = new
+        return step
+
+    def _curvatures(self, moves):
+        """``M`` with ``M[i, j] = moves[i]^T H moves[j]``."""
+        n = len(moves)
+        curvatures = np.diag([self._second_difference(move) for move in moves])
+        for i in range(n):
+            for j in range(i):
+                both = self._second_difference(moves[i] + moves[j])
+                curvatures[i, j] = curvatures[j, i] = 0.5 * (both - curvatures[i, i]
+                                                             - curvatures[j, j])
+        return curvatures
+
+    def hessian(self, basis):
+        """``(hessian, error)`` from differences along the columns of ``basis``; ``error(u)`` is
+        the error of ``u^T hessian u``."""
+        moves = np.array([self._step(v) * v for v in basis.T])
+        near, far = self._curvatures(moves), self._curvatures(2 * moves) / 4
+        # the leading error grows with the square of the step when the centre stays at 0
+        reach = 4 * np.abs(moves).max(axis=0)
+        centred = np.all(self._centre(reach) == 0)
+        extrapolated = (4 * near - far) / 3 if centred else near
+        to_moves = np.linalg.inv(moves.T)
+
+        def error(u):
+            w = to_moves @ u
+            noise = 3 * self._noise * (w @ w)
+            return float(abs(w @ (near - far) @ w) + noise)
+
+        return to_moves.T @ extrapolated @ to_moves, error
+
+
+def _fit_quadratic(samples, values):
+    """Least-squares fit of a quadratic to ``(samples, values)``: ``(hessian, error)``, where
+    ``error(u)`` is the standard error of ``u^T hessian u`` from the fit's residual."""
+    n_params = samples.shape[1]
+    X = PolynomialFeatures(degree=2).fit_transform(samples)  # 1, x_i, then x_i x_j for i <= j
+    model = LinearRegression(fit_intercept=False).fit(X, np.ravel(values))
+    rows, columns = np.triu_indices(n_params)
+    hessian = np.zeros((n_params, n_params))
+    hessian[rows, columns] = model.coef_[-len(rows):]
+    hessian = hessian + hessian.T
+    roundoff = 4 * np.finfo(float).eps * float(np.max(np.abs(values)))
+
+    def error(u):
+        dof = len(X) - X.shape[1]
+        if dof <= 0:
+            return np.inf
+        residual = np.ravel(values) - X @ model.coef_
+        # u^T hessian u = gradient . coefficients
+        gradient = np.zeros(X.shape[1])
+        gradient[-len(rows):] = 2 * u[rows] * u[columns]
+        spread = np.linalg.pinv(X).T @ gradient
+        # the residual of an exact fit is less than the roundoff of the values
+        noise = max(np.sqrt(residual @ residual / dof), roundoff)
+        return float(noise * np.sqrt(spread @ spread))
+
+    return hessian, error
+
+
 def extract_hessian_from_samples(samples, losses, plot_dir=None, scale=None, center=None):
     """
     Fits a 2nd degree polynomial to (samples, losses)
@@ -526,47 +768,7 @@ def extract_hessian_from_samples(samples, losses, plot_dir=None, scale=None, cen
         centre = np.asarray(center, dtype=float) if center is not None else np.zeros(samples.shape[1])
         samples = (samples - centre) / scale
 
-    # # Save samples and losses to CSV
-    # df = pd.DataFrame(samples, columns=[f"x{i}" for i in range(samples.shape[1])])
-    # df["loss"] = losses
-    # if plot_dir is not None:
-    #     os.makedirs(plot_dir, exist_ok=True)
-    #     csv_path = os.path.join(plot_dir, "samples_and_losses.csv")
-    # else:
-    #     csv_path = "samples_and_losses.csv"
-    # df.to_csv(csv_path, index=False)
-
-    # 1. Prepare Polynomial Features (degree=2)
-    # This generates [1, x1, x2, x1^2, x1*x2, x2^2]
-    poly = PolynomialFeatures(degree=2)
-    X_poly = poly.fit_transform(samples)
-    
-    # 2. Fit the linear regression: Loss = Coefs * X_poly
-    model = LinearRegression(fit_intercept=False)
-    model.fit(X_poly, losses.ravel())
-    coeffs = model.coef_
-    
-    # 3. Map coefficients back to a Hessian Matrix
-    n_params = samples.shape[1]
-    hessian = np.zeros((n_params, n_params))
-    
-    # Get the feature names to map coefficients correctly
-    feature_names = poly.get_feature_names_out()
-    
-    # Map the coefficients back to the Hessian matrix
-    for val, name in zip(coeffs, feature_names):
-        # Quadratic terms (e.g., 'x0^2')
-        if '^2' in name:
-            idx = int(name.split('x')[1].split('^')[0])
-            hessian[idx, idx] = val * 2  # Factor of 2 from Taylor Expansion
-        
-        # Interaction terms (e.g., 'x0 x1')
-        elif ' ' in name:
-            parts = name.split(' ')
-            idx1 = int(parts[0].replace('x', ''))
-            idx2 = int(parts[1].replace('x', ''))
-            hessian[idx1, idx2] = val
-            hessian[idx2, idx1] = val # Maintain symmetry
+    hessian, _ = _fit_quadratic(samples, losses)
 
     # Transform the Hessian from the normalised fit coordinates back to raw parameter space:
     # d2L/dp_i dp_j = (d2L/dz_i dz_j) * (dz_i/dp_i)(dz_j/dp_j) = H_z[i,j] / (scale_i scale_j).
