@@ -35,8 +35,10 @@ def _safe_name(text: str) -> str:
 
 
 def _extract_unit_from_axis_title(axis_title: str, fallback: str = "dimensionless") -> str:
+    """The unit in the title's brackets as a CellML-style name: 'Current (pA/pF)' gives
+    'pA_per_pF'."""
     match = re.search(r"\(([^)]+)\)", axis_title or "")
-    return match.group(1).strip() if match else fallback
+    return re.sub(r"\s*/\s*", "_per_", match.group(1).strip()) if match else fallback
 
 
 def _split_expression(expression: str) -> List[str]:

@@ -80,6 +80,9 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- **An OMEX archive whose plot axis titles give a ratio unit**, such as `Current (pA/pF)`, runs through
+  the generated analysis pipeline again: the unit is read as `pA_per_pF`. It stopped with an error that
+  `pA/pF` is not a CellML unit name (#1200).
 - **A pipeline bundle of a CellML model that imports other files runs** (#1179). The bundle
   copied only the model file, so the default bundle of a generated cellml model (`<prefix>.cellml`,
   which imports its `_modules`, `_units` and `_parameters` files) stopped at any stage that loads
