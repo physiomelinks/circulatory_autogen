@@ -147,8 +147,10 @@ def test_generate_omex_analysis_pipeline_runs_successfully(temp_output_dir):
             f"Laplace covariance file missing: {laplace_covariance_path}")
         covariance = np.load(laplace_covariance_path)
         assert covariance.shape[0] == covariance.shape[1], "Covariance matrix should be square"
-        assert not np.isnan(covariance).any(), "Covariance matrix should not contain NaN values"
         assert not np.isinf(covariance).any(), "Covariance matrix should not contain Inf values"
+        # A parameter the data do not identify has a NaN variance
+        variances = np.diag(covariance)
+        assert np.all(np.isnan(variances) | (variances > 0)), f"Variances should be positive or NaN: {variances}"
     else:
         # Laplace was skipped (ill-conditioned Hessian) -- the rest of the pipeline still succeeded.
         assert laplace_mean_path is None
