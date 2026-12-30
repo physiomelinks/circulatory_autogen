@@ -10,39 +10,10 @@ import sys
 import numpy as np
 import pytest
 
-from libcuflynx.parsers.OMEXParsers import OMEXArchiveParser
+from libcuflynx.parsers.OMEXParsers import OMEXArchiveParser, _extract_unit_from_axis_title
 from libcuflynx.scripts.generate_omex_analysis_script import generate_omex_analysis_script
 from libcuflynx.utilities.mpi_utils import launcher_environment
-
-
-def _venv_python(project_root):
-    return os.path.join(project_root, "venv", "bin", "python")
-
-
-def _sanitized_venv_env():
-    env = launcher_environment(os.environ)
-    env.pop("PYTHONHOME", None)
-    env.pop("PYTHONPATH", None)
-    env.pop("__PYVENV_LAUNCHER__", None)
-    return env
-
-
-def _cellml_backend_available(python_executable):
-    completed = subprocess.run(
-        [
-            python_executable,
-            "-c",
-            (
-                "import importlib.util; "
-                "print(bool(importlib.util.find_spec('myokit')))"
-            ),
-        ],
-        capture_output=True,
-        text=True,
-        env=_sanitized_venv_env(),
-        check=True,
-    )
-    return completed.stdout.strip() == "True"
+from libcuflynx.utilities.utility_funcs import UnitConverter
 
 
 def _omex_test_archive(project_root):
@@ -74,11 +45,22 @@ def test_omex_parser_selects_duplicate_series_by_user_index():
     assert override_v_specs[0].trace_index == 1
 
 
+@pytest.mark.parametrize("title, unit, model_unit", [
+    ("Current (pA/pF)", "pA_per_pF", "picoA_per_picoF"),
+    ("Current (pA / pF)", "pA_per_pF", "picoA_per_picoF"),
+    ("Membrane potential (mV)", "mV", "millivolt"),
+    ("Open probability", "dimensionless", "dimensionless"),
+])
+def test_axis_title_units_convert_to_the_models(title, unit, model_unit):
+    """Axis titles are free text: a ratio written with '/' is read as a CellML-style name (#1200)."""
+    assert _extract_unit_from_axis_title(title) == unit
+    assert UnitConverter().get_scale_factor(unit, model_unit) == pytest.approx(1.0)
+
+
 @pytest.mark.integration
 @pytest.mark.slow
 def test_generate_omex_analysis_pipeline_runs_successfully(temp_output_dir):
     project_root = os.path.join(os.path.dirname(__file__), "..")
-    python_executable = _venv_python(project_root)
     omex_path = _omex_test_archive(project_root)
     generated_script_path = os.path.join(temp_output_dir, "omex_analysis_pipeline.py")
 
@@ -100,17 +82,12 @@ def test_generate_omex_analysis_pipeline_runs_successfully(temp_output_dir):
     assert "'V': ['V_ext', 'V_ext_1']" in generated_script
     assert "PythonGenerator(" not in generated_script
 
-    if not os.path.exists(python_executable):
-        pytest.skip(f"Expected project venv python not found: {python_executable}")
-    if not _cellml_backend_available(python_executable):
-        pytest.skip(f"OMEX pipeline execution requires a CellML backend in {python_executable}.")
-
     completed = subprocess.run(
-        [python_executable, generated_path],
+        [sys.executable, generated_path],
         cwd=project_root,
         capture_output=True,
         text=True,
-        env=_sanitized_venv_env(),
+        env=launcher_environment(os.environ),
         timeout=900,
     )
     if completed.returncode != 0:

@@ -2586,15 +2586,27 @@ def test_myokit_runs_an_algebraic_model_whose_outputs_are_functions_of_time():
     assert len(t) > 1 and y == pytest.approx(np.sin(t))
 
 
-def test_python_generator_names_the_missing_variable_of_integration(tmp_path):
+@pytest.mark.parametrize("name", ["systemic_resistance", "systemic_resistance_unused_time"])
+def test_python_generator_names_the_missing_variable_of_integration(tmp_path, name):
     """The Python/CasADi generators cannot integrate an algebraic model: they say so and name
-    the solver that runs one, rather than a generic "not a valid ODE model"."""
+    the solver that runs one, rather than a generic "not a valid ODE model", also when the model
+    declares a time it does not use (libCellML's analyser then fails on that variable)."""
     tests_dir = os.path.dirname(__file__)
     cellml_path = os.path.join(tests_dir, "test_inputs", "derivations", "derivations",
-                               "systemic_resistance.cellml")
+                               f"{name}.cellml")
     with pytest.raises(ValueError, match="no variable of integration.*CVODE_myokit"):
         PythonGenerator(cellml_path, output_dir=str(tmp_path),
                         module_name="systemic_resistance").generate()
+
+
+@pytest.mark.parametrize("name", ["algebraic_undefined_input", "state_with_undeclared_units"])
+def test_python_generator_keeps_other_analyser_faults(tmp_path, name):
+    """An input with no value, or a model that does not flatten, is not reported as a missing
+    variable of integration."""
+    cellml_path = os.path.join(os.path.dirname(__file__), "test_inputs", "derivations",
+                               "derivations", f"{name}.cellml")
+    with pytest.raises(ValueError, match="not a valid ODE model"):
+        PythonGenerator(cellml_path, output_dir=str(tmp_path), module_name=name).generate()
 
 
 @pytest.mark.integration

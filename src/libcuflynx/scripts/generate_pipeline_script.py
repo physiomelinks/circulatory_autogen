@@ -352,9 +352,9 @@ def main():
     output_dir = HERE
     inp = build_inp_data_dict(cfg, output_dir)
 
-    # python / casadi_python backends run a generated .py model: build it from the
-    # bundled CellML, alongside where circulatory_autogen expects the model.
-    if inp["model_type"] in ("python", "casadi_python"):
+    # python, casadi_python and aadc_python backends run a generated .py model: build it
+    # from the bundled CellML, alongside where circulatory_autogen expects the model.
+    if inp["model_type"] in ("python", "casadi_python", "aadc_python"):
         PythonGenerator = ca_from("generators.PythonGenerator", "PythonGenerator")
 
         cellml_path = os.path.join(HERE, "generated_models", cfg["file_prefix"], cfg["model_file"])
@@ -363,6 +363,7 @@ def main():
             output_dir=os.path.dirname(cellml_path),
             module_name=cfg["file_prefix"],
             casadi_compat=(inp["model_type"] == "casadi_python"),
+            aadc_compat=(inp["model_type"] == "aadc_python"),
         ).generate()
 
     # ---- 1) Simulation -----------------------------------------------------
@@ -1907,6 +1908,31 @@ def _copy_into(source, directory, what):
     return name
 
 
+def _copy_cellml_imports(model, model_dir, output_dir):
+    """Copy the files the CellML ``model`` imports, recursively, into ``model_dir`` at their
+    paths relative to it; their paths relative to ``output_dir``, with ``/``. An import that is
+    missing, or outside the model's folder, is refused."""
+    from libcuflynx.calibration_workflow.cellml_files import cellml_imports
+    missing = []
+    imports = cellml_imports(model, missing)
+    if missing:
+        raise PipelineBundleError('%s imports %s, which does not exist; bundle a model whose '
+                                  'imports are all beside it, or its flattened copy'
+                                  % (missing[0][0], missing[0][1]))
+    folder, written = os.path.dirname(os.path.realpath(model)), []
+    for path in imports:
+        relative = os.path.relpath(path, folder)
+        if relative.split(os.sep)[0] == os.pardir:
+            raise PipelineBundleError('%s imports %s, outside its folder; keep the files a CellML '
+                                      'model imports in its folder or below, or bundle its '
+                                      'flattened copy' % (model, path))
+        target = os.path.join(model_dir, relative)
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        shutil.copyfile(path, target)
+        written.append(os.path.relpath(target, output_dir).replace(os.sep, '/'))
+    return written
+
+
 def write_pipeline_bundle(inp_data_dict, output_dir, today=None):
     """Write the bundle described by ``inp_data_dict`` into ``output_dir``.
 
@@ -1939,6 +1965,7 @@ def write_pipeline_bundle(inp_data_dict, output_dir, today=None):
 
     cfg['model_file'] = _copy_into(_model_path(inp_data_dict), model_dir, 'model')
     written.append('generated_models/%s/%s' % (prefix, cfg['model_file']))
+    written += _copy_cellml_imports(_model_path(inp_data_dict), model_dir, output_dir)
     # for the CellML, and for the <prefix>.py the script generates from it for a Python model type
     for model_file in dict.fromkeys((cfg['model_file'], prefix + '.py')):
         written += [os.path.relpath(path, output_dir).replace(os.sep, '/')
