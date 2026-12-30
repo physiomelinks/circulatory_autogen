@@ -84,6 +84,9 @@ next release; add to that section as you land a change.
   as is one followed by a vessel that is not `venous` and has a plain port. The terminal's `u_out`
   had no value: it ran as 0, whatever the boundary condition's `P`, and since #1124 CVODE_myokit
   refused the model. Results change for a model whose terminal ran with that 0.
+- **An OMEX archive whose plot axis titles give a ratio unit**, such as `Current (pA/pF)`, runs through
+  the generated analysis pipeline again: the unit is read as `pA_per_pF`. It stopped with an error that
+  `pA/pF` is not a CellML unit name (#1200).
 - **A pipeline bundle of a CellML model that imports other files runs** (#1179). The bundle
   copied only the model file, so the default bundle of a generated cellml model (`<prefix>.cellml`,
   which imports its `_modules`, `_units` and `_parameters` files) stopped at any stage that loads
