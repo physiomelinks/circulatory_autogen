@@ -1048,10 +1048,9 @@ class CVS0DCellMLGenerator(object):
                                 out_module_entrance_general_ports[entrance_port_idx],
                                 variables_1, variables_2, pending_mappings)
 
-                    elif module_row["module_type"].endswith('terminal'):
-                        # the terminal connections are done through the terminal_venous_connection
-                        # TODO after this if loop I set that this connection is done. It is actually done later on
-                        # when doing the venous_terminal_connection. Fine for now.
+                    elif module_row["module_type"].endswith('terminal') and \
+                            self.__in_terminal_venous_connection(out_module_row):
+                        # written later, by __write_terminal_venous_connection_comp
                         pass
 
                     elif entrance_port_idx == -2: #XXX TODO Bea add comment here to explain
@@ -1460,6 +1459,24 @@ class CVS0DCellMLGenerator(object):
 
             self._add_connection(comp_name, module + '_module', [(variable, variable)])
 
+    @staticmethod
+    def __takes_summed_terminal_flow(vessel):
+        """Whether ``vessel``, the output of a terminal, gets its v_in from the
+        terminal_venous_connection: a CellML vessel with a flow entrance. One whose vessel_port entrance
+        has a list-form multi_port sums its inflows, terminals included, through its own multiport
+        sum component; a list-form multi_port on another entrance port (e.g. an uptake port) does
+        not carry the terminal flow."""
+        return vessel.module_format == 'cellml' and is_vessel_module(vessel) and \
+            vessel.module_subtype.startswith('v') and \
+            not any(list_multi_port(port) is not None and port.get('port_type') == 'vessel_port'
+                    for port in vessel.entrance_ports)
+
+    @classmethod
+    def __in_terminal_venous_connection(cls, vessel):
+        """Whether __write_terminal_venous_connection_comp connects a terminal to its output
+        ``vessel``; any other output is connected through its ports."""
+        return vessel.module_type.startswith('venous') or cls.__takes_summed_terminal_flow(vessel)
+
     def __write_terminal_venous_connection_comp(self, wf, vessel_df, flow_units='m3_per_s'):
         first_venous_names = []  # stores name of venous compartments that take flow from terminals
         for vessel_tup in vessel_df.itertuples():
@@ -1471,14 +1488,14 @@ class CVS0DCellMLGenerator(object):
 
                 out_vessel_names = []
                 for out_vessel_name in vessel_tup.out_instances:
-                    if vessel_df.loc[vessel_df["name"] == out_vessel_name].squeeze()["module_type"].startswith('venous'):
-                        # This finds the venous module connection
+                    if self.__in_terminal_venous_connection(
+                            vessel_df.loc[vessel_df["name"] == out_vessel_name].squeeze()):
                         out_vessel_names.append(out_vessel_name)
                 if len(out_vessel_names) == 0:
-                    # there is no venous compartment connected to this terminal but still create a terminal venous section
+                    # no output of this terminal is connected here but still create a terminal venous section
                     pass
                 else:
-                    # map pressure between terminal and first venous compartments
+                    # map pressure between terminal and the vessels after it
                     for out_vessel_idx in range(len(out_vessel_names)):
                         u_1 = 'u_out'
                         u_2 = 'u'
@@ -1499,15 +1516,9 @@ class CVS0DCellMLGenerator(object):
             #         ]['module_type'].str.contains('terminal').any():
 
             # check if the vessel has a terminal as an input and has a flow input
-            # (a vessel whose vessel_port entrance has a list-form multi_port already sums its
-            # inflows, terminals included, through its multiport sum component. A list-form
-            # multi_port on any other entrance port, e.g. a separate uptake port, does not
-            # carry the terminal flow, so v_in still comes from the terminal_venous_connection)
             if vessel_df.loc[vessel_df['name'].isin(vessel_tup.inp_instances)
-            ]['module_type'].str.contains('terminal').any() and is_vessel_module(vessel_tup) and \
-                    vessel_tup.module_subtype.startswith('v') and \
-                    not any(list_multi_port(port) is not None and port.get('port_type') == 'vessel_port'
-                            for port in vessel_tup.entrance_ports):
+            ]['module_type'].str.contains('terminal').any() and \
+                    self.__takes_summed_terminal_flow(vessel_tup):
                 vessel_name = vessel_tup.name
                 first_venous_names.append(vessel_name)
                 v_1 = [f'v_{vessel_name}']

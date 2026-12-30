@@ -80,6 +80,10 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- **A terminal followed by an `outlet_pressure` boundary condition is connected to it** (#1205),
+  as is one followed by a vessel that is not `venous` and has a plain port. The terminal's `u_out`
+  had no value: it ran as 0, whatever the boundary condition's `P`, and since #1124 CVODE_myokit
+  refused the model. Results change for a model whose terminal ran with that 0.
 - **An OMEX archive whose plot axis titles give a ratio unit**, such as `Current (pA/pF)`, runs through
   the generated analysis pipeline again: the unit is read as `pA_per_pF`. It stopped with an error that
   `pA/pF` is not a CellML unit name (#1200).
