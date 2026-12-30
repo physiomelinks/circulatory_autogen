@@ -153,6 +153,11 @@ says one of those backends is missing (`_required_backends.py`). Each CI job set
 installs. The pytest header and the junit file list every backend's version, and warn when
 Myokit's SUNDIALS was not built as Release.
 
+## CI runs of a PR
+
+A new push to a PR cancels the CI runs of its older commits (the `concurrency` group in
+`tests.yml`). Runs on `master` and `devel` are never cancelled.
+
 ## Release checks
 
 `tests/run_release_checks.sh` runs what CI cannot: AADC (it needs a Matlogica licence),

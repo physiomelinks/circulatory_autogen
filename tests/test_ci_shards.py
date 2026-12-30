@@ -134,6 +134,26 @@ def _github_yaml_files():
     return sorted(found)
 
 
+def test_a_new_push_cancels_only_its_own_prs_older_runs():
+    # Every workflow a pull request starts. The group falls back to the run id, never the ref:
+    # GitHub drops a waiting run of a shared group, so a push to master could lose its run.
+    folder = os.path.join(ROOT, '.github', 'workflows')
+    checked = []
+    for name in sorted(os.listdir(folder)):
+        with open(os.path.join(folder, name)) as f:
+            workflow = yaml.safe_load(f)
+        triggers = workflow[True]  # YAML 1.1 reads the key `on` as true
+        if 'pull_request' not in triggers:
+            continue
+        checked.append(name)
+        assert workflow.get('concurrency') == {
+            'group': '${{ github.workflow }}-'
+                     '${{ github.event.pull_request.number || github.run_id }}',
+            'cancel-in-progress': "${{ github.event_name == 'pull_request' }}",
+        }, name
+    assert 'tests.yml' in checked
+
+
 def test_no_workflow_uses_ubuntu_latest():
     """The PyPI libcellml wheel needs libxml2.so.2, which ubuntu-latest (26.04) does not have."""
     assert _github_yaml_files()
