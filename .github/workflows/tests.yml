@@ -7,6 +7,13 @@ on:
     branches: [ master, main, devel ]
   workflow_dispatch:
 
+# A new push to a PR cancels the runs of that PR's older commits. Every other run has a group of
+# its own (its run id): in a shared group GitHub drops a waiting run when a newer one arrives,
+# even with cancel-in-progress false.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   # MPI (UCX) must not open the runner's network devices: on some runner VMs (Azure MANA,
   # mana_0) the InfiniBand device fails, and a card reporting speed 0 makes UCX's tcp transport
