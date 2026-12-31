@@ -3427,6 +3427,26 @@ class ParamID():
             return None
         return raw[obs_idx] or None
 
+    def _item_cost(self, obs_idx, cost_func, output, ground_truth, std=None, weight=None):
+        """One data_item's numeric cost; inf, as for a failed simulation, when it is NaN.
+
+        Every optimiser and sampler rejects an infinite cost, but not a NaN one. The first NaN
+        of each data_item gives a warning naming it.
+        """
+        cost = call_cost_func(cost_func, output, ground_truth, std=std, weight=weight,
+                              cost_kwargs=self._cost_kwargs_for(obs_idx))
+        if not np.any(np.isnan(cost)):
+            return cost
+        warned = self.__dict__.setdefault('_nan_cost_items', set())
+        if obs_idx not in warned:
+            warned.add(obs_idx)
+            warnings.warn(
+                f"The cost of data_item '{self.obs_info['data_item_names'][obs_idx]}' "
+                f"(operation: {self.obs_info['operations'][obs_idx]}) is NaN. Parameter values "
+                f"that give a NaN cost are treated as a failed simulation. Check that the "
+                f"operation suits the simulated trace, and the item's value and std.")
+        return np.inf
+
     def _cost_weight_vectors(self, exp_idx, sub_idx):
         """The four per-data_item weight vectors this sub-experiment's cost is built from.
 
@@ -3561,15 +3581,12 @@ class ParamID():
                 obs_idx = self.obs_info['const_idx_to_obs_idx'][const_idx]
                 if updated_weight_const_vec[obs_idx] != 0:
                     cost_func = cost_funcs_dict[self.cost_type[obs_idx]]
-                    cost += call_cost_func(cost_func,
-                                           const[const_idx],
-                                           self._ground_truth_for(cost_func, const_idx, obs_idx),
-                                           std=self.obs_info["std_const_vec"][const_idx],
-                                           weight=updated_weight_const_vec[obs_idx],
-                                           cost_kwargs=self._cost_kwargs_for(obs_idx))
+                    cost += self._item_cost(obs_idx, cost_func,
+                                            const[const_idx],
+                                            self._ground_truth_for(cost_func, const_idx, obs_idx),
+                                            std=self.obs_info["std_const_vec"][const_idx],
+                                            weight=updated_weight_const_vec[obs_idx])
         
-        # TODO debugging a strange error that occurs occasionally in GA
-        # assert not np.isnan(cost), 'cost is nan'
         assert isinstance(cost, float), 'cost is not a float'
 
         series_cost = 0
@@ -3606,8 +3623,8 @@ class ParamID():
                 series_entry, obs_entry, std_entry = self._align_series_to_ground_truth(
                     np.asarray(series[series_idx], dtype=float).flatten(), series_idx)
 
-                series_cost += call_cost_func(cost_funcs_dict[self.cost_type[obs_idx]], series_entry, obs_entry,
-                                              std=std_entry, weight=weight_entry, cost_kwargs=self._cost_kwargs_for(obs_idx))
+                series_cost += self._item_cost(obs_idx, cost_funcs_dict[self.cost_type[obs_idx]], series_entry, obs_entry,
+                                               std=std_entry, weight=weight_entry)
 
 
         amp_cost = 0
@@ -3630,12 +3647,12 @@ class ParamID():
                 std_entry = self.obs_info["std_amp_vec"][amp_idx]
                 if hasattr(weight_entry, '__len__'):
                     if not all(val==0 for val in weight_entry):
-                        amp_cost += call_cost_func(cost_funcs_dict[self.cost_type[obs_idx]], amp_entry, obs_entry,
-                                                   std=std_entry, weight=weight_entry, cost_kwargs=self._cost_kwargs_for(obs_idx))
+                        amp_cost += self._item_cost(obs_idx, cost_funcs_dict[self.cost_type[obs_idx]], amp_entry, obs_entry,
+                                                    std=std_entry, weight=weight_entry)
                 else:
                     if weight_entry != 0:
-                        amp_cost += call_cost_func(cost_funcs_dict[self.cost_type[obs_idx]], amp_entry, obs_entry,
-                                                   std=std_entry, weight=weight_entry, cost_kwargs=self._cost_kwargs_for(obs_idx))
+                        amp_cost += self._item_cost(obs_idx, cost_funcs_dict[self.cost_type[obs_idx]], amp_entry, obs_entry,
+                                                    std=std_entry, weight=weight_entry)
 
         phase_cost = 0
         if phase is not None:
@@ -3659,12 +3676,12 @@ class ParamID():
                 weight_entry = updated_weight_phase_vec[obs_idx]
                 if hasattr(weight_entry, '__len__'):
                     if not all(val==0 for val in weight_entry):
-                        phase_cost += call_cost_func(cost_funcs_dict[self.cost_type[obs_idx]], phase_entry, obs_entry,
-                                                     std=std_entry, weight=weight_entry, cost_kwargs=self._cost_kwargs_for(obs_idx))
+                        phase_cost += self._item_cost(obs_idx, cost_funcs_dict[self.cost_type[obs_idx]], phase_entry, obs_entry,
+                                                      std=std_entry, weight=weight_entry)
                 else:
                     if weight_entry != 0:
-                        phase_cost += call_cost_func(cost_funcs_dict[self.cost_type[obs_idx]], phase_entry, obs_entry,
-                                                     std=std_entry, weight=weight_entry, cost_kwargs=self._cost_kwargs_for(obs_idx))
+                        phase_cost += self._item_cost(obs_idx, cost_funcs_dict[self.cost_type[obs_idx]], phase_entry, obs_entry,
+                                                      std=std_entry, weight=weight_entry)
 
         return cost + series_cost + amp_cost + phase_cost
 

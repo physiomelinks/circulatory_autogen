@@ -121,6 +121,10 @@ class Optimiser(ABC):
     and sets self.best_param_vals and self.best_cost.
     """
     
+    # Stands in for the cost of a failed simulation (inf) where a finite one is needed: a finite
+    # difference gradient in L-BFGS-B, and the surrogate skopt fits to the costs.
+    FAILED_SIM_COST = 1e10
+
     def __init__(self, param_id_obj, param_id_info, param_norm_obj, 
                  num_params, output_dir, optimiser_options=None, DEBUG=False):
         """
@@ -747,10 +751,8 @@ class BayesianOptimiser(Optimiser):
                 cost[0] = self.param_id_obj.get_cost_from_params(points)
             
             if rank == 0:
-                if num_procs > 1:
-                    opt.tell(points, cost)
-                else:
-                    opt.tell(points, cost[0])
+                told = [c if np.isfinite(c) else self.FAILED_SIM_COST for c in cost]
+                opt.tell(points, told if num_procs > 1 else told[0])
                 
                 call_num += num_procs
                 iter_num += 1
@@ -1471,10 +1473,6 @@ class MultiStartSciPyMinimizeOptimiser(Optimiser):
     each rank runs one long-or-short descent and the wall-clock is bounded by the slowest single
     one, so there is little to gain. run() records the achieved speedup on rank 0 (self.speedup).
     """
-
-    # Cost returned to L-BFGS-B when a simulation fails. Must be finite, otherwise the
-    # finite-difference gradient becomes nan and the descent silently stalls.
-    FAILED_SIM_COST = 1e10
 
     # MPI tag for the global early-stop signal.
     _STOP_TAG = 11711
