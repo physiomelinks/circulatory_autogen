@@ -80,6 +80,12 @@ next release; add to that section as you land a change.
 
 ### Fixed
 
+- **A data_item whose cost is NaN counts as a failed simulation in every calibration method and
+  in MCMC**, with a warning naming the data_item and its operation (for example
+  `relaxation_time` of a constant trace). Such a NaN used to stop an emcee run, and CMA-ES
+  started at values that gave one never took a better point. The Bayesian optimiser is now told
+  a large finite cost for a failed simulation, as `multi_start_sp_minimize` is. Finite costs are
+  unchanged (#1208).
 - **An OMEX archive whose plot axis titles give a ratio unit**, such as `Current (pA/pF)`, runs through
   the generated analysis pipeline again: the unit is read as `pA_per_pF`. It stopped with an error that
   `pA/pF` is not a CellML unit name (#1200).
